@@ -141,7 +141,9 @@ class Workspace:
         but the entries this demo writes; symbolic links are never followed or deleted.
         """
         root = self.root
-        if root.exists() or root.is_symlink():
+        if root.is_symlink():
+            raise ValueError(f"{root} is a symbolic link; give the real folder")
+        if root.exists():
             if not root.is_dir():
                 raise ValueError(f"{root} exists and is not a folder")
             entries = sorted(root.iterdir())

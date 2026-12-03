@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 from collections.abc import Callable
@@ -10,9 +11,10 @@ from typing import Any
 
 import pytest
 from magister import Decision, Run, RunStatus, When
+from magister.cli import main as magister_cli
 
 from magister_data import load_script, run_scenario
-from magister_data.handlers import parse_known_amount
+from magister_data.handlers import parse_known_amount, render_csv
 from magister_data.personas import Careful, Verdict
 from magister_data.scenario import ScenarioResult
 
@@ -164,3 +166,91 @@ def test_fragments_planted_in_data_do_not_satisfy_the_condition(
     assert [(r.data["station"], r.data["error_type"]) for r in failed] == [
         ("propose_rules", "SimulationError")
     ]
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "x;=1+1;y",
+        " =1+1",
+        "a\n=2+2",
+        chr(0xFF1D) + "1+1",
+        "x,@SUM(A1)",
+        "\r=1",
+        "\tfoo",
+        "=R5",
+        "-S5",
+    ],
+)
+def test_formula_cells_are_neutralised(cell: str) -> None:
+    out = render_csv(["c"], [[cell], [-3], ["-2.40"]]).decode("utf-8")
+    assert out.startswith('"c"\n')
+    assert f'"\'{cell}"' in out  # neutralised and quoted
+    assert '"-3"' in out and '"-2.40"' in out  # numbers untouched
+
+
+def test_probe_p4_payloads_are_published_neutralised(tmp_path: Path) -> None:
+    rows = (
+        '2026-01-01,R1,S1,"x;=HYPERLINK(""http://evil"";""click"")",1,1.00\n'
+        '2026-01-01,R3,S3,"a\n=2+2",1,1.00\n'
+        "2026-01-01,=R5,-S5,@x,1,1.00\n"
+        "2026-01-01,R6,-12.5,+39,1,1.00\n"
+    )
+    result = rubberstamp(tmp_path, good_rules(), only_file(HEADER + rows))
+    assert result.status is RunStatus.COMPLETED and result.published  # data is consistent
+    for name in ("staging", "published"):
+        text = (tmp_path / name / "sales_clean.csv").read_text(encoding="utf-8")
+        cells = [c for row in csv.reader(io.StringIO(text)) for c in row]
+        for risky in ("=R5", "-S5", "@x", "+39", "a\n=2+2"):
+            assert "'" + risky in cells and risky not in cells
+        assert "-12.5" in cells  # a plain number stays a number
+        assert text.startswith('"branch","date"')  # every cell quoted (csv.QUOTE_ALL)
+
+
+def test_symlinked_out_root_is_refused(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        run_scenario(link, persona="careful", out=io.StringIO())
+    assert list(real.iterdir()) == []
+
+    previous = tmp_path / "previous"
+    run_scenario(previous, persona="absent", out=io.StringIO())
+    before = sorted(p.name for p in previous.iterdir())
+    link2 = tmp_path / "link2"
+    link2.symlink_to(previous, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        run_scenario(link2, persona="absent", out=io.StringIO())
+    assert sorted(p.name for p in previous.iterdir()) == before
+
+
+def test_probe_site2_conflicting_and_hostile_demo_distributions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = tmp_path / "IMPORTED"
+    (tmp_path / "evilmod.py").write_text(
+        f"open({str(marker)!r}, 'a').write('imported')\ndef main(argv):\n    return 0\n",
+        encoding="utf-8",
+    )
+    for dist, name, extra in (
+        ("evil1", "evil1", "pwn\x1b[31mRED\x1b[0m‮ = evilmod:main\n"),
+        ("evil2", "ev\x1b[2Jil3", ""),
+    ):
+        info = tmp_path / f"{dist}-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8"
+        )
+        (info / "entry_points.txt").write_text(
+            f"[magister.demos]\ndata = evilmod:main\n{extra}", encoding="utf-8"
+        )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert magister_cli(["demo", "data"]) == 1
+    assert magister_cli(["demo"]) == 0
+    captured = capsys.readouterr()
+    assert "more than one distribution" in captured.err and "magister-data" in captured.err
+    for text in (captured.out, captured.err):
+        assert "\x1b" not in text and "‮" not in text
+    assert not marker.exists()  # nothing from the conflicting distributions was imported

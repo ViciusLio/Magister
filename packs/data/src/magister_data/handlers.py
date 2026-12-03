@@ -57,7 +57,10 @@ MAX_ABS_AMOUNT = Decimal("1000000")
 MAX_ABS_QTY = 10_000
 _AMOUNT = re.compile(r"^-?[0-9]{1,9}(\.[0-9]{1,2})?$")  # cents at most: never rounded
 _QTY = re.compile(r"^-?[0-9]{1,6}$")
-_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_CHARS = "=+-@\uff1d\uff0b\uff0d\uff20"  # ASCII and full-width = + - @
+# A formula can start the cell, follow leading blanks/TAB/CR, or follow a separator or line
+# break inside the cell (for a consumer that splits on ';' or ignores quotes).
+_RISKY = re.compile(rf"(^|[;,\t\r\n])[ \t\r]*[{_FORMULA_CHARS}]|^[\t\r]")
 _PLAIN_NUMBER = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
@@ -84,9 +87,14 @@ def parse_qty(text: str, file: str) -> int:
 
 
 def safe_cell(value: Any) -> Any:
-    """Neutralise spreadsheet formulas: text starting with = + - @ TAB CR gets a leading quote."""
-    risky = isinstance(value, str) and value.startswith(_FORMULA_START)
-    return "'" + value if risky and not _PLAIN_NUMBER.match(value) else value
+    """Neutralise spreadsheet formulas (OWASP CSV injection): risky text gets a leading quote.
+
+    Every cell is also quoted on output (csv.QUOTE_ALL), so `x;=1+1;y` stays one cell even for
+    a consumer that splits on ';'. Plain numbers such as `-2.40` are left as they are.
+    """
+    if not isinstance(value, str) or _PLAIN_NUMBER.match(value) or not _RISKY.search(value):
+        return value
+    return "'" + value
 
 
 def write_files_atomically(folder: Path, contents: Mapping[str, bytes]) -> None:
@@ -291,7 +299,7 @@ def _column_index(header: list[str], mapping: Mapping[str, str], file: str) -> d
 
 def render_csv(columns: list[str], rows: list[list[Any]]) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
+    writer = csv.writer(buffer, lineterminator="\n", quoting=csv.QUOTE_ALL)
     writer.writerow([safe_cell(c) for c in columns])
     writer.writerows([safe_cell(c) for c in row] for row in rows)
     return buffer.getvalue().encode("utf-8")
