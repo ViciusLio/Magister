@@ -28,6 +28,9 @@ dependencies = [
 [project.entry-points."magister.demos"]
 data = "magister_data.demo:main"
 
+[project.entry-points."magister.lines"]
+retail_sales = "magister_data.hosted:retail_sales"
+
 [project.urls]
 Homepage = "https://github.com/ViciusLio/Magister"
 
