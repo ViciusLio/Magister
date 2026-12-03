@@ -30,7 +30,7 @@ from opentelemetry import trace
 
 from .console import Timeline
 from .generator import GroundTruth, generate
-from .handlers import HANDLERS
+from .handlers import make_handlers
 from .personas import ARCHITECT, MANAGER, PERSONAS, Persona, Verdict, make_persona
 
 tracer = trace.get_tracer("magister_data")
@@ -236,7 +236,7 @@ def run_scenario(
         sqlite = SqliteAuditStore(ws.audit_db)
         try:
             engine = Engine(
-                HANDLERS,
+                make_handlers(ws.root),
                 llm=spike if spike is not None else sim,
                 audit_store=ObservedAuditStore(sqlite, on_record),
                 clock=SimClock(),
@@ -249,9 +249,9 @@ def run_scenario(
                 load_line(),
                 triggered_by=ARCHITECT,
                 initial={
-                    "incoming_dir": str(ws.incoming),
-                    "staging_dir": str(ws.staging),
-                    "publish_dir": str(ws.published),
+                    "incoming_dir": ws.incoming.name,
+                    "staging_dir": ws.staging.name,
+                    "publish_dir": ws.published.name,
                 },
                 run_id=f"retail-{persona}{'-chaos' if chaos else ''}-seed{seed}",
             )
@@ -333,7 +333,7 @@ def _drive(engine: Engine, run: Run, reviewer: Persona, say: Callable[[str, str]
             principal=reviewer.principal,
             decision=verdict.decision,
             note=verdict.note,
-            seen_sha256=request.content_sha256,  # bind the decision to what was read
+            seen_sha256=verdict.seen_sha256,  # hashes of what the persona actually read
         )
 
 

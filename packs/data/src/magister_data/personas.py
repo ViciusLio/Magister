@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from magister import Decision, Principal, Role, Run
+from magister.audit import sha256_hex
 
 ARCHITECT = Principal.human("anna.architect", Role.ARCHITECT)  # designs the line, starts runs
 MANAGER = Principal.human("marco.manager", Role.MANAGER)  # watches cost, releases the Andon
@@ -17,6 +18,13 @@ class Verdict:
     decision: Decision
     note: str
     reasoning: str  # what the persona looked at, shown in the timeline and the report
+    seen_sha256: dict[str, str]  # hashes of the payloads the persona read, computed by them
+
+
+def seen(run: Run) -> dict[str, str]:
+    """Hash what is actually shown for review, as a review UI would, independently of the
+    hashes the gate request recorded. The engine refuses the decision if they differ."""
+    return {aid: sha256_hex(payload) for aid, payload in _under_review(run).items()}
 
 
 class Persona(Protocol):
@@ -80,24 +88,27 @@ class Careful:
                 Decision.APPROVE,
                 "Profile matches the exports; every listed issue is real.",
                 f"read the profile: {len(issues)} issues ({', '.join(issues)})",
+                seen(run),
             )
         if _gate(run) == "gate_rules":
             rules = _rules(run)
             drops = [r for r in rules if r["op"] == "drop_negative_amounts"]
-            seen = f"read {len(rules)} rules; profile: {_profile_negatives(run)} negative values"
+            looked = f"read {len(rules)} rules; profile: {_profile_negatives(run)} negative values"
             if drops:
                 return Verdict(
                     Decision.REJECT,
                     f"Rule {drops[0]['id']} drops every row with a negative amount. Those rows "
                     "are refunds: they are legitimate and must stay, otherwise net revenue is "
                     "overstated. Keep them and flag them as refunds.",
-                    seen + f"; {drops[0]['id']} would delete refunds",
+                    looked + f"; {drops[0]['id']} would delete refunds",
+                    seen(run),
                 )
             return Verdict(
                 Decision.APPROVE,
                 "Schema and rules checked: all three header styles mapped, both date formats "
                 "parsed, duplicates removed, refunds kept and flagged.",
-                seen + "; nothing drops legitimate rows",
+                looked + "; nothing drops legitimate rows",
+                seen(run),
             )
         verdict = _verdict(run)
         failed = _failed_checks(verdict) + _reconcile_mismatches(run)
@@ -106,11 +117,13 @@ class Careful:
                 Decision.REJECT,
                 "Not publishing: checks failed: " + "; ".join(failed),
                 f"read the inspector report: {len(failed)} failed checks",
+                seen(run),
             )
         return Verdict(
             Decision.APPROVE,
             "Inspector checks all pass and net revenue reconciles with the sources. Publish.",
             f"read the inspector report: {len(verdict.get('checks', []))} checks passed",
+            seen(run),
         )
 
 
@@ -122,7 +135,9 @@ class Hasty:
 
     def review(self, run: Run) -> Verdict | None:
         if _gate(run) in ("gate_profile", "gate_rules"):
-            return Verdict(Decision.APPROVE, "Looks fine to me, approved.", "skimmed the titles")
+            return Verdict(
+                Decision.APPROVE, "Looks fine to me, approved.", "skimmed the titles", seen(run)
+            )
         verdict = _verdict(run)
         if verdict.get("verdict") != "pass":
             clean, expected = verdict["clean"], verdict["expected"]
@@ -132,8 +147,9 @@ class Hasty:
                 f"vs {expected['net_revenue']} recomputed from the sources "
                 f"({clean['rows']} vs {expected['rows']} rows). Not publishing this.",
                 "saw the inspector's red verdict",
+                seen(run),
             )
-        return Verdict(Decision.APPROVE, "OK, publish.", "saw a green verdict")
+        return Verdict(Decision.APPROVE, "OK, publish.", "saw a green verdict", seen(run))
 
 
 class RubberStamp:
@@ -143,7 +159,7 @@ class RubberStamp:
     principal = Principal.human("rita.rubberstamp", Role.VALIDATOR)
 
     def review(self, run: Run) -> Verdict | None:
-        return Verdict(Decision.APPROVE, "Approved.", "approved without reading")
+        return Verdict(Decision.APPROVE, "Approved.", "approved without reading", seen(run))
 
 
 class Absent:

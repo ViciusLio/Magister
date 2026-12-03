@@ -14,13 +14,14 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from magister import StationContext
+from magister.engine import Handler
 
 from .schemas import (
     CANONICAL_COLUMNS,
@@ -115,9 +116,18 @@ def _feedback_block(feedback: list[str]) -> str:
 
 
 # ------------------------------------------------------------------- ingest
-def ingest(ctx: StationContext) -> Mapping[str, Any]:
+def workspace_folder(root: Path, ctx: StationContext, key: str) -> Path:
+    """Folders travel in the run's initial data as names relative to the workspace root, so
+    the audit chain does not depend on where the workspace lives."""
+    rel = Path(str(ctx.initial[key]))
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts:
+        raise ValueError(f"{key} must be a relative folder name inside the workspace")
+    return root / rel
+
+
+def ingest(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
     """Read every daily export as text: detect encoding and delimiter, interpret nothing else."""
-    source = Path(ctx.initial["incoming_dir"])
+    source = workspace_folder(root, ctx, "incoming_dir")
     files: list[dict[str, Any]] = []
     paths = sorted(source.glob("*.csv"))
     if len(paths) > MAX_FILES:
@@ -274,7 +284,7 @@ def render_csv(columns: list[str], rows: list[list[Any]]) -> bytes:
     return buffer.getvalue().encode("utf-8")
 
 
-def transform(ctx: StationContext) -> Mapping[str, Any]:
+def transform(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
     """Apply exactly the approved rules, nothing more, and stage the clean CSV."""
     ruleset = _approved_ruleset(ctx.inputs)
     ops = {type(r) for r in ruleset.rules}
@@ -324,7 +334,7 @@ def transform(ctx: StationContext) -> Mapping[str, Any]:
         "dropped": dropped,
         "staged_file": {"name": CLEAN_FILE, "sha256": hashlib.sha256(content).hexdigest()},
     }
-    write_files_atomically(Path(ctx.initial["staging_dir"]), {CLEAN_FILE: content})
+    write_files_atomically(workspace_folder(root, ctx, "staging_dir"), {CLEAN_FILE: content})
     return {"dataset": dataset}
 
 
@@ -470,7 +480,7 @@ def reconcile(ctx: StationContext) -> Mapping[str, Any]:
 
 
 # ---------------------------------------------------------------- catalogue
-def catalogue(ctx: StationContext) -> Mapping[str, Any]:
+def catalogue(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
     """Publish the approved dataset with its documentation and lineage.
 
     It runs only after a human approved publication at gate_publish. It reads only tool
@@ -504,18 +514,25 @@ def catalogue(ctx: StationContext) -> Mapping[str, Any]:
     }
     document = (json.dumps(entry, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     write_files_atomically(
-        Path(ctx.initial["publish_dir"]), {CLEAN_FILE: content, "catalogue.json": document}
+        workspace_folder(root, ctx, "publish_dir"),
+        {CLEAN_FILE: content, "catalogue.json": document},
     )
     return {"entry": entry}
 
 
-HANDLERS = {
-    "data.ingest": ingest,
-    "data.profile": profile,
-    "data.propose_rules": propose_rules,
-    "data.transform": transform,
-    "data.reconcile": reconcile,
-    "data.generate_tests": generate_tests,
-    "data.inspect": inspect,
-    "data.catalogue": catalogue,
-}
+def make_handlers(root: Path) -> dict[str, Handler]:
+    """Handlers bound to one workspace root (tools resolve their folders inside it)."""
+
+    def bind(fn: Callable[..., Mapping[str, Any]]) -> Handler:
+        return lambda ctx: fn(ctx, root=root)
+
+    return {
+        "data.ingest": bind(ingest),
+        "data.profile": profile,
+        "data.propose_rules": propose_rules,
+        "data.transform": bind(transform),
+        "data.reconcile": reconcile,
+        "data.generate_tests": generate_tests,
+        "data.inspect": inspect,
+        "data.catalogue": bind(catalogue),
+    }

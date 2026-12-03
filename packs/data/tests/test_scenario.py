@@ -6,11 +6,11 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from magister import AuditRecord, Decision, Run, RunStatus, verify_records
+from magister import AuditRecord, Decision, MagisterError, Run, RunStatus, verify_records
 from magister.cli import main as magister_cli
 
 from magister_data import handlers, load_line, load_script, run_scenario
-from magister_data.personas import Careful, Verdict
+from magister_data.personas import Careful, Verdict, seen
 from magister_data.report import build_report
 from magister_data.scenario import ScenarioResult
 
@@ -116,7 +116,7 @@ def test_an_unrelated_note_does_not_yield_the_corrected_rules(
     def vague(self: Careful, run: Run) -> Verdict | None:
         verdict = original(self, run)
         if verdict is not None and verdict.decision is Decision.REJECT:
-            return Verdict(Decision.REJECT, "Please make the rationale longer.", "vague")
+            return Verdict(Decision.REJECT, "Please make the rationale longer.", "vague", seen(run))
         return verdict
 
     monkeypatch.setattr(Careful, "review", vague)
@@ -289,6 +289,32 @@ def test_same_seed_same_audit_head_and_workspace_reuse(tmp_path: Path) -> None:
     assert first.audit_head == second.audit_head
     other = run_scenario(tmp_path, persona="careful", seed=6)
     assert other.audit_head != first.audit_head and other.status is RunStatus.COMPLETED
+
+
+def test_audit_head_does_not_depend_on_the_output_folder(tmp_path: Path) -> None:
+    a = run_scenario(tmp_path / "one", persona="hasty", seed=9)
+    b = run_scenario(tmp_path / "deeper" / "two", persona="hasty", seed=9)
+    assert a.audit_head == b.audit_head
+    started = a.records[0].data["initial_sha256"]
+    assert started == b.records[0].data["initial_sha256"]
+    dump = json.dumps([r.data for r in a.records])
+    assert str(tmp_path) not in dump
+
+
+def test_personas_hash_what_they_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Careful.review
+
+    def blind(self: Careful, run: Run) -> Verdict | None:
+        verdict = original(self, run)
+        assert verdict is not None
+        assert run.pending_gate is not None
+        assert verdict.seen_sha256 == run.pending_gate.content_sha256  # computed independently
+        stale = {aid: "0" * 64 for aid in verdict.seen_sha256}
+        return Verdict(verdict.decision, verdict.note, verdict.reasoning, stale)
+
+    monkeypatch.setattr(Careful, "review", blind)
+    with pytest.raises(MagisterError, match="content changed"):
+        run_scenario(tmp_path, persona="careful")
 
 
 def test_refuses_a_folder_it_did_not_create(tmp_path: Path) -> None:
