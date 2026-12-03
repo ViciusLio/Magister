@@ -41,6 +41,9 @@ dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "mypy>=1.11", "opentelemetry-s
 [tool.hatch.build.targets.wheel]
 packages = ["src/magister"]
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/packs", "/dist", "/.github", "/.coverage"]  # packs ship as their own distributions
+
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]

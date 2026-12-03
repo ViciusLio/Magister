@@ -7,7 +7,6 @@ then interpreted by plain Python. Nothing a model writes is ever executed.
 from __future__ import annotations
 
 import json
-import re
 from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -132,14 +131,29 @@ class InspectorNote(_Strict):
 
 # ------------------------------------------------------------------ parsing
 M = TypeVar("M", bound=BaseModel)
-_FENCED = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_FENCE = "```"
+
+
+def _fenced_object(text: str) -> str | None:
+    """The first fenced block holding a JSON object. Linear time: str.find only, no regex."""
+    start = text.find(_FENCE)
+    while start >= 0:
+        end = text.find(_FENCE, start + len(_FENCE))
+        if end < 0:
+            return None
+        body = text[start + len(_FENCE) : end]
+        body = body.removeprefix("json").strip()
+        if body.startswith("{") and body.endswith("}"):
+            return body
+        start = text.find(_FENCE, end + len(_FENCE))
+    return None
 
 
 def parse_model_json(text: str, model: type[M]) -> M:
     """Extract the JSON object from a model answer and validate it, or raise cleanly."""
-    match = _FENCED.search(text)
-    if match:
-        candidate = match.group(1)
+    fenced = _fenced_object(text)
+    if fenced is not None:
+        candidate = fenced
     else:
         start, end = text.find("{"), text.rfind("}")
         if start < 0 or end <= start:
