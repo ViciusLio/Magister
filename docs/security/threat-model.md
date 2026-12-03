@@ -20,10 +20,15 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
 1. **Handlers are trusted code.** They run in the engine's process and Python cannot sandbox them.
    Anything untrusted (user-supplied tools, third-party plugins) must run out of process. Planned.
 2. **Identity is supplied by the caller.** Pass a `directory` of registered principals to refuse unknown
-   ones, but real authentication (OIDC/SSO) belongs to the service layer (Control Room, enterprise module).
+   ones. The Control Room (ADR 0006, `docs/control-room.md`) authenticates with tokens stored as
+   SHA-256 digests and passes its principals as the directory; OIDC/SSO is not there yet. Anyone who can
+   edit the server config or the Python environment can mint identities.
 3. **Truncation and wholesale rewrite need an external anchor.** Anyone with full write access to the audit
    database and no key can rebuild a consistent chain. Use `audit_key` and store run heads outside the
    database (a separate system, WORM storage). External anchoring is planned.
-4. **Global Andon and run state are in memory.** A restart loses them; persistence is planned.
+4. **Global Andon and run state are in memory.** A restart loses them; persistence is planned. The
+   Control Room shows the persisted chains of lost runs as "interrupted", verified without an anchor.
 5. **Gate timeouts, waivers and error-rate Andon triggers** (ADR 0002) are not implemented yet.
 6. Magister helps operators meet AI Act duties; it does not make a deployment compliant by itself.
+7. **Control Room (v0)**: every authenticated principal can read everything; the server must sit behind a
+   TLS proxy to leave the machine; sessions and rate-limit counters are in memory. See ADR 0006.

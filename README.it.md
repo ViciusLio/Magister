@@ -44,6 +44,22 @@ Ogni run stampa una timeline in diretta, scrive un report HTML autonomo e un dat
 verificabile con `magister audit verify --db <cartella>/audit.db`. La storia è raccontata in
 [packs/data/README.md](packs/data/README.md) (in inglese).
 
+## Control Room
+
+Una pagina web dove lavorano le persone, anche dal telefono: i validatori decidono ai gate
+(vedendo esattamente cosa approvano, con il suo hash), i manager seguono i costi e tirano o
+rilasciano l'Andon, gli architetti vedono le linee. In italiano e inglese, tema chiaro e scuro.
+
+```bash
+pip install -e ".[server]" -e packs/data
+magister serve --hash-token            # stampa un nuovo token e il suo SHA-256 per la configurazione
+magister serve --config server.yaml    # http://127.0.0.1:8000
+```
+
+In questa versione lo stato delle run è tenuto in memoria (un riavvio perde le run in corso;
+la traccia di audit resta). Installazione, ruoli, schermate e modello di sicurezza:
+[docs/control-room.md](docs/control-room.md) (in inglese).
+
 ## Sviluppo
 
 ```bash
