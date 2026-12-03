@@ -60,7 +60,9 @@ _QTY = re.compile(r"^-?[0-9]{1,6}$")
 _FORMULA_CHARS = "=+-@\uff1d\uff0b\uff0d\uff20"  # ASCII and full-width = + - @
 # A formula can start the cell, follow leading blanks/TAB/CR, or follow a separator or line
 # break inside the cell (for a consumer that splits on ';' or ignores quotes).
-_RISKY = re.compile(rf"(^|[;,\t\r\n])[ \t\r]*[{_FORMULA_CHARS}]|^[\t\r]")
+_RISKY = re.compile(
+    rf"(^|[;,\t\r\n])[ \t\r]*[{re.escape(_FORMULA_CHARS)}]|^[\t\r]"
+)  # re.escape: inside [...] an unescaped "+-@" would be a range that includes the digits
 _PLAIN_NUMBER = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 

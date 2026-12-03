@@ -14,7 +14,7 @@ from magister import Decision, Run, RunStatus, When
 from magister.cli import main as magister_cli
 
 from magister_data import load_script, run_scenario
-from magister_data.handlers import parse_known_amount, render_csv
+from magister_data.handlers import parse_known_amount, render_csv, safe_cell
 from magister_data.personas import Careful, Verdict
 from magister_data.scenario import ScenarioResult
 
@@ -189,6 +189,13 @@ def test_formula_cells_are_neutralised(cell: str) -> None:
     assert '"-3"' in out and '"-2.40"' in out  # numbers untouched
 
 
+@pytest.mark.parametrize(
+    "cell", ["2026-01-01", "02/11/2026", "MI-20261102-0001R", "CAF-01", "Babà al rum", "1", "0"]
+)
+def test_ordinary_values_are_not_touched(cell: str) -> None:
+    assert safe_cell(cell) == cell
+
+
 def test_probe_p4_payloads_are_published_neutralised(tmp_path: Path) -> None:
     rows = (
         '2026-01-01,R1,S1,"x;=HYPERLINK(""http://evil"";""click"")",1,1.00\n'
@@ -204,6 +211,7 @@ def test_probe_p4_payloads_are_published_neutralised(tmp_path: Path) -> None:
         for risky in ("=R5", "-S5", "@x", "+39", "a\n=2+2"):
             assert "'" + risky in cells and risky not in cells
         assert "-12.5" in cells  # a plain number stays a number
+        assert "2026-01-01" in cells and "'2026-01-01" not in cells
         assert text.startswith('"branch","date"')  # every cell quoted (csv.QUOTE_ALL)
 
 
