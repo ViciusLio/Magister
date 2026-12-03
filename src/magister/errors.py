@@ -17,6 +17,10 @@ class GateViolation(MagisterError):
     """A station tried to consume an artifact that no human has approved."""
 
 
+class ArtifactIntegrityError(GateViolation):
+    """An artifact no longer matches the hash recorded when it was produced."""
+
+
 class AuditIntegrityError(MagisterError):
     """The audit chain is broken or has been altered."""
 

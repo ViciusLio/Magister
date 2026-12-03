@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -12,8 +13,9 @@ from typing import Any, Protocol
 
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus, ArtifactStore
-from .audit import AuditLog, AuditStore, MemoryAuditStore, sha256_hex
+from .audit import AuditLog, AuditStore, MemoryAuditStore, canonical_json, sha256_hex
 from .errors import (
+    ArtifactIntegrityError,
     GateViolation,
     LineDefinitionError,
     LineStopped,
@@ -57,6 +59,7 @@ class GateRequest:
     id: str
     gate_id: str
     artifact_ids: list[str]
+    content_sha256: dict[str, str] = field(default_factory=dict)
 
 
 class LLMClient(Protocol):
@@ -100,10 +103,19 @@ class Run:
     executions: dict[str, int] = field(default_factory=dict)  # per station: times executed
     gate_seq: int = 0
     end_reason: str | None = None
+    line_fingerprint: str = ""
+    lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class _NoLLM:
+    """Tools are deterministic code: they never get a model."""
+
+    def complete(self, *, system: str, prompt: str) -> LLMResponse:
+        raise MagisterError("tool stations cannot call a model; use an agent station")
 
 
 class _MeteredLLM:
@@ -120,6 +132,11 @@ class _MeteredLLM:
             raise LineStopped("the Andon is pulled")
         if engine._llm is None:
             raise MagisterError("this engine has no LLM adapter configured")
+        if run.budget_usd is not None and run.cost_usd >= run.budget_usd:
+            engine._auto_andon(
+                run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
+            )
+            raise LineStopped("budget exhausted before the call")
         with telemetry.tracer.start_as_current_span(
             "magister.llm.call", attributes={"magister.station": st.id}
         ) as span:
@@ -164,7 +181,13 @@ class Engine:
         audit_store: AuditStore | None = None,
         clock: Callable[[], datetime] = _utc_now,
         simulated: bool = False,
+        directory: Mapping[str, Principal] | None = None,
+        audit_key: bytes | None = None,
     ) -> None:
+        self._directory = (
+            {k.strip().casefold(): v for k, v in directory.items()} if directory else None
+        )
+        self._audit_key = audit_key
         self._handlers = dict(handlers)
         self._llm = llm
         self._store: AuditStore = audit_store if audit_store is not None else MemoryAuditStore()
@@ -172,6 +195,13 @@ class Engine:
         self._simulated = simulated
         self._runs: list[Run] = []
         self._global_andon: AndonState | None = None
+
+    def _authenticate(self, principal: Principal) -> None:
+        """With a directory configured, only registered identities are accepted."""
+        if self._directory is None or principal.kind is not PrincipalKind.HUMAN:
+            return
+        if self._directory.get(principal.id) != principal:
+            raise PermissionDenied(f"{principal.id} is not a registered identity")
 
     # ------------------------------------------------------------------ start
     def start(
@@ -184,14 +214,22 @@ class Engine:
     ) -> Run:
         if triggered_by.kind is PrincipalKind.AGENT:
             raise PermissionDenied("agents cannot start runs")
+        self._authenticate(triggered_by)
+        line = LineDef.from_dict(
+            line.model_dump()
+        )  # never trust an object that may have been altered
         missing = sorted(
             {s.handler for s in line.stations if s.handler and s.handler not in self._handlers}
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
+        if self._store.records(rid):
+            raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
-        audit = AuditLog(rid, self._store, clock=self._clock, simulated=self._simulated)
+        audit = AuditLog(
+            rid, self._store, clock=self._clock, simulated=self._simulated, key=self._audit_key
+        )
         run = Run(
             id=rid,
             line=line,
@@ -199,13 +237,14 @@ class Engine:
             initial=initial_data,
             audit=audit,
             budget_usd=line.budget_usd,
+            line_fingerprint=line.fingerprint(),
         )
         audit.append(
             "run.started",
             triggered_by.id,
             line=line.name,
             line_version=str(line.version),
-            line_sha256=sha256_hex(line.model_dump(mode="json")),
+            line_sha256=line.fingerprint(),
             separation_of_duties=line.separation_of_duties,
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
@@ -217,11 +256,20 @@ class Engine:
     # ---------------------------------------------------------------- advance
     def advance(self, run: Run) -> Run:
         """Execute stations until the run needs a human, stops, ends or fails."""
-        with telemetry.tracer.start_as_current_span(
-            "magister.run.advance",
-            attributes={"magister.run_id": run.id, "magister.line": run.line.name},
+        with (
+            run.lock,
+            telemetry.tracer.start_as_current_span(
+                "magister.run.advance",
+                attributes={"magister.run_id": run.id, "magister.line": run.line.name},
+            ),
         ):
             while run.status is RunStatus.RUNNING:
+                if run.line.fingerprint() != run.line_fingerprint:
+                    run.audit.append("line.tampered", "magister", expected=run.line_fingerprint)
+                    self._finish(
+                        run, RunStatus.FAILED, "the line definition changed during the run"
+                    )
+                    break
                 if self._stopped(run):
                     self._halt(run)
                     break
@@ -237,7 +285,7 @@ class Engine:
                 except LineStopped:
                     self._halt(run)
                     break
-                except GateViolation as exc:
+                except GateViolation as exc:  # includes ArtifactIntegrityError
                     run.audit.append(
                         "gate.violation", "magister", station=station.id, detail=str(exc)
                     )
@@ -289,10 +337,12 @@ class Engine:
                 inputs=inputs,
                 feedback=list(run.feedback.get(st.id, [])),
                 attempt=attempt,
-                llm=_MeteredLLM(self, run, st),
+                llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st),
             )
             assert st.handler is not None  # noqa: S101  (guaranteed by the line validator)
             outputs = self._handlers[st.handler](ctx)
+            if self._stopped(run):  # a handler may have swallowed LineStopped; commit nothing
+                raise LineStopped("the Andon was pulled while the station ran")
             if not outputs:
                 raise MagisterError(f"station '{st.id}' produced no artifacts")
             gated = run.line.reviewing_gate(st.id) is not None
@@ -327,12 +377,14 @@ class Engine:
             if not artifacts:
                 raise MagisterError(f"station '{st.id}' reads '{sid}', which produced nothing")
             for a in artifacts:
+                if not a.intact():
+                    raise ArtifactIntegrityError(f"{a.id} no longer matches its recorded hash")
                 if a.status not in CONSUMABLE:
                     raise GateViolation(
                         f"'{st.id}' tried to read {a.id}, which is {a.status.value}, not approved"
                     )
                 consumed.append(a.id)
-            inputs[sid] = {a.name: copy.deepcopy(a.payload) for a in artifacts}
+            inputs[sid] = {a.name: a.payload for a in artifacts}
         return inputs, consumed
 
     # ------------------------------------------------------------------ gates
@@ -349,11 +401,20 @@ class Engine:
             )
             self._finish(run, RunStatus.FAILED, f"gate '{gate.id}' had nothing to review")
             return
+        if not all(a.intact() for a in pending):
+            run.audit.append(
+                "gate.violation", "magister", station=gate.id, detail="artifact altered"
+            )
+            self._finish(
+                run, RunStatus.FAILED, f"an artifact under review at '{gate.id}' was altered"
+            )
+            return
         run.gate_seq += 1
         request = GateRequest(
             id=f"{run.id}:gate:{run.gate_seq}",
             gate_id=gate.id,
             artifact_ids=[a.id for a in pending],
+            content_sha256={a.id: a.content_hash for a in pending},
         )
         run.pending_gate = request
         run.status = RunStatus.AWAITING_GATE
@@ -363,7 +424,7 @@ class Engine:
             gate=gate.id,
             request=request.id,
             artifacts=request.artifact_ids,
-            content_sha256={a.id: a.content_hash for a in pending},
+            content_sha256=request.content_sha256,
         )
 
     def decide(
@@ -372,94 +433,119 @@ class Engine:
         request_id: str,
         *,
         principal: Principal,
-        decision: Decision,
+        decision: Decision | str,
         note: str = "",
         replacements: Mapping[str, Any] | None = None,
+        seen_sha256: Mapping[str, str] | None = None,
     ) -> Run:
-        """A human decides at a gate. Agents and unauthorised humans are refused and logged."""
-        if run.status is RunStatus.STOPPED or self._stopped(run):
-            raise LineStopped("the Andon is pulled: gates cannot be decided")
-        request = run.pending_gate
-        if request is None or request.id != request_id or run.status is not RunStatus.AWAITING_GATE:
-            raise MagisterError(f"no pending gate request '{request_id}' on run {run.id}")
+        """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
-        reason = None
-        if principal.kind is not PrincipalKind.HUMAN:
-            reason = "only humans can decide gates"
-        elif not principal.has(Permission.DECIDE_GATE):
-            reason = "role does not allow deciding gates"
-        elif run.line.separation_of_duties and principal.id == run.triggered_by.id:
-            reason = "separation of duties: the person who started the run cannot approve it"
-        if reason:
-            run.audit.append(
-                "gate.decision_denied", principal.id, gate=request.gate_id, reason=reason
-            )
-            raise PermissionDenied(reason)
-        if decision is Decision.REJECT and not note.strip():
-            raise MagisterError("a rejection needs a note explaining why")
-        edits = dict(replacements or {})
-        if decision is Decision.EDIT:
-            if not edits or not set(edits) <= set(request.artifact_ids):
-                raise MagisterError("an edit needs replacements keyed by artifact ids under review")
-        elif edits:
-            raise MagisterError("replacements are only allowed with the edit decision")
+        `seen_sha256` lets a UI bind the decision to the exact content the human looked at.
+        An edit does not approve: the edited artifact returns to the gate for a second person.
+        """
+        try:
+            decision = Decision(decision)
+        except ValueError as exc:
+            raise MagisterError(f"unknown decision {decision!r}") from exc
+        with run.lock:
+            self._authenticate(principal)
+            request = run.pending_gate
+            if request is None or request.id != request_id:
+                raise MagisterError(f"no pending gate request '{request_id}' on run {run.id}")
 
-        resulting: list[str] = []
-        for aid in request.artifact_ids:
-            artifact = run.artifacts.get(aid)
-            artifact.decided_by = principal.id
-            artifact.note = note
-            if decision is Decision.REJECT:
-                artifact.status = ArtifactStatus.REJECTED
-            elif aid in edits:
-                artifact.status = ArtifactStatus.SUPERSEDED
-                new = run.artifacts.add(
-                    station_id=artifact.station_id,
-                    name=artifact.name,
-                    payload=edits[aid],
-                    status=ArtifactStatus.APPROVED,
-                    produced_by=principal.id,
-                    derived_from=(aid,),
-                    edited_by=principal.id,
-                )
-                new.decided_by = principal.id
-                new.note = note
-                resulting.append(new.id)
+            reason = None
+            if principal.kind is not PrincipalKind.HUMAN:
+                reason = "only humans can decide gates"
+            elif not principal.has(Permission.DECIDE_GATE):
+                reason = "role does not allow deciding gates"
+            elif run.line.separation_of_duties and principal.id == run.triggered_by.id:
+                reason = "separation of duties: the person who started the run cannot approve it"
+            elif any(run.artifacts.get(a).edited_by == principal.id for a in request.artifact_ids):
+                reason = "the person who edited an artifact cannot approve their own edit"
+            if reason:
                 run.audit.append(
-                    "artifact.edited",
-                    principal.id,
-                    artifact=new.id,
-                    replaces=aid,
-                    content_sha256=new.content_hash,
+                    "gate.decision_denied", principal.id, gate=request.gate_id, reason=reason
                 )
-            else:
-                artifact.status = ArtifactStatus.APPROVED
-                resulting.append(aid)
-        run.audit.append(
-            "gate.decided",
-            principal.id,
-            gate=request.gate_id,
-            request=request.id,
-            decision=decision.value,
-            artifacts=request.artifact_ids,
-            resulting=resulting,
-            note=note,
-        )
-        telemetry.gate_decisions.add(1, {"gate": request.gate_id, "decision": decision.value})
+                raise PermissionDenied(reason)
+            if run.status is RunStatus.STOPPED or self._stopped(run):
+                raise LineStopped("the Andon is pulled: gates cannot be decided")
+            if run.status is not RunStatus.AWAITING_GATE:
+                raise MagisterError(f"run {run.id} is not waiting at a gate")
 
-        run.pending_gate = None
-        run.status = RunStatus.RUNNING
-        if decision is Decision.REJECT:
-            gate = run.line.station(request.gate_id)
-            run.attempts[gate.id] = run.attempts.get(gate.id, 0) + 1
-            if gate.on_reject == "end" or run.attempts[gate.id] > gate.max_retries:
-                self._finish(run, RunStatus.REJECTED, f"rejected at gate '{gate.id}'")
-                return run
-            run.feedback.setdefault(gate.on_reject, []).append(note)
-            run.cursor = run.line.index_of(gate.on_reject)
-        else:
-            run.cursor += 1
-        return self.advance(run)
+            # Validate everything first; nothing is changed until all checks pass.
+            if decision is Decision.REJECT and not note.strip():
+                raise MagisterError("a rejection needs a note explaining why")
+            edits = dict(replacements or {})
+            if decision is Decision.EDIT:
+                if not edits or not set(edits) <= set(request.artifact_ids):
+                    raise MagisterError("an edit needs replacements keyed by ids under review")
+                for value in edits.values():
+                    canonical_json(value)  # raises TypeError on non-JSON replacements
+            elif edits:
+                raise MagisterError("replacements are only allowed with the edit decision")
+            for aid in request.artifact_ids:
+                if not run.artifacts.get(aid).intact():
+                    raise ArtifactIntegrityError(f"{aid} was altered while under review")
+            if seen_sha256 is not None and dict(seen_sha256) != request.content_sha256:
+                raise MagisterError("the content changed since the human looked at it")
+
+            resulting: list[str] = []
+            for aid in request.artifact_ids:
+                artifact = run.artifacts.get(aid)
+                if decision is Decision.REJECT:
+                    artifact.status = ArtifactStatus.REJECTED
+                    artifact.decided_by, artifact.note = principal.id, note
+                elif aid in edits:
+                    artifact.status = ArtifactStatus.SUPERSEDED
+                    artifact.decided_by, artifact.note = principal.id, note
+                    new = run.artifacts.add(
+                        station_id=artifact.station_id,
+                        name=artifact.name,
+                        payload=edits[aid],
+                        status=ArtifactStatus.PROPOSED,  # a second person must approve it
+                        produced_by=principal.id,
+                        derived_from=(aid,),
+                        edited_by=principal.id,
+                    )
+                    resulting.append(new.id)
+                    run.audit.append(
+                        "artifact.edited",
+                        principal.id,
+                        artifact=new.id,
+                        replaces=aid,
+                        content_sha256=new.content_hash,
+                    )
+                else:
+                    artifact.status = ArtifactStatus.APPROVED
+                    artifact.decided_by, artifact.note = principal.id, note
+                    resulting.append(aid)
+            run.audit.append(
+                "gate.decided",
+                principal.id,
+                gate=request.gate_id,
+                request=request.id,
+                decision=decision.value,
+                artifacts=request.artifact_ids,
+                content_sha256=request.content_sha256,
+                resulting=resulting,
+                note=note,
+            )
+            telemetry.gate_decisions.add(1, {"gate": request.gate_id, "decision": decision.value})
+
+            run.pending_gate = None
+            run.status = RunStatus.RUNNING
+            if decision is Decision.REJECT:
+                gate = run.line.station(request.gate_id)
+                run.attempts[gate.id] = run.attempts.get(gate.id, 0) + 1
+                if gate.on_reject == "end" or run.attempts[gate.id] > gate.max_retries:
+                    self._finish(run, RunStatus.REJECTED, f"rejected at gate '{gate.id}'")
+                    return run
+                run.feedback.setdefault(gate.on_reject, []).append(note)
+                run.cursor = run.line.index_of(gate.on_reject)
+            elif decision is Decision.APPROVE:
+                run.cursor += 1
+            # EDIT: the cursor stays on the gate, which reopens for the edited artifacts.
+            return self.advance(run)
 
     # ------------------------------------------------------------------ Andon
     def _stopped(self, run: Run) -> bool:
@@ -481,14 +567,15 @@ class Engine:
         telemetry.andon_pulled.add(1, {"automatic": True, "reason": reason})
 
     def pull_andon(self, run: Run, principal: Principal, reason: str) -> Run:
-        """Stop one run. Managers and architects only."""
+        """Stop one run (managers and architects). Takes effect at the next check at the latest."""
+        self._authenticate(principal)
         principal.require(Permission.PULL_ANDON)
         if run.status in TERMINAL:
             raise MagisterError("the run has already ended")
         run.andon = AndonState(reason=reason, by=principal.id, automatic=False)
         run.audit.append("andon.pulled", principal.id, scope="run", automatic=False, reason=reason)
         telemetry.andon_pulled.add(1, {"automatic": False, "reason": reason})
-        self._halt(run)
+        self._halt_if_idle(run)
         return run
 
     def release_andon(
@@ -500,24 +587,29 @@ class Engine:
         extra_budget_usd: float | None = None,
     ) -> Run:
         """Resume a stopped run. Needs a human; a budget stop needs extra budget to move on."""
+        self._authenticate(principal)
         principal.require(Permission.RELEASE_ANDON)
-        if run.andon is None:
-            raise MagisterError("this run has no Andon pulled")
-        if extra_budget_usd is not None:
-            if extra_budget_usd <= 0:
-                raise MagisterError("extra budget must be positive")
-            run.budget_usd = (run.budget_usd or run.cost_usd) + extra_budget_usd
-        run.audit.append(
-            "andon.released",
-            principal.id,
-            reason=reason,
-            extra_budget_usd=extra_budget_usd,
-            budget_usd=run.budget_usd,
-        )
-        run.andon = None
-        return self._resume(run)
+        with run.lock:
+            if run.andon is None:
+                raise MagisterError("this run has no Andon pulled")
+            if run.andon.reason == "budget_exceeded" and not extra_budget_usd:
+                raise MagisterError("a budget stop can only be released with extra_budget_usd")
+            if extra_budget_usd is not None:
+                if extra_budget_usd <= 0:
+                    raise MagisterError("extra budget must be positive")
+                run.budget_usd = max(run.budget_usd or 0.0, run.cost_usd) + extra_budget_usd
+            run.audit.append(
+                "andon.released",
+                principal.id,
+                reason=reason,
+                extra_budget_usd=extra_budget_usd,
+                budget_usd=run.budget_usd,
+            )
+            run.andon = None
+            return self._resume(run)
 
     def pull_global_andon(self, principal: Principal, reason: str) -> None:
+        self._authenticate(principal)
         principal.require(Permission.PULL_ANDON)
         self._global_andon = AndonState(reason=reason, by=principal.id, automatic=False)
         for run in self._runs:
@@ -525,16 +617,26 @@ class Engine:
                 run.audit.append(
                     "andon.pulled", principal.id, scope="global", automatic=False, reason=reason
                 )
-                self._halt(run)
+                self._halt_if_idle(run)
         telemetry.andon_pulled.add(1, {"automatic": False, "reason": reason})
 
     def release_global_andon(self, principal: Principal, reason: str) -> None:
+        self._authenticate(principal)
         principal.require(Permission.RELEASE_ANDON)
         self._global_andon = None
         for run in self._runs:
-            if run.status is RunStatus.STOPPED and run.andon is None:
-                run.audit.append("andon.released", principal.id, scope="global", reason=reason)
-                self._resume(run)
+            with run.lock:
+                if run.status is RunStatus.STOPPED and run.andon is None:
+                    run.audit.append("andon.released", principal.id, scope="global", reason=reason)
+                    self._resume(run)
+
+    def _halt_if_idle(self, run: Run) -> None:
+        """Halt now unless a station is executing; that one halts at its next check."""
+        if run.lock.acquire(blocking=False):
+            try:
+                self._halt(run)
+            finally:
+                run.lock.release()
 
     def _resume(self, run: Run) -> Run:
         if run.andon is not None or self._global_andon is not None:

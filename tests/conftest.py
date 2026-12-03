@@ -36,6 +36,7 @@ stations:
 
 BOB = Principal.human("bob", Role.MANAGER)  # starts runs and operates the line
 ALICE = Principal.human("alice", Role.VALIDATOR)  # decides at gates
+ERIN = Principal.human("erin", Role.VALIDATOR)  # second validator
 
 
 def draft(ctx: StationContext) -> dict[str, Any]:

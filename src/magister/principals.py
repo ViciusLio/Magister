@@ -45,8 +45,10 @@ class Principal:
     role: Role | None = None
 
     def __post_init__(self) -> None:
-        if not self.id:
+        normalised = self.id.strip().casefold()
+        if not normalised:
             raise ValueError("a principal needs an id")
+        object.__setattr__(self, "id", normalised)  # "Vera" and "vera" are the same person
         if self.kind is not PrincipalKind.HUMAN and self.role is not None:
             raise ValueError("only humans can hold a role")
 

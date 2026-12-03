@@ -23,7 +23,7 @@ from magister import (
     StationContext,
 )
 
-from .conftest import ALICE, BOB, draft, publish
+from .conftest import ALICE, BOB, ERIN, draft, publish
 
 
 def status(run: Run) -> RunStatus:
@@ -206,7 +206,7 @@ def test_on_reject_end_stops_immediately(engine: Engine) -> None:
     assert status(run) is RunStatus.REJECTED
 
 
-def test_human_edit_supersedes_the_artifact_and_is_what_flows_on(
+def test_human_edit_goes_back_to_the_gate_for_a_second_validator(
     engine: Engine, line: LineDef
 ) -> None:
     run = start(engine, line)
@@ -214,17 +214,29 @@ def test_human_edit_supersedes_the_artifact_and_is_what_flows_on(
         engine.decide(run, gid(run), principal=ALICE, decision=Decision.EDIT)
     with pytest.raises(MagisterError):  # replacements on a plain approve
         engine.decide(
-            run, gid(run), principal=ALICE, decision=Decision.APPROVE,
+            run,
+            gid(run),
+            principal=ALICE,
+            decision=Decision.APPROVE,
             replacements={"draft.text.v1": "x"},
-        )  # fmt: skip
-    pending = gid(run)
+        )
     engine.decide(
-        run, pending, principal=ALICE, decision=Decision.EDIT, note="fixed typo",
-        replacements={"draft.text.v1": "human text", "draft.feedback_seen.v1": []},
-    )  # fmt: skip
+        run,
+        gid(run),
+        principal=ALICE,
+        decision=Decision.EDIT,
+        note="fixed typo",
+        replacements={"draft.text.v1": "human text"},
+    )
     assert run.artifacts.get("draft.text.v1").status.value == "superseded"
     edited = run.artifacts.get("draft.text.v2")
     assert edited.edited_by == "alice" and edited.derived_from == ("draft.text.v1",)
+    assert status(run) is RunStatus.AWAITING_GATE  # nothing flows on yet
+    assert run.artifacts.current("publish") == []
+    with pytest.raises(PermissionDenied, match="own edit"):
+        engine.decide(run, gid(run), principal=ALICE, decision=Decision.APPROVE)
+    engine.decide(run, gid(run), principal=ERIN, decision=Decision.APPROVE)
+    assert status(run) is RunStatus.COMPLETED
     assert run.artifacts.current("publish")[0].payload == "human text"
     assert "artifact.edited" in types(run)
     run.audit.verify()
@@ -235,7 +247,7 @@ def test_reading_an_unreviewed_artifact_is_a_gate_violation(engine: Engine) -> N
     # A line the validator accepts (read-only consumer) but where the gate comes too late.
     line = LineDef.from_yaml(
         "name: t\nstations:\n  - {id: draft, kind: agent, handler: draft}\n"
-        "  - {id: peek, kind: tool, handler: publish, inputs: [draft]}\n"
+        "  - {id: peek, kind: tool, handler: publish, inputs: [draft], side_effect: read}\n"
         "  - {id: review, kind: gate, reviews: [draft]}\n"
     )
     run = start(engine, line)
@@ -315,7 +327,7 @@ def test_budget_release_needs_positive_extra_budget(line: LineDef) -> None:
     eng = Engine({"draft": draft, "publish": publish}, llm=llm)
     run = start(eng, line)
     with pytest.raises(MagisterError, match="positive"):
-        eng.release_andon(run, BOB, "go", extra_budget_usd=0)
+        eng.release_andon(run, BOB, "go", extra_budget_usd=-1)
 
 
 def test_global_andon_halts_every_active_run_and_blocks_new_work(

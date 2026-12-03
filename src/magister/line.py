@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .audit import sha256_hex
 from .errors import LineDefinitionError
 
 
@@ -29,14 +30,14 @@ class SideEffect(str, Enum):
 
 
 class StationDef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     kind: StationKind
     handler: str | None = None
-    inputs: list[str] = Field(default_factory=list)
+    inputs: tuple[str, ...] = ()
     side_effect: SideEffect = SideEffect.READ
-    reviews: list[str] = Field(default_factory=list)  # gates only
+    reviews: tuple[str, ...] = ()  # gates only
     on_reject: str = "end"  # gates only: "end" or the id of the station to retry from
     max_retries: int = Field(default=2, ge=0)  # gates only
 
@@ -52,19 +53,26 @@ class StationDef(BaseModel):
         else:
             if not self.handler:
                 raise ValueError(f"station '{self.id}' needs a handler")
+            if self.kind is StationKind.TOOL and "side_effect" not in self.model_fields_set:
+                raise ValueError(f"tool '{self.id}' must declare its side_effect explicitly")
+            if self.kind in AI_KINDS and self.side_effect is not SideEffect.READ:
+                raise ValueError(
+                    f"AI station '{self.id}' cannot have side effects; "
+                    "route its output through a gate to a tool instead"
+                )
             if self.reviews:
                 raise ValueError(f"only gates can review ('{self.id}')")
         return self
 
 
 class LineDef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
     version: str | int = 1
     separation_of_duties: bool = True
     budget_usd: float | None = Field(default=None, gt=0)
-    stations: list[StationDef] = Field(min_length=1)
+    stations: tuple[StationDef, ...] = Field(min_length=1)
 
     # ------------------------------------------------------------------ lookup
     def index_of(self, station_id: str) -> int:
@@ -109,6 +117,12 @@ class LineDef(BaseModel):
                     reviewed[r] = s.id
                 if s.on_reject != "end":
                     earlier_non_gate(s.on_reject, s.id, "sends rejections to")
+                    for between in self.stations[index[s.on_reject] : index[s.id]]:
+                        if between.side_effect is not SideEffect.READ:
+                            raise ValueError(
+                                f"gate '{s.id}' would re-run '{between.id}' "
+                                f"({between.side_effect.value}) after a rejection"
+                            )
             else:
                 for inp in s.inputs:
                     earlier_non_gate(inp, s.id, "reads from")
@@ -141,6 +155,10 @@ class LineDef(BaseModel):
                         f"station '{s.id}' ({s.side_effect.value}) depends on AI output of "
                         f"'{anc}' that no earlier gate reviews"
                     )
+
+    def fingerprint(self) -> str:
+        """Hash of the whole definition; the engine re-checks it while a run is live."""
+        return sha256_hex(self.model_dump(mode="json"))
 
     # ----------------------------------------------------------------- loaders
     @classmethod

@@ -1,0 +1,29 @@
+# Threat model and trust boundaries
+
+Status: living document. Findings come from the independent review of 2026-12-03 (a second model
+tried to break gates, audit and Andon; every item was reproduced and is covered by `tests/test_security.py`).
+
+## What Magister enforces today
+- Gates are data-flow rules: stations only read approved or released artifacts; AI stations cannot have
+  side effects; the line is frozen, re-validated at start and fingerprinted while a run is live.
+- Artifacts live as canonical JSON and are hash-checked when a gate opens, when it is decided and when read.
+  A decision can be bound to the exact hashes the human saw (`seen_sha256`).
+- Humans decide: agents and system principals are refused; the starter cannot approve; the editor cannot
+  approve their own edit (it returns to the gate for a second person). Identities are case-normalised.
+- Audit: SHA-256 chain per run, sealed by a closing record, append-only SQLite triggers (including a sequence
+  check that blocks `INSERT OR REPLACE`), optional HMAC per record, `--expect-head` and `--require-sealed`.
+- Andon: pulled without waiting for a running station; per-run lock prevents overlapping executions;
+  budget is checked before each model call; a budget stop can only be released with extra budget;
+  outputs of a station that was stopped mid-way are discarded.
+
+## What it does NOT enforce (read this before production)
+1. **Handlers are trusted code.** They run in the engine's process and Python cannot sandbox them.
+   Anything untrusted (user-supplied tools, third-party plugins) must run out of process. Planned.
+2. **Identity is supplied by the caller.** Pass a `directory` of registered principals to refuse unknown
+   ones, but real authentication (OIDC/SSO) belongs to the service layer (Control Room, enterprise module).
+3. **Truncation and wholesale rewrite need an external anchor.** Anyone with full write access to the audit
+   database and no key can rebuild a consistent chain. Use `audit_key` and store run heads outside the
+   database (a separate system, WORM storage). External anchoring is planned.
+4. **Global Andon and run state are in memory.** A restart loses them; persistence is planned.
+5. **Gate timeouts, waivers and error-rate Andon triggers** (ADR 0002) are not implemented yet.
+6. Magister helps operators meet AI Act duties; it does not make a deployment compliant by itself.

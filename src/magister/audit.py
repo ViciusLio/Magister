@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import sqlite3
 import threading
@@ -39,10 +40,12 @@ class AuditRecord:
     simulated: bool
     prev_hash: str
     hash: str
+    mac: str = ""  # HMAC of the hash when the log is keyed
 
     def body(self) -> dict[str, Any]:
         body = asdict(self)
         del body["hash"]
+        del body["mac"]
         return body
 
     def expected_hash(self) -> str:
@@ -87,6 +90,7 @@ class SqliteAuditStore:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         with self._lock:
+            self._conn.execute("PRAGMA recursive_triggers = ON")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS audit (
@@ -99,6 +103,11 @@ class SqliteAuditStore:
                 BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
                 BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS audit_sequence BEFORE INSERT ON audit
+                WHEN NEW.seq != (
+                    SELECT COALESCE(MAX(seq), -1) + 1 FROM audit WHERE run_id = NEW.run_id
+                )
+                BEGIN SELECT RAISE(ABORT, 'audit sequence violation'); END;
                 """
             )
 
@@ -128,17 +137,48 @@ class SqliteAuditStore:
             self._conn.close()
 
 
-def verify_records(records: Sequence[AuditRecord]) -> str:
-    """Recompute the whole chain. Returns the head hash or raises AuditIntegrityError."""
+SEALING_TYPES = frozenset({"run.completed", "run.ended"})
+
+
+def compute_mac(key: bytes, record_hash: str) -> str:
+    return hmac.new(key, record_hash.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def verify_records(
+    records: Sequence[AuditRecord],
+    *,
+    key: bytes | None = None,
+    expect_head: str | None = None,
+    require_sealed: bool = False,
+) -> str:
+    """Recompute the whole chain. Returns the head hash or raises AuditIntegrityError.
+
+    Without `key` and an externally stored `expect_head`, an attacker with write access
+    to the store can rewrite or truncate the chain consistently; see docs/security.
+    """
+    if not records:
+        raise AuditIntegrityError("empty chain")
+    if records[0].type != "run.started":
+        raise AuditIntegrityError("a chain must begin with run.started")
     prev = GENESIS_HASH
     for expected_seq, rec in enumerate(records):
+        if rec.run_id != records[0].run_id:
+            raise AuditIntegrityError(f"record {rec.seq} belongs to another run")
         if rec.seq != expected_seq:
             raise AuditIntegrityError(f"gap or reordering at position {expected_seq}")
         if rec.prev_hash != prev:
             raise AuditIntegrityError(f"broken chain at seq {rec.seq}")
         if rec.expected_hash() != rec.hash:
             raise AuditIntegrityError(f"record {rec.seq} ({rec.type}) was altered")
+        if key is not None and not hmac.compare_digest(rec.mac, compute_mac(key, rec.hash)):
+            raise AuditIntegrityError(f"record {rec.seq} has no valid signature")
+        if rec.type in SEALING_TYPES and expected_seq != len(records) - 1:
+            raise AuditIntegrityError(f"records follow the end of the run at seq {rec.seq}")
         prev = rec.hash
+    if expect_head is not None and prev != expect_head:
+        raise AuditIntegrityError("chain head differs from the expected (anchored) head")
+    if require_sealed and records[-1].type not in SEALING_TYPES:
+        raise AuditIntegrityError("the run has no closing record (truncated or still open)")
     return prev
 
 
@@ -156,8 +196,10 @@ class AuditLog:
         *,
         clock: Callable[[], datetime] = _utc_now,
         simulated: bool = False,
+        key: bytes | None = None,
     ) -> None:
         self.run_id = run_id
+        self._key = key
         self._store = store
         self._clock = clock
         self._simulated = simulated
@@ -165,6 +207,7 @@ class AuditLog:
         existing = store.records(run_id)
         self._seq = len(existing)
         self._head = existing[-1].hash if existing else GENESIS_HASH
+        self._sealed = bool(existing) and existing[-1].type in SEALING_TYPES
 
     @property
     def head(self) -> str:
@@ -172,6 +215,8 @@ class AuditLog:
 
     def append(self, type: str, actor: str, **data: Any) -> AuditRecord:
         with self._lock:
+            if self._sealed:
+                raise AuditIntegrityError(f"run {self.run_id} is sealed; nothing can be appended")
             clean = json.loads(canonical_json(data))
             body = {
                 "seq": self._seq,
@@ -183,14 +228,18 @@ class AuditLog:
                 "simulated": self._simulated,
                 "prev_hash": self._head,
             }
-            record = AuditRecord(**body, hash=sha256_hex(body))
+            digest = sha256_hex(body)
+            mac = compute_mac(self._key, digest) if self._key is not None else ""
+            record = AuditRecord(**body, hash=digest, mac=mac)
             self._store.append(record)
             self._seq += 1
             self._head = record.hash
+            self._sealed = type in SEALING_TYPES
             return record
 
     def records(self) -> list[AuditRecord]:
         return self._store.records(self.run_id)
 
     def verify(self) -> str:
-        return verify_records(self.records())
+        """Verify against the head this process wrote, which also catches truncation."""
+        return verify_records(self.records(), key=self._key, expect_head=self._head)

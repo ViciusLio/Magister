@@ -19,11 +19,14 @@ from magister.audit import GENESIS_HASH
 from magister.cli import main
 
 
-def build(store: MemoryAuditStore | SqliteAuditStore, run_id: str = "r1") -> AuditLog:
+def build(
+    store: MemoryAuditStore | SqliteAuditStore, run_id: str = "r1", *, seal: bool = True
+) -> AuditLog:
     log = AuditLog(run_id, store, clock=SimClock())
     log.append("run.started", "bob", line="x")
     log.append("station.started", "agent:a", station="a")
-    log.append("run.completed", "magister", status="completed")
+    if seal:
+        log.append("run.completed", "magister", status="completed")
     return log
 
 
@@ -61,10 +64,10 @@ def test_forged_record_with_recomputed_hash_breaks_the_next_link() -> None:
 
 def test_a_log_resumes_from_an_existing_chain() -> None:
     store = MemoryAuditStore()
-    build(store)
+    build(store, seal=False)
     again = AuditLog("r1", store, clock=SimClock())
     again.append("andon.released", "bob")
-    assert len(again.records()) == 4
+    assert len(again.records()) == 3
     assert again.verify() == again.head
 
 

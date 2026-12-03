@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import copy
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from .audit import sha256_hex
+from .audit import canonical_json
 
 
 class ArtifactStatus(str, Enum):
@@ -24,11 +25,12 @@ INACTIVE = frozenset({ArtifactStatus.REJECTED, ArtifactStatus.SUPERSEDED})
 
 @dataclass
 class Artifact:
+    """The payload lives only as canonical JSON; every read returns a fresh copy."""
+
     id: str
     station_id: str
     name: str
     version: int
-    payload: Any
     content_hash: str
     status: ArtifactStatus
     produced_by: str
@@ -36,10 +38,19 @@ class Artifact:
     decided_by: str | None = None
     edited_by: str | None = None
     note: str = ""
+    _json: str = field(default="", repr=False)
+
+    @property
+    def payload(self) -> Any:
+        return json.loads(self._json)
+
+    def intact(self) -> bool:
+        """True if the stored payload still matches the hash recorded at creation."""
+        return hashlib.sha256(self._json.encode("utf-8")).hexdigest() == self.content_hash
 
 
 class ArtifactStore:
-    """Artifacts of one run. Payloads are deep-copied in and out."""
+    """Artifacts of one run."""
 
     def __init__(self) -> None:
         self._by_id: dict[str, Artifact] = {}
@@ -55,6 +66,7 @@ class ArtifactStore:
         derived_from: tuple[str, ...] = (),
         edited_by: str | None = None,
     ) -> Artifact:
+        canonical = canonical_json(payload).decode("utf-8")  # raises on non-JSON payloads
         version = 1 + max(
             (
                 a.version
@@ -68,12 +80,12 @@ class ArtifactStore:
             station_id=station_id,
             name=name,
             version=version,
-            payload=copy.deepcopy(payload),
-            content_hash=sha256_hex(payload),
+            content_hash=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             status=status,
             produced_by=produced_by,
             derived_from=derived_from,
             edited_by=edited_by,
+            _json=canonical,
         )
         self._by_id[artifact.id] = artifact
         return artifact

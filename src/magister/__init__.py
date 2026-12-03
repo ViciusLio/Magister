@@ -6,6 +6,7 @@ from .artifacts import Artifact, ArtifactStatus
 from .audit import AuditLog, AuditRecord, MemoryAuditStore, SqliteAuditStore, verify_records
 from .engine import Decision, Engine, Run, RunStatus, StationContext
 from .errors import (
+    ArtifactIntegrityError,
     AuditIntegrityError,
     GateViolation,
     LineDefinitionError,
@@ -19,6 +20,7 @@ from .simulation import SimClock, SimulatedLLM
 
 __all__ = [
     "Artifact",
+    "ArtifactIntegrityError",
     "ArtifactStatus",
     "AuditIntegrityError",
     "AuditLog",

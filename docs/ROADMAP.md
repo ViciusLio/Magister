@@ -21,6 +21,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] LLM adapters: Claude, OpenAI, local; MCP tool support (protocol and simulator done)
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
+- [ ] Out-of-process handlers (sandbox), authenticated identities, external head anchoring, persistent Andon state
+- [ ] Gate timeouts and error-rate Andon triggers
 - [ ] Data pack: ingest, profile, transform, test, catalogue
 - [ ] Simulator: simulated LLM, personas, chaos injections, dry-run (ADR 0003)
 - [ ] Reference use case: retail sales Data Factory, `magister demo data`
