@@ -197,7 +197,10 @@ def test_andon_stop_and_release_one_run(server: Server) -> None:
 def test_global_andon_stops_live_and_new_runs(server: Server) -> None:
     first = server.start()
     assert andon(server, "vera", "/andon").status_code == 403
-    assert last_of(server, first["id"], "andon.denied")["data"]["scope"] == "global"
+    # A refused global Andon is written once, in the engine's control chain (review M1).
+    control = server.client.get("/api/v1/andon", headers=bearer("vera")).json()["control_chain"]
+    assert control and last_of(server, control, "andon.denied")["data"]["scope"] == "global"
+    assert "andon.denied" not in types(server, first["id"])
     res = andon(server, "marco", "/andon")
     assert res.status_code == 200
     state = res.json()
@@ -283,7 +286,8 @@ def test_verify_endpoint_detects_a_tampered_database(server: Server) -> None:
     bad = server.client.get(url, headers=bearer("vera")).json()
     assert bad["ok"] is False and "altered" in bad["error"]
     everything = server.client.get("/api/v1/audit/verify", headers=bearer("vera")).json()
-    assert [v["ok"] for v in everything if v["run_id"] == run["id"]] == [False]
+    assert [v["ok"] for v in everything["items"] if v["run_id"] == run["id"]] == [False]
+    assert everything["total"] == 1 and everything["next_offset"] is None
 
 
 def test_verify_catches_truncation_of_a_live_run(server: Server) -> None:
@@ -345,6 +349,6 @@ def test_run_detail_has_costs_and_timeline(server: Server) -> None:
     assert detail["timeline"][0]["type"] == "run.started" and detail["simulated"] is True
     assert all(r["simulated"] for r in detail["timeline"])
     lines = server.client.get("/api/v1/lines", headers=bearer("anna")).json()
-    assert {line["name"] for line in lines} == {"toy", "hostile", "pricey"}
+    assert {line["name"] for line in lines} == {"toy", "hostile", "bidi", "pricey"}
     toy = next(line for line in lines if line["name"] == "toy")
     assert [s["kind"] for s in toy["stations"]] == ["agent", "gate", "tool"]

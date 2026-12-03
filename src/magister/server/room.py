@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shutil
 import threading
 import uuid
@@ -21,7 +22,7 @@ from ..engine import TERMINAL, AndonState, Decision, Engine, Run
 from ..errors import AuditIntegrityError, MagisterError
 from ..hosting import LineSpec
 from ..line import AI_KINDS, StationKind
-from ..principals import Principal, PrincipalKind
+from ..principals import Principal
 from .models import (
     AndonOut,
     ArtifactOut,
@@ -35,9 +36,11 @@ from .models import (
     RunSummary,
     StationOut,
     VerifyOut,
+    VerifyPage,
 )
 
-MAX_TIMELINE = 5000
+log = logging.getLogger("magister.server")
+MAX_TIMELINE_PAGE = 1000
 MAX_CONTEXT_CONTENT = 64 * 1024
 
 
@@ -47,6 +50,33 @@ class NotFound(MagisterError):
 
 class Busy(MagisterError):
     """The run is executing a station right now (409, retry shortly)."""
+
+
+class TooMany(MagisterError):
+    """A limit on active runs was reached (429)."""
+
+
+_RECORD_TYPES: dict[str, type | tuple[type, ...]] = {
+    "seq": int,
+    "ts": str,
+    "run_id": str,
+    "type": str,
+    "actor": str,
+    "data": dict,
+    "simulated": bool,
+    "prev_hash": str,
+    "hash": str,
+    "mac": str,
+}
+
+
+def well_formed(record: AuditRecord) -> bool:
+    """Fields have the types the engine writes (a forged row may hold anything)."""
+    for name, kind in _RECORD_TYPES.items():
+        value = getattr(record, name)
+        if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+            return False
+    return True
 
 
 def _andon(state: AndonState | None) -> AndonOut | None:
@@ -72,9 +102,16 @@ class ControlRoom:
         store: AuditStore,
         audit_key: bytes,
         workspace_dir: Path,
+        max_active_runs: int = 50,
+        max_active_runs_per_principal: int = 10,
     ) -> None:
-        directory = {p.id: p for p in principals if p.kind is PrincipalKind.HUMAN}
+        # Every configured principal, as ADR 0006 says (the engine checks humans against it).
+        directory = {p.id: p for p in principals}
         self.engine = Engine({}, audit_store=store, directory=directory, audit_key=audit_key)
+        self.max_active_runs = max_active_runs
+        self.max_active_runs_per_principal = max_active_runs_per_principal
+        self._starting: dict[str, int] = {}
+        self._history_cache: dict[str, tuple[int, str, RunSummary]] = {}
         self.lines = dict(lines)
         self.store = store
         self._key = audit_key
@@ -100,10 +137,43 @@ class ControlRoom:
         return self.lines.get(self._run_line.get(run.id, ""))
 
     # ------------------------------------------------------------------- actions
+    def _reserve(self, principal: Principal) -> None:
+        with self._lock:
+            active = [r for r in self._runs.values() if r.status not in TERMINAL]
+            starting = sum(self._starting.values())
+            mine = sum(r.triggered_by.id == principal.id for r in active)
+            mine += self._starting.get(principal.id, 0)
+            if len(active) + starting >= self.max_active_runs:
+                raise TooMany("too many active runs; finish or stop some first")
+            if mine >= self.max_active_runs_per_principal:
+                raise TooMany("you have too many active runs; finish or stop some first")
+            self._starting[principal.id] = self._starting.get(principal.id, 0) + 1
+
+    def _unreserve(self, principal: Principal) -> None:
+        with self._lock:
+            left = self._starting.get(principal.id, 1) - 1
+            if left:
+                self._starting[principal.id] = left
+            else:
+                self._starting.pop(principal.id, None)
+
     def start_run(self, principal: Principal, line_key: str) -> Run:
         spec = self.lines.get(line_key)
         if spec is None:
             raise NotFound(f"no line '{line_key}'")
+        try:
+            # Who may start is the engine's rule; ask it before preparing anything.
+            self.engine.check_can_start(principal)
+            self._reserve(principal)
+        except MagisterError as exc:
+            log.warning("start refused for %s on %s: %s", principal.id, line_key, exc)
+            raise
+        try:
+            return self._start(principal, line_key, spec)
+        finally:
+            self._unreserve(principal)
+
+    def _start(self, principal: Principal, line_key: str, spec: LineSpec) -> Run:
         run_id = f"{line_key}-{uuid.uuid4().hex[:12]}"
         workspace = self.workspace_dir / run_id
         workspace.mkdir(parents=True, exist_ok=False)
@@ -222,8 +292,47 @@ class ControlRoom:
             end_reason=run.end_reason,
         )
 
+    def _unreadable(self, run_id: str, why: str) -> RunSummary:
+        """A persisted chain that does not verify: show nothing read from it but its id."""
+        return RunSummary(
+            id=run_id,
+            line="?",
+            line_title="?",
+            live=False,
+            status="unreadable",
+            simulated=False,
+            triggered_by="?",
+            started_at=None,
+            cost_usd=0.0,
+            budget_usd=None,
+            andon=None,
+            pending_gate=None,
+            end_reason=f"the audit chain does not verify: {why}",
+        )
+
     def _history_summary(self, run_id: str, records: list[AuditRecord]) -> RunSummary:
-        """A run of an earlier process: only its persisted audit chain is left."""
+        """A run of an earlier process: only its persisted audit chain is left. Fields are
+        shown only after the chain verifies with the key (a forged row shows as unreadable)."""
+        if not records:
+            return self._unreadable(run_id, "no records")
+        key = (len(records), records[-1].hash)
+        cached = self._history_cache.get(run_id)
+        if cached is not None and cached[:2] == key:
+            return cached[2]
+        if not all(well_formed(r) for r in records):
+            summary = self._unreadable(run_id, "malformed record")
+        else:
+            try:
+                verify_records(records, key=self._key)
+            except AuditIntegrityError as exc:
+                summary = self._unreadable(run_id, str(exc))
+            else:
+                summary = self._history_fields(run_id, records)
+        self._history_cache[run_id] = (*key, summary)
+        return summary
+
+    @staticmethod
+    def _history_fields(run_id: str, records: list[AuditRecord]) -> RunSummary:
         first, last = records[0], records[-1]
         sealed = last.type in SEALING_TYPES
         cost = (
@@ -249,32 +358,52 @@ class ControlRoom:
             else "the server restarted: run state was in memory and is lost",
         )
 
+    def _records(self, run_id: str) -> list[AuditRecord] | None:
+        """Records of a chain, or None if they cannot even be read."""
+        try:
+            records = self.store.records(run_id)
+        except (ValueError, TypeError, KeyError):
+            return None
+        return records if all(well_formed(r) for r in records) else None
+
+    def is_control(self, run_id: str) -> bool:
+        return run_id.startswith("control-")
+
     def summaries(self) -> list[RunSummary]:
         live = self.live_runs()
         out = [self.summary(r) for r in live]
         live_ids = {r.id for r in live}
         for run_id in self.store.run_ids():
-            if run_id in live_ids:
+            if run_id in live_ids or self.is_control(run_id):
                 continue
-            try:
-                records = self.store.records(run_id)
-            except (ValueError, TypeError):
-                records = []
-            if records:
+            records = self._records(run_id)
+            if records is None:
+                out.append(self._unreadable(run_id, "unreadable record"))
+            elif records:
                 out.append(self._history_summary(run_id, records))
         out.sort(key=lambda s: s.started_at or "", reverse=True)
         return out
 
-    def detail(self, run_id: str) -> RunDetail:
+    def detail(
+        self,
+        run_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 500,
+        types: tuple[str, ...] = (),
+    ) -> RunDetail:
+        """Summary, costs and one page of the timeline, oldest first, optionally filtered by
+        record type prefixes (e.g. `gate.`, `andon.`)."""
         with self._lock:
             run = self._runs.get(run_id)
-        try:
-            records = self.store.records(run_id)
-        except (ValueError, TypeError) as exc:
-            raise MagisterError("the audit chain of this run is unreadable; verify it") from exc
+        records = self._records(run_id)
+        if records is None:
+            raise MagisterError("the audit chain of this run is unreadable; verify it")
         if run is None and not records:
             raise NotFound(f"no run '{run_id}'")
         base = self.summary(run) if run is not None else self._history_summary(run_id, records)
+        if base.status == "unreadable":
+            records = []
         costs: dict[tuple[str, str], CostRow] = {}
         for r in records:
             if r.type != "llm.call":
@@ -290,17 +419,24 @@ class ControlRoom:
             row.tokens_in += int(_num(r.data.get("tokens_in")))
             row.tokens_out += int(_num(r.data.get("tokens_out")))
             row.cost_usd = round(row.cost_usd + _num(r.data.get("cost_usd")), 8)
+        selected = [r for r in records if not types or r.type.startswith(types)]
+        limit = max(1, min(limit, MAX_TIMELINE_PAGE))
+        offset = max(0, offset)
+        page = selected[offset : offset + limit]
         timeline = [
             RecordOut(
                 seq=r.seq, ts=r.ts, type=r.type, actor=r.actor, simulated=r.simulated, data=r.data
             )
-            for r in records[-MAX_TIMELINE:]
+            for r in page
         ]
+        following = offset + len(page)
         return RunDetail(
             **base.model_dump(),
             costs=list(costs.values()),
             timeline=timeline,
-            timeline_truncated=len(records) > MAX_TIMELINE,
+            timeline_total=len(selected),
+            timeline_offset=offset,
+            timeline_next=following if following < len(selected) else None,
         )
 
     def _artifact_out(self, run: Run, a: Artifact, *, full: bool) -> ArtifactOut:
@@ -389,29 +525,34 @@ class ControlRoom:
 
     def verify(self, run_id: str) -> VerifyOut:
         """Recompute the chain from the database, with the key and, for live runs, the head
-        this process holds in memory (so a truncated or rewritten chain is caught)."""
+        this process holds in memory (so a truncated or rewritten chain is caught). Records
+        and head are read together under the log's append lock: no false alarm while a run is
+        being written to."""
         with self._lock:
             run = self._runs.get(run_id)
+        control = self.engine.control_log() if run_id == self.engine.control_chain_id else None
+        log_ = run.audit if run is not None else control
         records: list[AuditRecord] = []
         head: str | None = None
         error: str | None = None
         try:
-            for _ in range(3):  # a live run may append while we read; take a consistent pair
-                records = self.store.records(run_id)
-                expected = run.audit.head if run is not None else None
-                if expected is None or (records and records[-1].hash == expected):
-                    break
-            if not records and run is None:
-                raise NotFound(f"no run '{run_id}'")
+            if log_ is not None:
+                records, expected = log_.snapshot()
+            else:
+                records, expected = self.store.records(run_id), None
+                if not records:
+                    raise NotFound(f"no run '{run_id}'")
+            if not all(well_formed(r) for r in records):
+                raise TypeError("malformed record")
             head = verify_records(
                 records,
                 key=self._key,
-                expect_head=run.audit.head if run is not None else None,
+                expect_head=expected,
                 require_sealed=run is not None and run.status in TERMINAL,
             )
         except AuditIntegrityError as exc:
             error = str(exc)
-        except (ValueError, TypeError, KeyError) as exc:  # a record that is not even valid JSON
+        except (ValueError, TypeError, KeyError) as exc:  # not even a valid record
             error = f"unreadable audit record ({type(exc).__name__})"
         return VerifyOut(
             run_id=run_id,
@@ -419,13 +560,21 @@ class ControlRoom:
             records=len(records),
             head=head,
             error=error,
-            anchored=run is not None,
+            anchored=log_ is not None,
             sealed=bool(records) and records[-1].type in SEALING_TYPES,
             keyed=True,
         )
 
-    def verify_all(self) -> list[VerifyOut]:
-        return [self.verify(run_id) for run_id in self.store.run_ids()]
+    def verify_page(self, offset: int, limit: int) -> VerifyPage:
+        run_ids = self.store.run_ids()
+        offset = max(0, offset)
+        page = run_ids[offset : offset + max(1, min(limit, 500))]
+        following = offset + len(page)
+        return VerifyPage(
+            items=[self.verify(run_id) for run_id in page],
+            total=len(run_ids),
+            next_offset=following if following < len(run_ids) else None,
+        )
 
 
 def parse_json_text(text: str) -> Any:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -125,10 +126,68 @@ def test_auth_failures_are_rate_limited_per_client(make_server: Any) -> None:
     for _ in range(3):
         bad = srv.client.get("/api/v1/runs", headers={"Authorization": "Bearer wrong"})
         assert bad.status_code == 401
-    # Blocked now, even with a valid token, on both ways to authenticate.
-    assert srv.client.get("/api/v1/runs", headers=bearer("anna")).status_code == 429
-    res = srv.client.post("/api/v1/session", json={"token": TOKENS["anna"]})
+    # Further failures from that address are answered 429 ...
+    res = srv.client.post("/api/v1/session", json={"token": "still-wrong"})
     assert res.status_code == 429 and res.json()["error"]["code"] == "rate_limited"
+    assert srv.client.get("/api/v1/runs", headers={"Authorization": "Bearer x"}).status_code == 429
+    # ... but a correct token is never refused because of them (no lockout, review M2).
+    assert srv.client.get("/api/v1/runs", headers=bearer("anna")).status_code == 200
+    assert srv.client.post("/api/v1/session", json={"token": TOKENS["anna"]}).status_code == 200
+
+
+def test_other_authorization_schemes_are_ignored_not_counted(make_server: Any) -> None:
+    srv = make_server(auth_failure_limit=2)
+    srv.login("marco")
+    for _ in range(10):  # what a browser sends for http://user:pass@host/ URLs
+        res = srv.client.get("/api/v1/session", headers={"Authorization": "Basic eDp5"})
+        assert res.status_code == 200 and res.json()["principal"]["id"] == "marco"
+    srv.client.cookies.clear()
+    assert (
+        srv.client.get("/api/v1/runs", headers={"Authorization": "Basic eDp5"}).status_code == 401
+    )
+    bad = srv.client.get("/api/v1/runs", headers={"Authorization": "Bearer wrong"})
+    assert bad.status_code == 401  # the Basic headers were not counted as failures
+
+
+def test_sessions_are_capped_per_principal_and_only_for_people(make_server: Any) -> None:
+    srv = make_server()
+    srv.login("marco")
+    marco = dict(srv.client.cookies)
+    other = srv.client.__class__(srv.client.app, base_url=srv.client.base_url)
+    for _ in range(50):  # another principal opening many sessions evicts only their own
+        other.cookies.clear()
+        assert other.post("/api/v1/session", json={"token": TOKENS["vera"]}).status_code == 200
+    store = srv.client.app.state.magister.sessions
+    assert len(store._sessions) == 1 + 5
+    srv.client.cookies.clear()
+    for name, value in marco.items():
+        srv.client.cookies.set(name, value)
+    assert srv.client.get("/api/v1/session").json()["principal"]["id"] == "marco"
+    for kind in ("bot", "ci"):  # agents and systems use Bearer tokens, never cookie sessions
+        res = other.post("/api/v1/session", json={"token": TOKENS[kind]})
+        assert res.status_code == 403 and "set-cookie" not in res.headers
+
+
+def test_polling_does_not_keep_a_session_alive() -> None:
+    now = [0.0]
+    sessions = SessionStore(idle_seconds=10, max_age_seconds=100, clock=lambda: now[0])
+    sid, _ = sessions.create(Principal.human("x", Role.MANAGER))
+    for _ in range(5):
+        now[0] += 3
+        assert sessions.get(sid, touch=False) is not None or now[0] >= 10
+    assert sessions.get(sid, touch=False) is None  # 15 s idle: polls did not extend it
+
+
+def test_poll_header_reaches_the_session_store(server: Server) -> None:
+    server.login("vera")
+    store = server.client.app.state.magister.sessions  # type: ignore[attr-defined]
+    session = next(iter(store._sessions.values()))
+    seen = session.last_seen
+    time.sleep(0.01)
+    server.client.get("/api/v1/runs", headers={"X-Magister-Poll": "1"})
+    assert session.last_seen == seen
+    server.client.get("/api/v1/runs")
+    assert session.last_seen > seen
 
 
 def test_limiter_window_and_session_expiry() -> None:
@@ -275,6 +334,42 @@ def test_hash_token_generates_a_token_on_a_terminal(
     assert len(token) >= 32 and hash_token(token) in out
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"public_origin": "http://example.org"},
+        {"public_origin": "https://example.org", "cookie_secure": False},
+        {"public_origin": "http://192.168.1.10:8000"},
+    ],
+)
+def test_a_non_loopback_origin_is_remote_mode_and_needs_https(extra: dict[str, Any]) -> None:
+    # Review M3: whatever the bind address, a public origin other machines reach is HTTPS only.
+    with pytest.raises(ValueError):
+        ServerConfig.model_validate(config_data(**extra))
+    assert ServerConfig.model_validate(config_data(public_origin="https://example.org")).remote
+    assert not ServerConfig.model_validate(
+        config_data(public_origin="http://127.0.0.1:8000")
+    ).remote
+    assert not ServerConfig.model_validate(config_data()).remote
+
+
+def test_remote_origin_turns_on_proxy_headers_even_on_loopback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uvicorn
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw, app=app))
+    monkeypatch.setenv("MAGISTER_AUDIT_KEY", "g" * 40)
+    path = _write(
+        tmp_path,
+        config_data(workspace_dir=str(tmp_path / "ws"), public_origin="https://example.org"),
+    )
+    assert cli(["serve", "--config", str(path), "--db", str(tmp_path / "a.db")]) == 0
+    assert seen["host"] == "127.0.0.1" and seen["proxy_headers"] is True
+    seen["app"].state.magister.room.store.close()
+
+
 def test_loopback_detection() -> None:
     for host in ("127.0.0.1", "localhost", "::1", "[::1]", "127.0.0.2", "LOCALHOST"):
         assert is_loopback(host), host
@@ -291,11 +386,9 @@ def test_non_loopback_bind_is_refused(tmp_path: Path, capsys: Any) -> None:
     assert "public_origin" in capsys.readouterr().err
     plain = _write(tmp_path, config_data(public_origin="http://example.org"))
     assert cli(["serve", "--host", "0.0.0.0", "--allow-remote", "--config", str(plain)]) == 2
-    cfg = ServerConfig.model_validate(
-        config_data(public_origin="https://example.org", cookie_secure=False)
-    )
-    with pytest.raises(ConfigError):
-        check_bind("0.0.0.0", allow_remote=True, config=cfg)
+    local = ServerConfig.model_validate(config_data(public_origin="http://localhost:8000"))
+    with pytest.raises(ConfigError):  # a loopback origin is not a proxy for other machines
+        check_bind("0.0.0.0", allow_remote=True, config=local)
     ok = ServerConfig.model_validate(config_data(public_origin="https://example.org"))
     check_bind("0.0.0.0", allow_remote=True, config=ok)
     check_bind("127.0.0.1", allow_remote=False, config=ok)

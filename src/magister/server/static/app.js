@@ -19,7 +19,17 @@
     seq: 0,
     view: "",
     busy: false,
+    polling: false,
+    timeline: { run: "", offset: 0, types: "" },
   };
+  const TIMELINE_PAGE = 200;
+  const TIMELINE_FILTERS = [
+    ["", "filter_all"],
+    ["gate.", "filter_gates"],
+    ["andon.,run.halted", "filter_andon"],
+    ["gate.decision_denied,andon.denied", "filter_denials"],
+    ["llm.", "filter_models"],
+  ];
 
   // ------------------------------------------------------------------ storage
   function load(key) {
@@ -146,6 +156,7 @@
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
+    if (state.polling) headers["X-Magister-Poll"] = "1"; // background refresh: no session renewal
     let res;
     try {
       res = await fetch("/api/v1" + path, {
@@ -350,13 +361,39 @@
     }
   }
 
-  function poll() {
-    if (document.hidden || !state.me || state.busy) return;
+  async function poll() {
+    if (document.hidden || !state.me || state.busy || state.polling) return;
     if ($("confirm").open) return;
     const active = document.activeElement;
     if (active && $("main").contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
-    if (["runs", "gates", "andon", "run"].includes(state.view)) route();
-    else refreshGateCount();
+    state.polling = true;
+    try {
+      if (["runs", "gates", "andon", "run"].includes(state.view)) await route();
+      else await refreshGateCount();
+    } finally {
+      state.polling = false;
+    }
+  }
+
+  // Characters that are invisible or change text direction can make a reviewer read something
+  // other than what is stored. Show them as visible escapes (the hash still covers the original).
+  const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB]|\uDB40[\uDC00-\uDDEF]/g;
+  function countHidden(text) {
+    const found = String(text).match(HIDDEN);
+    return found ? found.length : 0;
+  }
+  function visibleText(text) {
+    const value = String(text);
+    const nodes = [];
+    let last = 0;
+    for (const match of value.matchAll(HIDDEN)) {
+      if (match.index > last) nodes.push(document.createTextNode(value.slice(last, match.index)));
+      const code = match[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+      nodes.push(h("span", { class: "hidden-char", title: t("hidden_char") }, "\\u{" + code + "}"));
+      last = match.index + match[0].length;
+    }
+    if (last < value.length) nodes.push(document.createTextNode(value.slice(last)));
+    return nodes;
   }
 
   // --------------------------------------------------------------------- runs
@@ -454,7 +491,7 @@
       else if (Array.isArray(value)) text = value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(", ");
       else text = Object.entries(value).map(([k, v]) => k + "=" + (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? short(v) : JSON.stringify(v))).join(", ");
       if (text.length > 400) text = text.slice(0, 400) + "…";
-      list.append(h("dt", null, key), h("dd", null, text || "–"));
+      list.append(h("dt", null, visibleText(key)), h("dd", null, text ? visibleText(text) : "–"));
     }
     return list;
   }
@@ -501,8 +538,31 @@
     return box;
   }
 
+  function timelineControls(run) {
+    const select = h("select", { id: "timeline-filter", on: { change: () => {
+      state.timeline.types = select.value;
+      state.timeline.offset = 0;
+      route();
+    } } }, TIMELINE_FILTERS.map(([value, key]) => h("option", { value, selected: value === state.timeline.types }, t(key))));
+    const first = run.timeline_total ? run.timeline_offset + 1 : 0;
+    const last = run.timeline_offset + run.timeline.length;
+    const move = (offset) => () => {
+      state.timeline.offset = Math.max(0, offset);
+      route();
+    };
+    return h("div", { class: "row spread timeline-controls" },
+      h("label", { for: "timeline-filter", class: "sr-only" }, t("filter")),
+      select,
+      h("span", { class: "muted small" }, first + "–" + last + " / " + run.timeline_total),
+      h("span", { class: "row" },
+        h("button", { type: "button", disabled: run.timeline_offset === 0, on: { click: move(run.timeline_offset - TIMELINE_PAGE) } }, "‹ " + t("previous")),
+        h("button", { type: "button", disabled: run.timeline_next === null, on: { click: move(run.timeline_next || 0) } }, t("next") + " ›")));
+  }
+
   async function renderRun(runId) {
-    const [run, verify] = await Promise.all([api("GET", "/runs/" + enc(runId)), api("GET", "/runs/" + enc(runId) + "/audit/verify")]);
+    if (state.timeline.run !== runId) state.timeline = { run: runId, offset: 0, types: "" };
+    const query = "?offset=" + state.timeline.offset + "&limit=" + TIMELINE_PAGE + "&types=" + enc(state.timeline.types);
+    const [run, verify] = await Promise.all([api("GET", "/runs/" + enc(runId) + query), api("GET", "/runs/" + enc(runId) + "/audit/verify")]);
     const summary = h(
       "section",
       { class: "card" },
@@ -531,7 +591,7 @@
       "section",
       { class: "card" },
       h("h2", null, t("timeline_title")),
-      run.timeline_truncated ? h("p", { class: "muted" }, t("truncated")) : null,
+      timelineControls(run),
       h("ol", { class: "timeline" },
         run.timeline.map((r) =>
           h("li", { class: "event ev-" + r.type.split(".")[0] },
@@ -588,7 +648,9 @@
     );
     if (!a.intact) card.append(alertBox(t("not_intact")));
     if (a.content !== null && a.content !== undefined) {
-      card.append(h("pre", { class: "content", tabindex: 0, "aria-label": a.id }, prettyJson(a.content)));
+      const hidden = countHidden(a.content);
+      if (hidden) card.append(alertBox(t("hidden_warning") + " (" + hidden + ")"));
+      card.append(h("pre", { class: "content", tabindex: 0, "aria-label": a.id }, visibleText(prettyJson(a.content))));
     } else card.append(h("p", { class: "muted small" }, t("content_hidden")));
     return card;
   }

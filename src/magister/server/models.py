@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+# Stripped before the length check, so "   " is refused instead of being recorded as "".
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 _HEX64 = r"^[0-9a-f]{64}$"
 _ID = r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,199}$"
@@ -33,7 +36,7 @@ class DecisionIn(_In):
 
 
 class AndonIn(_In):
-    reason: str = Field(min_length=1, max_length=500)
+    reason: Reason
     confirm: Literal[True]
 
 
@@ -136,8 +139,10 @@ class RecordOut(BaseModel):
 
 class RunDetail(RunSummary):
     costs: list[CostRow]
-    timeline: list[RecordOut]
-    timeline_truncated: bool
+    timeline: list[RecordOut]  # one page, oldest first
+    timeline_total: int  # records matching the filter
+    timeline_offset: int
+    timeline_next: int | None  # offset of the next page, if any
 
 
 class ArtifactOut(BaseModel):
@@ -194,9 +199,16 @@ class VerifyOut(BaseModel):
     keyed: bool
 
 
+class VerifyPage(BaseModel):
+    items: list[VerifyOut]
+    total: int
+    next_offset: int | None
+
+
 class AndonStateOut(BaseModel):
     global_andon: AndonOut | None
     runs: list[RunSummary]
+    control_chain: str | None  # the engine's chain for global Andon events and refusals
 
 
 class HealthOut(BaseModel):

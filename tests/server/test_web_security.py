@@ -78,7 +78,7 @@ def test_public_origin_host_is_accepted_when_configured(make_server: Any) -> Non
     srv = make_server(public_origin="https://magister.example.org")
     ok = srv.client.get("/healthz", headers={"Host": "magister.example.org"})
     assert ok.status_code == 200
-    assert "strict-transport-security" not in ok.headers  # only when started with --allow-remote
+    assert "strict-transport-security" in ok.headers  # a non-loopback origin is remote mode
     res = srv.client.post(
         "/api/v1/session",
         json={"token": TOKENS["vera"]},

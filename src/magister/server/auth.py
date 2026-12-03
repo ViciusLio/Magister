@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from ..principals import Principal
 
 MAX_SESSIONS = 10_000
+MAX_SESSIONS_PER_PRINCIPAL = 5
 MAX_TRACKED_CLIENTS = 10_000
 
 
@@ -36,7 +37,9 @@ class SessionStore:
         idle_seconds: float,
         max_age_seconds: float,
         clock: Callable[[], float] = time.monotonic,
+        per_principal: int = MAX_SESSIONS_PER_PRINCIPAL,
     ) -> None:
+        self._per_principal = per_principal
         self._idle = idle_seconds
         self._max_age = max_age_seconds
         self._clock = clock
@@ -48,12 +51,19 @@ class SessionStore:
         now = self._clock()
         session = Session(principal, secrets.token_urlsafe(32), now, now)
         with self._lock:
+            # One principal can hold only a few sessions: a new one evicts that principal's
+            # oldest, never someone else's.
+            mine = [k for k, v in self._sessions.items() if v.principal.id == principal.id]
+            for key in mine[: max(0, len(mine) - self._per_principal + 1)]:
+                del self._sessions[key]
             self._sessions[_key(session_id)] = session
             while len(self._sessions) > MAX_SESSIONS:
                 self._sessions.popitem(last=False)
         return session_id, session
 
-    def get(self, session_id: str) -> Session | None:
+    def get(self, session_id: str, *, touch: bool = True) -> Session | None:
+        """The live session, or None. `touch=False` (background polling) does not extend the
+        idle timeout, so an open tab nobody looks at still expires."""
         if not session_id or len(session_id) > 128:
             return None
         key = _key(session_id)
@@ -65,7 +75,8 @@ class SessionStore:
             if now - session.last_seen >= self._idle or now - session.created >= self._max_age:
                 del self._sessions[key]
                 return None
-            session.last_seen = now
+            if touch:
+                session.last_seen = now
             return session
 
     def delete(self, session_id: str) -> None:

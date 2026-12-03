@@ -147,7 +147,9 @@ def _serve(args: argparse.Namespace) -> int:
         port=args.port,
         workers=1,  # run state lives in this process
         server_header=False,
-        proxy_headers=args.allow_remote,
+        # Behind the TLS proxy, trust its X-Forwarded-* headers (from 127.0.0.1 only, uvicorn's
+        # default): remote mode is a remote bind or a non-loopback public origin.
+        proxy_headers=args.allow_remote or config.remote,
         log_level="info",
     )
     return 0

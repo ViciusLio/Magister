@@ -78,6 +78,8 @@ class ServerConfig(BaseModel):
     auth_failure_limit: int = Field(default=10, ge=1, le=1000)
     auth_failure_window_seconds: int = Field(default=300, ge=10, le=24 * 3600)
     lines: tuple[str, ...] | None = None  # allow-list of line names; default: every installed
+    max_active_runs: int = Field(default=50, ge=1, le=10_000)
+    max_active_runs_per_principal: int = Field(default=10, ge=1, le=10_000)
 
     @field_validator("public_origin")
     @classmethod
@@ -99,7 +101,19 @@ class ServerConfig(BaseModel):
         digests = [p.token_sha256 for p in self.principals]
         if len(set(digests)) != len(digests):
             raise ValueError("two principals share the same token digest")
+        if self.remote:  # served to other machines through a proxy: HTTPS only
+            if not (self.public_origin or "").startswith("https://"):
+                raise ValueError("a public_origin that is not loopback must use https://")
+            if self.cookie_secure is False:
+                raise ValueError("cookie_secure: false is refused with a non-loopback origin")
         return self
+
+    @property
+    def remote(self) -> bool:
+        """Remote mode: the configured public origin is reachable from other machines.
+        HSTS, Secure cookies and trusted proxy headers are on, whatever the bind address."""
+        host = urlsplit(self.public_origin).hostname if self.public_origin else None
+        return host is not None and not is_loopback(host)
 
     def principal_list(self) -> list[Principal]:
         return [p.principal() for p in self.principals]
@@ -197,10 +211,10 @@ def check_bind(host: str, *, allow_remote: bool, config: ServerConfig) -> None:
             "and put a TLS-terminating reverse proxy in front, then pass --allow-remote "
             "(see docs/control-room.md)"
         )
-    if config.public_origin is None or not config.public_origin.startswith("https://"):
+    if not config.remote:
         raise ConfigError(
-            "--allow-remote needs public_origin: https://... in the config (the address of the "
-            "TLS-terminating proxy in front of the server)"
+            "--allow-remote needs public_origin: https://... in the config (the non-loopback "
+            "address of the TLS-terminating proxy in front of the server)"
         )
     if config.cookie_secure is False:
         raise ConfigError("--allow-remote cannot be used with cookie_secure: false")

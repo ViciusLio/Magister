@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -30,7 +30,7 @@ from ..errors import (
     PermissionDenied,
 )
 from ..hosting import LineSpec, discover_lines
-from ..principals import Permission, Principal
+from ..principals import Permission, Principal, PrincipalKind
 from .auth import FailureLimiter, Session, SessionStore
 from .config import ServerConfig, TokenDirectory, constant_time_equals, load_audit_key
 from .middleware import SAFE_METHODS, SecurityMiddleware, TelemetryMiddleware
@@ -51,8 +51,9 @@ from .models import (
     SessionOut,
     StartRunIn,
     VerifyOut,
+    VerifyPage,
 )
-from .room import Busy, ControlRoom, NotFound
+from .room import Busy, ControlRoom, NotFound, TooMany
 
 log = logging.getLogger("magister.server")
 STATIC = Path(__file__).parent / "static"
@@ -103,27 +104,41 @@ def _client(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _bearer(state: AppState, request: Request, header: str) -> AuthContext:
+def _check_token(state: AppState, request: Request, token: str) -> Principal:
+    """A correct token is always accepted: failures are counted per client address and
+    only change the answer to further failures (429 instead of 401) and stop logging them.
+    Tokens are 256-bit random values, so the limit is about noise, not about guessing."""
+    principal = state.tokens.lookup(token)
+    if principal is not None:
+        return principal
     client = _client(request)
-    if state.limiter.blocked(client):
+    blocked = state.limiter.blocked(client)
+    state.limiter.record_failure(client)
+    if blocked:
         raise ApiError(429, "rate_limited", "too many failed sign-in attempts; try again later")
-    scheme, _, token = header.partition(" ")
-    principal = state.tokens.lookup(token.strip()) if scheme.lower() == "bearer" else None
-    if principal is None:
-        state.limiter.record_failure(client)
-        log.warning("authentication failed from %s", client)  # never the token
-        raise ApiError(401, "unauthenticated", "invalid credentials")
-    return AuthContext(principal, "bearer")
+    log.warning("authentication failed from %s", client)  # never the token
+    raise ApiError(401, "unauthenticated", "invalid credentials")
+
+
+def _bearer_token(request: Request) -> str | None:
+    """The token of an `Authorization: Bearer` header. Other schemes (a browser may send
+    Basic for http://user:pass@host URLs) are ignored, not counted as failures."""
+    header = request.headers.get("authorization")
+    if header is None:
+        return None
+    scheme, _, token = header.strip().partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else None
 
 
 def authenticate(request: Request) -> AuthContext:
     """Bearer token, or session cookie plus CSRF token on every state-changing request."""
     state = _state(request)
-    header = request.headers.get("authorization")
-    if header is not None:
-        return _bearer(state, request, header)
+    token = _bearer_token(request)
+    if token is not None:
+        return AuthContext(_check_token(state, request, token), "bearer")
     session_id = request.cookies.get(state.cookie(request)[0], "")
-    session = state.sessions.get(session_id)
+    polling = request.headers.get("x-magister-poll") == "1"
+    session = state.sessions.get(session_id, touch=not polling)
     if session is None:
         raise ApiError(401, "unauthenticated", "not signed in")
     if request.method not in SAFE_METHODS:
@@ -176,6 +191,8 @@ def _install_error_handlers(app: FastAPI) -> None:
             return _error(404, "not_found", str(exc))
         if isinstance(exc, Busy):
             return _error(409, "busy", str(exc))
+        if isinstance(exc, TooMany):
+            return _error(429, "too_many_runs", str(exc))
         if isinstance(exc, PermissionDenied):
             return _error(403, "forbidden", str(exc))
         if isinstance(exc, LineStopped):
@@ -217,14 +234,11 @@ def _api_router() -> APIRouter:
     def sign_in(body: LoginIn, request: Request, response: Response) -> SessionOut:
         """Exchange a token for an HTTP-only session cookie and a CSRF token."""
         state = _state(request)
-        client = _client(request)
-        if state.limiter.blocked(client):
-            raise ApiError(429, "rate_limited", "too many failed sign-in attempts; try later")
-        principal = state.tokens.lookup(body.token)
-        if principal is None:
-            state.limiter.record_failure(client)
-            log.warning("sign-in failed from %s", client)
-            raise ApiError(401, "unauthenticated", "invalid credentials")
+        principal = _check_token(state, request, body.token)
+        if principal.kind is not PrincipalKind.HUMAN:
+            raise ApiError(
+                403, "forbidden", "only people sign in to the page; scripts use a Bearer token"
+            )
         name, secure = state.cookie(request)
         old = request.cookies.get(name)
         if old:
@@ -279,8 +293,18 @@ def _api_router() -> APIRouter:
         return room.summary(run)
 
     @api.get("/runs/{run_id}", tags=["runs"])
-    def run_detail(run_id: RunId, ctx: Auth, request: Request) -> RunDetail:
-        return _state(request).room.detail(run_id)
+    def run_detail(
+        run_id: RunId,
+        ctx: Auth,
+        request: Request,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        types: Annotated[str, Query(max_length=200, pattern=r"^[a-z_.,]*$")] = "",
+    ) -> RunDetail:
+        """One page of the timeline, oldest first; `types` filters by record type prefixes,
+        comma-separated (`gate.,andon.`)."""
+        prefixes = tuple(t for t in types.split(",") if t)
+        return _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
 
     # ------------------------------------------------------------------ gates
     @api.get("/gates", tags=["gates"])
@@ -312,18 +336,20 @@ def _api_router() -> APIRouter:
     @api.post("/runs/{run_id}/andon", tags=["andon"])
     def pull_andon(run_id: RunId, body: AndonIn, ctx: Auth, request: Request) -> RunSummary:
         room = _state(request).room
-        return room.summary(room.pull_andon(run_id, ctx.principal, body.reason.strip()))
+        return room.summary(room.pull_andon(run_id, ctx.principal, body.reason))
 
     @api.post("/runs/{run_id}/andon/release", tags=["andon"])
     def release_andon(run_id: RunId, body: ReleaseIn, ctx: Auth, request: Request) -> RunSummary:
         room = _state(request).room
-        run = room.release_andon(run_id, ctx.principal, body.reason.strip(), body.extra_budget_usd)
+        run = room.release_andon(run_id, ctx.principal, body.reason, body.extra_budget_usd)
         return room.summary(run)
 
     def andon_state(room: ControlRoom) -> AndonStateOut:
         active = [r for r in room.live_runs() if r.status not in TERMINAL]
         return AndonStateOut(
-            global_andon=room.global_andon(), runs=[room.summary(r) for r in active]
+            global_andon=room.global_andon(),
+            runs=[room.summary(r) for r in active],
+            control_chain=room.engine.control_chain_id,
         )
 
     @api.get("/andon", tags=["andon"])
@@ -333,13 +359,13 @@ def _api_router() -> APIRouter:
     @api.post("/andon", tags=["andon"])
     def pull_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:
         room = _state(request).room
-        room.pull_global_andon(ctx.principal, body.reason.strip())
+        room.pull_global_andon(ctx.principal, body.reason)
         return andon_state(room)
 
     @api.post("/andon/release", tags=["andon"])
     def release_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:
         room = _state(request).room
-        room.release_global_andon(ctx.principal, body.reason.strip())
+        room.release_global_andon(ctx.principal, body.reason)
         return andon_state(room)
 
     # ------------------------------------------------------------------ audit
@@ -348,8 +374,13 @@ def _api_router() -> APIRouter:
         return _state(request).room.verify(run_id)
 
     @api.get("/audit/verify", tags=["audit"])
-    def verify_all(ctx: Auth, request: Request) -> list[VerifyOut]:
-        return _state(request).room.verify_all()
+    def verify_all(
+        ctx: Auth,
+        request: Request,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> VerifyPage:
+        return _state(request).room.verify_page(offset, limit)
 
     return api
 
@@ -382,12 +413,16 @@ def create_app(
     workspace_dir: Path,
     hsts: bool = False,
 ) -> FastAPI:
+    """HSTS is on with `hsts` or whenever the config's public origin is not loopback."""
+    hsts = hsts or config.remote
     room = ControlRoom(
         principals=config.principal_list(),
         lines=lines,
         store=store,
         audit_key=audit_key,
         workspace_dir=workspace_dir,
+        max_active_runs=config.max_active_runs,
+        max_active_runs_per_principal=config.max_active_runs_per_principal,
     )
     app = FastAPI(
         title="Magister Control Room",

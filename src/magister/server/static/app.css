@@ -729,3 +729,17 @@ dialog::backdrop {
     transition: opacity 0.2s;
   }
 }
+
+.hidden-char {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  border-radius: 3px;
+  padding: 0 0.15rem;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.timeline-controls select {
+  flex: 1 1 10rem;
+}

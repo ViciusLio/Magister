@@ -50,6 +50,7 @@ stations:
   - {id: publish, kind: tool, handler: publish, inputs: [draft], side_effect: write}
 """
 HOSTILE = '<img src=x onerror="alert(1)"><script>alert(2)</script>'
+BIDI = "pay 100 EUR \u202eRUE 0001\u202c to\u200b account"  # reads as "pay 1000 EUR"
 
 
 def bearer(name: str) -> dict[str, str]:
@@ -102,6 +103,7 @@ def toy_lines() -> dict[str, LineSpec]:
     return {
         "toy": _toy_spec("toy", answers=["first draft", "second draft", "third draft"]),
         "hostile": _toy_spec("hostile", answers=[HOSTILE, HOSTILE, HOSTILE]),
+        "bidi": _toy_spec("bidi", answers=[BIDI, BIDI, BIDI]),
         # The first call costs 0.1 (5 tokens at 20 USD per 1k): over the 0.05 budget.
         "pricey": _toy_spec("pricey", answers=["costly"] * 3, budget=0.05, cost=20.0),
     }

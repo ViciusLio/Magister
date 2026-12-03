@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -45,12 +46,16 @@ def _header(scope: Scope, name: bytes) -> str | None:
     return None
 
 
+_HOST = re.compile(r"^(?:\[(?P<v6>[0-9a-f:.]+)\]|(?P<name>[a-z0-9.-]+))(?::(?P<port>[0-9]{1,5}))?$")
+
+
 def _host_name(host_header: str) -> str:
-    """`example.org:8443` -> `example.org`; `[::1]:8000` -> `::1`."""
-    host = host_header.strip().lower()
-    if host.startswith("["):
-        return host[1 : host.find("]")] if "]" in host else host
-    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    """`example.org:8443` -> `example.org`; `[::1]:8000` -> `::1`. Anything else (user info,
+    a non-numeric or out-of-range port, several colons) -> "" so it is refused."""
+    match = _HOST.match(host_header.strip().lower())
+    if match is None or (match["port"] is not None and not 0 < int(match["port"]) < 65536):
+        return ""
+    return match["v6"] or match["name"] or ""
 
 
 async def _send_error(send: Send, status: int, code: str, message: str) -> None:

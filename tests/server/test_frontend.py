@@ -171,3 +171,46 @@ def test_hostile_content_is_shown_as_text_in_a_real_browser(live_server: str) ->
     finally:
         browser.close()
         pw.stop()
+
+
+def test_invisible_and_bidi_characters_are_shown_as_codes(live_server: str) -> None:
+    import httpx
+
+    auth = {"Authorization": f"Bearer {TOKENS['marco']}"}
+    rid = httpx.post(f"{live_server}/api/v1/runs", json={"line": "bidi"}, headers=auth).json()["id"]
+    for _ in range(3):  # a bit of history so the timeline has several pages and a filter
+        httpx.post(
+            f"{live_server}/api/v1/runs/{rid}/andon",
+            json={"reason": "r", "confirm": True},
+            headers=auth,
+        )
+        httpx.post(
+            f"{live_server}/api/v1/runs/{rid}/andon/release",
+            json={"reason": "r", "confirm": True},
+            headers=auth,
+        )
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 380, "height": 800})
+        page.goto(live_server + "/")
+        page.fill("#token", TOKENS["vera"])
+        page.click("button[type=submit]")
+        page.wait_for_selector("#tabs:not([hidden])")
+        page.goto(f"{live_server}/#/gates/{rid}")
+        page.wait_for_selector(".decision")
+        codes = page.locator("pre .hidden-char").all_inner_texts()
+        assert codes == ["\\u{202E}", "\\u{202C}", "\\u{200B}"]
+        assert "\u202e" not in page.inner_text("main pre")
+        assert page.locator(".chip-ok").count() == 2  # the hash still covers the stored text
+        page.goto(f"{live_server}/#/runs/{rid}")
+        page.wait_for_selector(".timeline")
+        page.select_option("#timeline-filter", "andon.,run.halted")
+        for _ in range(50):  # (wait_for_function would need eval, which our CSP forbids)
+            if page.locator(".timeline li").count() == 9:
+                break
+            page.wait_for_timeout(100)
+        types = page.locator(".timeline li .row .mono").all_inner_texts()
+        assert all(" andon." in x or " run.halted" in x for x in types), types
+    finally:
+        browser.close()
+        pw.stop()
