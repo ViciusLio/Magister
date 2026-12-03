@@ -7,6 +7,7 @@ Demos are not part of the core: installed packs register them in the entry point
 from __future__ import annotations
 
 import argparse
+import importlib
 import secrets
 import sys
 from collections.abc import Callable, Sequence
@@ -127,8 +128,7 @@ def _serve(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
-        import uvicorn
-
+        uvicorn = importlib.import_module("uvicorn")  # the server extra; not a core dependency
         from .server.app import app_from_config
     except ImportError:
         print("error: the server needs: pip install 'magister[server]'", file=sys.stderr)
