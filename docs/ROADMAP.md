@@ -27,6 +27,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
   malformed output covered by tests via script override; tool-timeout injection, dry-run / what-if and `--live` still to do (ADR 0003)
 - [x] Reference use case: retail sales Data Factory, `magister demo data` (ADR 0004 for the demo entry point)
+  - review fixes: deterministic `reconcile` before publication, `gate_profile`, note-dependent
+    revision via `SimulatedLLM` `When` entries, stricter line validation; ADR 0005 drafted (Proposed)
 - [~] HTML run report done (data pack); OTel docker-compose demo still to do
 
 ## Phase 2 — More packs
