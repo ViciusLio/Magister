@@ -1,0 +1,77 @@
+# Scripted answers of the simulated model, per station, in call order (ADR 0003).
+# The same script serves every persona: only the humans behave differently.
+# Planted error: the first propose_rules answer drops negative amounts, which are refunds.
+# generate_tests and inspect carry a spare answer, used when an Andon stops the station
+# mid-way and it runs again after the release.
+profile:
+  - |
+    Profiling done. Summary below.
+    ```json
+    {"summary": "Nine daily exports from three branches. Two encodings, two date styles, two decimal separators and different column names. Some rows are exact duplicates and some amounts are negative.",
+     "issues": [
+       {"code": "mixed_encodings", "severity": "warning", "detail": "Torino exports are Latin-1, the others UTF-8."},
+       {"code": "mixed_date_formats", "severity": "warning", "detail": "Milano uses ISO dates; Torino and Napoli use dd/mm/yyyy."},
+       {"code": "decimal_comma", "severity": "warning", "detail": "Torino writes amounts with a decimal comma."},
+       {"code": "exact_duplicates", "severity": "warning", "detail": "Some rows repeat exactly, a typical export glitch."},
+       {"code": "negative_amounts", "severity": "info", "detail": "Some rows have negative quantity and amount. Their business meaning should be confirmed."}
+     ]}
+    ```
+propose_rules:
+  - |
+    Here are the cleaning and mapping rules I propose.
+    ```json
+    {"target_schema": [
+       {"name": "branch", "type": "string"}, {"name": "date", "type": "date"},
+       {"name": "receipt_id", "type": "string"}, {"name": "sku", "type": "string"},
+       {"name": "product", "type": "string"}, {"name": "qty", "type": "integer"},
+       {"name": "amount", "type": "decimal"}],
+     "rules": [
+       {"id": "R1", "op": "map_columns", "why": "Unify the three header styles.",
+        "mapping": {"date": "date", "data": "date", "receipt_id": "receipt_id", "receipt": "receipt_id", "scontrino": "receipt_id", "sku": "sku", "codice": "sku", "product": "product", "prodotto": "product", "qty": "qty", "quantita": "qty", "amount": "amount", "importo": "amount"}},
+       {"id": "R2", "op": "parse_dates", "why": "Accept ISO and day-first dates, output ISO.", "formats": ["%Y-%m-%d", "%d/%m/%Y"]},
+       {"id": "R3", "op": "normalise_decimal_comma", "why": "Torino uses a decimal comma."},
+       {"id": "R4", "op": "drop_exact_duplicates", "why": "Exact repeats are export glitches."},
+       {"id": "R5", "op": "drop_negative_amounts", "why": "Negative amounts look like data entry errors; dropping them keeps revenue clean."}],
+     "rationale": "Normalise formats, remove glitches and invalid rows."}
+    ```
+  - |
+    Revised after the validator's note: negative amounts are refunds and stay.
+    ```json
+    {"target_schema": [
+       {"name": "branch", "type": "string"}, {"name": "date", "type": "date"},
+       {"name": "receipt_id", "type": "string"}, {"name": "sku", "type": "string"},
+       {"name": "product", "type": "string"}, {"name": "qty", "type": "integer"},
+       {"name": "amount", "type": "decimal"}, {"name": "is_refund", "type": "boolean"}],
+     "rules": [
+       {"id": "R1", "op": "map_columns", "why": "Unify the three header styles.",
+        "mapping": {"date": "date", "data": "date", "receipt_id": "receipt_id", "receipt": "receipt_id", "scontrino": "receipt_id", "sku": "sku", "codice": "sku", "product": "product", "prodotto": "product", "qty": "qty", "quantita": "qty", "amount": "amount", "importo": "amount"}},
+       {"id": "R2", "op": "parse_dates", "why": "Accept ISO and day-first dates, output ISO.", "formats": ["%Y-%m-%d", "%d/%m/%Y"]},
+       {"id": "R3", "op": "normalise_decimal_comma", "why": "Torino uses a decimal comma."},
+       {"id": "R4", "op": "drop_exact_duplicates", "why": "Exact repeats are export glitches."},
+       {"id": "R5", "op": "flag_refunds", "why": "Negative amounts are refunds: keep them, flag them, and let them reduce net revenue."}],
+     "rationale": "Normalise formats and remove export glitches; refunds are legitimate business events and are kept."}
+    ```
+  - |
+    ```json
+    {"target_schema": [{"name": "branch", "type": "string"}],
+     "rules": [{"id": "R1", "op": "map_columns", "why": "spare answer", "mapping": {"date": "date"}}],
+     "rationale": "Spare answer: only reached if a validator rejects twice."}
+    ```
+generate_tests:
+  - &tests |
+    Data tests for the consolidated dataset:
+    ```json
+    {"tests": [
+       {"id": "T1", "kind": "revenue_reconciles", "why": "Net revenue must match the sources."},
+       {"id": "T2", "kind": "row_count_reconciles", "why": "Every unique source row must arrive."},
+       {"id": "T3", "kind": "no_exact_duplicates", "why": "Glitches must be gone."},
+       {"id": "T4", "kind": "dates_are_iso", "why": "One date format downstream."}],
+     "rationale": "Reconcile with the sources and check the normalisations."}
+    ```
+  - *tests
+inspect:
+  - &comment |
+    ```json
+    {"comment": "I recomputed net revenue and row counts from the raw exports myself and ran every generated test. Any failed check means the clean dataset does not reconcile with its sources and should not be published as it is."}
+    ```
+  - *comment

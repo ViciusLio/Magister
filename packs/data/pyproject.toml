@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magister-data"
+version = "0.0.1"
+description = "Magister Data pack: the 'Retail sales consolidation' reference line and its offline demo."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Magister contributors" }]
+keywords = ["ai-agents", "human-in-the-loop", "data-quality", "magister"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+dependencies = [
+  "magister>=0.0.1",
+  "pydantic>=2.6",
+  "pyyaml>=6",
+  "opentelemetry-api>=1.25",
+]
+
+[project.entry-points."magister.demos"]
+data = "magister_data.demo:main"
+
+[project.urls]
+Homepage = "https://github.com/ViciusLio/Magister"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magister_data"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+ignore = ["UP042"]  # (str, Enum) keeps Python 3.10 support
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=magister_data --cov-report=term-missing"

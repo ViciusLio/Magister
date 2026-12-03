@@ -1,0 +1,416 @@
+"""Station handlers of the 'Retail sales consolidation' line.
+
+Tools are plain deterministic Python (csv + decimal). Agents compute facts in Python, ask the
+model for a structured JSON answer, and validate it before it becomes an artifact. The
+inspector never trusts the producers: it recomputes revenue from the raw exports itself.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import re
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+from magister import StationContext
+
+from .schemas import (
+    CANONICAL_COLUMNS,
+    DropExactDuplicates,
+    DropNegativeAmounts,
+    FlagRefunds,
+    InspectorNote,
+    MapColumns,
+    NormaliseDecimalComma,
+    ParseDates,
+    ProfileFindings,
+    RuleSet,
+    TestSuite,
+    parse_model_json,
+)
+
+CLEAN_FILE = "sales_clean.csv"
+_EXPORT_NAME = re.compile(r"^([a-z]+)_(\d{4}-\d{2}-\d{2})\.csv$")
+_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DMY = re.compile(r"^\d{2}/\d{2}/\d{4}$")
+_COMMA_DECIMAL = re.compile(r"^-?\d+,\d+$")
+_NEGATIVE = re.compile(r"^-\d")
+
+
+def _dumps(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False)
+
+
+def _feedback_block(feedback: list[str]) -> str:
+    if not feedback:
+        return ""
+    notes = "\n".join(f"- {n}" for n in feedback)
+    return f"\n\nA human validator rejected an earlier attempt. Their notes:\n{notes}"
+
+
+# ------------------------------------------------------------------- ingest
+def ingest(ctx: StationContext) -> Mapping[str, Any]:
+    """Read every daily export as text: detect encoding and delimiter, interpret nothing else."""
+    source = Path(ctx.initial["incoming_dir"])
+    files: list[dict[str, Any]] = []
+    for path in sorted(source.glob("*.csv")):
+        match = _EXPORT_NAME.match(path.name)
+        if not match:
+            raise ValueError(f"unexpected file name in the incoming folder: {path.name}")
+        data = path.read_bytes()
+        try:
+            text, encoding = data.decode("utf-8"), "utf-8"
+        except UnicodeDecodeError:
+            text, encoding = data.decode("latin-1"), "latin-1"
+        text = text.removeprefix("﻿")
+        first = text.split("\n", 1)[0]
+        delimiter = ";" if first.count(";") > first.count(",") else ","
+        rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+        if not rows:
+            raise ValueError(f"{path.name} is empty")
+        files.append(
+            {
+                "file": path.name,
+                "branch": match.group(1),
+                "day": match.group(2),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+                "encoding": encoding,
+                "delimiter": delimiter,
+                "header": rows[0],
+                "rows": rows[1:],
+            }
+        )
+    if not files:
+        raise ValueError(f"no CSV exports found in {source.name}")
+    return {
+        "exports": {
+            "files": files,
+            "file_count": len(files),
+            "row_count": sum(len(f["rows"]) for f in files),
+        }
+    }
+
+
+# ------------------------------------------------------------------ profile
+def profile_stats(exports: Mapping[str, Any]) -> dict[str, Any]:
+    per_file: list[dict[str, Any]] = []
+    for f in exports["files"]:
+        rows: list[list[str]] = f["rows"]
+        values = [v.strip() for r in rows for v in r]
+        per_file.append(
+            {
+                "file": f["file"],
+                "encoding": f["encoding"],
+                "delimiter": f["delimiter"],
+                "header": f["header"],
+                "rows": len(rows),
+                "exact_duplicates": len(rows) - len({tuple(r) for r in rows}),
+                "iso_dates": sum(bool(_ISO.match(v)) for v in values),
+                "day_first_dates": sum(bool(_DMY.match(v)) for v in values),
+                "comma_decimals": sum(bool(_COMMA_DECIMAL.match(v)) for v in values),
+                "negative_values": sum(bool(_NEGATIVE.match(v)) for v in values),
+            }
+        )
+    keys = ("rows", "exact_duplicates", "negative_values", "comma_decimals", "day_first_dates")
+    return {
+        "files": per_file,
+        "totals": {k: sum(int(p[k]) for p in per_file) for k in keys},
+        "encodings": sorted({p["encoding"] for p in per_file}),
+        "headers": sorted({",".join(p["header"]) for p in per_file}),
+    }
+
+
+PROFILE_SYSTEM = (
+    "You are a data profiling agent. You receive statistics computed from raw CSV exports. "
+    'Answer with one JSON object: {"summary": str, "issues": [{"code": str, '
+    '"severity": "info"|"warning"|"error", "detail": str}]}.'
+)
+
+
+def profile(ctx: StationContext) -> Mapping[str, Any]:
+    stats = profile_stats(ctx.inputs["ingest"]["exports"])
+    compact = {"totals": stats["totals"], "encodings": stats["encodings"]}
+    compact["headers"] = stats["headers"]
+    reply = ctx.llm.complete(system=PROFILE_SYSTEM, prompt=f"Statistics: {_dumps(compact)}")
+    findings = parse_model_json(reply.text, ProfileFindings)
+    return {"report": {"stats": stats, "findings": findings.model_dump(mode="json")}}
+
+
+# ------------------------------------------------------------ propose_rules
+RULES_SYSTEM = (
+    "You are a data engineering agent. Propose a target schema and cleaning rules for "
+    "consolidating branch sales exports. Allowed rule ops: map_columns, parse_dates, "
+    "normalise_decimal_comma, drop_exact_duplicates, drop_negative_amounts, flag_refunds. "
+    'Answer with one JSON object: {"target_schema": [...], "rules": [...], "rationale": str}.'
+)
+
+
+def propose_rules(ctx: StationContext) -> Mapping[str, Any]:
+    exports = ctx.inputs["ingest"]["exports"]
+    samples = {
+        f["branch"]: {"header": f["header"], "sample": f["rows"][:2]}
+        for f in reversed(exports["files"])  # earliest day wins
+    }
+    prompt = f"Branch exports: {_dumps(samples)}" + _feedback_block(ctx.feedback)
+    reply = ctx.llm.complete(system=RULES_SYSTEM, prompt=prompt)
+    ruleset = parse_model_json(reply.text, RuleSet)
+    return {
+        "rules": {
+            "ruleset": ruleset.model_dump(mode="json"),
+            "attempt": ctx.attempt,
+            "feedback_considered": list(ctx.feedback),
+        }
+    }
+
+
+# ---------------------------------------------------------------- transform
+def _approved_ruleset(inputs: Mapping[str, Any]) -> RuleSet:
+    return RuleSet.model_validate(inputs["propose_rules"]["rules"]["ruleset"])
+
+
+def _column_index(header: list[str], mapping: Mapping[str, str], file: str) -> dict[str, int]:
+    folded = {k.strip().casefold(): v for k, v in mapping.items()}
+    index: dict[str, int] = {}
+    for i, name in enumerate(header):
+        target = folded.get(name.strip().casefold())
+        if target is not None:
+            index[target] = i
+    missing = [c for c in CANONICAL_COLUMNS if c not in index]
+    if missing:
+        raise ValueError(f"{file}: no source column mapped to {', '.join(missing)}")
+    return index
+
+
+def render_csv(columns: list[str], rows: list[list[Any]]) -> bytes:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(columns)
+    writer.writerows(rows)
+    return buffer.getvalue().encode("utf-8")
+
+
+def transform(ctx: StationContext) -> Mapping[str, Any]:
+    """Apply exactly the approved rules, nothing more, and stage the clean CSV."""
+    ruleset = _approved_ruleset(ctx.inputs)
+    ops = {type(r) for r in ruleset.rules}
+    mapping = next(r for r in ruleset.rules if isinstance(r, MapColumns)).mapping
+    formats = [f for r in ruleset.rules if isinstance(r, ParseDates) for f in r.formats]
+    if not formats:
+        raise ValueError("the approved rules do not say how to parse dates")
+    flag_refunds = FlagRefunds in ops
+    columns = ["branch", *CANONICAL_COLUMNS] + (["is_refund"] if flag_refunds else [])
+    dropped = {"exact_duplicates": 0, "negative_amounts": 0}
+    out: list[list[Any]] = []
+    for f in ctx.inputs["ingest"]["exports"]["files"]:
+        idx = _column_index(f["header"], mapping, f["file"])
+        seen: set[tuple[str, ...]] = set()
+        for raw in f["rows"]:
+            key = tuple(raw)
+            if DropExactDuplicates in ops:
+                if key in seen:
+                    dropped["exact_duplicates"] += 1
+                    continue
+                seen.add(key)
+            day = _parse_date(raw[idx["date"]].strip(), formats, f["file"])
+            text = raw[idx["amount"]].strip()
+            if NormaliseDecimalComma in ops:
+                text = text.replace(",", ".")
+            try:
+                amount = Decimal(text)
+                qty = int(raw[idx["qty"]])
+            except (InvalidOperation, ValueError) as exc:
+                raise ValueError(f"{f['file']}: cannot read amount/qty {text!r}") from exc
+            if DropNegativeAmounts in ops and amount < 0:
+                dropped["negative_amounts"] += 1
+                continue
+            row: list[Any] = [
+                f["branch"], day, raw[idx["receipt_id"]].strip(), raw[idx["sku"]].strip(),
+                raw[idx["product"]].strip(), qty, f"{amount:.2f}",
+            ]  # fmt: skip
+            if flag_refunds:
+                row.append(amount < 0)
+            out.append(row)
+    out.sort(key=lambda r: (r[0], r[1], r[2]))
+    content = render_csv(columns, out)
+    staging = Path(ctx.initial["staging_dir"])
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / CLEAN_FILE).write_bytes(content)
+    return {
+        "dataset": {
+            "columns": columns,
+            "rows": out,
+            "row_count": len(out),
+            "net_revenue": f"{sum((Decimal(r[6]) for r in out), Decimal('0')):.2f}",
+            "dropped": dropped,
+            "staged_file": {"name": CLEAN_FILE, "sha256": hashlib.sha256(content).hexdigest()},
+        }
+    }
+
+
+def _parse_date(value: str, formats: Sequence[str], file: str) -> str:
+    for fmt in formats:
+        try:
+            return datetime.strptime(value, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f"{file}: date {value!r} matches none of the approved formats")
+
+
+# ----------------------------------------------------------- generate_tests
+TESTS_SYSTEM = (
+    "You are a data quality agent. Write data tests for the consolidated dataset. Allowed "
+    "kinds: revenue_reconciles, row_count_reconciles, no_exact_duplicates, dates_are_iso, "
+    'refunds_preserved. Answer with one JSON object: {"tests": [...], "rationale": str}.'
+)
+
+
+def generate_tests(ctx: StationContext) -> Mapping[str, Any]:
+    ruleset = _approved_ruleset(ctx.inputs)
+    dataset = ctx.inputs["transform"]["dataset"]
+    facts = {
+        "rules": [f"{r.id}:{r.op}" for r in ruleset.rules],
+        "columns": dataset["columns"],
+        "row_count": dataset["row_count"],
+    }
+    reply = ctx.llm.complete(system=TESTS_SYSTEM, prompt=f"Dataset facts: {_dumps(facts)}")
+    suite = parse_model_json(reply.text, TestSuite)
+    return {"suite": suite.model_dump(mode="json")}
+
+
+# ------------------------------------------------------------------ inspect
+INSPECT_SYSTEM = (
+    "You are an independent inspector. You did not produce this data. Comment on the check "
+    'results you receive. Answer with one JSON object: {"comment": str}.'
+)
+
+
+def _lenient_amount(text: str) -> Decimal:
+    """The inspector's own reading of an amount, independent of the approved rules."""
+    value = text.strip()
+    if "," in value and "." not in value:
+        value = value.replace(",", ".")
+    return Decimal(value)
+
+
+def expected_totals(exports: Mapping[str, Any], mapping: Mapping[str, str]) -> dict[str, Any]:
+    """Recompute from the raw exports: unique rows, refunds included."""
+    rows = 0
+    negatives = 0
+    revenue = Decimal("0")
+    for f in exports["files"]:
+        idx = _column_index(f["header"], mapping, f["file"])
+        for raw in dict.fromkeys(tuple(r) for r in f["rows"]):
+            amount = _lenient_amount(raw[idx["amount"]])
+            rows += 1
+            negatives += amount < 0
+            revenue += amount
+    return {"rows": rows, "refund_rows": negatives, "net_revenue": f"{revenue:.2f}"}
+
+
+def inspect(ctx: StationContext) -> Mapping[str, Any]:
+    ruleset = _approved_ruleset(ctx.inputs)
+    mapping = next(r for r in ruleset.rules if isinstance(r, MapColumns)).mapping
+    dataset = ctx.inputs["transform"]["dataset"]
+    suite = TestSuite.model_validate(ctx.inputs["generate_tests"]["suite"])
+    expected = expected_totals(ctx.inputs["ingest"]["exports"], mapping)
+    rows: list[list[Any]] = dataset["rows"]
+    amount_at = dataset["columns"].index("amount")
+    clean_refunds = sum(Decimal(r[amount_at]) < 0 for r in rows)
+
+    def check(cid: str, kind: str, passed: bool, detail: str) -> dict[str, Any]:
+        return {"id": cid, "kind": kind, "passed": passed, "detail": detail}
+
+    revenue_ok = dataset["net_revenue"] == expected["net_revenue"]
+    revenue_detail = (
+        f"clean net revenue {dataset['net_revenue']} vs {expected['net_revenue']} "
+        "recomputed from the raw exports"
+    )
+    checks = [check("I1", "independent_revenue", revenue_ok, revenue_detail)]
+    for test in suite.tests:
+        if test.kind == "revenue_reconciles":
+            checks.append(check(test.id, test.kind, revenue_ok, revenue_detail))
+        elif test.kind == "row_count_reconciles":
+            ok = dataset["row_count"] == expected["rows"]
+            detail = f"{dataset['row_count']} clean rows vs {expected['rows']} unique raw rows"
+            checks.append(check(test.id, test.kind, ok, detail))
+        elif test.kind == "no_exact_duplicates":
+            dupes = len(rows) - len({_dumps(r) for r in rows})
+            checks.append(check(test.id, test.kind, dupes == 0, f"{dupes} duplicate rows"))
+        elif test.kind == "dates_are_iso":
+            bad = sum(not _ISO.match(str(r[1])) for r in rows)
+            checks.append(check(test.id, test.kind, bad == 0, f"{bad} non-ISO dates"))
+        else:  # refunds_preserved
+            ok = clean_refunds == expected["refund_rows"]
+            detail = (
+                f"{clean_refunds} refund rows kept of {expected['refund_rows']} in the raw data"
+            )
+            checks.append(check(test.id, test.kind, ok, detail))
+    verdict = "pass" if all(c["passed"] for c in checks) else "fail"
+    results = [{k: c[k] for k in ("id", "passed", "detail")} for c in checks]
+    reply = ctx.llm.complete(system=INSPECT_SYSTEM, prompt=f"Check results: {_dumps(results)}")
+    note = parse_model_json(reply.text, InspectorNote)
+    return {
+        "verdict": {
+            "verdict": verdict,  # computed from the checks; the model cannot override it
+            "checks": checks,
+            "expected": expected,
+            "clean": {"rows": dataset["row_count"], "net_revenue": dataset["net_revenue"]},
+            "comment": note.comment,
+        }
+    }
+
+
+# ---------------------------------------------------------------- catalogue
+def catalogue(ctx: StationContext) -> Mapping[str, Any]:
+    """Publish the approved dataset with its documentation and lineage.
+
+    It runs only after a human approved publication at gate_publish. It reads only tool
+    output and human-approved rules: the advisory AI outputs never reach a write station.
+    """
+    dataset = ctx.inputs["transform"]["dataset"]
+    content = render_csv(dataset["columns"], dataset["rows"])
+    sha = hashlib.sha256(content).hexdigest()
+    if sha != dataset["staged_file"]["sha256"]:
+        raise ValueError("the dataset differs from the one staged by transform")
+    ruleset = _approved_ruleset(ctx.inputs)
+    entry = {
+        "dataset": "retail_sales_consolidated",
+        "file": CLEAN_FILE,
+        "sha256": sha,
+        "columns": dataset["columns"],
+        "row_count": dataset["row_count"],
+        "net_revenue": dataset["net_revenue"],
+        "lineage": {
+            "sources": [
+                {"file": f["file"], "sha256": f["sha256"], "encoding": f["encoding"]}
+                for f in ctx.inputs["ingest"]["exports"]["files"]
+            ],
+            "rules": [f"{r.id}:{r.op}" for r in ruleset.rules],
+            "dropped": dataset["dropped"],
+        },
+    }
+    publish = Path(ctx.initial["publish_dir"])
+    publish.mkdir(parents=True, exist_ok=True)
+    (publish / CLEAN_FILE).write_bytes(content)
+    (publish / "catalogue.json").write_text(
+        json.dumps(entry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return {"entry": entry}
+
+
+HANDLERS = {
+    "data.ingest": ingest,
+    "data.profile": profile,
+    "data.propose_rules": propose_rules,
+    "data.transform": transform,
+    "data.generate_tests": generate_tests,
+    "data.inspect": inspect,
+    "data.catalogue": catalogue,
+}

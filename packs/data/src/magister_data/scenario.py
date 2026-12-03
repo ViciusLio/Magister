@@ -1,0 +1,355 @@
+"""Assemble the engine for the retail demo and drive one run with a persona and the manager."""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from importlib.resources import files
+from pathlib import Path
+from typing import Any, TextIO
+
+import yaml
+from magister import (
+    AuditIntegrityError,
+    AuditRecord,
+    Engine,
+    LineDef,
+    Run,
+    RunStatus,
+    SimClock,
+    SimulatedLLM,
+    SqliteAuditStore,
+    verify_records,
+)
+from magister.engine import TERMINAL
+from magister.llm import LLMResponse
+from opentelemetry import trace
+
+from .console import Timeline
+from .generator import GroundTruth, generate
+from .handlers import HANDLERS
+from .personas import ARCHITECT, MANAGER, PERSONAS, Persona, Verdict, make_persona
+
+tracer = trace.get_tracer("magister_data")
+
+MARKER = ".magister-demo"
+EXPECTED: dict[str, RunStatus] = {
+    "careful": RunStatus.COMPLETED,  # Gate 1 catches the planted error, the agent revises
+    "hasty": RunStatus.REJECTED,  # the inspector catches it, Gate 2 stops publication
+    "absent": RunStatus.AWAITING_GATE,  # nobody decides: the run waits, never auto-approves
+}
+SPIKE_STATION = "generate_tests"
+SPIKE_FACTOR = 40.0
+EXTRA_BUDGET_USD = 0.05
+
+
+def load_line() -> LineDef:
+    text = files("magister_data").joinpath("retail_sales.line.yaml").read_text(encoding="utf-8")
+    return LineDef.from_yaml(text)
+
+
+def load_script() -> dict[str, list[str]]:
+    text = files("magister_data").joinpath("sim_script.yaml").read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    return {str(k): [str(a) for a in v] for k, v in data.items()}
+
+
+class CostSpike:
+    """Chaos injection: the first call of one station costs `factor` times the normal price."""
+
+    provider = "simulated"
+
+    def __init__(self, inner: SimulatedLLM, *, station: str, factor: float) -> None:
+        self._inner = inner
+        self._station = station
+        self._factor = factor
+        self.fired = False
+
+    def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        if self.fired or station_id != self._station:
+            return self._inner.complete(system=system, prompt=prompt, station_id=station_id)
+        self.fired = True
+        self._inner.cost_multiplier = self._factor
+        try:
+            return self._inner.complete(system=system, prompt=prompt, station_id=station_id)
+        finally:
+            self._inner.cost_multiplier = 1.0
+
+
+class ObservedAuditStore:
+    """Delegates to a real store and tells listeners about every appended record."""
+
+    def __init__(self, inner: SqliteAuditStore, listener: Callable[[AuditRecord], None]) -> None:
+        self._inner = inner
+        self._listener = listener
+
+    def append(self, record: AuditRecord) -> None:
+        self._inner.append(record)
+        self._listener(record)
+
+    def records(self, run_id: str) -> list[AuditRecord]:
+        return self._inner.records(run_id)
+
+    def run_ids(self) -> list[str]:
+        return self._inner.run_ids()
+
+
+@dataclass(frozen=True)
+class Workspace:
+    root: Path
+
+    @property
+    def incoming(self) -> Path:
+        return self.root / "incoming"
+
+    @property
+    def staging(self) -> Path:
+        return self.root / "staging"
+
+    @property
+    def published(self) -> Path:
+        return self.root / "published"
+
+    @property
+    def audit_db(self) -> Path:
+        return self.root / "audit.db"
+
+    @property
+    def report(self) -> Path:
+        return self.root / "report.html"
+
+    def prepare(self) -> None:
+        """Use an empty folder, or one this demo created before (its outputs are replaced)."""
+        if self.root.exists() and any(self.root.iterdir()):
+            if not (self.root / MARKER).is_file():
+                raise ValueError(f"{self.root} is not empty; choose an empty or new folder")
+            for sub in (self.incoming, self.staging, self.published):
+                shutil.rmtree(sub, ignore_errors=True)
+            self.audit_db.unlink(missing_ok=True)
+            self.report.unlink(missing_ok=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / MARKER).write_text("created by `magister demo data`\n", encoding="utf-8")
+
+
+@dataclass
+class Narrative:
+    after_seq: int
+    who: str
+    text: str
+
+
+@dataclass
+class ScenarioResult:
+    run: Run
+    persona: str
+    validator: str
+    chaos: bool
+    seed: int
+    workspace: Workspace
+    truth: GroundTruth
+    records: list[AuditRecord]
+    audit_ok: bool
+    audit_head: str
+    audit_error: str
+    narrative: list[Narrative] = field(default_factory=list)
+
+    @property
+    def status(self) -> RunStatus:
+        return self.run.status
+
+    @property
+    def expected(self) -> RunStatus:
+        return EXPECTED[self.persona]
+
+    @property
+    def as_expected(self) -> bool:
+        return self.status is self.expected
+
+    @property
+    def published(self) -> bool:
+        return (self.workspace.published / "catalogue.json").is_file()
+
+    @property
+    def exit_code(self) -> int:
+        if not self.audit_ok:
+            return 2
+        return 0 if self.as_expected else 1
+
+
+def run_scenario(
+    out_dir: Path,
+    *,
+    persona: str = "careful",
+    chaos: bool = False,
+    seed: int = 7,
+    out: TextIO | None = None,
+    script: Mapping[str, Sequence[str]] | None = None,
+) -> ScenarioResult:
+    """Generate the data, run the line with a simulated model and humans, verify the audit."""
+    if persona not in PERSONAS:
+        raise ValueError(f"unknown persona '{persona}'")
+    ws = Workspace(out_dir)
+    ws.prepare()
+    timeline = Timeline(out)
+    narrative: list[Narrative] = []
+    last_seq = [-1]
+
+    def on_record(rec: AuditRecord) -> None:
+        last_seq[0] = rec.seq
+        timeline.record(rec)
+
+    def say(who: str, text: str) -> None:
+        narrative.append(Narrative(last_seq[0], who, text))
+        timeline.say(who, text)
+
+    with tracer.start_as_current_span(
+        "magister_data.demo",
+        attributes={"magister.persona": persona, "magister.chaos": chaos, "magister.seed": seed},
+    ):
+        truth = generate(ws.incoming, seed=seed)
+        timeline.banner(
+            f"Retail sales consolidation | persona {persona} | chaos {'on' if chaos else 'off'} "
+            f"| seed {seed}"
+        )
+        say("generator", f"{len(truth.files)} exports from 3 branches in {ws.incoming}")
+        sim = SimulatedLLM(dict(script) if script is not None else load_script())
+        spike = CostSpike(sim, station=SPIKE_STATION, factor=SPIKE_FACTOR) if chaos else None
+        reviewer = make_persona(persona)
+        sqlite = SqliteAuditStore(ws.audit_db)
+        try:
+            engine = Engine(
+                HANDLERS,
+                llm=spike if spike is not None else sim,
+                audit_store=ObservedAuditStore(sqlite, on_record),
+                clock=SimClock(),
+                simulated=True,
+                directory={
+                    p.id: p for p in (ARCHITECT, MANAGER, *(c.principal for c in PERSONAS.values()))
+                },
+            )
+            run = engine.start(
+                load_line(),
+                triggered_by=ARCHITECT,
+                initial={
+                    "incoming_dir": str(ws.incoming),
+                    "staging_dir": str(ws.staging),
+                    "publish_dir": str(ws.published),
+                },
+                run_id=f"retail-{persona}{'-chaos' if chaos else ''}-seed{seed}",
+            )
+            _drive(engine, run, reviewer, say)
+            if run.status is RunStatus.AWAITING_GATE:
+                assert run.pending_gate is not None  # noqa: S101
+                say(
+                    "magister",
+                    f"run waits at {run.pending_gate.gate_id}: gates never auto-approve "
+                    f"({reviewer.principal.id} did not decide)",
+                )
+            if spike is not None and not spike.fired:
+                say("chaos", f"cost spike armed for {SPIKE_STATION}, but the run never got there")
+            records = sqlite.records(run.id)
+        finally:
+            sqlite.close()
+
+        # Verify from disk, as `magister audit verify --db` does, plus the in-process head.
+        ok, head, error = True, "", ""
+        fresh = SqliteAuditStore(ws.audit_db)
+        try:
+            head = verify_records(
+                fresh.records(run.id),
+                expect_head=run.audit.head,
+                require_sealed=run.status in TERMINAL,
+            )
+        except AuditIntegrityError as exc:
+            ok, error = False, str(exc)
+        finally:
+            fresh.close()
+        verdict = f"OK, {len(records)} records, head {head[:16]}" if ok else f"FAILED: {error}"
+        say("audit", f"chain verification {verdict}")
+
+    return ScenarioResult(
+        run=run,
+        persona=persona,
+        validator=reviewer.principal.id,
+        chaos=chaos,
+        seed=seed,
+        workspace=ws,
+        truth=truth,
+        records=records,
+        audit_ok=ok,
+        audit_head=head,
+        audit_error=error,
+        narrative=narrative,
+    )
+
+
+def _drive(engine: Engine, run: Run, reviewer: Persona, say: Callable[[str, str], None]) -> None:
+    """Act as the people around the line until the run ends or waits for someone absent."""
+    for _ in range(20):  # a safety bound; a normal story needs a handful of steps
+        if run.status is RunStatus.STOPPED:
+            andon = run.andon
+            if andon is None or andon.reason != "budget_exceeded":
+                return
+            say(
+                MANAGER.id,
+                f"checks the cost spike (spent ${run.cost_usd:.4f} of ${run.budget_usd or 0:.4f}): "
+                "a one-off pricing anomaly, not a runaway agent",
+            )
+            engine.release_andon(
+                run,
+                MANAGER,
+                "cost spike reviewed: one-off anomaly, extra budget granted",
+                extra_budget_usd=EXTRA_BUDGET_USD,
+            )
+            continue
+        if run.status is not RunStatus.AWAITING_GATE or run.pending_gate is None:
+            return
+        request = run.pending_gate
+        verdict: Verdict | None = reviewer.review(run)
+        if verdict is None:
+            return
+        say(reviewer.principal.id, verdict.reasoning)
+        engine.decide(
+            run,
+            request.id,
+            principal=reviewer.principal,
+            decision=verdict.decision,
+            note=verdict.note,
+            seen_sha256=request.content_sha256,  # bind the decision to what was read
+        )
+
+
+def describe_outcome(result: ScenarioResult) -> str:
+    run = result.run
+    if result.persona == "careful" and run.status is RunStatus.COMPLETED:
+        return (
+            "Gate 1 caught the planted error (refunds dropped); the agent revised the rules, "
+            "the inspector passed every check and the dataset was published."
+        )
+    if result.persona == "hasty" and run.status is RunStatus.REJECTED:
+        return (
+            "Gate 1 approved the faulty rules, but the independent inspector flagged the revenue "
+            "mismatch and Gate 2 stopped publication: defence in depth."
+        )
+    if result.persona == "absent" and run.status is RunStatus.AWAITING_GATE:
+        return "Nobody decided at Gate 1, so the run is waiting there. Gates never auto-approve."
+    return f"Unexpected outcome: {run.status.value} ({run.end_reason or 'no reason recorded'})."
+
+
+def facts(result: ScenarioResult) -> dict[str, Any]:
+    """Key numbers for the summary and the report."""
+    andon = [r for r in result.records if r.type in ("andon.pulled", "andon.released")]
+    return {
+        "status": result.status.value,
+        "expected": result.expected.value,
+        "cost_usd": result.run.cost_usd,
+        "budget_usd": result.run.budget_usd,
+        "llm_calls": sum(r.type == "llm.call" for r in result.records),
+        "gate_decisions": sum(r.type == "gate.decided" for r in result.records),
+        "andon_events": len(andon),
+        "published": result.published,
+        "truth_net_revenue": f"{result.truth.net_revenue:.2f}",
+        "truth_refunds": result.truth.refunds,
+        "truth_duplicates": result.truth.duplicates,
+    }

@@ -1,0 +1,55 @@
+# Data Factory reference line: "Retail sales consolidation" (ADR 0003).
+#
+# Engine rules this line relies on (all enforced at load time or at run time):
+# - AI stations (agent, inspector) are side-effect `read`; tools declare side_effect explicitly.
+# - A station reviewed by a gate stays `proposed` until a human approves it, and nothing reads
+#   proposed artifacts. No AI output may reach a `write` station without an earlier gate.
+#   So advisory AI outputs (the profile report, the generated tests and the inspector verdict)
+#   inform the humans at the gates but never feed a tool: only human-approved rules drive
+#   `transform`, and `catalogue` publishes nothing an unreviewed model produced.
+# - Gates also stop the line by position: nothing after gate_publish runs until a human approves.
+# - Rejections at gate_rules go back to propose_rules (read only, so no side effect replays).
+name: retail_sales_consolidation
+version: 1
+budget_usd: 0.03
+separation_of_duties: true
+stations:
+  - id: ingest
+    kind: tool
+    handler: data.ingest
+    side_effect: read
+  - id: profile
+    kind: agent
+    handler: data.profile
+    inputs: [ingest]
+  - id: propose_rules
+    kind: agent
+    handler: data.propose_rules
+    inputs: [ingest]
+  - id: gate_rules
+    kind: gate
+    reviews: [propose_rules]
+    on_reject: propose_rules
+    max_retries: 2
+  - id: transform
+    kind: tool
+    handler: data.transform
+    inputs: [ingest, propose_rules]
+    side_effect: write
+  - id: generate_tests
+    kind: agent
+    handler: data.generate_tests
+    inputs: [propose_rules, transform]
+  - id: inspect
+    kind: inspector
+    handler: data.inspect
+    inputs: [ingest, propose_rules, transform, generate_tests]
+  - id: gate_publish
+    kind: gate
+    reviews: [inspect]
+    on_reject: end
+  - id: catalogue
+    kind: tool
+    handler: data.catalogue
+    inputs: [ingest, propose_rules, transform]
+    side_effect: write
