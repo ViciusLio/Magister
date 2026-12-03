@@ -58,10 +58,19 @@ def test_run_pauses_at_the_gate_then_completes_after_approval(
     assert run.artifacts.current("publish")[0].payload == "first draft"
     run.audit.verify()
     assert types(run) == [
-        "run.started", "station.started", "llm.call", "artifact.proposed",
-        "artifact.proposed", "station.finished", "gate.requested", "gate.decided", "station.started", "artifact.released",
-        "station.finished", "run.completed",
-    ]  # fmt: skip
+        "run.started",
+        "station.started",
+        "llm.call",
+        "artifact.proposed",
+        "artifact.proposed",
+        "station.finished",
+        "gate.requested",
+        "gate.decided",
+        "station.started",
+        "artifact.released",
+        "station.finished",
+        "run.completed",
+    ]
 
 
 def test_audit_holds_hashes_not_payloads(engine: Engine, line: LineDef) -> None:
