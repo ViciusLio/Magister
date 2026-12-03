@@ -199,6 +199,7 @@ def run_scenario(
     seed: int = 7,
     out: TextIO | None = None,
     script: Mapping[str, Sequence[ScriptEntry]] | None = None,
+    prepare_incoming: Callable[[Path], None] | None = None,
 ) -> ScenarioResult:
     """Generate the data, run the line with a simulated model and humans, verify the audit."""
     if persona not in PERSONAS:
@@ -222,6 +223,8 @@ def run_scenario(
         attributes={"magister.persona": persona, "magister.chaos": chaos, "magister.seed": seed},
     ):
         truth = generate(ws.incoming, seed=seed)
+        if prepare_incoming is not None:  # tests use it to plant hostile data
+            prepare_incoming(ws.incoming)
         timeline.banner(
             f"Retail sales consolidation | persona {persona} | chaos {'on' if chaos else 'off'} "
             f"| seed {seed}"

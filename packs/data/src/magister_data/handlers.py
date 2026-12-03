@@ -11,10 +11,12 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
+import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,64 @@ _DMY = re.compile(r"^\d{2}/\d{2}/\d{4}$")
 _COMMA_DECIMAL = re.compile(r"^-?\d+,\d+$")
 _NEGATIVE = re.compile(r"^-\d")
 
+# Input bounds: exports are untrusted data, so size and values are capped before use.
+MAX_FILES = 500
+MAX_FILE_BYTES = 5_000_000
+MAX_ROWS_PER_FILE = 50_000
+MAX_COLUMNS = 50
+MAX_FIELD_CHARS = 200
+MAX_ABS_AMOUNT = Decimal("1000000")
+MAX_ABS_QTY = 10_000
+_AMOUNT = re.compile(r"^-?[0-9]{1,9}(\.[0-9]{1,4})?$")  # no exponents, no inf/nan
+_QTY = re.compile(r"^-?[0-9]{1,6}$")
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_PLAIN_NUMBER = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
+
+
+def parse_amount(text: str, file: str) -> Decimal:
+    """A plain decimal with a dot, finite and within MAX_ABS_AMOUNT, or ValueError."""
+    value = text.strip()
+    if not _AMOUNT.match(value):
+        raise ValueError(f"{file}: amount {value[:40]!r} is not a plain decimal")
+    amount = Decimal(value)
+    if abs(amount) > MAX_ABS_AMOUNT:
+        raise ValueError(f"{file}: amount {value!r} is out of range")
+    return amount
+
+
+def parse_qty(text: str, file: str) -> int:
+    value = text.strip()
+    if not _QTY.match(value) or abs(int(value)) > MAX_ABS_QTY:
+        raise ValueError(f"{file}: quantity {value[:40]!r} is not a sane integer")
+    return int(value)
+
+
+def safe_cell(value: Any) -> Any:
+    """Neutralise spreadsheet formulas: text starting with = + - @ TAB CR gets a leading quote."""
+    risky = isinstance(value, str) and value.startswith(_FORMULA_START)
+    return "'" + value if risky and not _PLAIN_NUMBER.match(value) else value
+
+
+def write_files_atomically(folder: Path, contents: Mapping[str, bytes]) -> None:
+    """Write every file or none: temp files first, then renames; clean up on any failure."""
+    folder.mkdir(parents=True, exist_ok=True)
+    temps: dict[str, Path] = {}
+    done: list[Path] = []
+    try:
+        for name, data in contents.items():
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", dir=folder)
+            temps[name] = Path(tmp_name)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+        for name, tmp_path in temps.items():
+            target = folder / name
+            os.replace(tmp_path, target)
+            done.append(target)
+    except BaseException:
+        for path in [*temps.values(), *done]:
+            path.unlink(missing_ok=True)
+        raise
+
 
 def _dumps(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False)
@@ -59,10 +119,15 @@ def ingest(ctx: StationContext) -> Mapping[str, Any]:
     """Read every daily export as text: detect encoding and delimiter, interpret nothing else."""
     source = Path(ctx.initial["incoming_dir"])
     files: list[dict[str, Any]] = []
-    for path in sorted(source.glob("*.csv")):
+    paths = sorted(source.glob("*.csv"))
+    if len(paths) > MAX_FILES:
+        raise ValueError(f"too many exports ({len(paths)} > {MAX_FILES})")
+    for path in paths:
         match = _EXPORT_NAME.match(path.name)
-        if not match:
-            raise ValueError(f"unexpected file name in the incoming folder: {path.name}")
+        if not match or path.is_symlink() or not path.is_file():
+            raise ValueError(f"unexpected entry in the incoming folder: {path.name[:80]!r}")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f"{path.name} is larger than {MAX_FILE_BYTES} bytes")
         data = path.read_bytes()
         try:
             text, encoding = data.decode("utf-8"), "utf-8"
@@ -74,6 +139,11 @@ def ingest(ctx: StationContext) -> Mapping[str, Any]:
         rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
         if not rows:
             raise ValueError(f"{path.name} is empty")
+        if len(rows) - 1 > MAX_ROWS_PER_FILE:
+            raise ValueError(f"{path.name} has more than {MAX_ROWS_PER_FILE} rows")
+        for line, row in enumerate(rows, start=1):
+            if len(row) > MAX_COLUMNS or any(len(cell) > MAX_FIELD_CHARS for cell in row):
+                raise ValueError(f"{path.name}: line {line} has too many or too long fields")
         files.append(
             {
                 "file": path.name,
@@ -199,8 +269,8 @@ def _column_index(header: list[str], mapping: Mapping[str, str], file: str) -> d
 def render_csv(columns: list[str], rows: list[list[Any]]) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(columns)
-    writer.writerows(rows)
+    writer.writerow([safe_cell(c) for c in columns])
+    writer.writerows([safe_cell(c) for c in row] for row in rows)
     return buffer.getvalue().encode("utf-8")
 
 
@@ -230,11 +300,8 @@ def transform(ctx: StationContext) -> Mapping[str, Any]:
             text = raw[idx["amount"]].strip()
             if NormaliseDecimalComma in ops:
                 text = text.replace(",", ".")
-            try:
-                amount = Decimal(text)
-                qty = int(raw[idx["qty"]])
-            except (InvalidOperation, ValueError) as exc:
-                raise ValueError(f"{f['file']}: cannot read amount/qty {text!r}") from exc
+            amount = parse_amount(text, f["file"])
+            qty = parse_qty(raw[idx["qty"]], f["file"])
             if DropNegativeAmounts in ops and amount < 0:
                 dropped["negative_amounts"] += 1
                 continue
@@ -246,20 +313,19 @@ def transform(ctx: StationContext) -> Mapping[str, Any]:
                 row.append(amount < 0)
             out.append(row)
     out.sort(key=lambda r: (r[0], r[1], r[2]))
+    # Everything is computed and validated before anything touches the disk.
+    net_revenue = f"{sum((Decimal(r[6]) for r in out), Decimal('0')):.2f}"
     content = render_csv(columns, out)
-    staging = Path(ctx.initial["staging_dir"])
-    staging.mkdir(parents=True, exist_ok=True)
-    (staging / CLEAN_FILE).write_bytes(content)
-    return {
-        "dataset": {
-            "columns": columns,
-            "rows": out,
-            "row_count": len(out),
-            "net_revenue": f"{sum((Decimal(r[6]) for r in out), Decimal('0')):.2f}",
-            "dropped": dropped,
-            "staged_file": {"name": CLEAN_FILE, "sha256": hashlib.sha256(content).hexdigest()},
-        }
+    dataset = {
+        "columns": columns,
+        "rows": out,
+        "row_count": len(out),
+        "net_revenue": net_revenue,
+        "dropped": dropped,
+        "staged_file": {"name": CLEAN_FILE, "sha256": hashlib.sha256(content).hexdigest()},
     }
+    write_files_atomically(Path(ctx.initial["staging_dir"]), {CLEAN_FILE: content})
+    return {"dataset": dataset}
 
 
 def _parse_date(value: str, formats: Sequence[str], file: str) -> str:
@@ -304,7 +370,7 @@ def _lenient_amount(text: str) -> Decimal:
     value = text.strip()
     if "," in value and "." not in value:
         value = value.replace(",", ".")
-    return Decimal(value)
+    return parse_amount(value, "raw export")
 
 
 def expected_totals(exports: Mapping[str, Any], mapping: Mapping[str, str]) -> dict[str, Any]:
@@ -436,11 +502,9 @@ def catalogue(ctx: StationContext) -> Mapping[str, Any]:
             "dropped": dataset["dropped"],
         },
     }
-    publish = Path(ctx.initial["publish_dir"])
-    publish.mkdir(parents=True, exist_ok=True)
-    (publish / CLEAN_FILE).write_bytes(content)
-    (publish / "catalogue.json").write_text(
-        json.dumps(entry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    document = (json.dumps(entry, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    write_files_atomically(
+        Path(ctx.initial["publish_dir"]), {CLEAN_FILE: content, "catalogue.json": document}
     )
     return {"entry": entry}
 
