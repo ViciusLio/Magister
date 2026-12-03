@@ -26,8 +26,10 @@ with notes, Andon events, final status, audit verification) and writes into the 
 | `audit.db` | the SQLite audit chain: `magister audit verify --db audit.db` |
 | `report.html` | a self-contained run report (one file, no external assets, light and dark) |
 
-`--out` must be a new or empty folder, or one a previous demo run created (its outputs are
-replaced). The exit code is 0 when the run ends the way the persona's story expects, 1 if it
+`--out` must be a new or empty folder, or one a previous demo run created: it carries a
+`.magister-demo` marker and holds nothing but the demo's own entries (checked before anything
+is deleted). Symbolic links in the folder are refused. The audit chain does not depend on the
+folder: the same seed and persona give the same chain head anywhere. The exit code is 0 when the run ends the way the persona's story expects, 1 if it
 does not, and 2 if the audit chain fails verification.
 
 ## The data
@@ -62,6 +64,11 @@ ingest (tool, read) -> profile (agent)
   (`schemas.py`). Rule and test kinds come from a closed list and are interpreted by code;
   model output is never executed. Malformed output fails the station cleanly
   (`station.failed`, `MalformedModelOutput`) and the run ends `failed` with a sealed audit chain.
+- Exports are untrusted input: file size, rows, columns and field length are capped; amounts
+  must be plain decimals within ±1,000,000 (no exponents, `Infinity` or `NaN`). Totals are
+  computed before anything is written, staged and published files are written all-or-nothing,
+  and text cells that would start a spreadsheet formula (`=`, `+`, `-`, `@`, tab, CR) get a
+  leading `'` in every CSV written.
 - The inspector is a different agent from the producers. It recomputes revenue and row counts
   from the raw exports itself and runs the generated tests; the verdict is computed in code,
   the model only comments on it.
