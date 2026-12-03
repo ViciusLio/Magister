@@ -1,4 +1,4 @@
-"""Command line: `magister version`, `magister audit verify` and `magister demo`.
+"""Command line: `magister version`, `audit verify`, `demo` and `serve`.
 
 Demos are not part of the core: installed packs register them in the entry point group
 `magister.demos`. Each entry point names a callable `main(argv: list[str]) -> int`.
@@ -7,6 +7,7 @@ Demos are not part of the core: installed packs register them in the entry point
 from __future__ import annotations
 
 import argparse
+import secrets
 import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import entry_points
@@ -25,6 +26,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     demo = sub.add_parser("demo", help="run a demo shipped by an installed pack")
     demo.add_argument("name", nargs="?", help="demo name (omit to list the installed demos)")
     demo.add_argument("args", nargs=argparse.REMAINDER, help="arguments passed to the demo")
+    serve = sub.add_parser(
+        "serve", help="run the Control Room web service (needs the magister[server] extra)"
+    )
+    serve.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8000, help="port (default 8000)")
+    serve.add_argument("--config", help="server config file (YAML): principals, key, origin")
+    serve.add_argument("--db", help="SQLite audit database (default: config db or ./magister.db)")
+    serve.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="allow a non-loopback bind, only behind a TLS-terminating reverse proxy",
+    )
+    serve.add_argument(
+        "--hash-token",
+        action="store_true",
+        help="print the SHA-256 digest of a token read from standard input "
+        "(or of a new random token) for the config, and exit",
+    )
     audit = sub.add_parser("audit", help="audit trail tools").add_subparsers(
         dest="audit_command", required=True
     )
@@ -43,6 +62,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "demo":
         return _demo(args.name, list(args.args))
+    if args.command == "serve":
+        return _serve(args)
 
     if args.expect_head and not args.run:
         parser.error("--expect-head needs --run")
@@ -68,6 +89,68 @@ def main(argv: Sequence[str] | None = None) -> int:
             status = 2
     store.close()
     return status
+
+
+def _hash_token() -> int:
+    from .server.config import MAX_TOKEN_CHARS, MIN_TOKEN_CHARS, hash_token
+
+    if sys.stdin.isatty():
+        token = secrets.token_urlsafe(32)
+        print("A new random token. Give it to its owner through a safe channel; it is not")
+        print("stored anywhere. Put only the digest in the server config.")
+        print(f"token:        {token}")
+        print(f"token_sha256: {hash_token(token)}")
+        return 0
+    token = sys.stdin.readline().strip()  # never from argv: it would show in process lists
+    if not MIN_TOKEN_CHARS <= len(token) <= MAX_TOKEN_CHARS:
+        print(
+            f"error: a token must be {MIN_TOKEN_CHARS} to {MAX_TOKEN_CHARS} characters long",
+            file=sys.stderr,
+        )
+        return 2
+    print(hash_token(token))
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    if args.hash_token:
+        return _hash_token()
+    from .server.config import ConfigError, check_bind, load_config
+
+    if not args.config:
+        print("error: --config FILE is required (see docs/control-room.md)", file=sys.stderr)
+        return 2
+    try:
+        config = load_config(args.config)
+        check_bind(args.host, allow_remote=args.allow_remote, config=config)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        import uvicorn
+
+        from .server.app import app_from_config
+    except ImportError:
+        print("error: the server needs: pip install 'magister[server]'", file=sys.stderr)
+        return 2
+    db = Path(args.db) if args.db else (config.db or Path("magister.db"))
+    try:
+        app = app_from_config(config, db=db, remote=args.allow_remote)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"Magister Control Room on http://{args.host}:{args.port}  (audit database {db})")
+    print("Run state is held in memory: stopping the server loses live runs (not their audit).")
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        workers=1,  # run state lives in this process
+        server_header=False,
+        proxy_headers=args.allow_remote,
+        log_level="info",
+    )
+    return 0
 
 
 DEMO_GROUP = "magister.demos"

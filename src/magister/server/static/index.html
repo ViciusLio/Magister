@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Magister Control Room</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/i18n.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>Magister</span> <span class="brand-sub" data-i18n="app_sub">Control Room</span></div>
+    <div class="tools">
+      <span id="who" class="who" hidden></span>
+      <label class="sr-only" for="lang" data-i18n="language">Language</label>
+      <select id="lang">
+        <option value="en">EN</option>
+        <option value="it">IT</option>
+      </select>
+      <button id="theme" class="icon-btn" type="button" data-i18n-label="theme_toggle" aria-label="Switch light/dark theme">
+        <span aria-hidden="true">&#9680;</span>
+      </button>
+      <button id="logout" class="ghost" type="button" hidden data-i18n="sign_out">Sign out</button>
+    </div>
+  </header>
+  <nav id="tabs" class="tabs" hidden data-i18n-label="nav_label" aria-label="Sections">
+    <a href="#/runs" data-view="runs" data-i18n="nav_runs">Runs</a>
+    <a href="#/gates" data-view="gates"><span data-i18n="nav_gates">Approvals</span> <span id="gate-count" class="count" hidden></span></a>
+    <a href="#/andon" data-view="andon" data-i18n="nav_andon">Andon</a>
+    <a href="#/lines" data-view="lines" data-i18n="nav_lines">Lines</a>
+  </nav>
+  <div id="global-andon" class="andon-banner" role="alert" hidden></div>
+  <p id="memory-note" class="note" data-i18n="memory_note">Live run state is kept in memory: a server restart loses the runs in progress. The audit trail is saved and can still be verified.</p>
+  <main id="main" tabindex="-1" aria-live="polite"></main>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form id="confirm-form" method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <label for="confirm-reason" data-i18n="reason">Reason</label>
+      <textarea id="confirm-reason" rows="3" maxlength="500" required></textarea>
+      <div id="confirm-budget-row" hidden>
+        <label for="confirm-budget" data-i18n="extra_budget">Extra budget (USD)</label>
+        <input id="confirm-budget" type="number" min="0.0001" step="0.0001" inputmode="decimal">
+        <p id="confirm-budget-hint" class="hint"></p>
+      </div>
+      <p id="confirm-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="confirm-cancel" class="ghost" type="button" data-i18n="cancel">Cancel</button>
+        <button id="confirm-ok" class="danger" type="submit" data-i18n="confirm">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><p class="note">This page needs JavaScript.</p></noscript>
+</body>
+</html>

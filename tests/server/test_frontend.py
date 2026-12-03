@@ -1,0 +1,173 @@
+"""The page never turns server data into HTML: static checks always, a real browser if available."""
+
+from __future__ import annotations
+
+import re
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from magister import SqliteAuditStore
+from magister.server.app import STATIC, create_app
+from magister.server.config import ServerConfig
+
+from .conftest import AUDIT_KEY, HOSTILE, TOKENS, config_data, toy_lines
+
+JS = [STATIC / "app.js", STATIC / "i18n.js"]
+SINKS = re.compile(
+    r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new\s+Function|"
+    r"\bFunction\s*\(|setTimeout\s*\(\s*['\"`]|setInterval\s*\(\s*['\"`]|createContextualFragment|"
+    r"DOMParser|srcdoc|javascript:"
+)
+
+
+@pytest.mark.parametrize("path", JS, ids=lambda p: p.name)
+def test_scripts_use_no_html_sinks(path: Path) -> None:
+    code = path.read_text(encoding="utf-8")
+    # Comments may name the forbidden APIs (the header of app.js does); code may not.
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+    assert not SINKS.findall(code)
+
+
+def test_index_has_no_inline_script_style_or_handlers() -> None:
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert not re.search(r"<script(?![^>]*\bsrc=)", html)  # every script is external
+    assert not re.search(r"<style|\sstyle=|\son[a-z]+=", html, flags=re.I)
+    assert not re.search(r"(src|href)=\"(https?:)?//", html)  # no CDN, no external assets
+    for asset in re.findall(r"(?:src|href)=\"(/static/[^\"]+)\"", html):
+        assert (STATIC / asset.removeprefix("/static/")).is_file()
+
+
+def test_css_loads_nothing_external() -> None:
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    assert "@import" not in css and "url(" not in css
+
+
+def _keys(lang: str) -> set[str]:
+    text = (STATIC / "i18n.js").read_text(encoding="utf-8")
+    start = text.index(f"  {lang}: {{")
+    end = text.index("\n  },", start)
+    return set(re.findall(r"^\s{4}([a-z0-9_]+):", text[start:end], flags=re.M))
+
+
+def test_both_languages_have_every_key_the_page_uses() -> None:
+    en, it = _keys("en"), _keys("it")
+    assert en and en == it
+    code = (STATIC / "app.js").read_text(encoding="utf-8")
+    used = set(re.findall(r"\bt\(\"([a-z0-9_]+)\"\)", code))
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    used |= set(re.findall(r"data-i18n(?:-label)?=\"([a-z0-9_]+)\"", html))
+    assert used <= en, sorted(used - en)
+    # Dynamic keys: statuses, roles, kinds and station kinds.
+    for key in ("st_running", "st_awaiting_gate", "st_stopped", "st_completed", "st_rejected",
+                "st_failed", "st_interrupted", "role_architect", "role_validator",
+                "role_manager", "kind_agent", "kind_system", "k_agent", "k_tool",
+                "k_inspector", "k_gate"):  # fmt: skip
+        assert key in en
+
+
+# --------------------------------------------------------------- real browser
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port: int = s.getsockname()[1]
+        return port
+
+
+@pytest.fixture
+def live_server(tmp_path: Path) -> Iterator[str]:
+    uvicorn = pytest.importorskip("uvicorn")
+    store = SqliteAuditStore(tmp_path / "audit.db")
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    app = create_app(
+        ServerConfig.model_validate(config_data()),
+        audit_key=AUDIT_KEY,
+        store=store,
+        lines=toy_lines(),
+        workspace_dir=workspace,
+    )
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(timeout=5)
+    store.close()
+
+
+def _browser() -> Any:
+    sync_api = pytest.importorskip("playwright.sync_api")
+    pw = sync_api.sync_playwright().start()
+    try:
+        browser = pw.chromium.launch()
+    except Exception as exc:  # browsers not installed
+        pw.stop()
+        pytest.skip(f"no headless Chromium: {type(exc).__name__}")
+    return pw, browser
+
+
+def test_hostile_content_is_shown_as_text_in_a_real_browser(live_server: str) -> None:
+    import httpx
+
+    auth = {"Authorization": f"Bearer {TOKENS['marco']}"}
+    run = httpx.post(f"{live_server}/api/v1/runs", json={"line": "hostile"}, headers=auth).json()
+    rid = run["id"]
+    gate = httpx.get(f"{live_server}/api/v1/runs/{rid}/gate", headers=auth).json()
+    seen = {a["id"]: a["content_sha256"] for a in gate["artifacts"]}
+    vera = {"Authorization": f"Bearer {TOKENS['vera']}"}
+    res = httpx.post(
+        f"{live_server}/api/v1/runs/{rid}/gates/{gate['request_id']}/decision",
+        json={"decision": "reject", "note": HOSTILE, "seen_sha256": seen},
+        headers=vera,
+    )
+    assert res.status_code == 200
+
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 380, "height": 800})
+        dialogs: list[str] = []
+
+        def on_dialog(dialog: Any) -> None:
+            dialogs.append(dialog.message)
+            dialog.dismiss()
+
+        page.on("dialog", on_dialog)
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(live_server + "/")
+        page.fill("#token", TOKENS["hugo"])
+        page.click("button[type=submit]")
+        page.wait_for_selector("#tabs:not([hidden])")
+        # Run detail: the hostile note sits in the timeline.
+        page.goto(f"{live_server}/#/runs/{rid}")
+        page.wait_for_selector(".timeline")
+        assert HOSTILE in page.inner_text("main")
+        # Gate review: hostile artifact content, hashed by the page itself.
+        page.goto(f"{live_server}/#/gates/{rid}")
+        page.wait_for_selector(".decision")
+        main_text = page.inner_text("main")
+        assert HOSTILE.replace('"', '\\"') in main_text  # shown as JSON text, escaped quotes
+        assert page.locator("main img, main script").count() == 0
+        assert page.locator(".chip-ok").count() == len(gate["artifacts"])  # hashes match
+        width = page.evaluate("document.documentElement.scrollWidth")
+        assert width <= 380, f"horizontal overflow at 380px: {width}"
+        page.click(".decision-actions button.primary >> nth=0")
+        page.wait_for_selector(".timeline")
+        assert dialogs == [] and errors == []
+        status = httpx.get(f"{live_server}/api/v1/runs/{rid}", headers=auth).json()["status"]
+        assert status == "completed"  # the page's own seen_sha256 matched the engine's hashes
+    finally:
+        browser.close()
+        pw.stop()

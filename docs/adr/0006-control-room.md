@@ -72,9 +72,11 @@ beyond body-size and auth-failure limits, insider collusion between two validato
   - `Authorization: Bearer <token>` for scripts (not sent automatically by browsers, so it
     needs no CSRF token);
   - a session for the browser: `POST /api/v1/session` with the token returns a random session
-    id in an **HTTP-only, SameSite=Strict** cookie (`__Host-` prefixed and `Secure` unless
-    `cookie_secure: false` is set for plain-HTTP loopback use) plus a CSRF token. Sessions are
-    in memory, expire (idle and absolute limits) and end on logout or restart.
+    id in an **HTTP-only, SameSite=Strict** cookie plus a CSRF token. The cookie is `Secure`
+    and `__Host-` prefixed whenever the page is served over HTTPS (always with
+    `--allow-remote`); on plain-HTTP loopback it cannot be `Secure`, because some browsers
+    refuse such cookies on `http://127.0.0.1`. Sessions are in memory, expire (idle and
+    absolute limits) and end on logout or restart.
 - CSRF: every state-changing request authenticated by cookie must carry `X-CSRF-Token`
   equal to the session's token (constant-time compare). Independently, any state-changing
   request whose `Origin` is not the server's own origin, or whose `Sec-Fetch-Site` is
