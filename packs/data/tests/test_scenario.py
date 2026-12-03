@@ -6,11 +6,20 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from magister import AuditRecord, Decision, MagisterError, Run, RunStatus, verify_records
+from magister import (
+    AuditIntegrityError,
+    AuditRecord,
+    Decision,
+    MagisterError,
+    Run,
+    RunStatus,
+    When,
+    verify_records,
+)
 from magister.cli import main as magister_cli
 
-from magister_data import handlers, load_line, load_script, run_scenario
-from magister_data.personas import Careful, Verdict, seen
+from magister_data import handlers, load_line, load_script, run_scenario, scenario
+from magister_data.personas import Careful, Hasty, Verdict, seen
 from magister_data.report import build_report
 from magister_data.scenario import ScenarioResult
 
@@ -360,3 +369,70 @@ def test_demo_command_rejects_a_foreign_folder(
     (tmp_path / "other.txt").write_text("x", encoding="utf-8")
     assert magister_cli(["demo", "data", "--out", str(tmp_path)]) == 1
     assert "not empty" in capsys.readouterr().err
+
+
+def test_audit_failure_gives_exit_code_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(*args: object, **kwargs: object) -> str:
+        raise AuditIntegrityError("record 3 (gate.decided) was altered")
+
+    monkeypatch.setattr(scenario, "verify_records", broken)
+    assert magister_cli(["demo", "data", "--out", str(tmp_path)]) == 2
+    out = capsys.readouterr().out
+    assert "audit chain     FAILED" in out
+    assert "FAILED: record 3" in (tmp_path / "report.html").read_text(encoding="utf-8")
+
+
+def test_careful_rejects_publication_when_checks_fail(tmp_path: Path) -> None:
+    script = load_script()
+    revised = script["propose_rules"][1]
+    assert isinstance(revised, When)
+    r4 = '{"id": "R4", "op": "drop_exact_duplicates", "why": "Exact repeats are export glitches."},'
+    assert r4 in revised.answer
+    script["propose_rules"][1] = When(revised.answer.replace(r4, ""), revised.prompt_contains)
+    result = run_scenario(tmp_path, persona="careful", script=script)
+    decisions = [(r.data["gate"], r.data["decision"]) for r in decided(result)]
+    assert decisions[-1] == ("gate_publish", "reject")
+    assert result.status is RunStatus.REJECTED and not result.published
+    note = decided(result)[-1].data["note"]
+    assert "rows != " in note and "T2" in note  # reconcile and inspector both failed
+    assert_audit_verifies(result, sealed=True)
+
+
+def test_hasty_approving_publication_is_still_blocked_by_reconcile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def approve(self: Hasty, run: Run) -> Verdict | None:
+        return Verdict(Decision.APPROVE, "Fine, publish.", "ignored the red verdict", seen(run))
+
+    monkeypatch.setattr(Hasty, "review", approve)
+    result = run_scenario(tmp_path, persona="hasty")
+    assert ("gate_publish", "approve") in [
+        (r.data["gate"], r.data["decision"]) for r in decided(result)
+    ]
+    assert result.status is RunStatus.FAILED and not result.published
+    failed = [r for r in result.records if r.type == "station.failed"]
+    assert (
+        failed[0].data["station"] == "catalogue"
+        and "refusing to publish" in failed[0].data["error"]
+    )
+
+
+def test_report_escapes_hostile_data(tmp_path: Path) -> None:
+    hostile = "<script>alert(1)</script>"
+
+    def plant(incoming: Path) -> None:
+        path = incoming / "milano_2026-11-02.csv"
+        lines = path.read_text(encoding="utf-8").splitlines()
+        cells = lines[1].split(",")
+        cells[5] = hostile
+        lines[1] = ",".join(cells)
+        path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+
+    result = run_scenario(tmp_path, persona="careful", prepare_incoming=plant)
+    assert result.status is RunStatus.FAILED
+    assert any(hostile in r.data.get("error", "") for r in result.records)
+    html = build_report(result)
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<script" not in html

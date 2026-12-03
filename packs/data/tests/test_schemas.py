@@ -48,3 +48,15 @@ def test_rules_need_exactly_one_mapping_and_known_ops() -> None:
             '"mapping": {"x": "password"}}]}',
             RuleSet,
         )
+
+
+def test_fence_parsing_is_linear_on_hostile_input() -> None:
+    import time
+
+    hostile = "```json " + "{" * 200_000 + " no closing fence"
+    begin = time.perf_counter()
+    with pytest.raises(MalformedModelOutput):
+        parse_model_json(hostile, InspectorNote)
+    assert time.perf_counter() - begin < 1.0
+    many_fences = "```x```" * 50_000 + '```json {"comment": "late"} ```'
+    assert parse_model_json(many_fences, InspectorNote).comment == "late"

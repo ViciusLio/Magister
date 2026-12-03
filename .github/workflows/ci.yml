@@ -36,12 +36,16 @@ jobs:
         run: pytest
       - name: Demo smoke run (every persona, chaos, audit verify)
         run: |
-          for persona in careful hasty absent; do
+          # runs that ended (completed, rejected, failed at catalogue) must have a sealed chain
+          for persona in careful hasty rubberstamp; do
             magister demo data --persona "$persona" --out "$RUNNER_TEMP/demo-$persona"
-            magister audit verify --db "$RUNNER_TEMP/demo-$persona/audit.db"
+            magister audit verify --db "$RUNNER_TEMP/demo-$persona/audit.db" --require-sealed
+            magister demo data --persona "$persona" --chaos --out "$RUNNER_TEMP/chaos-$persona"
+            magister audit verify --db "$RUNNER_TEMP/chaos-$persona/audit.db" --require-sealed
           done
-          magister demo data --chaos --out "$RUNNER_TEMP/demo-chaos"
-          magister audit verify --db "$RUNNER_TEMP/demo-chaos/audit.db" --require-sealed
+          # a run waiting at a gate is still open: verify the chain without requiring a seal
+          magister demo data --persona absent --out "$RUNNER_TEMP/demo-absent"
+          magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
 
   build:
     runs-on: ubuntu-latest

@@ -4,7 +4,7 @@ import csv
 import io
 from pathlib import Path
 
-from magister_data.generator import BRANCHES, generate
+from magister_data.generator import BRANCHES, PRODUCTS, generate
 
 
 def _texts(folder: Path) -> dict[str, bytes]:
@@ -54,11 +54,28 @@ def test_planted_defects_are_present(tmp_path: Path) -> None:
     assert truth.refunds >= 3 and truth.refund_total < 0 < truth.net_revenue
 
 
-def test_no_personal_data_columns(tmp_path: Path) -> None:
+def test_generated_files_hold_only_synthetic_vocabulary(tmp_path: Path) -> None:
+    import re
+
     generate(tmp_path, seed=3)
-    headers = {tuple(b.header) for b in BRANCHES}
-    allowed = {h.casefold() for header in headers for h in header}
-    assert allowed <= {
-        "date", "data", "receipt_id", "receipt", "scontrino", "sku", "codice",
-        "product", "prodotto", "qty", "quantita", "amount", "importo",
-    }  # fmt: skip
+    names = {name for _, name, _ in PRODUCTS}
+    skus = {sku for sku, _, _ in PRODUCTS}
+    headers = {h for b in BRANCHES for h in b.header}
+    patterns = [
+        re.compile(r"^\d{4}-\d{2}-\d{2}$"),  # ISO date
+        re.compile(r"^\d{2}/\d{2}/\d{4}$"),  # day-first date
+        re.compile(r"^[A-Z]{2}-\d{8}-\d{4}R?$"),  # synthetic receipt number
+        re.compile(r"^-?\d{1,2}$"),  # quantity
+        re.compile(r"^-?\d{1,4}[.,]\d{2}$"),  # amount
+    ]
+    cells = 0
+    for path in tmp_path.glob("*.csv"):
+        branch = next(b for b in BRANCHES if path.name.startswith(b.name))
+        text = path.read_bytes().decode(branch.encoding)
+        assert "@" not in text and not re.search(r"\d{9,}", text)  # no emails, phone numbers
+        for row in csv.reader(io.StringIO(text), delimiter=branch.delimiter):
+            for cell in row:
+                cells += 1
+                known = cell in names or cell in skus or cell in headers
+                assert known or any(p.match(cell) for p in patterns), cell
+    assert cells > 500
