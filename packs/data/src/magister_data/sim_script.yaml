@@ -1,9 +1,11 @@
 # Scripted answers of the simulated model, per station, in call order (ADR 0003).
 # The same script serves every persona: only the humans behave differently.
 # Planted error: the first propose_rules answer drops negative amounts, which are refunds.
-# An entry may be {when_prompt_contains: [fragments], answer: text}: the simulated model gives
-# that answer only if the prompt contains every fragment, otherwise the call fails. The revised
-# rules therefore appear only when the validator's note about refunds reached the agent.
+# An entry may be {when_prompt_contains: [fragments], section: name, answer: text}: the
+# simulated model gives that answer only if the named prompt section (built with
+# magister.compose_prompt) contains every fragment, otherwise the call fails. The revised rules
+# therefore appear only when the validator's note about refunds reached the agent; text in the
+# CSV data cannot satisfy the condition, because data never lands in the feedback section.
 # generate_tests and inspect carry a spare answer, used when an Andon stops the station
 # mid-way and it runs again after the release.
 profile:
@@ -37,7 +39,8 @@ propose_rules:
        {"id": "R5", "op": "drop_negative_amounts", "why": "Negative amounts look like data entry errors; dropping them keeps revenue clean."}],
      "rationale": "Normalise formats, remove glitches and invalid rows."}
     ```
-  - when_prompt_contains: ["rejected an earlier attempt", "are refunds"]
+  - when_prompt_contains: ["are refunds"]
+    section: feedback
     answer: |
       Revised after the validator's note: negative amounts are refunds and stay.
       ```json

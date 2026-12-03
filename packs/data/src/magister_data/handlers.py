@@ -21,7 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from magister import StationContext
+from magister import StationContext, compose_prompt
 from magister.engine import Handler
 
 from .generator import KNOWN_EXPORTS
@@ -114,11 +114,12 @@ def _dumps(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False)
 
 
-def _feedback_block(feedback: list[str]) -> str:
+def _feedback_sections(feedback: list[str]) -> dict[str, str]:
+    """Human notes go in their own prompt section, apart from the (untrusted) data."""
     if not feedback:
-        return ""
+        return {}
     notes = "\n".join(f"- {n}" for n in feedback)
-    return f"\n\nA human validator rejected an earlier attempt. Their notes:\n{notes}"
+    return {"feedback": f"A human validator rejected an earlier attempt. Their notes:\n{notes}"}
 
 
 # ------------------------------------------------------------------- ingest
@@ -249,9 +250,9 @@ def propose_rules(ctx: StationContext) -> Mapping[str, Any]:
         "totals": report["stats"]["totals"],
         "issues": [f"{i['code']}: {i['detail']}" for i in report["findings"]["issues"]],
     }
-    prompt = (
-        f"Approved profile: {_dumps(profile_facts)}\nBranch exports: {_dumps(samples)}"
-        + _feedback_block(ctx.feedback)
+    prompt = compose_prompt(  # neutralises section markers in the data
+        f"Approved profile: {_dumps(profile_facts)}\nBranch exports: {_dumps(samples)}",
+        **_feedback_sections(ctx.feedback),
     )
     reply = ctx.llm.complete(system=RULES_SYSTEM, prompt=prompt)
     ruleset = parse_model_json(reply.text, RuleSet)

@@ -113,7 +113,7 @@ def _assert_revision_refused(result: ScenarioResult) -> None:
 def test_without_the_note_the_agent_cannot_revise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(handlers, "_feedback_block", lambda feedback: "")
+    monkeypatch.setattr(handlers, "_feedback_sections", lambda feedback: {})
     _assert_revision_refused(run_scenario(tmp_path, persona="careful"))
 
 

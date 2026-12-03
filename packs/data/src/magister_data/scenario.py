@@ -55,11 +55,12 @@ def load_line() -> LineDef:
 def _entry(raw: object) -> ScriptEntry:
     if isinstance(raw, str):
         return raw
-    if isinstance(raw, dict) and set(raw) == {"when_prompt_contains", "answer"}:
-        fragments = raw["when_prompt_contains"]
-        if isinstance(fragments, str):
-            fragments = [fragments]
-        return When(str(raw["answer"]), [str(f) for f in fragments])
+    if isinstance(raw, dict) and {"when_prompt_contains", "answer"} <= set(raw) <= {
+        "when_prompt_contains",
+        "answer",
+        "section",
+    }:
+        return When(raw["answer"], raw["when_prompt_contains"], section=raw.get("section"))
     raise ValueError(f"invalid script entry: {raw!r}")
 
 
