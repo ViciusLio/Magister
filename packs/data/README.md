@@ -72,10 +72,19 @@ ingest (tool, read) -> profile (agent)
 - The inspector is a different agent from the producers. It recomputes revenue and row counts
   from the raw exports itself and runs the generated tests; the verdict is computed in code,
   the model only comments on it.
-- `reconcile` is the structural control: a deterministic tool that recomputes net revenue and
-  the unique row count from the raw exports and compares them with the clean dataset.
-  `catalogue` reads its result and fails cleanly, publishing nothing, on any mismatch. This
-  does not depend on a validator reading anything.
+- `reconcile` is the structural control: a deterministic tool that re-reads the raw exports
+  with the **pack's own known export schemas** (`KNOWN_EXPORTS`: header, delimiter, date
+  format and decimal separator per branch), never with the rules an agent proposed. It
+  compares row count, net revenue, quantity sum, the SKU and receipt multisets and the full
+  rows with the clean dataset. `catalogue` reads its result and fails cleanly, publishing
+  nothing, on any mismatch. It does not depend on a validator reading anything, but it is no
+  better than those known schemas: an export with an unknown branch, header or delimiter
+  fails it, and errors that the schemas cannot see (say, a wrong price in the source itself)
+  pass it.
+- Ambiguous numbers are refused, never guessed: an amount may only use its branch's known
+  decimal separator and at most two decimals, so `1,234` fails in every export and sub-cent
+  amounts such as `0.004` fail too. Duplicate source headers, and two columns mapped to the
+  same target, are refused.
 - The engine refuses any line where unreviewed AI output could reach a `write` station, even
   indirectly, and nothing can read an artifact still waiting at a gate. So the profile report
   passes `gate_profile` before `propose_rules` reads it, while the generated tests and the
@@ -100,7 +109,7 @@ different registered principals, binding each decision to the hashes they read.
 |---|---|---|
 | `careful` (`vera.careful`) | Approves the profile, then rejects the rules at `gate_rules` with a note explaining that negative amounts are refunds. The note reaches the agent through the engine's feedback mechanism; it revises (R5 becomes `flag_refunds`), `gate_rules` approves, `reconcile` and the inspector pass, `gate_publish` approves, the dataset is published. | `completed` |
 | `hasty` (`hugo.hasty`) | Approves the profile and the rules without reading. The refunds are dropped, the advisory inspector flags the revenue and row-count mismatch, and the validator rejects publication at `gate_publish` with a note. Nothing is published. | `rejected` |
-| `rubberstamp` (`rita.rubberstamp`) | Approves every gate without reading. The deterministic `reconcile` check fails and `catalogue` refuses to publish: **defence in depth that does not depend on people**. | `failed` (at `catalogue`) |
+| `rubberstamp` (`rita.rubberstamp`) | Approves every gate without reading. The deterministic `reconcile` check against the pack's known schemas fails and `catalogue` refuses to publish: **defence in depth that does not depend on people**, within what those schemas can check. | `failed` (at `catalogue`) |
 | `absent` (`ada.absent`) | Never decides. The run waits at the first gate, `gate_profile`: gates never auto-approve. | `awaiting_gate` |
 
 `--chaos` makes the first `generate_tests` model call cost 40 times the normal price. The run

@@ -48,6 +48,10 @@ BRANCHES: tuple[Branch, ...] = (
     ),
 )  # fmt: skip
 
+# The export schemas this pack knows. `reconcile` reads raw exports with these, never with
+# the rules an agent proposed.
+KNOWN_EXPORTS: dict[str, Branch] = {b.name: b for b in BRANCHES}
+
 PRODUCTS: tuple[tuple[str, str, Decimal], ...] = (
     ("CAF-01", "Caffè espresso", Decimal("1.20")),
     ("CAP-02", "Cappuccino", Decimal("1.60")),

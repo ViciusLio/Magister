@@ -1,0 +1,134 @@
+"""Regression tests from an independent review: attacks that once published wrong data."""
+
+from __future__ import annotations
+
+import io
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from magister import RunStatus, When
+
+from magister_data import load_script, run_scenario
+from magister_data.handlers import parse_known_amount
+from magister_data.scenario import ScenarioResult
+
+HEADER = "date,receipt_id,sku,product,qty,amount\n"
+
+
+def good_rules() -> str:
+    revised = load_script()["propose_rules"][1]
+    assert isinstance(revised, When)
+    return revised.answer
+
+
+def rules_variant(change: Callable[[dict[str, Any]], None]) -> str:
+    text = good_rules()
+    data = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    change(data)
+    return json.dumps(data)
+
+
+def swap_targets(a: str, b: str) -> Callable[[dict[str, Any]], None]:
+    def change(data: dict[str, Any]) -> None:
+        mapping = data["rules"][0]["mapping"]
+        for key, value in list(mapping.items()):
+            mapping[key] = {a: b, b: a}.get(value, value)
+
+    return change
+
+
+def only_file(content: str) -> Callable[[Path], None]:
+    def plant(incoming: Path) -> None:
+        for path in incoming.glob("*.csv"):
+            path.unlink()
+        (incoming / "milano_2026-01-01.csv").write_text(content, encoding="utf-8")
+
+    return plant
+
+
+def rubberstamp(
+    tmp_path: Path, rules: str, prepare: Callable[[Path], None] | None = None
+) -> ScenarioResult:
+    script = load_script()
+    script["propose_rules"] = [rules]
+    return run_scenario(
+        tmp_path, persona="rubberstamp", script=script, prepare_incoming=prepare, out=io.StringIO()
+    )
+
+
+def assert_not_published(result: ScenarioResult) -> None:
+    assert result.status is RunStatus.FAILED, result.run.end_reason
+    assert not result.published and not (result.workspace.published / "sales_clean.csv").exists()
+    assert result.audit_ok
+
+
+CASES: dict[str, tuple[Callable[[], str], Callable[[Path], None] | None]] = {
+    "A swapped sku/product": (lambda: rules_variant(swap_targets("sku", "product")), None),
+    "C2 swapped qty/amount on integer amounts": (
+        lambda: rules_variant(swap_targets("qty", "amount")),
+        only_file(HEADER + "2026-01-01,R1,S1,Pane,2,500\n2026-01-01,R2,S2,Latte,3,900\n"),
+    ),
+    "D thousands separator 1,234": (
+        good_rules,
+        only_file(HEADER.replace(",", ";") + "2026-01-01;R1;S1;Pane;1;1,234\n"),
+    ),
+    "D2 thousands separator in a dot-decimal export": (
+        good_rules,
+        only_file(HEADER + '2026-01-01,R1,S1,Pane,1,"1,234"\n'),
+    ),
+    "E sub-cent amounts": (
+        good_rules,
+        only_file(HEADER + "".join(f"2026-01-01,R{i},S1,Pane,1,0.004\n" for i in range(3))),
+    ),
+    "E2 offsetting sub-cent amounts": (
+        good_rules,
+        only_file(HEADER + "2026-01-01,R1,S1,Pane,1,0.004\n2026-01-01,R2,S1,Pane,1,0.006\n"),
+    ),
+    "G two amount columns": (
+        good_rules,
+        only_file(
+            "date,receipt_id,sku,product,qty,amount,Amount\n2026-01-01,R1,S1,Pane,1,100.00,1.00\n"
+        ),
+    ),
+    "H no duplicate removal": (
+        lambda: rules_variant(
+            lambda d: d.update(rules=[r for r in d["rules"] if r["op"] != "drop_exact_duplicates"])
+        ),
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_rubberstamp_never_publishes_wrong_data(tmp_path: Path, case: str) -> None:
+    rules, prepare = CASES[case]
+    assert_not_published(rubberstamp(tmp_path, rules(), prepare))
+
+
+def test_reconcile_names_the_column_that_differs(tmp_path: Path) -> None:
+    result = rubberstamp(tmp_path, rules_variant(swap_targets("sku", "product")))
+    mismatches = result.run.artifacts.current("reconcile")[0].payload["mismatches"]
+    assert "sku values differ from the sources" in mismatches
+    assert not any("net revenue" in m for m in mismatches)  # totals alone would have passed
+
+
+def test_duplicate_mapping_keys_are_refused_at_validation(tmp_path: Path) -> None:
+    def dup(data: dict[str, Any]) -> None:
+        data["rules"][0]["mapping"]["AMOUNT"] = "qty"
+
+    result = rubberstamp(tmp_path, rules_variant(dup))
+    assert result.status is RunStatus.FAILED
+    failed = [r for r in result.records if r.type == "station.failed"]
+    assert failed[0].data["station"] == "propose_rules"
+    assert failed[0].data["error_type"] == "MalformedModelOutput"
+
+
+def test_ambiguous_number_rule() -> None:
+    assert str(parse_known_amount("12,50", ",", "f")) == "12.50"
+    assert str(parse_known_amount("-3.40", ".", "f")) == "-3.40"
+    for text, decimal in (("1,234", "."), ("1,234", ","), ("1.234,50", ","), ("1,234.50", ".")):
+        with pytest.raises(ValueError):
+            parse_known_amount(text, decimal, "f")

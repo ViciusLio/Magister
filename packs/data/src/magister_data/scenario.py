@@ -399,12 +399,14 @@ def describe_outcome(result: ScenarioResult) -> str:
         return (
             "The rules gate approved the faulty rules; the advisory inspector flagged the "
             "revenue mismatch and the validator rejected publication at gate_publish. Had they "
-            "approved, the deterministic reconcile check would still have blocked catalogue."
+            "approved, reconcile (a deterministic check against the pack's known export "
+            "schemas) would still have blocked catalogue."
         )
     if result.persona == "rubberstamp" and run.status is RunStatus.FAILED and not result.published:
         return (
-            "Both gates were approved without reading, but the deterministic reconciliation "
-            "failed and catalogue refused to publish: the control does not depend on people."
+            "Both gates were approved without reading, but reconcile, a deterministic check "
+            "against the pack's known export schemas, found mismatches and catalogue refused "
+            "to publish."
         )
     if result.persona == "absent" and run.status is RunStatus.AWAITING_GATE:
         return (

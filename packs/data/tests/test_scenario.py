@@ -166,7 +166,16 @@ def test_approving_everything_still_never_publishes_the_wrong_revenue(tmp_path: 
     assert result.status is RunStatus.FAILED and result.exit_code == 0
 
     check = result.run.artifacts.current("reconcile")[0].payload
-    assert check["ok"] is False and len(check["mismatches"]) == 2
+    assert check["ok"] is False
+    joined = "; ".join(check["mismatches"])
+    for expected in (
+        "net revenue",
+        "rows !=",
+        "quantity sum",
+        "receipt_id",
+        "7 source rows missing",
+    ):
+        assert expected in joined
     failed = [r for r in result.records if r.type == "station.failed"]
     assert [r.data["station"] for r in failed] == ["catalogue"]
     assert "refusing to publish" in failed[0].data["error"]

@@ -47,6 +47,9 @@ class MapColumns(_Rule):
     @field_validator("mapping")
     @classmethod
     def _targets_are_canonical(cls, value: dict[str, str]) -> dict[str, str]:
+        folded = [k.strip().casefold() for k in value]
+        if len(set(folded)) != len(folded) or not all(folded):
+            raise ValueError("source headers must be unique and non-empty (case-insensitive)")
         unknown = sorted(set(value.values()) - set(CANONICAL_COLUMNS))
         if unknown:
             raise ValueError(f"unknown target columns: {', '.join(unknown)}")

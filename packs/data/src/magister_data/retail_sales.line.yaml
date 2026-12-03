@@ -8,10 +8,12 @@
 #   generated tests and the inspector verdict stay advisory: they inform the humans at
 #   gate_publish but never feed a tool. `catalogue` publishes nothing an unreviewed model made.
 # - Gates also stop the line by position: nothing after gate_publish runs until a human approves.
-# - Defence in depth is structural: `reconcile` (a deterministic tool) recomputes the expected
-#   totals from the raw exports, and `catalogue` refuses to publish on a mismatch, even if a
-#   validator approved both gates. The inspector stays as the advisory AI check for humans.
-# - Rejections at gate_rules go back to propose_rules (read only, so no side effect replays).
+# - Defence in depth does not depend on people: `reconcile` (a deterministic tool) re-reads the
+#   raw exports with the pack's own known export schemas, never with the agent's rules, and
+#   compares rows, net revenue, quantity sum, SKUs and receipts with the clean dataset;
+#   `catalogue` refuses to publish on any mismatch, even if a validator approved every gate.
+#   It is only as good as those known schemas: an export it does not know fails it.
+#   The inspector stays as the advisory AI check for humans.
 name: retail_sales_consolidation
 version: 1
 budget_usd: 0.03
@@ -46,7 +48,7 @@ stations:
   - id: reconcile
     kind: tool
     handler: data.reconcile
-    inputs: [ingest, propose_rules, transform]
+    inputs: [ingest, transform]
     side_effect: read
   - id: generate_tests
     kind: agent

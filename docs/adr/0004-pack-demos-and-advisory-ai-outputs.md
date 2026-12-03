@@ -30,6 +30,9 @@ consequence of its data-flow rules that pack authors need to know.
 - Since 2026-12-03 the line validator also refuses, at load time, a station that reads a
   reviewed station before its gate (it used to load and always fail at run time).
 - A possible relaxation is described in ADR 0005 (Proposed); it is not implemented.
+- A deterministic tool that guards a write step must not reuse an AI-proposed artifact as its
+  reference (an approved mapping can still be wrong). The data pack's `reconcile` reads the raw
+  exports with schemas fixed in the pack and is only as strong as those schemas.
 
 ## Consequences
 - New packs ship demos without touching the core.

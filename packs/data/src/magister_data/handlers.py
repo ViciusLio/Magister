@@ -14,6 +14,7 @@ import json
 import os
 import re
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -23,6 +24,7 @@ from typing import Any
 from magister import StationContext
 from magister.engine import Handler
 
+from .generator import KNOWN_EXPORTS
 from .schemas import (
     CANONICAL_COLUMNS,
     DropExactDuplicates,
@@ -53,14 +55,18 @@ MAX_COLUMNS = 50
 MAX_FIELD_CHARS = 200
 MAX_ABS_AMOUNT = Decimal("1000000")
 MAX_ABS_QTY = 10_000
-_AMOUNT = re.compile(r"^-?[0-9]{1,9}(\.[0-9]{1,4})?$")  # no exponents, no inf/nan
+_AMOUNT = re.compile(r"^-?[0-9]{1,9}(\.[0-9]{1,2})?$")  # cents at most: never rounded
 _QTY = re.compile(r"^-?[0-9]{1,6}$")
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 _PLAIN_NUMBER = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
 def parse_amount(text: str, file: str) -> Decimal:
-    """A plain decimal with a dot, finite and within MAX_ABS_AMOUNT, or ValueError."""
+    """A plain decimal with a dot and at most two decimals, within MAX_ABS_AMOUNT.
+
+    No exponents, inf/nan, thousands separators or sub-cent values: anything else is a
+    ValueError, so totals are exact and never depend on rounding.
+    """
     value = text.strip()
     if not _AMOUNT.match(value):
         raise ValueError(f"{file}: amount {value[:40]!r} is not a plain decimal")
@@ -265,11 +271,17 @@ def _approved_ruleset(inputs: Mapping[str, Any]) -> RuleSet:
 
 def _column_index(header: list[str], mapping: Mapping[str, str], file: str) -> dict[str, int]:
     folded = {k.strip().casefold(): v for k, v in mapping.items()}
+    names = [h.strip().casefold() for h in header]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{file}: duplicate column names in the header")
     index: dict[str, int] = {}
-    for i, name in enumerate(header):
-        target = folded.get(name.strip().casefold())
-        if target is not None:
-            index[target] = i
+    for i, name in enumerate(names):
+        target = folded.get(name)
+        if target is None:
+            continue
+        if target in index:
+            raise ValueError(f"{file}: two columns map to '{target}'")
+        index[target] = i
     missing = [c for c in CANONICAL_COLUMNS if c not in index]
     if missing:
         raise ValueError(f"{file}: no source column mapped to {', '.join(missing)}")
@@ -452,29 +464,96 @@ def inspect(ctx: StationContext) -> Mapping[str, Any]:
 
 
 # ---------------------------------------------------------------- reconcile
-def reconcile(ctx: StationContext) -> Mapping[str, Any]:
-    """Deterministic control: the clean dataset must reconcile with the raw exports.
+def parse_known_amount(text: str, decimal: str, file: str) -> Decimal:
+    """Read an amount with the one decimal separator the branch's known schema uses.
 
-    A tool, not an agent: whatever the validators approve, `catalogue` reads this result and
-    refuses to publish a dataset whose net revenue or row count does not match the sources.
+    Documented rule for ambiguous numbers: the other separator is never accepted, so
+    `1,234` is refused in a dot-decimal export (thousands separator or decimal comma?) and
+    in a comma-decimal export (three decimals). Refuse rather than guess.
     """
-    ruleset = _approved_ruleset(ctx.inputs)
-    mapping = next(r for r in ruleset.rules if isinstance(r, MapColumns)).mapping
+    value = text.strip()
+    other = "," if decimal == "." else "."
+    if other in value:
+        raise ValueError(f"{file}: amount {value[:40]!r} uses {other!r}, not the known {decimal!r}")
+    return parse_amount(value.replace(",", "."), file)
+
+
+def known_source_rows(exports: Mapping[str, Any]) -> tuple[list[tuple[Any, ...]], list[str]]:
+    """Canonical rows recomputed from the raw exports with the pack's fixed export schemas.
+
+    Uses nothing an agent proposed: header, delimiter, date format and decimal separator per
+    branch come from `KNOWN_EXPORTS`. Exact duplicate rows within a file are export glitches.
+    """
+    rows: list[tuple[Any, ...]] = []
+    problems: list[str] = []
+    for f in exports["files"]:
+        schema = KNOWN_EXPORTS.get(f["branch"])
+        if schema is None:
+            problems.append(f"{f['file']}: branch {f['branch']!r} has no known export schema")
+            continue
+        if list(f["header"]) != list(schema.header) or f["delimiter"] != schema.delimiter:
+            problems.append(f"{f['file']}: header or delimiter differs from the known schema")
+            continue
+        for raw in dict.fromkeys(tuple(r) for r in f["rows"]):
+            if len(raw) != len(schema.header):
+                problems.append(f"{f['file']}: a row has {len(raw)} fields")
+                continue
+            try:
+                day = datetime.strptime(raw[0].strip(), schema.date_format).date().isoformat()
+                qty = parse_qty(raw[4], f["file"])
+                amount = parse_known_amount(raw[5], schema.decimal, f["file"])
+            except ValueError as exc:
+                problems.append(str(exc))
+                continue
+            receipt, sku, product = (raw[i].strip() for i in (1, 2, 3))
+            rows.append((f["branch"], day, receipt, sku, product, qty, f"{amount:.2f}"))
+    return rows, problems
+
+
+def reconcile(ctx: StationContext) -> Mapping[str, Any]:
+    """Deterministic control: the clean dataset must match the raw exports, column by column.
+
+    A tool, not an agent, and independent of the approved rules: it reads the raw exports
+    with the pack's own known schemas (`KNOWN_EXPORTS`) and compares row count, net revenue,
+    quantity sum, SKU and receipt multisets and the full rows with the transform output.
+    `catalogue` refuses to publish on any mismatch, whatever the validators approved. It
+    checks against the schemas this pack knows; an export it does not know fails it.
+    """
     dataset = ctx.inputs["transform"]["dataset"]
-    expected = expected_totals(ctx.inputs["ingest"]["exports"], mapping)
-    mismatches: list[str] = []
-    if dataset["net_revenue"] != expected["net_revenue"]:
+    source, problems = known_source_rows(ctx.inputs["ingest"]["exports"])
+    clean = [(*r[:5], int(r[5]), str(r[6])) for r in dataset["rows"]]
+
+    def revenue(rows: list[tuple[Any, ...]]) -> str:
+        return f"{sum((Decimal(r[6]) for r in rows), Decimal('0')):.2f}"
+
+    expected = {
+        "rows": len(source),
+        "net_revenue": revenue(source),
+        "qty_sum": sum(int(r[5]) for r in source),
+    }
+    got = {"rows": len(clean), "net_revenue": revenue(clean), "qty_sum": sum(r[5] for r in clean)}
+    mismatches = problems[:10]
+    if got["net_revenue"] != expected["net_revenue"]:
         mismatches.append(
-            f"net revenue {dataset['net_revenue']} != {expected['net_revenue']} from the sources"
+            f"net revenue {got['net_revenue']} != {expected['net_revenue']} from the sources"
         )
-    if dataset["row_count"] != expected["rows"]:
-        mismatches.append(f"{dataset['row_count']} rows != {expected['rows']} unique source rows")
+    if got["rows"] != expected["rows"]:
+        mismatches.append(f"{got['rows']} rows != {expected['rows']} unique source rows")
+    if got["qty_sum"] != expected["qty_sum"]:
+        mismatches.append(f"quantity sum {got['qty_sum']} != {expected['qty_sum']}")
+    for column, at in (("sku", 3), ("receipt_id", 2)):
+        if Counter(r[at] for r in clean) != Counter(r[at] for r in source):
+            mismatches.append(f"{column} values differ from the sources")
+    extra = sum((Counter(clean) - Counter(source)).values())
+    missing = sum((Counter(source) - Counter(clean)).values())
+    if extra or missing:
+        mismatches.append(f"rows differ: {extra} not in the sources, {missing} source rows missing")
     return {
         "result": {
             "ok": not mismatches,
             "mismatches": mismatches,
             "expected": expected,
-            "clean": {"rows": dataset["row_count"], "net_revenue": dataset["net_revenue"]},
+            "clean": got,
         }
     }
 
