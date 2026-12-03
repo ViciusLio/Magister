@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from . import __version__
 from .audit import SqliteAuditStore, verify_records
@@ -73,17 +73,47 @@ def main(argv: Sequence[str] | None = None) -> int:
 DEMO_GROUP = "magister.demos"
 
 
+def _printable(text: str) -> str:
+    """Names come from installed metadata: never echo control or ANSI escape characters."""
+    return "".join(ch if ch.isprintable() else "?" for ch in text)[:80]
+
+
+def _owner(ep: Any) -> str:
+    dist = getattr(ep, "dist", None)
+    name = getattr(dist, "name", None) if dist is not None else None
+    return _printable(str(name)) if name else "unknown distribution"
+
+
 def _demo(name: str | None, argv: list[str]) -> int:
-    demos = {ep.name: ep for ep in entry_points(group=DEMO_GROUP)}
-    if name is None or name not in demos:
+    found: dict[str, list[Any]] = {}
+    for ep in entry_points(group=DEMO_GROUP):
+        found.setdefault(ep.name, []).append(ep)
+    conflicts = {
+        n: sorted({_owner(ep) for ep in eps})
+        for n, eps in found.items()
+        if len({(ep.value, _owner(ep)) for ep in eps}) > 1
+    }
+    if name is None or name not in found:
         if name is not None:
-            print(f"unknown demo '{name}'", file=sys.stderr)
-        if demos:
-            print("installed demos: " + ", ".join(sorted(demos)))
+            print(f"unknown demo '{_printable(name)}'", file=sys.stderr)
+        if found:
+            listed = [
+                _printable(n)
+                + (f" (conflict: {', '.join(conflicts[n])})" if n in conflicts else "")
+                for n in sorted(found)
+            ]
+            print("installed demos: " + ", ".join(listed))
         else:
             print(f"no demos installed (packs register them under '{DEMO_GROUP}')")
         return 0 if name is None else 1
-    run = cast(Callable[[list[str]], int], demos[name].load())
+    if name in conflicts:
+        print(
+            f"demo '{_printable(name)}' is registered by more than one distribution: "
+            f"{', '.join(conflicts[name])}. Uninstall all but one.",
+            file=sys.stderr,
+        )
+        return 1
+    run = cast(Callable[[list[str]], int], found[name][0].load())
     return int(run(argv))
 
 
