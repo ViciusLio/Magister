@@ -1,6 +1,9 @@
 # ADR 0006 — Control Room v0 (web service for the three human roles)
 
-- Status: **Proposed** (2026-12-03), awaiting Architect approval and a second-model security review
+- Status: **Proposed** (2026-12-03), awaiting Architect approval. A second-model security
+  review (2026-12-04) found no break of gates, roles or audit; its findings (M1-M4, L1-L8)
+  are fixed as described below, each with a regression test (`tests/server/test_review_fixes.py`
+  and the tests named in the sections).
 - Date: 2026-12-03
 - Depends on: ADR 0002, ADR 0003, ADR 0004
 
@@ -65,7 +68,8 @@ beyond body-size and auth-failure limits, insider collusion between two validato
 - A presented token is hashed and compared with **every** configured digest using
   `hmac.compare_digest`, without an early exit. Tokens are never logged, echoed, put in URLs
   or in span attributes; query-string tokens are not accepted.
-- All configured principals are passed to `Engine(directory=...)`; `audit_key` comes from
+- All configured principals (all kinds) are passed to `Engine(directory=...)`, which checks
+  humans against it; `audit_key` comes from
   `MAGISTER_AUDIT_KEY` or a key file (at least 32 bytes; a key file readable by group or
   others is refused). The server does not start without a key.
 - Two ways to authenticate:
@@ -76,13 +80,24 @@ beyond body-size and auth-failure limits, insider collusion between two validato
     and `__Host-` prefixed whenever the page is served over HTTPS (always with
     `--allow-remote`); on plain-HTTP loopback it cannot be `Secure`, because some browsers
     refuse such cookies on `http://127.0.0.1`. Sessions are in memory, expire (idle and
-    absolute limits) and end on logout or restart.
+    absolute limits) and end on logout or restart. Only **humans** get cookie sessions (agents
+    and systems use Bearer tokens), at most **5 per principal** (a new one evicts that
+    principal's oldest, never anyone else's), and background polling (`X-Magister-Poll: 1`)
+    does not extend the idle timeout.
 - CSRF: every state-changing request authenticated by cookie must carry `X-CSRF-Token`
   equal to the session's token (constant-time compare). Independently, any state-changing
   request whose `Origin` is not the server's own origin, or whose `Sec-Fetch-Site` is
   `cross-site`, is refused.
-- Rate limit: 10 failed authentications per client address in 5 minutes, then 429 until the
-  window passes. Behind a proxy all clients share the proxy's address (documented limit).
+- Failed authentications: after 10 failures per client address in 5 minutes, further
+  **failures** are answered 429 and no longer logged. A **correct token is always accepted**
+  (no lockout of a person by someone else's guesses); tokens are 256-bit random values, so the
+  limit is about noise, not about guessing. Authorization headers other than `Bearer` (a
+  browser sends `Basic` for `http://user:pass@host` URLs) are ignored, not counted.
+- **Remote mode**: whenever `public_origin` is not a loopback address (whatever the bind
+  address), the origin must be `https://`, `cookie_secure: false` is refused, HSTS is sent and
+  uvicorn trusts `X-Forwarded-For`/`-Proto` from `127.0.0.1` (the proxy). The proxy must
+  **overwrite** `X-Forwarded-For` with the client address, never append to a client-supplied
+  one (see docs/control-room.md for nginx and Caddy).
 
 ## Authorisation
 The web layer authenticates; **the engine authorises**. Every action calls the engine
@@ -97,10 +112,29 @@ permissions, and the ADR does not invent a second policy in the web layer.
    and simulation flag, so one engine (one directory, one global Andon, one audit store) can
    host runs that each need their own workspace and stateful simulated model, and simulated
    runs stay flagged `simulated=true`. Handlers are still checked against the line.
-2. Refused Andon actions (`pull_andon`, `release_andon`, global pull/release) are written to
-   the audit chain of the affected live runs as `andon.denied`, as refused gate decisions
-   already are (`gate.decision_denied`). Before, they raised without a record.
-Nothing about gates, separation of duties, hashing or sealing changes.
+   `Engine.check_can_start(principal)` exposes the checks `start` makes, so the host refuses
+   before preparing a workspace.
+2. Refused Andon actions are recorded as `andon.denied`, like refused gate decisions
+   (`gate.decision_denied`). A refused **global** Andon action concerns no single run: it is
+   written once in the engine's **control chain** (`control-<id>`, created on first use,
+   starting with `run.started` for line `magister.control`, HMAC-signed like run chains),
+   which also records every global pull and release.
+3. **Refusals cannot flood a chain**: identical refusals (same chain, principal, type and
+   action or reason) are written once per window (`denial_window_seconds`, default 60); the
+   next record carries `repeats_not_recorded`, and the counts still pending are written just
+   before a run's closing record. No refusal is lost; their number is bounded per window.
+4. **The audit record comes first**: `decide` plans the outcome (edited artifacts are prepared
+   but not stored, `ArtifactStore.prepare`/`insert`), writes `artifact.edited`/`gate.decided`,
+   and only then changes the run; `release_andon` and the global pull/release write their
+   record before changing state. If the chain cannot be written, nothing changes. (With
+   several edits in one decision, a failure between records can leave an `artifact.edited`
+   without its `gate.decided`; the run itself is unchanged.) A global pull is never undone:
+   if a run's own record cannot be written, it is stopped anyway and the call reports it.
+5. A per-run halt that arrives after the stop was released does nothing (found by the review's
+   race probe: a global pull racing a global release could leave a run STOPPED with no Andon).
+6. `AuditLog.snapshot()` reads records and head together under the append lock, so
+   verification never raises a false alarm while a run is being written to.
+Nothing about gates, separation of duties, hashing or sealing is relaxed.
 
 ## What is persisted
 - **Persisted** (SQLite, `--db`): the audit chain of every run, append-only with HMAC.
@@ -110,6 +144,11 @@ Nothing about gates, separation of duties, hashing or sealing changes.
   anchored. The UI shows this limit permanently.
 - Run workspaces (files written by tools) live in a folder (`workspace_dir`, default a new
   temporary folder) and are not cleaned by the server.
+- Limits: at most `max_active_runs` (50) runs not yet ended, `max_active_runs_per_principal`
+  (10) per principal; refused starts are logged. Persisted history is shown only after its
+  chain verifies with the key (a forged or malformed chain shows as `unreadable`). The run
+  timeline is paged (oldest first, `offset`/`limit`) and filterable by record type;
+  `/audit/verify` is paged.
 
 ## API (v1)
 | Method and path | Who (decided by the engine) |
@@ -136,6 +175,12 @@ require `"confirm": true`.
 - No CORS middleware at all (no wildcard). Host header checked against the loopback names or
   the configured `public_origin` (DNS rebinding).
 - Request bodies capped (256 KiB by default) also when chunked; deeply nested JSON refused.
+  The Host header must be a host name or bracketed IPv6 address with an optional numeric port
+  (no user info). Known limit: a client that sends half a body and waits holds a connection
+  (the server reads bodies without a timeout); the TLS proxy's timeouts and connection limits
+  are the defence (documented).
+- Invisible and direction-changing characters in reviewed content and in the timeline are
+  shown as visible `\u{XXXX}` codes, with a warning on the artifact.
 - The JS inserts every server value with `textContent` or DOM APIs; a test fails if the code
   uses `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` or `eval`.
 - FastAPI's Swagger UI is disabled (it loads assets from a CDN); the OpenAPI JSON stays.

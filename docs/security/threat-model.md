@@ -31,4 +31,14 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
 5. **Gate timeouts, waivers and error-rate Andon triggers** (ADR 0002) are not implemented yet.
 6. Magister helps operators meet AI Act duties; it does not make a deployment compliant by itself.
 7. **Control Room (v0)**: every authenticated principal can read everything; the server must sit behind a
-   TLS proxy to leave the machine; sessions and rate-limit counters are in memory. See ADR 0006.
+   TLS proxy to leave the machine, which must overwrite `X-Forwarded-For` and time out slow request
+   bodies; sessions and rate-limit counters are in memory. See ADR 0006.
+
+## Control Room review (2026-12-04)
+A second model probed the Control Room (audit floods, lockout, remote mode, sessions, forged history,
+state/audit ordering, races). Fixed, each with a regression test: refusals are coalesced per window and
+global refusals go once to the engine's control chain; verification reads records and head together;
+the timeline is paged; a correct token is never locked out; non-loopback origins force HTTPS, HSTS and
+proxy headers; cookie sessions are for humans only, five per principal; starts are checked before a
+workspace is prepared and capped; persisted history is verified before it is shown; the engine writes
+the audit record before it changes a decision or a release; a late halt after a release does nothing.

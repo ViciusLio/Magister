@@ -64,6 +64,8 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 # max_body_bytes: 262144
 # auth_failure_limit: 10
 # auth_failure_window_seconds: 300
+# max_active_runs: 50                # runs not yet ended, overall
+# max_active_runs_per_principal: 10
 ```
 
 Quote the digests: YAML would read a digest made only of digits as a number.
@@ -79,8 +81,49 @@ magister serve --config server.yaml --host 0.0.0.0 --allow-remote   # only behin
 
 `--allow-remote` is refused unless the config sets `public_origin: https://...` (the address
 the phone uses). Prefer binding `127.0.0.1` even then, with the proxy on the same machine.
-The proxy must pass the original `Host` (or the server answers 400) and should set
-`X-Forwarded-For`/`X-Forwarded-Proto`; uvicorn trusts them only from `127.0.0.1`.
+
+Any `public_origin` that is not a loopback address switches on **remote mode**, whatever the
+bind address: the origin must be `https://`, `cookie_secure: false` is refused, HSTS is sent,
+and the server trusts `X-Forwarded-For`/`X-Forwarded-Proto` from `127.0.0.1` (the proxy).
+
+The proxy must:
+- pass the original `Host` (or the server answers 400);
+- **overwrite** `X-Forwarded-For` with the address it sees, never append to a value the client
+  sent (otherwise a client can choose the address the failure counter uses);
+- time out slow or half-sent request bodies and limit connections per client: the server reads
+  bodies without a timeout, so a client that sends half a body and waits holds a connection.
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name magister.example.org;
+    # ssl_certificate ...; ssl_certificate_key ...;
+    client_max_body_size 256k;
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+    limit_conn perip 20;          # with: limit_conn_zone $binary_remote_addr zone=perip:10m;
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;   # overwrite, do not append
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+```
+
+Caddy (sets `X-Forwarded-For` from the client address itself and ignores client values unless
+`trusted_proxies` says otherwise):
+
+```caddyfile
+magister.example.org {
+    request_body {
+        max_size 256KB
+    }
+    reverse_proxy 127.0.0.1:8000
+}
+```
 
 ## Lines
 
@@ -106,7 +149,7 @@ any other note makes the station fail, exactly as in `magister demo data`.
 |---|---|---|
 | Runs | everyone | status, cost against budget, Andon flag, waiting gate; start a run |
 | Approvals | validators | the queue of gate requests; for each, the artifacts under review with their content, who produced them, the recorded SHA-256 and the SHA-256 the page computed itself; inspector verdicts and AI output nobody reviewed are labelled **AI-generated, advisory**; Approve, Reject (note required), Edit |
-| Run detail | everyone | summary, cost per station and model, audit verification recomputed by the server, the timeline from the audit chain |
+| Run detail | everyone | summary, cost per station and model, audit verification recomputed by the server, the timeline from the audit chain (oldest first, in pages of 200, filterable: gates, Andon, refusals, model calls) |
 | Andon | managers, architects | stop one run or all, release (with extra budget after a budget stop), always behind a confirmation step with a reason |
 | Lines | architects | the stations of each installed line, gates highlighted (read only) |
 
@@ -120,6 +163,8 @@ that text (indented without being parsed, so numbers appear exactly as stored), 
 SHA-256 in the browser and sends those hashes as `seen_sha256`. If the content changed in the
 meantime, or the page and the server disagree, the engine refuses the decision. Hashing needs
 a secure context (`https://` or `http://127.0.0.1`); elsewhere the buttons stay disabled.
+Invisible and direction-changing characters (bidi overrides, zero-width spaces, control
+characters) are shown as visible `\u{XXXX}` codes, with a warning above the content.
 
 An **edit** is sent as JSON text and parsed by the server. It becomes a new artifact that
 returns to the same gate: the engine refuses an approval by the person who edited it, so a
@@ -144,6 +189,8 @@ curl -s -H "$H" -X POST -H 'Content-Type: application/json' \
 curl -s -H "$H" -X POST -H 'Content-Type: application/json' \
   -d '{"reason":"ok","confirm":true,"extra_budget_usd":0.05}' $B/runs/RUN_ID/andon/release
 curl -s -H "$H" $B/runs/RUN_ID/audit/verify
+curl -s -H "$H" "$B/runs/RUN_ID?offset=0&limit=200&types=gate.,andon."   # timeline page
+curl -s -H "$H" "$B/audit/verify?offset=0&limit=100"                     # every chain, paged
 ```
 
 Also: `GET /healthz` (public, says only `ok`) and `GET /metrics` (authenticated,
@@ -164,8 +211,20 @@ Andon).
 - Headers: a strict CSP with no inline script or style and `frame-ancestors 'none'`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `nosniff`; no CORS at all;
   `Cache-Control: no-store` on the API; HSTS with `--allow-remote`.
-- Bodies are capped (256 KiB by default, chunked too); 10 failed authentications per client
-  address in 5 minutes lead to 429.
+- Bodies are capped (256 KiB by default, chunked too). After 10 failed authentications per
+  client address in 5 minutes, further failures get 429 and are no longer logged; a correct
+  token is always accepted, so nobody can lock a person out. Authorization schemes other than
+  `Bearer` are ignored.
+- Cookie sessions are for people only (agents and systems use Bearer tokens), at most five per
+  principal; background polling does not keep a session alive.
+- Refusals are written by the engine but coalesced: the same refusal by the same principal on
+  the same chain is written once a minute, with a count of the repeats, and pending counts are
+  written before the run's closing record. Refusals of the global Andon go once to the
+  engine's control chain (`control-...`, linked from the Andon page's API as `control_chain`).
+- Starts are checked by the engine before a workspace is prepared and capped (50 active runs,
+  10 per principal by default).
+- Persisted runs of earlier processes are shown only after their chain verifies with the key;
+  a forged or malformed chain shows as `unreadable`.
 - The page inserts every server value as text; a test fails if its code uses `innerHTML`,
   `outerHTML`, `insertAdjacentHTML`, `document.write` or `eval`, and a headless browser test
   renders hostile artifact content and notes.
@@ -184,7 +243,9 @@ Andon).
   system principal can start a run (agents cannot). See the open questions in ADR 0006.
 - No TLS in the server, no OIDC/SSO/MFA, no token rotation without restart.
 - Behind a proxy, the auth-failure limit counts per address the proxy reports; with
-  `X-Forwarded-For` missing, everyone shares one counter.
+  `X-Forwarded-For` missing, everyone shares one counter (only failures are affected).
+- A client sending half a request body holds a connection until the proxy times it out.
+- Runs that ended stay in memory until restart (only active runs are capped).
 - Stations run in the thread of the request that triggered them; a slow real model makes that
   request slow.
 - Installed packs are trusted code, like handlers (see
