@@ -36,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = run_scenario(
             out_dir, persona=args.persona, chaos=args.chaos, seed=args.seed, out=sys.stdout
         )
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     result.workspace.report.write_text(build_report(result), encoding="utf-8")

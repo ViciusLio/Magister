@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -134,16 +134,67 @@ class Workspace:
         return self.root / "report.html"
 
     def prepare(self) -> None:
-        """Use an empty folder, or one this demo created before (its outputs are replaced)."""
-        if self.root.exists() and any(self.root.iterdir()):
-            if not (self.root / MARKER).is_file():
-                raise ValueError(f"{self.root} is not empty; choose an empty or new folder")
-            for sub in (self.incoming, self.staging, self.published):
-                shutil.rmtree(sub, ignore_errors=True)
-            self.audit_db.unlink(missing_ok=True)
-            self.report.unlink(missing_ok=True)
-        self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / MARKER).write_text("created by `magister demo data`\n", encoding="utf-8")
+        """Use a new or empty folder, or one a previous demo run created.
+
+        A previous run's folder is reused only if it carries the marker file and holds nothing
+        but the entries this demo writes; symbolic links are never followed or deleted.
+        """
+        root = self.root
+        if root.exists() or root.is_symlink():
+            if not root.is_dir():
+                raise ValueError(f"{root} exists and is not a folder")
+            entries = sorted(root.iterdir())
+            links = [e.name for e in entries if e.is_symlink()]
+            if links:
+                raise ValueError(f"{root} contains symbolic links ({', '.join(links)}); refusing")
+            if entries:
+                self._check_owned(entries)
+                self._clear()
+        root.mkdir(parents=True, exist_ok=True)
+        (root / MARKER).write_text("created by `magister demo data`\n", encoding="utf-8")
+
+    def _check_owned(self, entries: list[Path]) -> None:
+        if not (self.root / MARKER).is_file():
+            raise ValueError(f"{self.root} is not empty; choose an empty or new folder")
+        unexpected = [e.name for e in entries if e.name not in _TOP_LEVEL]
+        for name, pattern in _OWNED_FOLDERS.items():
+            folder = self.root / name
+            if not folder.exists():
+                continue
+            if not folder.is_dir():
+                unexpected.append(name)
+                continue
+            for item in folder.iterdir():
+                if item.is_symlink() or not item.is_file() or not pattern.match(item.name):
+                    unexpected.append(f"{name}/{item.name}")
+        for name in ("audit.db", "audit.db-journal", "report.html", MARKER):
+            path = self.root / name
+            if path.exists() and not path.is_file():
+                unexpected.append(name)
+        if unexpected:
+            shown = ", ".join(repr(u[:60]) for u in unexpected[:5])
+            raise ValueError(f"{self.root} holds entries this demo did not create: {shown}")
+
+    def _clear(self) -> None:
+        for name in _OWNED_FOLDERS:
+            folder = self.root / name
+            if folder.is_dir():
+                for item in folder.iterdir():
+                    item.unlink()
+                folder.rmdir()
+        for name in ("audit.db", "audit.db-journal", "report.html"):
+            (self.root / name).unlink(missing_ok=True)
+
+
+_TOP_LEVEL = frozenset(
+    {MARKER, "incoming", "staging", "published", "audit.db", "audit.db-journal", "report.html"}
+)
+_TEMP = r"\.(sales_clean\.csv|catalogue\.json)\.[A-Za-z0-9_]+"  # leftovers of atomic writes
+_OWNED_FOLDERS = {
+    "incoming": re.compile(r"^[a-z]+_\d{4}-\d{2}-\d{2}\.csv$"),
+    "staging": re.compile(rf"^(sales_clean\.csv|{_TEMP})$"),
+    "published": re.compile(rf"^(sales_clean\.csv|catalogue\.json|{_TEMP})$"),
+}
 
 
 @dataclass
