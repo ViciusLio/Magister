@@ -1,6 +1,6 @@
 # ADR 0002 — Engine, human gates, audit trail and telemetry
 
-- Status: **Proposed** (awaiting Architect approval)
+- Status: **Accepted** (2026-12-03). Open questions resolved: separation of duties on by default, payload retention 90 days, signing in the open core.
 - Date: 2026-12-03
 - Depends on: ADR 0001
 

@@ -3,8 +3,8 @@
 Status legend: [ ] todo · [~] in progress · [x] done
 
 ## Design (pending Architect approval)
-- [~] ADR 0002 engine, gates, audit, telemetry
-- [~] ADR 0003 simulator and reference use case
+- [x] ADR 0002 engine, gates, audit, telemetry
+- [x] ADR 0003 simulator and reference use case
 
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
@@ -13,12 +13,14 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [x] README (EN) and README.it.md
 
 ## Phase 1 — Engine + Data line
-- [ ] Line definition schema (YAML) and validation
-- [ ] Engine: stations, agents, tools, state, retries, cost limits
-- [ ] Human gates (approve / reject with notes / edit) with Architect, Validator, Manager roles
-- [ ] Audit log (append-only, tamper-evident) and provenance per artifact
-- [ ] OpenTelemetry traces, metrics, logs
-- [ ] LLM adapters: Claude, OpenAI, local; MCP tool support
+- [x] Line definition schema (YAML) and validation
+- [x] Engine: stations, agents, tools, state, retries, cost limits
+- [x] Human gates (approve / reject with notes / edit) with Architect, Validator, Manager roles
+- [x] Audit log (append-only, tamper-evident) and provenance per artifact
+- [x] OpenTelemetry traces, metrics, logs
+- [ ] LLM adapters: Claude, OpenAI, local; MCP tool support (protocol and simulator done)
+- [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
+- [ ] Postgres audit store, payload retention and redaction
 - [ ] Data pack: ingest, profile, transform, test, catalogue
 - [ ] Simulator: simulated LLM, personas, chaos injections, dry-run (ADR 0003)
 - [ ] Reference use case: retail sales Data Factory, `magister demo data`

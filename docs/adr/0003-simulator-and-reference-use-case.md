@@ -1,6 +1,6 @@
 # ADR 0003 — Simulator and reference use case
 
-- Status: **Proposed** (awaiting Architect approval)
+- Status: **Accepted** (2026-12-03)
 - Date: 2026-12-03
 - Depends on: ADR 0002
 
