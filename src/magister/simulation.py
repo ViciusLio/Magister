@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from .errors import SimulationError
@@ -26,21 +28,134 @@ class SimClock:
         return now
 
 
+_MARK = "\u27e6"  # ⟦ opens every section marker; neutralised everywhere else
+_SECTION_END = "\u27e6/section\u27e7"
+_NAME = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
+
+
+def _neutralise(text: str) -> str:
+    return text.replace(_MARK, "[")
+
+
+def compose_prompt(text: str, **sections: str) -> str:
+    """Build a prompt with named sections that a `When(..., section=name)` can trust.
+
+    Marker characters are neutralised in `text` and in every section body, so data placed in
+    the prompt (a CSV cell, a document) can never open or forge a section. Put untrusted data
+    in `text` and only what the condition is about (for example a reviewer's note) in a section.
+    """
+    parts = [_neutralise(text)]
+    for name, body in sections.items():
+        if not _NAME.match(name):
+            raise SimulationError(f"invalid section name {name!r}")
+        parts.append(f"{_MARK}section {name}\u27e7\n{_neutralise(body)}\n{_SECTION_END}")
+    return "\n".join(parts)
+
+
+def prompt_sections(prompt: str) -> dict[str, list[str]]:
+    """Bodies of the sections in a prompt built by `compose_prompt` (linear scan)."""
+    found: dict[str, list[str]] = {}
+    opening = _MARK + "section "
+    at = prompt.find(opening)
+    while at >= 0:
+        name_end = prompt.find("\u27e7", at)
+        close = prompt.find(_SECTION_END, name_end)
+        if name_end < 0 or close < 0:
+            break
+        name = prompt[at + len(opening) : name_end]
+        found.setdefault(name, []).append(prompt[name_end + 2 : close - 1])
+        at = prompt.find(opening, close + len(_SECTION_END))
+    return found
+
+
+@dataclass(frozen=True, init=False)
+class When:
+    """A conditional scripted answer: given only if the prompt contains every fragment.
+
+    Lets a script prove that an agent's answer depends on what it was told (for example a
+    reviewer's note) instead of replaying it blindly. With `section`, fragments are matched
+    only inside the named section(s) of a prompt built with `compose_prompt`, so data placed
+    elsewhere in the prompt cannot satisfy the condition. Without it the whole prompt is
+    matched (never the system message). Invalid arguments raise SimulationError.
+    """
+
+    answer: str
+    prompt_contains: tuple[str, ...]
+    section: str | None
+
+    def __init__(
+        self, answer: str, prompt_contains: str | Sequence[str], *, section: str | None = None
+    ) -> None:
+        if not isinstance(answer, str):
+            raise SimulationError("When needs a text answer")
+        if isinstance(prompt_contains, str):
+            fragments: tuple[object, ...] = (prompt_contains,)
+        elif isinstance(prompt_contains, Sequence) and not isinstance(prompt_contains, bytes):
+            fragments = tuple(prompt_contains)
+        else:
+            raise SimulationError("When needs prompt fragments as text")
+        if not fragments or not all(isinstance(f, str) and f.strip() for f in fragments):
+            raise SimulationError("When needs at least one fragment, each non-blank text")
+        if section is not None and (not isinstance(section, str) or not _NAME.match(section)):
+            raise SimulationError(f"invalid section name {section!r}")
+        object.__setattr__(self, "answer", answer)
+        object.__setattr__(self, "prompt_contains", tuple(str(f) for f in fragments))
+        object.__setattr__(self, "section", section)
+
+    def matches(self, prompt: str) -> bool:
+        if self.section is None:
+            haystack = prompt
+        else:
+            bodies = prompt_sections(prompt).get(self.section)
+            if not bodies:
+                return False
+            haystack = "\n".join(bodies)
+        return all(fragment in haystack for fragment in self.prompt_contains)
+
+
+# A script entry: a plain answer, a conditional answer, or alternatives tried in order.
+ScriptEntry = str | When | tuple[When, ...]
+
+
+def _check_entry(station: str, n: int, entry: object) -> ScriptEntry:
+    if isinstance(entry, (str, When)):
+        return entry
+    if isinstance(entry, (tuple, list)) and entry and all(isinstance(e, When) for e in entry):
+        return tuple(entry)
+    raise SimulationError(
+        f"script entry #{n + 1} for station '{station}' must be text, a When or a non-empty "
+        "sequence of When"
+    )
+
+
 class SimulatedLLM:
-    """Replays scripted answers per station. No network, no keys, fully deterministic."""
+    """Replays scripted answers per station. No network, no keys, fully deterministic.
+
+    Each call of a station uses that station's next entry. A conditional entry (`When`, or a
+    tuple of alternatives) must match the prompt, or the call raises SimulationError: the
+    simulator never falls back to an answer whose condition was not met.
+    """
 
     provider = "simulated"
 
     def __init__(
         self,
-        script: Mapping[str, Sequence[str]],
+        script: Mapping[str, Sequence[ScriptEntry]],
         *,
         model: str = "sim-1",
         model_version: str = "2026-12-03",
         cost_per_1k_tokens: float = 0.01,
         latency_ms: int = 120,
     ) -> None:
-        self._script = {k: list(v) for k, v in script.items()}
+        if not isinstance(script, Mapping):
+            raise SimulationError("a script maps station ids to lists of entries")
+        self._script: dict[str, list[ScriptEntry]] = {}
+        for station, entries in script.items():
+            if not isinstance(station, str) or isinstance(entries, (str, bytes)):
+                raise SimulationError(f"invalid script for station {station!r}")
+            if not isinstance(entries, Sequence):
+                raise SimulationError(f"invalid script for station {station!r}")
+            self._script[station] = [_check_entry(station, n, e) for n, e in enumerate(entries)]
         self._used: dict[str, int] = {}
         self._model = model
         self._version = model_version
@@ -53,8 +168,8 @@ class SimulatedLLM:
         n = self._used.get(station_id, 0)
         if n >= len(answers):
             raise SimulationError(f"no scripted answer #{n + 1} for station '{station_id}'")
+        text = self._resolve(answers[n], prompt, station_id, n)
         self._used[station_id] = n + 1
-        text = answers[n]
         tokens_in = len((system + " " + prompt).split())
         tokens_out = len(text.split())
         cost = round((tokens_in + tokens_out) / 1000 * self._cost * self.cost_multiplier, 8)
@@ -67,4 +182,15 @@ class SimulatedLLM:
             tokens_out=tokens_out,
             cost_usd=cost,
             latency_ms=self._latency,
+        )
+
+    @staticmethod
+    def _resolve(entry: ScriptEntry, prompt: str, station_id: str, n: int) -> str:
+        if isinstance(entry, str):
+            return entry
+        for option in (entry,) if isinstance(entry, When) else entry:
+            if option.matches(prompt):
+                return option.answer
+        raise SimulationError(
+            f"scripted answer #{n + 1} for station '{station_id}' has no entry matching the prompt"
         )

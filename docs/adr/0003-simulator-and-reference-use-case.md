@@ -28,7 +28,9 @@ Line:
 4. **Gate 1: Validator approves schema and business rules**
 5. `transform` (tool) → clean dataset
 6. `generate_tests` (agent) → data tests
-7. `inspect` (inspector, different agent) → checks results against tests and rules
+7. `inspect` (inspector, different agent) → checks results against tests and rules (advisory);
+   a deterministic `reconcile` tool checks the clean data against the sources, read with the
+   pack's known schemas (structural, amended 2026-12-03)
 8. **Gate 2: Validator approves publication**
 9. `catalogue` (tool) → documentation and lineage
 
@@ -36,6 +38,13 @@ Planted story, so the demo is meaningful: the agent proposes to drop rows with n
 amounts, which are actually refunds.
 - With the `careful` validator, Gate 1 rejects it with a note and the agent revises.
 - With the `hasty` validator, the inspector flags the revenue mismatch and Gate 2 stops publication: **defence in depth**.
+  *Amended 2026-12-03:* the inspector is an advisory AI check, and a validator who reads it is
+  still a person who can approve anyway. The structural check is a deterministic `reconcile`
+  tool that re-reads the raw exports with the pack's own known export schemas (not with the
+  agent's rules) and compares rows, revenue, quantities, SKUs and receipts with the clean
+  dataset; `catalogue` refuses to publish on a mismatch, so a validator who approves every gate
+  (`rubberstamp` persona) cannot publish data that disagrees with the sources as those schemas
+  read them. It is not a general guarantee: it is only as good as the pack's known schemas.
 - A cost-spike injection triggers an automatic Andon, and the manager resumes the run.
 Every path ends with `magister audit verify` passing.
 

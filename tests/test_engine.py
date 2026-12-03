@@ -9,6 +9,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from magister import (
     Decision,
     Engine,
+    GateViolation,
     LineDef,
     LineDefinitionError,
     LineStopped,
@@ -243,17 +244,22 @@ def test_human_edit_goes_back_to_the_gate_for_a_second_validator(
 
 
 # ------------------------------------------------- data-flow gate enforcement
-def test_reading_an_unreviewed_artifact_is_a_gate_violation(engine: Engine) -> None:
-    # A line the validator accepts (read-only consumer) but where the gate comes too late.
-    line = LineDef.from_yaml(
+def test_reading_an_unreviewed_artifact_is_refused(engine: Engine) -> None:
+    # A gate that comes too late used to load and fail at run time with a gate violation
+    # (that runtime check is still in the engine); the line validator now refuses it upfront.
+    text = (
         "name: t\nstations:\n  - {id: draft, kind: agent, handler: draft}\n"
         "  - {id: peek, kind: tool, handler: publish, inputs: [draft], side_effect: read}\n"
         "  - {id: review, kind: gate, reviews: [draft]}\n"
     )
-    run = start(engine, line)
-    assert status(run) is RunStatus.FAILED
-    assert "gate.violation" in types(run) and "peek" in (run.end_reason or "")
-    run.audit.verify()
+    with pytest.raises(LineDefinitionError, match="'peek' reads 'draft' before gate 'review'"):
+        LineDef.from_yaml(text)
+
+
+def test_runtime_guard_still_refuses_proposed_inputs(engine: Engine, line: LineDef) -> None:
+    run = start(engine, line)  # waits at the gate: draft is still proposed
+    with pytest.raises(GateViolation, match="not approved"):
+        engine._collect_inputs(run, run.line.station("publish"))
 
 
 def test_handlers_get_copies_so_they_cannot_mutate_approved_data(

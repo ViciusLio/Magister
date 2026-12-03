@@ -1,0 +1,69 @@
+# Data Factory reference line: "Retail sales consolidation" (ADR 0003).
+#
+# Engine rules this line relies on (all enforced at load time or at run time):
+# - AI stations (agent, inspector) are side-effect `read`; tools declare side_effect explicitly.
+# - A station reviewed by a gate stays `proposed` until a human approves it, and nothing reads
+#   proposed artifacts. No AI output may reach a `write` station without an earlier gate.
+#   So the profile report passes gate_profile before propose_rules reads it, while the
+#   generated tests and the inspector verdict stay advisory: they inform the humans at
+#   gate_publish but never feed a tool. `catalogue` publishes nothing an unreviewed model made.
+# - Gates also stop the line by position: nothing after gate_publish runs until a human approves.
+# - Defence in depth does not depend on people: `reconcile` (a deterministic tool) re-reads the
+#   raw exports with the pack's own known export schemas, never with the agent's rules, and
+#   compares rows, net revenue, quantity sum, SKUs and receipts with the clean dataset;
+#   `catalogue` refuses to publish on any mismatch, even if a validator approved every gate.
+#   It is only as good as those known schemas: an export it does not know fails it.
+#   The inspector stays as the advisory AI check for humans.
+name: retail_sales_consolidation
+version: 1
+budget_usd: 0.03
+separation_of_duties: true
+stations:
+  - id: ingest
+    kind: tool
+    handler: data.ingest
+    side_effect: read
+  - id: profile
+    kind: agent
+    handler: data.profile
+    inputs: [ingest]
+  - id: gate_profile
+    kind: gate
+    reviews: [profile]
+    on_reject: end
+  - id: propose_rules
+    kind: agent
+    handler: data.propose_rules
+    inputs: [ingest, profile]
+  - id: gate_rules
+    kind: gate
+    reviews: [propose_rules]
+    on_reject: propose_rules
+    max_retries: 2
+  - id: transform
+    kind: tool
+    handler: data.transform
+    inputs: [ingest, propose_rules]
+    side_effect: write
+  - id: reconcile
+    kind: tool
+    handler: data.reconcile
+    inputs: [ingest, transform]
+    side_effect: read
+  - id: generate_tests
+    kind: agent
+    handler: data.generate_tests
+    inputs: [propose_rules, transform]
+  - id: inspect
+    kind: inspector
+    handler: data.inspect
+    inputs: [ingest, propose_rules, transform, generate_tests]
+  - id: gate_publish
+    kind: gate
+    reviews: [inspect]
+    on_reject: end
+  - id: catalogue
+    kind: tool
+    handler: data.catalogue
+    inputs: [ingest, propose_rules, transform, reconcile]
+    side_effect: write

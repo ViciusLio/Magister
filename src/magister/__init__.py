@@ -16,7 +16,7 @@ from .errors import (
 )
 from .line import LineDef, StationDef, StationKind, load_line
 from .principals import Permission, Principal, Role
-from .simulation import SimClock, SimulatedLLM
+from .simulation import SimClock, SimulatedLLM, When, compose_prompt
 
 __all__ = [
     "Artifact",
@@ -45,7 +45,9 @@ __all__ = [
     "StationContext",
     "StationDef",
     "StationKind",
+    "When",
     "__version__",
+    "compose_prompt",
     "load_line",
     "verify_records",
 ]

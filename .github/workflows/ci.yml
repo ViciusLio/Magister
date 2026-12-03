@@ -21,13 +21,31 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: python -m pip install -e . pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
-      - name: Lint
+        run: python -m pip install -e . -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+      - name: Lint (core and packs)
         run: ruff check . && ruff format --check .
       - name: Type check
         run: mypy
       - name: Test
         run: pytest
+      - name: Data pack type check
+        working-directory: packs/data
+        run: mypy
+      - name: Data pack tests
+        working-directory: packs/data
+        run: pytest
+      - name: Demo smoke run (every persona, chaos, audit verify)
+        run: |
+          # runs that ended (completed, rejected, failed at catalogue) must have a sealed chain
+          for persona in careful hasty rubberstamp; do
+            magister demo data --persona "$persona" --out "$RUNNER_TEMP/demo-$persona"
+            magister audit verify --db "$RUNNER_TEMP/demo-$persona/audit.db" --require-sealed
+            magister demo data --persona "$persona" --chaos --out "$RUNNER_TEMP/chaos-$persona"
+            magister audit verify --db "$RUNNER_TEMP/chaos-$persona/audit.db" --require-sealed
+          done
+          # a run waiting at a gate is still open: verify the chain without requiring a seal
+          magister demo data --persona absent --out "$RUNNER_TEMP/demo-absent"
+          magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
 
   build:
     runs-on: ubuntu-latest
@@ -38,3 +56,4 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install build twine
       - run: python -m build && twine check dist/*
+      - run: python -m build packs/data && twine check packs/data/dist/*

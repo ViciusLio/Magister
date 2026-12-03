@@ -23,10 +23,13 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] Postgres audit store, payload retention and redaction
 - [ ] Out-of-process handlers (sandbox), authenticated identities, external head anchoring, persistent Andon state
 - [ ] Gate timeouts and error-rate Andon triggers
-- [ ] Data pack: ingest, profile, transform, test, catalogue
-- [ ] Simulator: simulated LLM, personas, chaos injections, dry-run (ADR 0003)
-- [ ] Reference use case: retail sales Data Factory, `magister demo data`
-- [ ] HTML run report and OTel docker-compose demo
+- [x] Data pack: ingest, profile, transform, test, catalogue (`packs/data`, `magister-data`)
+- [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
+  malformed output covered by tests via script override; tool-timeout injection, dry-run / what-if and `--live` still to do (ADR 0003)
+- [x] Reference use case: retail sales Data Factory, `magister demo data` (ADR 0004 for the demo entry point)
+  - review fixes: deterministic `reconcile` before publication, `gate_profile`, note-dependent
+    revision via `SimulatedLLM` `When` entries, stricter line validation; ADR 0005 drafted (Proposed)
+- [~] HTML run report done (data pack); OTel docker-compose demo still to do
 
 ## Phase 2 — More packs
 - [ ] Commercial pack: request → quote → margin check → contract draft
