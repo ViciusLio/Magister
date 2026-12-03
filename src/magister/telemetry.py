@@ -1,0 +1,19 @@
+"""OpenTelemetry instruments. With only the API installed everything is a no-op."""
+
+from __future__ import annotations
+
+from opentelemetry import metrics, trace
+
+from . import __version__
+
+tracer = trace.get_tracer("magister", __version__)
+_meter = metrics.get_meter("magister", __version__)
+
+runs_started = _meter.create_counter("magister.runs.started", description="Runs started")
+runs_ended = _meter.create_counter("magister.runs.ended", description="Runs ended, by status")
+gate_decisions = _meter.create_counter(
+    "magister.gate.decisions", description="Human gate decisions, by decision"
+)
+andon_pulled = _meter.create_counter("magister.andon.pulled", description="Andon pulls")
+llm_cost = _meter.create_counter("magister.llm.cost", unit="USD", description="Model spend")
+llm_tokens = _meter.create_counter("magister.llm.tokens", description="Tokens, by direction")

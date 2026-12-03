@@ -31,7 +31,7 @@ pip install magister
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python -m venv .venv && source .venv/bin/activate
-pip install -e . pytest pytest-cov ruff mypy
+pip install -e . pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
 ruff check . && mypy && pytest
 ```
 
