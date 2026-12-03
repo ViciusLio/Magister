@@ -67,8 +67,9 @@ ingest (tool, read) -> profile (agent)
 - Exports are untrusted input: file size, rows, columns and field length are capped; amounts
   must be plain decimals within ±1,000,000 (no exponents, `Infinity` or `NaN`). Totals are
   computed before anything is written, staged and published files are written all-or-nothing,
-  and text cells that would start a spreadsheet formula (`=`, `+`, `-`, `@`, tab, CR) get a
-  leading `'` in every CSV written.
+  and every CSV written quotes all its cells. Text that would start a spreadsheet formula
+  (`=`, `+`, `-`, `@` or their full-width forms, at the start, after blanks, TAB or CR, or after
+  a `;`, `,` or line break inside the cell) gets a leading `'`; plain numbers are left alone.
 - The inspector is a different agent from the producers. It recomputes revenue and row counts
   from the raw exports itself and runs the generated tests; the verdict is computed in code,
   the model only comments on it.
@@ -93,8 +94,11 @@ ingest (tool, read) -> profile (agent)
 
 The simulated model replays [`sim_script.yaml`](src/magister_data/sim_script.yaml). The same
 script serves every persona; only the people behave differently. The revised rules are a
-conditional entry (`magister.When`): the simulated model produces them only if the prompt
-contains the validator's note about refunds. Without the note, or with an unrelated note, the
+conditional entry (`magister.When`, scoped to the prompt's `feedback` section): the simulated
+model produces them only if the validator's note about refunds is in that section. The agent
+builds its prompt with `magister.compose_prompt`, which keeps the notes in their own section
+and neutralises section markers everywhere else, so wording planted in the CSV data cannot
+satisfy the condition. Without the note, or with an unrelated note, the
 call fails with `SimulationError`, the station fails and nothing is published.
 
 ## The story
