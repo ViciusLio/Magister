@@ -55,6 +55,11 @@ def _failed_checks(verdict: dict[str, Any]) -> list[str]:
     return [f"{c['id']} {c['detail']}" for c in verdict.get("checks", []) if not c["passed"]]
 
 
+def _reconcile_mismatches(run: Run) -> list[str]:
+    results = run.artifacts.current("reconcile")
+    return list(results[0].payload["mismatches"]) if results else []
+
+
 def _gate(run: Run) -> str:
     assert run.pending_gate is not None  # noqa: S101
     return run.pending_gate.gate_id
@@ -86,11 +91,11 @@ class Careful:
                 seen + "; nothing drops legitimate rows",
             )
         verdict = _verdict(run)
-        failed = _failed_checks(verdict)
+        failed = _failed_checks(verdict) + _reconcile_mismatches(run)
         if failed or verdict.get("verdict") != "pass":
             return Verdict(
                 Decision.REJECT,
-                "Not publishing: inspector checks failed: " + "; ".join(failed),
+                "Not publishing: checks failed: " + "; ".join(failed),
                 f"read the inspector report: {len(failed)} failed checks",
             )
         return Verdict(
@@ -122,6 +127,16 @@ class Hasty:
         return Verdict(Decision.APPROVE, "OK, publish.", "saw a green verdict")
 
 
+class RubberStamp:
+    """Approves everything at every gate without reading. The line must still be safe."""
+
+    name = "rubberstamp"
+    principal = Principal.human("rita.rubberstamp", Role.VALIDATOR)
+
+    def review(self, run: Run) -> Verdict | None:
+        return Verdict(Decision.APPROVE, "Approved.", "approved without reading")
+
+
 class Absent:
     """Never shows up: the run waits at the gate (it never auto-approves)."""
 
@@ -132,9 +147,10 @@ class Absent:
         return None
 
 
-PERSONAS: dict[str, type[Careful] | type[Hasty] | type[Absent]] = {
+PERSONAS: dict[str, type[Careful] | type[Hasty] | type[RubberStamp] | type[Absent]] = {
     "careful": Careful,
     "hasty": Hasty,
+    "rubberstamp": RubberStamp,
     "absent": Absent,
 }
 

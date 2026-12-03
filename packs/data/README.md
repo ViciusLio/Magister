@@ -9,6 +9,7 @@ pip install -e . -e packs/data      # from the repository root
 magister demo data                  # careful validator (default)
 magister demo data --persona hasty
 magister demo data --persona absent
+magister demo data --persona rubberstamp   # approves everything; reconcile still blocks it
 magister demo data --chaos          # cost spike -> automatic Andon -> manager releases it
 magister demo data --out ./demo-run --seed 42
 ```
@@ -48,9 +49,10 @@ no people) and carry the defects real exports have:
 ```
 ingest (tool, read) -> profile (agent) -> propose_rules (agent)
   -> GATE gate_rules: a validator approves schema and rules (reject -> propose_rules)
-  -> transform (tool, write) -> generate_tests (agent) -> inspect (inspector)
+  -> transform (tool, write) -> reconcile (tool, read)
+  -> generate_tests (agent) -> inspect (inspector)
   -> GATE gate_publish: a validator approves publication (reject -> end of run)
-  -> catalogue (tool, write)
+  -> catalogue (tool, write; refuses to publish if reconcile failed)
 ```
 
 - Tools are deterministic Python (`csv`, `decimal`); they get no model.
@@ -61,6 +63,10 @@ ingest (tool, read) -> profile (agent) -> propose_rules (agent)
 - The inspector is a different agent from the producers. It recomputes revenue and row counts
   from the raw exports itself and runs the generated tests; the verdict is computed in code,
   the model only comments on it.
+- `reconcile` is the structural control: a deterministic tool that recomputes net revenue and
+  the unique row count from the raw exports and compares them with the clean dataset.
+  `catalogue` reads its result and fails cleanly, publishing nothing, on any mismatch. This
+  does not depend on a validator reading anything.
 - The engine refuses any line where unreviewed AI output could reach a `write` station, even
   indirectly, and nothing can read an artifact still waiting at a gate. So the profile report,
   the generated tests and the inspector verdict are **advisory**: they inform the humans at the
@@ -80,7 +86,8 @@ different registered principals, binding each decision to the hashes they read.
 | Persona | What happens | Final status |
 |---|---|---|
 | `careful` (`vera.careful`) | Rejects Gate 1 with a note explaining that negative amounts are refunds. The note reaches the agent through the engine's feedback mechanism; it revises (R5 becomes `flag_refunds`), Gate 1 approves, the inspector passes, Gate 2 approves, the dataset is published. | `completed` |
-| `hasty` (`hugo.hasty`) | Approves Gate 1 without reading. The refunds are dropped, the inspector flags the revenue and row-count mismatch, and Gate 2 rejects publication with a note. Nothing is published: **defence in depth**. | `rejected` |
+| `hasty` (`hugo.hasty`) | Approves Gate 1 without reading. The refunds are dropped, the advisory inspector flags the revenue and row-count mismatch, and the validator rejects publication at Gate 2 with a note. Nothing is published. | `rejected` |
+| `rubberstamp` (`rita.rubberstamp`) | Approves every gate without reading. The deterministic `reconcile` check fails and `catalogue` refuses to publish: **defence in depth that does not depend on people**. | `failed` (at `catalogue`) |
 | `absent` (`ada.absent`) | Never decides. The run waits at Gate 1: gates never auto-approve. | `awaiting_gate` |
 
 `--chaos` makes the first `generate_tests` model call cost 40 times the normal price. The run

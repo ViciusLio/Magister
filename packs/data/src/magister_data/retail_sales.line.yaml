@@ -8,6 +8,9 @@
 #   inform the humans at the gates but never feed a tool: only human-approved rules drive
 #   `transform`, and `catalogue` publishes nothing an unreviewed model produced.
 # - Gates also stop the line by position: nothing after gate_publish runs until a human approves.
+# - Defence in depth is structural: `reconcile` (a deterministic tool) recomputes the expected
+#   totals from the raw exports, and `catalogue` refuses to publish on a mismatch, even if a
+#   validator approved both gates. The inspector stays as the advisory AI check for humans.
 # - Rejections at gate_rules go back to propose_rules (read only, so no side effect replays).
 name: retail_sales_consolidation
 version: 1
@@ -36,6 +39,11 @@ stations:
     handler: data.transform
     inputs: [ingest, propose_rules]
     side_effect: write
+  - id: reconcile
+    kind: tool
+    handler: data.reconcile
+    inputs: [ingest, propose_rules, transform]
+    side_effect: read
   - id: generate_tests
     kind: agent
     handler: data.generate_tests
@@ -51,5 +59,5 @@ stations:
   - id: catalogue
     kind: tool
     handler: data.catalogue
-    inputs: [ingest, propose_rules, transform]
+    inputs: [ingest, propose_rules, transform, reconcile]
     side_effect: write

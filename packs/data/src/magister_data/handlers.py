@@ -367,13 +367,45 @@ def inspect(ctx: StationContext) -> Mapping[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- reconcile
+def reconcile(ctx: StationContext) -> Mapping[str, Any]:
+    """Deterministic control: the clean dataset must reconcile with the raw exports.
+
+    A tool, not an agent: whatever the validators approve, `catalogue` reads this result and
+    refuses to publish a dataset whose net revenue or row count does not match the sources.
+    """
+    ruleset = _approved_ruleset(ctx.inputs)
+    mapping = next(r for r in ruleset.rules if isinstance(r, MapColumns)).mapping
+    dataset = ctx.inputs["transform"]["dataset"]
+    expected = expected_totals(ctx.inputs["ingest"]["exports"], mapping)
+    mismatches: list[str] = []
+    if dataset["net_revenue"] != expected["net_revenue"]:
+        mismatches.append(
+            f"net revenue {dataset['net_revenue']} != {expected['net_revenue']} from the sources"
+        )
+    if dataset["row_count"] != expected["rows"]:
+        mismatches.append(f"{dataset['row_count']} rows != {expected['rows']} unique source rows")
+    return {
+        "result": {
+            "ok": not mismatches,
+            "mismatches": mismatches,
+            "expected": expected,
+            "clean": {"rows": dataset["row_count"], "net_revenue": dataset["net_revenue"]},
+        }
+    }
+
+
 # ---------------------------------------------------------------- catalogue
 def catalogue(ctx: StationContext) -> Mapping[str, Any]:
     """Publish the approved dataset with its documentation and lineage.
 
     It runs only after a human approved publication at gate_publish. It reads only tool
-    output and human-approved rules: the advisory AI outputs never reach a write station.
+    output and human-approved artifacts, and it refuses to publish when the deterministic
+    reconciliation failed, whatever the humans approved.
     """
+    check = ctx.inputs["reconcile"]["result"]
+    if check["ok"] is not True:
+        raise ValueError("refusing to publish: " + "; ".join(check["mismatches"]))
     dataset = ctx.inputs["transform"]["dataset"]
     content = render_csv(dataset["columns"], dataset["rows"])
     sha = hashlib.sha256(content).hexdigest()
@@ -410,6 +442,7 @@ HANDLERS = {
     "data.profile": profile,
     "data.propose_rules": propose_rules,
     "data.transform": transform,
+    "data.reconcile": reconcile,
     "data.generate_tests": generate_tests,
     "data.inspect": inspect,
     "data.catalogue": catalogue,

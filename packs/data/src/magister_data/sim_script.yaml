@@ -65,7 +65,8 @@ generate_tests:
        {"id": "T1", "kind": "revenue_reconciles", "why": "Net revenue must match the sources."},
        {"id": "T2", "kind": "row_count_reconciles", "why": "Every unique source row must arrive."},
        {"id": "T3", "kind": "no_exact_duplicates", "why": "Glitches must be gone."},
-       {"id": "T4", "kind": "dates_are_iso", "why": "One date format downstream."}],
+       {"id": "T4", "kind": "dates_are_iso", "why": "One date format downstream."},
+       {"id": "T5", "kind": "refunds_preserved", "why": "Refunds are business events and must survive."}],
      "rationale": "Reconcile with the sources and check the normalisations."}
     ```
   - *tests

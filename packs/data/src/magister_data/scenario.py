@@ -37,6 +37,7 @@ MARKER = ".magister-demo"
 EXPECTED: dict[str, RunStatus] = {
     "careful": RunStatus.COMPLETED,  # Gate 1 catches the planted error, the agent revises
     "hasty": RunStatus.REJECTED,  # the inspector catches it, Gate 2 stops publication
+    "rubberstamp": RunStatus.FAILED,  # approves everything: reconcile makes catalogue refuse
     "absent": RunStatus.AWAITING_GATE,  # nobody decides: the run waits, never auto-approves
 }
 SPIKE_STATION = "generate_tests"
@@ -329,8 +330,14 @@ def describe_outcome(result: ScenarioResult) -> str:
         )
     if result.persona == "hasty" and run.status is RunStatus.REJECTED:
         return (
-            "Gate 1 approved the faulty rules, but the independent inspector flagged the revenue "
-            "mismatch and Gate 2 stopped publication: defence in depth."
+            "Gate 1 approved the faulty rules; the advisory inspector flagged the revenue "
+            "mismatch and the validator rejected publication at Gate 2. Had they approved, the "
+            "deterministic reconcile check would still have blocked catalogue."
+        )
+    if result.persona == "rubberstamp" and run.status is RunStatus.FAILED and not result.published:
+        return (
+            "Both gates were approved without reading, but the deterministic reconciliation "
+            "failed and catalogue refused to publish: the control does not depend on people."
         )
     if result.persona == "absent" and run.status is RunStatus.AWAITING_GATE:
         return "Nobody decided at Gate 1, so the run is waiting there. Gates never auto-approve."

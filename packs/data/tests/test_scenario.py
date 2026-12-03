@@ -43,8 +43,10 @@ def test_line_respects_the_engine_rules() -> None:
     ]
     tools = [s for s in line.stations if s.kind.value == "tool"]
     assert {s.id: s.side_effect.value for s in tools} == {
-        "ingest": "read", "transform": "write", "catalogue": "write",
+        "ingest": "read", "transform": "write", "reconcile": "read", "catalogue": "write",
     }  # fmt: skip
+    catalogue = line.station("catalogue")
+    assert "reconcile" in catalogue.inputs
 
 
 # --------------------------------------------------------------------- careful
@@ -92,7 +94,7 @@ def test_hasty_approves_but_the_inspector_and_gate_two_stop_publication(
     verdict = result.run.artifacts.get("inspect.verdict.v1")
     assert verdict.status.value == "rejected" and verdict.payload["verdict"] == "fail"
     failed = {c["id"] for c in verdict.payload["checks"] if not c["passed"]}
-    assert {"I1", "T1", "T2"} <= failed
+    assert {"I1", "T1", "T2", "T5"} <= failed
     assert verdict.payload["expected"]["net_revenue"] == f"{result.truth.net_revenue:.2f}"
 
     # defence in depth: the bad data was staged but never published
@@ -100,6 +102,36 @@ def test_hasty_approves_but_the_inspector_and_gate_two_stop_publication(
     assert not result.workspace.published.exists() and not result.published
     assert "catalogue" not in {r.data.get("station") for r in result.records}
     assert_audit_verifies(result, sealed=True)
+
+
+# ----------------------------------------------------------------- rubberstamp
+def test_approving_everything_still_never_publishes_the_wrong_revenue(tmp_path: Path) -> None:
+    result = run_scenario(tmp_path, persona="rubberstamp")
+    decisions = [(r.data["gate"], r.data["decision"]) for r in decided(result)]
+    assert all(d == "approve" for _, d in decisions)
+    assert ("gate_publish", "approve") in decisions
+    assert result.status is RunStatus.FAILED and result.exit_code == 0
+
+    check = result.run.artifacts.current("reconcile")[0].payload
+    assert check["ok"] is False and len(check["mismatches"]) == 2
+    failed = [r for r in result.records if r.type == "station.failed"]
+    assert [r.data["station"] for r in failed] == ["catalogue"]
+    assert "refusing to publish" in failed[0].data["error"]
+    assert not result.workspace.published.exists() and not result.published
+    assert not result.run.artifacts.current("catalogue")
+    assert_audit_verifies(result, sealed=True)
+
+
+def test_refunds_preserved_is_checked(tmp_path: Path) -> None:
+    good = run_scenario(tmp_path / "good", persona="careful")
+    bad = run_scenario(tmp_path / "bad", persona="hasty")
+
+    def t5(result: ScenarioResult) -> bool:
+        checks = result.run.artifacts.get("inspect.verdict.v1").payload["checks"]
+        return bool(next(c for c in checks if c["kind"] == "refunds_preserved")["passed"])
+
+    assert t5(good) is True and t5(bad) is False
+    assert good.run.artifacts.current("reconcile")[0].payload["ok"] is True
 
 
 # ---------------------------------------------------------------------- absent
@@ -235,7 +267,7 @@ def test_report_is_self_contained_and_has_the_key_facts(tmp_path: Path) -> None:
     assert f"${result.run.cost_usd:.4f}" in html
 
 
-@pytest.mark.parametrize("persona", ["careful", "hasty", "absent"])
+@pytest.mark.parametrize("persona", ["careful", "hasty", "rubberstamp", "absent"])
 def test_demo_command_end_to_end(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], persona: str
 ) -> None:
