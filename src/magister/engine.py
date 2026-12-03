@@ -104,6 +104,8 @@ class Run:
     gate_seq: int = 0
     end_reason: str | None = None
     line_fingerprint: str = ""
+    handlers: dict[str, Handler] | None = field(default=None, repr=False)  # per-run override
+    llm: LLMAdapter | None = field(default=None, repr=False)  # per-run override
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
@@ -130,7 +132,8 @@ class _MeteredLLM:
         engine, run, st = self._engine, self._run, self._station
         if engine._stopped(run):
             raise LineStopped("the Andon is pulled")
-        if engine._llm is None:
+        adapter = run.llm if run.llm is not None else engine._llm
+        if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
         if run.budget_usd is not None and run.cost_usd >= run.budget_usd:
             engine._auto_andon(
@@ -140,7 +143,7 @@ class _MeteredLLM:
         with telemetry.tracer.start_as_current_span(
             "magister.llm.call", attributes={"magister.station": st.id}
         ) as span:
-            response = engine._llm.complete(system=system, prompt=prompt, station_id=st.id)
+            response = adapter.complete(system=system, prompt=prompt, station_id=st.id)
             span.set_attribute("gen_ai.system", response.provider)
             span.set_attribute("gen_ai.request.model", response.model)
             span.set_attribute("gen_ai.usage.input_tokens", response.tokens_in)
@@ -211,15 +214,22 @@ class Engine:
         triggered_by: Principal,
         initial: Mapping[str, Any] | None = None,
         run_id: str | None = None,
+        handlers: Mapping[str, Handler] | None = None,
+        llm: LLMAdapter | None = None,
     ) -> Run:
+        """Start a run. `handlers` and `llm` replace the engine's own for this run only, so
+        one engine (one directory, one global Andon, one audit store) can host runs that each
+        need their own workspace or stateful model adapter."""
         if triggered_by.kind is PrincipalKind.AGENT:
             raise PermissionDenied("agents cannot start runs")
         self._authenticate(triggered_by)
         line = LineDef.from_dict(
             line.model_dump()
         )  # never trust an object that may have been altered
+        run_handlers = dict(handlers) if handlers is not None else None
+        available = run_handlers if run_handlers is not None else self._handlers
         missing = sorted(
-            {s.handler for s in line.stations if s.handler and s.handler not in self._handlers}
+            {s.handler for s in line.stations if s.handler and s.handler not in available}
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
@@ -238,6 +248,8 @@ class Engine:
             audit=audit,
             budget_usd=line.budget_usd,
             line_fingerprint=line.fingerprint(),
+            handlers=run_handlers,
+            llm=llm,
         )
         audit.append(
             "run.started",
@@ -340,7 +352,8 @@ class Engine:
                 llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st),
             )
             assert st.handler is not None  # noqa: S101  (guaranteed by the line validator)
-            outputs = self._handlers[st.handler](ctx)
+            handlers = run.handlers if run.handlers is not None else self._handlers
+            outputs = handlers[st.handler](ctx)
             if self._stopped(run):  # a handler may have swallowed LineStopped; commit nothing
                 raise LineStopped("the Andon was pulled while the station ran")
             if not outputs:
@@ -548,6 +561,12 @@ class Engine:
             return self.advance(run)
 
     # ------------------------------------------------------------------ Andon
+    @property
+    def global_andon(self) -> AndonState | None:
+        """The line-wide Andon, if one is pulled (a copy: changing it changes nothing)."""
+        andon = self._global_andon
+        return None if andon is None else AndonState(andon.reason, andon.by, andon.automatic)
+
     def _stopped(self, run: Run) -> bool:
         return run.andon is not None or self._global_andon is not None
 
@@ -566,10 +585,27 @@ class Engine:
         )
         telemetry.andon_pulled.add(1, {"automatic": True, "reason": reason})
 
+    def _require_andon(
+        self, runs: list[Run], principal: Principal, permission: Permission, scope: str
+    ) -> None:
+        """Refuse and record the refusal in every affected live run, like gate decisions."""
+        if principal.has(permission):
+            return
+        for run in runs:
+            if run.status not in TERMINAL:
+                run.audit.append(
+                    "andon.denied",
+                    principal.id,
+                    action=permission.value,
+                    scope=scope,
+                    reason="role does not allow this Andon action",
+                )
+        principal.require(permission)  # raises PermissionDenied
+
     def pull_andon(self, run: Run, principal: Principal, reason: str) -> Run:
         """Stop one run (managers and architects). Takes effect at the next check at the latest."""
         self._authenticate(principal)
-        principal.require(Permission.PULL_ANDON)
+        self._require_andon([run], principal, Permission.PULL_ANDON, "run")
         if run.status in TERMINAL:
             raise MagisterError("the run has already ended")
         run.andon = AndonState(reason=reason, by=principal.id, automatic=False)
@@ -588,7 +624,7 @@ class Engine:
     ) -> Run:
         """Resume a stopped run. Needs a human; a budget stop needs extra budget to move on."""
         self._authenticate(principal)
-        principal.require(Permission.RELEASE_ANDON)
+        self._require_andon([run], principal, Permission.RELEASE_ANDON, "run")
         with run.lock:
             if run.andon is None:
                 raise MagisterError("this run has no Andon pulled")
@@ -610,7 +646,7 @@ class Engine:
 
     def pull_global_andon(self, principal: Principal, reason: str) -> None:
         self._authenticate(principal)
-        principal.require(Permission.PULL_ANDON)
+        self._require_andon(self._runs, principal, Permission.PULL_ANDON, "global")
         self._global_andon = AndonState(reason=reason, by=principal.id, automatic=False)
         for run in self._runs:
             if run.status not in TERMINAL:
@@ -622,7 +658,7 @@ class Engine:
 
     def release_global_andon(self, principal: Principal, reason: str) -> None:
         self._authenticate(principal)
-        principal.require(Permission.RELEASE_ANDON)
+        self._require_andon(self._runs, principal, Permission.RELEASE_ANDON, "global")
         self._global_andon = None
         for run in self._runs:
             with run.lock:
