@@ -4,9 +4,9 @@
 # - AI stations (agent, inspector) are side-effect `read`; tools declare side_effect explicitly.
 # - A station reviewed by a gate stays `proposed` until a human approves it, and nothing reads
 #   proposed artifacts. No AI output may reach a `write` station without an earlier gate.
-#   So advisory AI outputs (the profile report, the generated tests and the inspector verdict)
-#   inform the humans at the gates but never feed a tool: only human-approved rules drive
-#   `transform`, and `catalogue` publishes nothing an unreviewed model produced.
+#   So the profile report passes gate_profile before propose_rules reads it, while the
+#   generated tests and the inspector verdict stay advisory: they inform the humans at
+#   gate_publish but never feed a tool. `catalogue` publishes nothing an unreviewed model made.
 # - Gates also stop the line by position: nothing after gate_publish runs until a human approves.
 # - Defence in depth is structural: `reconcile` (a deterministic tool) recomputes the expected
 #   totals from the raw exports, and `catalogue` refuses to publish on a mismatch, even if a
@@ -25,10 +25,14 @@ stations:
     kind: agent
     handler: data.profile
     inputs: [ingest]
+  - id: gate_profile
+    kind: gate
+    reviews: [profile]
+    on_reject: end
   - id: propose_rules
     kind: agent
     handler: data.propose_rules
-    inputs: [ingest]
+    inputs: [ingest, profile]
   - id: gate_rules
     kind: gate
     reviews: [propose_rules]

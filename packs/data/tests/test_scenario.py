@@ -39,6 +39,7 @@ def test_line_respects_the_engine_rules() -> None:
     assert kinds["inspect"] == "inspector" and kinds["gate_rules"] == "gate"
     gates = [s for s in line.stations if s.kind.value == "gate"]
     assert [(g.id, g.reviews, g.on_reject) for g in gates] == [
+        ("gate_profile", ("profile",), "end"),
         ("gate_rules", ("propose_rules",), "propose_rules"),
         ("gate_publish", ("inspect",), "end"),
     ]
@@ -57,11 +58,12 @@ def test_careful_rejects_the_planted_error_then_the_run_completes(tmp_path: Path
 
     decisions = [(r.data["gate"], r.data["decision"], r.actor) for r in decided(result)]
     assert decisions == [
+        ("gate_profile", "approve", "vera.careful"),
         ("gate_rules", "reject", "vera.careful"),
         ("gate_rules", "approve", "vera.careful"),
         ("gate_publish", "approve", "vera.careful"),
     ]
-    reject_note = decided(result)[0].data["note"]
+    reject_note = decided(result)[1].data["note"]
     assert "refunds" in reject_note and "R5" in reject_note
 
     # the agent revised through the engine's feedback mechanism
@@ -71,6 +73,10 @@ def test_careful_rejects_the_planted_error_then_the_run_completes(tmp_path: Path
     assert "drop_negative_amounts" in json.dumps(v1.payload)
     assert "drop_negative_amounts" not in json.dumps(v2.payload)
     assert v2.payload["feedback_considered"] == [reject_note]
+    # propose_rules read the profile only after a human approved it
+    profile = result.run.artifacts.get("profile.report.v1")
+    assert profile.status.value == "approved" and profile.decided_by == "vera.careful"
+    assert profile.id in v1.derived_from
 
     # published data keeps the refunds and reconciles with the ground truth
     entry = json.loads((result.workspace.published / "catalogue.json").read_text("utf-8"))
@@ -124,8 +130,10 @@ def test_hasty_approves_but_the_inspector_and_gate_two_stop_publication(
     result = run_scenario(tmp_path, persona="hasty")
     assert result.status is RunStatus.REJECTED and result.exit_code == 0
     decisions = [(r.data["gate"], r.data["decision"]) for r in decided(result)]
-    assert decisions == [("gate_rules", "approve"), ("gate_publish", "reject")]
-    assert "revenue mismatch" in decided(result)[1].data["note"]
+    assert decisions == [
+        ("gate_profile", "approve"), ("gate_rules", "approve"), ("gate_publish", "reject")
+    ]  # fmt: skip
+    assert "revenue mismatch" in decided(result)[2].data["note"]
 
     verdict = result.run.artifacts.get("inspect.verdict.v1")
     assert verdict.status.value == "rejected" and verdict.payload["verdict"] == "fail"
@@ -171,11 +179,13 @@ def test_refunds_preserved_is_checked(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------- absent
-def test_absent_leaves_the_run_waiting_at_gate_one(tmp_path: Path) -> None:
+def test_absent_leaves_the_run_waiting_at_the_first_gate(tmp_path: Path) -> None:
     result = run_scenario(tmp_path, persona="absent")
     assert result.status is RunStatus.AWAITING_GATE and result.exit_code == 0
     assert result.run.pending_gate is not None
-    assert result.run.pending_gate.gate_id == "gate_rules"
+    assert result.run.pending_gate.gate_id == "gate_profile"
+    assert result.run.artifacts.get("profile.report.v1").status.value == "proposed"
+    assert "propose_rules" not in {r.data.get("station") for r in result.records}
     assert decided(result) == []
     assert types(result)[-1] == "gate.requested"
     assert not result.workspace.staging.exists()
@@ -243,7 +253,8 @@ def test_malformed_agent_output_fails_the_station_cleanly(tmp_path: Path, answer
     assert len(failed) == 1 and failed[0].data["station"] == "propose_rules"
     assert failed[0].data["error_type"] == "MalformedModelOutput"
     assert not any(a.station_id == "propose_rules" for a in result.run.artifacts.all())
-    assert "gate.requested" not in types(result)
+    gates = [r.data["gate"] for r in result.records if r.type == "gate.requested"]
+    assert gates == ["gate_profile"]  # gate_rules never opened
     assert_audit_verifies(result, sealed=True)
 
 

@@ -72,6 +72,15 @@ class Careful:
     principal = Principal.human("vera.careful", Role.VALIDATOR)
 
     def review(self, run: Run) -> Verdict | None:
+        if _gate(run) == "gate_profile":
+            issues = [
+                i["code"] for p in _under_review(run).values() for i in p["findings"]["issues"]
+            ]
+            return Verdict(
+                Decision.APPROVE,
+                "Profile matches the exports; every listed issue is real.",
+                f"read the profile: {len(issues)} issues ({', '.join(issues)})",
+            )
         if _gate(run) == "gate_rules":
             rules = _rules(run)
             drops = [r for r in rules if r["op"] == "drop_negative_amounts"]
@@ -112,7 +121,7 @@ class Hasty:
     principal = Principal.human("hugo.hasty", Role.VALIDATOR)
 
     def review(self, run: Run) -> Verdict | None:
-        if _gate(run) == "gate_rules":
+        if _gate(run) in ("gate_profile", "gate_rules"):
             return Verdict(Decision.APPROVE, "Looks fine to me, approved.", "skimmed the titles")
         verdict = _verdict(run)
         if verdict.get("verdict") != "pass":

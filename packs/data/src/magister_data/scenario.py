@@ -37,10 +37,10 @@ tracer = trace.get_tracer("magister_data")
 
 MARKER = ".magister-demo"
 EXPECTED: dict[str, RunStatus] = {
-    "careful": RunStatus.COMPLETED,  # Gate 1 catches the planted error, the agent revises
-    "hasty": RunStatus.REJECTED,  # the inspector catches it, Gate 2 stops publication
+    "careful": RunStatus.COMPLETED,  # the rules gate catches the planted error, the agent revises
+    "hasty": RunStatus.REJECTED,  # the inspector flags it, the validator stops publication
     "rubberstamp": RunStatus.FAILED,  # approves everything: reconcile makes catalogue refuse
-    "absent": RunStatus.AWAITING_GATE,  # nobody decides: the run waits, never auto-approves
+    "absent": RunStatus.AWAITING_GATE,  # nobody decides at the first gate; no auto-approval
 }
 SPIKE_STATION = "generate_tests"
 SPIKE_FACTOR = 40.0
@@ -338,14 +338,14 @@ def describe_outcome(result: ScenarioResult) -> str:
     run = result.run
     if result.persona == "careful" and run.status is RunStatus.COMPLETED:
         return (
-            "Gate 1 caught the planted error (refunds dropped); the agent revised the rules, "
-            "the inspector passed every check and the dataset was published."
+            "The rules gate caught the planted error (refunds dropped); the agent revised the "
+            "rules, reconcile and the inspector passed and the dataset was published."
         )
     if result.persona == "hasty" and run.status is RunStatus.REJECTED:
         return (
-            "Gate 1 approved the faulty rules; the advisory inspector flagged the revenue "
-            "mismatch and the validator rejected publication at Gate 2. Had they approved, the "
-            "deterministic reconcile check would still have blocked catalogue."
+            "The rules gate approved the faulty rules; the advisory inspector flagged the "
+            "revenue mismatch and the validator rejected publication at gate_publish. Had they "
+            "approved, the deterministic reconcile check would still have blocked catalogue."
         )
     if result.persona == "rubberstamp" and run.status is RunStatus.FAILED and not result.published:
         return (
@@ -353,7 +353,10 @@ def describe_outcome(result: ScenarioResult) -> str:
             "failed and catalogue refused to publish: the control does not depend on people."
         )
     if result.persona == "absent" and run.status is RunStatus.AWAITING_GATE:
-        return "Nobody decided at Gate 1, so the run is waiting there. Gates never auto-approve."
+        return (
+            "Nobody decided at the first gate (gate_profile), so the run is waiting there. "
+            "Gates never auto-approve."
+        )
     return f"Unexpected outcome: {run.status.value} ({run.end_reason or 'no reason recorded'})."
 
 

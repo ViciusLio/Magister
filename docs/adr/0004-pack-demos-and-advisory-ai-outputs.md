@@ -23,9 +23,13 @@ consequence of its data-flow rules that pack authors need to know.
   an earlier gate reviewing it, transitively; and no station can read an artifact still waiting
   at a gate. Together these mean an AI station cannot feed another AI station whose output
   then drives a tool, unless a gate sits between them.
-- Packs therefore treat profiles, generated tests and inspector verdicts as **advisory**:
-  humans read them at the gates, inspectors use them, but tools consume only tool output and
-  human-approved artifacts. The data pack follows this pattern; no engine change was needed.
+- Packs therefore either put a gate after an AI output that another agent must read (the
+  data pack's `gate_profile` approves the profile before `propose_rules` reads it), or treat
+  the output as **advisory**: generated tests and inspector verdicts inform the humans at the
+  gates and the inspector, but tools consume only tool output and human-approved artifacts.
+- Since 2026-12-03 the line validator also refuses, at load time, a station that reads a
+  reviewed station before its gate (it used to load and always fail at run time).
+- A possible relaxation is described in ADR 0005 (Proposed); it is not implemented.
 
 ## Consequences
 - New packs ship demos without touching the core.

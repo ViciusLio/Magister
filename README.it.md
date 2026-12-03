@@ -33,9 +33,10 @@ validatori simulati e dati di vendita sintetici con un errore piazzato apposta.
 
 ```bash
 pip install -e . -e packs/data
-magister demo data                       # validatore attento: il Gate 1 ferma l'errore
-magister demo data --persona hasty       # l'ispettore e il Gate 2 bloccano la pubblicazione
+magister demo data                       # validatore attento: il gate delle regole ferma l'errore
+magister demo data --persona hasty       # l'ispettore lo segnala, la pubblicazione è bloccata
 magister demo data --persona absent      # nessuno decide: la run resta in attesa al gate
+magister demo data --persona rubberstamp # approva tutto: un controllo deterministico la blocca comunque
 magister demo data --chaos               # picco di costo: Andon automatico, il gestore lo rilascia
 ```
 

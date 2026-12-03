@@ -33,9 +33,10 @@ validators and synthetic retail sales data with a planted error.
 
 ```bash
 pip install -e . -e packs/data
-magister demo data                       # careful validator: Gate 1 catches the error
-magister demo data --persona hasty       # the inspector and Gate 2 stop publication
+magister demo data                       # careful validator: the rules gate catches the error
+magister demo data --persona hasty       # the inspector flags it, publication is stopped
 magister demo data --persona absent      # nobody decides: the run waits at the gate
+magister demo data --persona rubberstamp # approves everything: a deterministic check still blocks it
 magister demo data --chaos               # cost spike: automatic Andon, manager releases it
 ```
 

@@ -158,7 +158,15 @@ def propose_rules(ctx: StationContext) -> Mapping[str, Any]:
         f["branch"]: {"header": f["header"], "sample": f["rows"][:2]}
         for f in reversed(exports["files"])  # earliest day wins
     }
-    prompt = f"Branch exports: {_dumps(samples)}" + _feedback_block(ctx.feedback)
+    report = ctx.inputs["profile"]["report"]  # approved by a validator at gate_profile
+    profile_facts = {
+        "totals": report["stats"]["totals"],
+        "issues": [f"{i['code']}: {i['detail']}" for i in report["findings"]["issues"]],
+    }
+    prompt = (
+        f"Approved profile: {_dumps(profile_facts)}\nBranch exports: {_dumps(samples)}"
+        + _feedback_block(ctx.feedback)
+    )
     reply = ctx.llm.complete(system=RULES_SYSTEM, prompt=prompt)
     ruleset = parse_model_json(reply.text, RuleSet)
     return {

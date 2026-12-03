@@ -22,7 +22,7 @@ with notes, Andon events, final status, audit verification) and writes into the 
 |---|---|
 | `incoming/` | the synthetic daily exports (9 CSV files) |
 | `staging/sales_clean.csv` | the consolidated dataset, staged by `transform` |
-| `published/` | the published dataset and `catalogue.json`, only when Gate 2 approves |
+| `published/` | the published dataset and `catalogue.json`, only when gate_publish approves and `reconcile` passed |
 | `audit.db` | the SQLite audit chain: `magister audit verify --db audit.db` |
 | `report.html` | a self-contained run report (one file, no external assets, light and dark) |
 
@@ -47,7 +47,9 @@ no people) and carry the defects real exports have:
 [`retail_sales.line.yaml`](src/magister_data/retail_sales.line.yaml):
 
 ```
-ingest (tool, read) -> profile (agent) -> propose_rules (agent)
+ingest (tool, read) -> profile (agent)
+  -> GATE gate_profile: a validator approves the data-quality report (reject -> end of run)
+  -> propose_rules (agent, reads the approved profile)
   -> GATE gate_rules: a validator approves schema and rules (reject -> propose_rules)
   -> transform (tool, write) -> reconcile (tool, read)
   -> generate_tests (agent) -> inspect (inspector)
@@ -68,12 +70,16 @@ ingest (tool, read) -> profile (agent) -> propose_rules (agent)
   `catalogue` reads its result and fails cleanly, publishing nothing, on any mismatch. This
   does not depend on a validator reading anything.
 - The engine refuses any line where unreviewed AI output could reach a `write` station, even
-  indirectly, and nothing can read an artifact still waiting at a gate. So the profile report,
-  the generated tests and the inspector verdict are **advisory**: they inform the humans at the
-  gates, while `transform` and `catalogue` consume only tool output and human-approved rules.
+  indirectly, and nothing can read an artifact still waiting at a gate. So the profile report
+  passes `gate_profile` before `propose_rules` reads it, while the generated tests and the
+  inspector verdict are **advisory**: they inform the humans at `gate_publish`, and
+  `transform` and `catalogue` consume only tool output and human-approved artifacts.
 
 The simulated model replays [`sim_script.yaml`](src/magister_data/sim_script.yaml). The same
-script serves every persona; only the people behave differently.
+script serves every persona; only the people behave differently. The revised rules are a
+conditional entry (`magister.When`): the simulated model produces them only if the prompt
+contains the validator's note about refunds. Without the note, or with an unrelated note, the
+call fails with `SimulationError`, the station fails and nothing is published.
 
 ## The story
 
@@ -85,10 +91,10 @@ different registered principals, binding each decision to the hashes they read.
 
 | Persona | What happens | Final status |
 |---|---|---|
-| `careful` (`vera.careful`) | Rejects Gate 1 with a note explaining that negative amounts are refunds. The note reaches the agent through the engine's feedback mechanism; it revises (R5 becomes `flag_refunds`), Gate 1 approves, the inspector passes, Gate 2 approves, the dataset is published. | `completed` |
-| `hasty` (`hugo.hasty`) | Approves Gate 1 without reading. The refunds are dropped, the advisory inspector flags the revenue and row-count mismatch, and the validator rejects publication at Gate 2 with a note. Nothing is published. | `rejected` |
+| `careful` (`vera.careful`) | Approves the profile, then rejects the rules at `gate_rules` with a note explaining that negative amounts are refunds. The note reaches the agent through the engine's feedback mechanism; it revises (R5 becomes `flag_refunds`), `gate_rules` approves, `reconcile` and the inspector pass, `gate_publish` approves, the dataset is published. | `completed` |
+| `hasty` (`hugo.hasty`) | Approves the profile and the rules without reading. The refunds are dropped, the advisory inspector flags the revenue and row-count mismatch, and the validator rejects publication at `gate_publish` with a note. Nothing is published. | `rejected` |
 | `rubberstamp` (`rita.rubberstamp`) | Approves every gate without reading. The deterministic `reconcile` check fails and `catalogue` refuses to publish: **defence in depth that does not depend on people**. | `failed` (at `catalogue`) |
-| `absent` (`ada.absent`) | Never decides. The run waits at Gate 1: gates never auto-approve. | `awaiting_gate` |
+| `absent` (`ada.absent`) | Never decides. The run waits at the first gate, `gate_profile`: gates never auto-approve. | `awaiting_gate` |
 
 `--chaos` makes the first `generate_tests` model call cost 40 times the normal price. The run
 exceeds its budget and the engine pulls the Andon automatically (`budget_exceeded`); the
