@@ -20,10 +20,12 @@ from magister import (
     SimClock,
     SimulatedLLM,
     SqliteAuditStore,
+    When,
     verify_records,
 )
 from magister.engine import TERMINAL
 from magister.llm import LLMResponse
+from magister.simulation import ScriptEntry
 from opentelemetry import trace
 
 from .console import Timeline
@@ -50,10 +52,21 @@ def load_line() -> LineDef:
     return LineDef.from_yaml(text)
 
 
-def load_script() -> dict[str, list[str]]:
+def _entry(raw: object) -> ScriptEntry:
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict) and set(raw) == {"when_prompt_contains", "answer"}:
+        fragments = raw["when_prompt_contains"]
+        if isinstance(fragments, str):
+            fragments = [fragments]
+        return When(str(raw["answer"]), [str(f) for f in fragments])
+    raise ValueError(f"invalid script entry: {raw!r}")
+
+
+def load_script() -> dict[str, list[ScriptEntry]]:
     text = files("magister_data").joinpath("sim_script.yaml").read_text(encoding="utf-8")
     data = yaml.safe_load(text)
-    return {str(k): [str(a) for a in v] for k, v in data.items()}
+    return {str(k): [_entry(a) for a in v] for k, v in data.items()}
 
 
 class CostSpike:
@@ -185,7 +198,7 @@ def run_scenario(
     chaos: bool = False,
     seed: int = 7,
     out: TextIO | None = None,
-    script: Mapping[str, Sequence[str]] | None = None,
+    script: Mapping[str, Sequence[ScriptEntry]] | None = None,
 ) -> ScenarioResult:
     """Generate the data, run the line with a simulated model and humans, verify the audit."""
     if persona not in PERSONAS:

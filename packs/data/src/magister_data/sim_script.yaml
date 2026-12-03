@@ -1,6 +1,9 @@
 # Scripted answers of the simulated model, per station, in call order (ADR 0003).
 # The same script serves every persona: only the humans behave differently.
 # Planted error: the first propose_rules answer drops negative amounts, which are refunds.
+# An entry may be {when_prompt_contains: [fragments], answer: text}: the simulated model gives
+# that answer only if the prompt contains every fragment, otherwise the call fails. The revised
+# rules therefore appear only when the validator's note about refunds reached the agent.
 # generate_tests and inspect carry a spare answer, used when an Andon stops the station
 # mid-way and it runs again after the release.
 profile:
@@ -34,29 +37,24 @@ propose_rules:
        {"id": "R5", "op": "drop_negative_amounts", "why": "Negative amounts look like data entry errors; dropping them keeps revenue clean."}],
      "rationale": "Normalise formats, remove glitches and invalid rows."}
     ```
-  - |
-    Revised after the validator's note: negative amounts are refunds and stay.
-    ```json
-    {"target_schema": [
-       {"name": "branch", "type": "string"}, {"name": "date", "type": "date"},
-       {"name": "receipt_id", "type": "string"}, {"name": "sku", "type": "string"},
-       {"name": "product", "type": "string"}, {"name": "qty", "type": "integer"},
-       {"name": "amount", "type": "decimal"}, {"name": "is_refund", "type": "boolean"}],
-     "rules": [
-       {"id": "R1", "op": "map_columns", "why": "Unify the three header styles.",
-        "mapping": {"date": "date", "data": "date", "receipt_id": "receipt_id", "receipt": "receipt_id", "scontrino": "receipt_id", "sku": "sku", "codice": "sku", "product": "product", "prodotto": "product", "qty": "qty", "quantita": "qty", "amount": "amount", "importo": "amount"}},
-       {"id": "R2", "op": "parse_dates", "why": "Accept ISO and day-first dates, output ISO.", "formats": ["%Y-%m-%d", "%d/%m/%Y"]},
-       {"id": "R3", "op": "normalise_decimal_comma", "why": "Torino uses a decimal comma."},
-       {"id": "R4", "op": "drop_exact_duplicates", "why": "Exact repeats are export glitches."},
-       {"id": "R5", "op": "flag_refunds", "why": "Negative amounts are refunds: keep them, flag them, and let them reduce net revenue."}],
-     "rationale": "Normalise formats and remove export glitches; refunds are legitimate business events and are kept."}
-    ```
-  - |
-    ```json
-    {"target_schema": [{"name": "branch", "type": "string"}],
-     "rules": [{"id": "R1", "op": "map_columns", "why": "spare answer", "mapping": {"date": "date"}}],
-     "rationale": "Spare answer: only reached if a validator rejects twice."}
-    ```
+  - when_prompt_contains: ["rejected an earlier attempt", "are refunds"]
+    answer: |
+      Revised after the validator's note: negative amounts are refunds and stay.
+      ```json
+      {"target_schema": [
+         {"name": "branch", "type": "string"}, {"name": "date", "type": "date"},
+         {"name": "receipt_id", "type": "string"}, {"name": "sku", "type": "string"},
+         {"name": "product", "type": "string"}, {"name": "qty", "type": "integer"},
+         {"name": "amount", "type": "decimal"}, {"name": "is_refund", "type": "boolean"}],
+       "rules": [
+         {"id": "R1", "op": "map_columns", "why": "Unify the three header styles.",
+          "mapping": {"date": "date", "data": "date", "receipt_id": "receipt_id", "receipt": "receipt_id", "scontrino": "receipt_id", "sku": "sku", "codice": "sku", "product": "product", "prodotto": "product", "qty": "qty", "quantita": "qty", "amount": "amount", "importo": "amount"}},
+         {"id": "R2", "op": "parse_dates", "why": "Accept ISO and day-first dates, output ISO.", "formats": ["%Y-%m-%d", "%d/%m/%Y"]},
+         {"id": "R3", "op": "normalise_decimal_comma", "why": "Torino uses a decimal comma."},
+         {"id": "R4", "op": "drop_exact_duplicates", "why": "Exact repeats are export glitches."},
+         {"id": "R5", "op": "flag_refunds", "why": "Negative amounts are refunds: keep them, flag them, and let them reduce net revenue."}],
+       "rationale": "Normalise formats and remove export glitches; refunds are legitimate business events and are kept."}
+      ```
 generate_tests:
   - &tests |
     Data tests for the consolidated dataset:

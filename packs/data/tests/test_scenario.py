@@ -6,10 +6,11 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from magister import AuditRecord, RunStatus, verify_records
+from magister import AuditRecord, Decision, Run, RunStatus, verify_records
 from magister.cli import main as magister_cli
 
-from magister_data import load_line, load_script, run_scenario
+from magister_data import handlers, load_line, load_script, run_scenario
+from magister_data.personas import Careful, Verdict
 from magister_data.report import build_report
 from magister_data.scenario import ScenarioResult
 
@@ -79,6 +80,41 @@ def test_careful_rejects_the_planted_error_then_the_run_completes(tmp_path: Path
         rows = list(csv.DictReader(fh))
     assert sum(r["is_refund"] == "True" for r in rows) == result.truth.refunds
     assert_audit_verifies(result, sealed=True)
+
+
+def _assert_revision_refused(result: ScenarioResult) -> None:
+    assert result.status is RunStatus.FAILED and not result.published
+    failed = [r for r in result.records if r.type == "station.failed"]
+    assert [(r.data["station"], r.data["error_type"]) for r in failed] == [
+        ("propose_rules", "SimulationError")
+    ]
+    assert not any(
+        a.id == "propose_rules.rules.v2" for a in result.run.artifacts.all()
+    )  # the corrected rules were never produced
+    assert "transform" not in {r.data.get("station") for r in result.records}
+    assert_audit_verifies(result, sealed=True)
+
+
+def test_without_the_note_the_agent_cannot_revise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(handlers, "_feedback_block", lambda feedback: "")
+    _assert_revision_refused(run_scenario(tmp_path, persona="careful"))
+
+
+def test_an_unrelated_note_does_not_yield_the_corrected_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Careful.review
+
+    def vague(self: Careful, run: Run) -> Verdict | None:
+        verdict = original(self, run)
+        if verdict is not None and verdict.decision is Decision.REJECT:
+            return Verdict(Decision.REJECT, "Please make the rationale longer.", "vague")
+        return verdict
+
+    monkeypatch.setattr(Careful, "review", vague)
+    _assert_revision_refused(run_scenario(tmp_path, persona="careful"))
 
 
 # ----------------------------------------------------------------------- hasty
