@@ -26,6 +26,23 @@ Agents do the production work; people stay in charge as **Architect** (designs t
 pip install magister
 ```
 
+## Demo
+
+See a whole factory run in a minute, offline, with no API keys: a simulated model, simulated
+validators and synthetic retail sales data with a planted error.
+
+```bash
+pip install -e . -e packs/data
+magister demo data                       # careful validator: Gate 1 catches the error
+magister demo data --persona hasty       # the inspector and Gate 2 stop publication
+magister demo data --persona absent      # nobody decides: the run waits at the gate
+magister demo data --chaos               # cost spike: automatic Andon, manager releases it
+```
+
+Each run prints a live timeline, writes a self-contained HTML report and an audit database you
+can check with `magister audit verify --db <folder>/audit.db`. The story is told in
+[packs/data/README.md](packs/data/README.md).
+
 ## Develop
 
 ```bash

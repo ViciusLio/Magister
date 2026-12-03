@@ -1,1 +1,107 @@
 # magister-data
+
+The Magister **Data pack**: the reference line *Retail sales consolidation* from
+[ADR 0003](../../docs/adr/0003-simulator-and-reference-use-case.md) plus a demo you can run
+offline in one command, with no API keys, no accounts and no cost.
+
+```bash
+pip install -e . -e packs/data      # from the repository root
+magister demo data                  # careful validator (default)
+magister demo data --persona hasty
+magister demo data --persona absent
+magister demo data --chaos          # cost spike -> automatic Andon -> manager releases it
+magister demo data --out ./demo-run --seed 42
+```
+
+Each run prints a live timeline (stations, model calls with cost, gate requests and decisions
+with notes, Andon events, final status, audit verification) and writes into the output folder
+(a new temp folder unless you pass `--out`):
+
+| Path | What it is |
+|---|---|
+| `incoming/` | the synthetic daily exports (9 CSV files) |
+| `staging/sales_clean.csv` | the consolidated dataset, staged by `transform` |
+| `published/` | the published dataset and `catalogue.json`, only when Gate 2 approves |
+| `audit.db` | the SQLite audit chain: `magister audit verify --db audit.db` |
+| `report.html` | a self-contained run report (one file, no external assets, light and dark) |
+
+`--out` must be a new or empty folder, or one a previous demo run created (its outputs are
+replaced). The exit code is 0 when the run ends the way the persona's story expects, 1 if it
+does not, and 2 if the audit chain fails verification.
+
+## The data
+
+`magister_data.generator` writes seeded, deterministic CSV exports from three branches
+(Milano, Torino, Napoli) over three days. They are synthetic (products and receipt numbers,
+no people) and carry the defects real exports have:
+
+- encodings differ (Torino is Latin-1, the others UTF-8), as do delimiters and column names;
+- dates are ISO (`2026-11-02`) or day-first (`02/11/2026`);
+- Torino writes amounts with a decimal comma;
+- export glitches repeat some rows exactly;
+- **refunds are negative quantities and amounts, and they are legitimate.**
+
+## The line
+
+[`retail_sales.line.yaml`](src/magister_data/retail_sales.line.yaml):
+
+```
+ingest (tool, read) -> profile (agent) -> propose_rules (agent)
+  -> GATE gate_rules: a validator approves schema and rules (reject -> propose_rules)
+  -> transform (tool, write) -> generate_tests (agent) -> inspect (inspector)
+  -> GATE gate_publish: a validator approves publication (reject -> end of run)
+  -> catalogue (tool, write)
+```
+
+- Tools are deterministic Python (`csv`, `decimal`); they get no model.
+- Agents compute facts in Python, ask the model for **one JSON object**, and validate it
+  (`schemas.py`). Rule and test kinds come from a closed list and are interpreted by code;
+  model output is never executed. Malformed output fails the station cleanly
+  (`station.failed`, `MalformedModelOutput`) and the run ends `failed` with a sealed audit chain.
+- The inspector is a different agent from the producers. It recomputes revenue and row counts
+  from the raw exports itself and runs the generated tests; the verdict is computed in code,
+  the model only comments on it.
+- The engine refuses any line where unreviewed AI output could reach a `write` station, even
+  indirectly, and nothing can read an artifact still waiting at a gate. So the profile report,
+  the generated tests and the inspector verdict are **advisory**: they inform the humans at the
+  gates, while `transform` and `catalogue` consume only tool output and human-approved rules.
+
+The simulated model replays [`sim_script.yaml`](src/magister_data/sim_script.yaml). The same
+script serves every persona; only the people behave differently.
+
+## The story
+
+The first rules proposal contains a planted error: rule R5 drops every row with a negative
+amount. Those rows are refunds, so dropping them overstates net revenue.
+
+The run is started by `anna.architect`. Validators decide through `Engine.decide` as
+different registered principals, binding each decision to the hashes they read.
+
+| Persona | What happens | Final status |
+|---|---|---|
+| `careful` (`vera.careful`) | Rejects Gate 1 with a note explaining that negative amounts are refunds. The note reaches the agent through the engine's feedback mechanism; it revises (R5 becomes `flag_refunds`), Gate 1 approves, the inspector passes, Gate 2 approves, the dataset is published. | `completed` |
+| `hasty` (`hugo.hasty`) | Approves Gate 1 without reading. The refunds are dropped, the inspector flags the revenue and row-count mismatch, and Gate 2 rejects publication with a note. Nothing is published: **defence in depth**. | `rejected` |
+| `absent` (`ada.absent`) | Never decides. The run waits at Gate 1: gates never auto-approve. | `awaiting_gate` |
+
+`--chaos` makes the first `generate_tests` model call cost 40 times the normal price. The run
+exceeds its budget and the engine pulls the Andon automatically (`budget_exceeded`); the
+stopped station's output is discarded. `marco.manager` reviews it and releases the Andon with
+extra budget, the station runs again and the story continues. With `--persona absent` the run
+never reaches the spike, and the timeline says so.
+
+Every path ends with the audit chain verified from the SQLite file on disk (sealed for runs
+that ended, open for a run still waiting at a gate).
+
+## Develop
+
+```bash
+cd packs/data
+ruff check . && ruff format --check . && mypy && pytest
+```
+
+Telemetry: the engine emits a span per station and per model call; the demo wraps the run in
+a `magister_data.demo` span.
+
+## Licence
+
+Apache-2.0, like the core.
