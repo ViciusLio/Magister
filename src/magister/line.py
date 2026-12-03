@@ -127,6 +127,16 @@ class LineDef(BaseModel):
                 for inp in s.inputs:
                     earlier_non_gate(inp, s.id, "reads from")
 
+        # Reviewed artifacts stay `proposed` until their gate approves them, and nothing may
+        # read proposed artifacts: a reader placed before that gate could never run.
+        for s in self.stations:
+            for inp in s.inputs:
+                gate_id = reviewed.get(inp)
+                if gate_id is not None and index[gate_id] > index[s.id]:
+                    raise ValueError(
+                        f"'{s.id}' reads '{inp}' before gate '{gate_id}' has approved it"
+                    )
+
         self._check_side_effects()
         return self
 

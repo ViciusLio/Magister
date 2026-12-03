@@ -105,3 +105,20 @@ stations:
   - {id: g, kind: gate, reviews: [a]}
   - {id: b, kind: tool, handler: h, inputs: [g]}
 """)
+
+
+def test_a_station_cannot_read_what_a_later_gate_reviews() -> None:
+    with pytest.raises(LineDefinitionError, match="before gate 'review' has approved it"):
+        LineDef.from_yaml(
+            "name: t\nstations:\n"
+            "  - {id: draft, kind: agent, handler: h}\n"
+            "  - {id: critique, kind: agent, handler: h, inputs: [draft]}\n"
+            "  - {id: review, kind: gate, reviews: [draft, critique]}\n"
+        )
+    ok = LineDef.from_yaml(
+        "name: t\nstations:\n"
+        "  - {id: draft, kind: agent, handler: h}\n"
+        "  - {id: review, kind: gate, reviews: [draft]}\n"
+        "  - {id: critique, kind: agent, handler: h, inputs: [draft]}\n"
+    )
+    assert [s.id for s in ok.stations] == ["draft", "review", "critique"]
