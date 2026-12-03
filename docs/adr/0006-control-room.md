@@ -91,9 +91,10 @@ lines, audit) is allowed to every authenticated principal in v0: the engine has 
 permissions, and the ADR does not invent a second policy in the web layer.
 
 ## Engine changes (smallest needed, with tests)
-1. `Engine.start(..., handlers=None, llm=None)`: per-run handlers and model adapter, so one
-   engine (one directory, one global Andon, one audit store) can host runs that each need their
-   own workspace and stateful simulated model. Handlers are still checked against the line.
+1. `Engine.start(..., handlers=None, llm=None, simulated=None)`: per-run handlers, model adapter
+   and simulation flag, so one engine (one directory, one global Andon, one audit store) can
+   host runs that each need their own workspace and stateful simulated model, and simulated
+   runs stay flagged `simulated=true`. Handlers are still checked against the line.
 2. Refused Andon actions (`pull_andon`, `release_andon`, global pull/release) are written to
    the audit chain of the affected live runs as `andon.denied`, as refused gate decisions
    already are (`gate.decision_denied`). Before, they raised without a record.

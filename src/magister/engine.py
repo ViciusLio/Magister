@@ -216,10 +216,12 @@ class Engine:
         run_id: str | None = None,
         handlers: Mapping[str, Handler] | None = None,
         llm: LLMAdapter | None = None,
+        simulated: bool | None = None,
     ) -> Run:
-        """Start a run. `handlers` and `llm` replace the engine's own for this run only, so
-        one engine (one directory, one global Andon, one audit store) can host runs that each
-        need their own workspace or stateful model adapter."""
+        """Start a run. `handlers`, `llm` and `simulated` replace the engine's own for this run
+        only, so one engine (one directory, one global Andon, one audit store) can host runs
+        that each need their own workspace or stateful model adapter, and the audit chain of
+        a simulated run is flagged as such even when the engine also hosts real ones."""
         if triggered_by.kind is PrincipalKind.AGENT:
             raise PermissionDenied("agents cannot start runs")
         self._authenticate(triggered_by)
@@ -238,7 +240,11 @@ class Engine:
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
         audit = AuditLog(
-            rid, self._store, clock=self._clock, simulated=self._simulated, key=self._audit_key
+            rid,
+            self._store,
+            clock=self._clock,
+            simulated=self._simulated if simulated is None else simulated,
+            key=self._audit_key,
         )
         run = Run(
             id=rid,

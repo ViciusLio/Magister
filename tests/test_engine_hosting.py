@@ -116,3 +116,11 @@ def test_global_andon_property_is_a_copy(engine: Engine) -> None:
     assert engine.global_andon is not None and engine.global_andon.reason == "maintenance"
     engine.release_global_andon(MANAGER, "done")
     assert engine.global_andon is None
+
+
+def test_simulated_flag_can_be_set_per_run(line: LineDef) -> None:
+    engine = Engine({"draft": draft, "publish": publish}, llm=SimulatedLLM({"draft": ["d"] * 3}))
+    real = engine.start(line, triggered_by=BOB, initial={"topic": "x"})
+    sim = engine.start(line, triggered_by=BOB, initial={"topic": "x"}, simulated=True)
+    assert not any(r.simulated for r in real.audit.records())
+    assert all(r.simulated for r in sim.audit.records())
