@@ -1,0 +1,46 @@
+# Magister
+
+> **Agents run the line. Humans hold the cord.**
+
+Magister is an open-source framework for running **factories of AI agents under human control**.
+Agents do the production work; people stay in charge as **Architect** (designs the line and the rules),
+**Validator** (approves at gates) and **Manager** (monitors, stops and restarts).
+
+🇮🇹 [Leggi in italiano](README.it.md)
+
+> **Status: pre-alpha (0.0.x).** The foundations are in place; the engine is under active development.
+> See the [roadmap](docs/ROADMAP.md).
+
+## Why Magister
+
+- **Human gates are structural.** An agent cannot skip an approval step.
+- **Domain-agnostic engine.** Domains (data, commercial, HR) are installable *packs*.
+- **Auditable.** Every artifact records who or what made it, with which inputs and model, and who approved it.
+- **Observable.** OpenTelemetry traces, metrics and logs by default.
+- **EU AI Act by design.** Human oversight, record-keeping and transparency are built into the engine.
+- **Open standards.** MCP for tools, OpenTelemetry for telemetry, OpenAPI for the API, and model-agnostic LLM adapters.
+
+## Install
+
+```bash
+pip install magister
+```
+
+## Develop
+
+```bash
+git clone https://github.com/ViciusLio/Magister && cd Magister
+python -m venv .venv && source .venv/bin/activate
+pip install -e . pytest pytest-cov ruff mypy
+ruff check . && mypy && pytest
+```
+
+## Project docs
+
+- [AGENTS.md](AGENTS.md): rules for every contributor, human or model
+- [Roadmap](docs/ROADMAP.md)
+- [Architecture decisions](docs/adr/)
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE). The core and reference packs are open source; enterprise modules are distributed separately.

@@ -3,10 +3,10 @@
 Status legend: [ ] todo · [~] in progress · [x] done
 
 ## Phase 0 — Foundations
-- [~] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
-- [ ] Licence (Apache-2.0), NOTICE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT
-- [ ] `pyproject.toml`, `src/` layout, lint/type/test tooling, CI
-- [ ] README (EN) and README.it.md
+- [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
+- [x] Licence (Apache-2.0), NOTICE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT
+- [x] `pyproject.toml`, `src/` layout, lint/type/test tooling, CI
+- [x] README (EN) and README.it.md
 
 ## Phase 1 — Engine + Data line
 - [ ] Line definition schema (YAML) and validation
