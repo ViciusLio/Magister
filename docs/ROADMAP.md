@@ -2,6 +2,10 @@
 
 Status legend: [ ] todo · [~] in progress · [x] done
 
+## Design (pending Architect approval)
+- [~] ADR 0002 engine, gates, audit, telemetry
+- [~] ADR 0003 simulator and reference use case
+
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
 - [x] Licence (Apache-2.0), NOTICE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT
@@ -16,7 +20,9 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] OpenTelemetry traces, metrics, logs
 - [ ] LLM adapters: Claude, OpenAI, local; MCP tool support
 - [ ] Data pack: ingest, profile, transform, test, catalogue
-- [ ] One-command demo (Docker)
+- [ ] Simulator: simulated LLM, personas, chaos injections, dry-run (ADR 0003)
+- [ ] Reference use case: retail sales Data Factory, `magister demo data`
+- [ ] HTML run report and OTel docker-compose demo
 
 ## Phase 2 — More packs
 - [ ] Commercial pack: request → quote → margin check → contract draft
