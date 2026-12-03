@@ -16,7 +16,7 @@ from .errors import (
 )
 from .line import LineDef, StationDef, StationKind, load_line
 from .principals import Permission, Principal, Role
-from .simulation import SimClock, SimulatedLLM
+from .simulation import SimClock, SimulatedLLM, When
 
 __all__ = [
     "Artifact",
@@ -45,6 +45,7 @@ __all__ = [
     "StationContext",
     "StationDef",
     "StationKind",
+    "When",
     "__version__",
     "load_line",
     "verify_records",
