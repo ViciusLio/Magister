@@ -6,12 +6,13 @@ the authenticated principal, and the engine refuses (and records) what the role 
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import logging
 import os
 import sqlite3
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -63,7 +64,15 @@ from .models import (
     VerifyOut,
     VerifyPage,
 )
-from .room import Busy, ConfirmationRequired, ControlRoom, LiveBinding, NotFound, TooMany
+from .room import (
+    Busy,
+    ConfirmationRequired,
+    ControlRoom,
+    LineError,
+    LiveBinding,
+    NotFound,
+    TooMany,
+)
 
 log = logging.getLogger("magister.server")
 STATIC = Path(__file__).parent / "static"
@@ -203,6 +212,8 @@ def _install_error_handlers(app: FastAPI) -> None:
             return _error(409, "busy", str(exc))
         if isinstance(exc, TooMany):
             return _error(429, "too_many_runs", str(exc))
+        if isinstance(exc, LineError):
+            return _error(500, "line_error", str(exc))
         if isinstance(exc, ConfirmationRequired):
             return _error(400, "confirm_required", str(exc))
         if isinstance(exc, PermissionDenied):
@@ -438,6 +449,7 @@ def create_app(
     hsts: bool = False,
     live: Mapping[str, LiveBinding] | None = None,
     providers: Sequence[ProviderOut] = (),
+    on_shutdown: Sequence[Callable[[], None]] = (),
 ) -> FastAPI:
     """HSTS is on with `hsts` or whenever the config's public origin is not loopback.
     `live`: lines opted in to a real model (ADR 0010); `providers`: what `/models` shows."""
@@ -453,7 +465,16 @@ def create_app(
         live=live,
         providers=providers,
     )
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        room.close()  # pending refusal counts go to the audit chains
+        for close in on_shutdown:
+            close()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Magister Control Room",
         version=__version__,
         description="Human control of Magister lines: gates, Andon, cost and audit (ADR 0006).",
@@ -514,7 +535,7 @@ def app_from_config(
         for name in unknown:
             log.warning("line '%s' is in the config but not installed", name)
         found = {k: v for k, v in found.items() if k in config.lines}
-    found, live, providers, _registry = live_setup(config, found, db=db, environ=environ)
+    found, live, providers, registry = live_setup(config, found, db=db, environ=environ)
     workspace = config.workspace_dir or Path(tempfile.mkdtemp(prefix="magister-serve-"))
     workspace.mkdir(parents=True, exist_ok=True)
     return create_app(
@@ -526,6 +547,7 @@ def app_from_config(
         hsts=remote,
         live=live,
         providers=providers,
+        on_shutdown=[registry.close] if registry is not None else [],
     )
 
 
@@ -611,6 +633,9 @@ def _bind_live_lines(
             return registry.adapter(name, model=chosen)
 
         live[key] = LiveBinding(
-            provider=entry.provider, model=model, budget_usd=entry.budget_usd, adapter=make
+            provider=entry.provider,
+            model=model,
+            budget_usd=None if entry.budget_usd is None else float(entry.budget_usd),
+            adapter=make,
         )
     return live

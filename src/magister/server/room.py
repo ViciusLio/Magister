@@ -11,6 +11,7 @@ import json
 import logging
 import shutil
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from ..audit import (
 )
 from ..engine import TERMINAL, AndonState, Decision, Engine, Run, declares_simulated
 from ..errors import AuditIntegrityError, MagisterError, PermissionDenied
-from ..hosting import LineSpec
+from ..hosting import LineSpec, RunBundle
 from ..line import AI_KINDS, LineDef, SideEffect, StationKind
 from ..llm import LLMAdapter
 from ..principals import Permission, Principal
@@ -54,6 +55,7 @@ from .models import (
 log = logging.getLogger("magister.server")
 MAX_TIMELINE_PAGE = 1000
 MAX_CONTEXT_CONTENT = 64 * 1024
+REFUSAL_LOG_WINDOW_S = 60.0
 
 
 class NotFound(MagisterError):
@@ -66,6 +68,11 @@ class Busy(MagisterError):
 
 class TooMany(MagisterError):
     """A limit on active runs was reached (429)."""
+
+
+class LineError(MagisterError):
+    """An installed line failed to prepare a run (a bug in the pack): 500, not the caller's
+    fault, and never reported as a malformed request."""
 
 
 class ConfirmationRequired(MagisterError):
@@ -168,6 +175,7 @@ class ControlRoom:
         self._runs: dict[str, Run] = {}
         self._run_line: dict[str, str] = {}
         self._run_model: dict[str, tuple[str, str]] = {}  # live runs: provider, model
+        self._refusal_log: dict[tuple[str, str, str], list[float]] = {}
         self._started_at: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -223,7 +231,7 @@ class ControlRoom:
                 )
             self._reserve(principal)
         except MagisterError as exc:
-            log.warning("start refused for %s on %s: %s", principal.id, line_key, exc)
+            self._log_refusal(principal, line_key, exc)
             raise
         try:
             if live is not None:
@@ -231,6 +239,30 @@ class ControlRoom:
             return self._start(principal, line_key, spec)
         finally:
             self._unreserve(principal)
+
+    def _log_refusal(self, principal: Principal, line_key: str, exc: MagisterError) -> None:
+        """One log line per principal, line and kind of refusal per minute, with the number
+        of identical refusals not logged (the audit coalesces the same way)."""
+        key = (principal.id, line_key, type(exc).__name__)
+        now = time.monotonic()
+        with self._lock:
+            seen = self._refusal_log.get(key)
+            if seen is not None and now - seen[0] < REFUSAL_LOG_WINDOW_S:
+                seen[1] += 1
+                return
+            skipped = seen[1] if seen is not None else 0
+            self._refusal_log[key] = [now, 0]
+        log.warning(
+            "start refused for %s on %s: %s (%d identical refusals not logged)",
+            principal.id,
+            line_key,
+            exc,
+            skipped,
+        )
+
+    def close(self) -> None:
+        """At shutdown: write the refusal counts still pending to the audit chains."""
+        self.engine.flush_denials()
 
     def _workspace(self, line_key: str) -> tuple[str, Path]:
         run_id = f"{line_key}-{uuid.uuid4().hex[:12]}"
@@ -254,7 +286,7 @@ class ControlRoom:
             adapter = live.adapter()
             if declares_simulated(adapter) or spec.build_live is None:
                 raise MagisterError(f"line '{line_key}': the live adapter is not a real model")
-            bundle = spec.build_live(workspace, adapter)
+            bundle = _build(line_key, lambda: spec.build_live(workspace, adapter))  # type: ignore[misc]
             if bundle.llm is not adapter:
                 raise MagisterError(
                     f"line '{line_key}': its live variant must use the model adapter the Control "
@@ -291,7 +323,7 @@ class ControlRoom:
                     f"line '{line_key}' is registered with a real model (LineSpec.simulated is "
                     "not True); the Control Room hosts simulated models only"
                 )
-            bundle = spec.build(workspace)
+            bundle = _build(line_key, lambda: spec.build(workspace))
             adapter = self.engine.effective_llm(bundle.llm)
             if adapter is not None and not declares_simulated(adapter):
                 raise MagisterError(
@@ -496,7 +528,8 @@ class ControlRoom:
             (
                 r
                 for r in records
-                if r.type == "llm.call" and _str(r.data.get("provider")) not in ("", "simulated")
+                if r.type in ("llm.call", "llm.call_failed")
+                and _str(r.data.get("provider")) not in ("", "simulated", "unknown")
             ),
             None,
         )
@@ -808,6 +841,20 @@ class ControlRoom:
             total=len(run_ids),
             next_offset=following if following < len(run_ids) else None,
         )
+
+
+def _build(line_key: str, build: Callable[[], Any]) -> Any:
+    try:
+        bundle = build()
+    except MagisterError:
+        raise
+    except Exception as exc:
+        kind = type(exc).__name__
+        log.error("line %s failed to prepare a run (%s)", line_key, kind)
+        raise LineError(f"line '{line_key}' failed to prepare a run ({kind})") from None
+    if not isinstance(bundle, RunBundle):
+        raise LineError(f"line '{line_key}' did not return a RunBundle")
+    return bundle
 
 
 def parse_json_text(text: str) -> Any:

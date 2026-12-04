@@ -50,7 +50,7 @@ class LineSpec:
 
     @property
     def live_variant(self) -> bool:
-        return self.simulated is not True and self.build_live is not None
+        return self.simulated is not True and callable(self.build_live)
 
 
 def _printable(text: str) -> str:

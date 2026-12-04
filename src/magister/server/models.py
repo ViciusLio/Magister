@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 # Stripped before the length check, so "   " is refused instead of being recorded as "".
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -24,8 +24,9 @@ class LoginIn(_In):
 
 class StartRunIn(_In):
     line: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
-    # Required for a line with a real model (ADR 0010): the run is billed.
-    confirm_live: Literal[True] | None = None
+    # Required for a line with a real model (ADR 0010): the run is billed. Strict: only the
+    # JSON value true confirms (not 1, 1.0 or "true").
+    confirm_live: StrictBool | None = None
 
 
 class DecisionIn(_In):

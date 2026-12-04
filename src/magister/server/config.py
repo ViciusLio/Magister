@@ -15,11 +15,20 @@ import re
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from ..principals import Principal, PrincipalKind, Role
 
@@ -76,8 +85,11 @@ class LiveLineConfig(BaseModel):
 
     provider: str = Field(pattern=PROVIDER_NAME)
     model: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[!-~]+$")
-    # Replaces the line's own run budget for runs started here (positive, finite).
-    budget_usd: float | None = Field(default=None, gt=0, le=1_000_000)
+    # Replaces the line's own run budget for runs started here (positive, finite). Strict:
+    # a number, not a string or a boolean.
+    budget_usd: (
+        Annotated[StrictFloat | StrictInt, Field(gt=0, le=1_000_000, allow_inf_nan=False)] | None
+    ) = None
 
 
 class ServerConfig(BaseModel):
