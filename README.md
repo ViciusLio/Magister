@@ -45,6 +45,7 @@ To use a real model with your own API key (OpenAI, Anthropic, Gemini, Groq, Open
 | | |
 |---|---|
 | [Concepts](docs/concepts.md) | line, station, gate, artifact, Andon, roles, pack |
+| [Architecture](docs/architecture.md) | layers, a run step by step, trust boundaries (diagrams) |
 | [Getting started](docs/getting-started.md) | install, demo, audit check, commands |
 | [Guarantees](docs/guarantees.md) | what the engine enforces, and what it does not |
 | [Audit trail](docs/audit.md) | the hash chain, how to verify it, its limits |

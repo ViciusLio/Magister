@@ -47,6 +47,7 @@ La documentazione è in inglese.
 | | |
 |---|---|
 | [Concepts](docs/concepts.md) | linea, stazione, gate, artefatto, Andon, ruoli, pack |
+| [Architecture](docs/architecture.md) | livelli, una run passo per passo, confini di fiducia (diagrammi) |
 | [Getting started](docs/getting-started.md) | installazione, demo, verifica del registro, comandi |
 | [Guarantees](docs/guarantees.md) | cosa impone il motore e cosa no |
 | [Audit trail](docs/audit.md) | catena di hash, come verificarla, limiti |
