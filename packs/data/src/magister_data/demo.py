@@ -8,9 +8,14 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from magister import MagisterError
+
 from .personas import PERSONAS
 from .report import build_report
 from .scenario import describe_outcome, facts, run_scenario
+
+LIVE_BUDGET_USD = 0.25
+LIVE_JSON_REPAIRS = 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -29,16 +34,58 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--out", type=Path, help="output folder (default: a new temp folder)")
     parser.add_argument("--seed", type=int, default=7, help="seed of the synthetic data")
+    live = parser.add_argument_group(
+        "live model (real API calls with your own key; see docs/models.md)"
+    )
+    live.add_argument("--live", action="store_true", help="use a real model instead of the script")
+    live.add_argument("--provider", help="provider name from the models config (with --live)")
+    live.add_argument("--model", help="override the provider's model (with --live)")
+    live.add_argument(
+        "--models", help="models config (default: $MAGISTER_MODELS or ./magister.models.yaml)"
+    )
+    live.add_argument(
+        "--budget-usd",
+        type=float,
+        default=LIVE_BUDGET_USD,
+        help=f"run budget for --live (default {LIVE_BUDGET_USD}); the provider cap also applies",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if not args.live and (args.provider or args.model or args.models):
+        parser.error("--provider, --model and --models need --live")
+    if args.live and args.chaos:
+        parser.error("--chaos simulates a cost spike and cannot be used with --live")
+    if args.live and not args.provider:
+        parser.error("--live needs --provider NAME (see: magister models list)")
+
+    adapter = None
+    if args.live:
+        try:
+            from magister.live import ModelRegistry
+
+            adapter = ModelRegistry.from_file(args.models).adapter(args.provider, model=args.model)
+        except MagisterError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
 
     out_dir: Path = args.out or Path(tempfile.mkdtemp(prefix="magister-demo-data-"))
     try:
         result = run_scenario(
-            out_dir, persona=args.persona, chaos=args.chaos, seed=args.seed, out=sys.stdout
+            out_dir,
+            persona=args.persona,
+            chaos=args.chaos,
+            seed=args.seed,
+            out=sys.stdout,
+            llm=adapter,
+            json_repairs=LIVE_JSON_REPAIRS if adapter is not None else 0,
+            budget_usd=args.budget_usd if adapter is not None else None,
         )
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if adapter is not None:
+            adapter.close()
     result.workspace.report.write_text(build_report(result), encoding="utf-8")
 
     f = facts(result)
@@ -47,7 +94,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("Outcome")
     print("-------")
     print(describe_outcome(result))
-    print(f"  final status    {f['status']} (expected for '{result.persona}': {f['expected']})")
+    if result.live:
+        print(f"  final status    {f['status']} (live model: not compared with the script)")
+    else:
+        print(f"  final status    {f['status']} (expected for '{result.persona}': {f['expected']})")
     print(f"  published       {'yes' if f['published'] else 'no'}")
     print(f"  model cost      ${f['cost_usd']:.4f} over {f['llm_calls']} calls")
     audit = f"verified, head {result.audit_head[:16]}" if result.audit_ok else "FAILED"

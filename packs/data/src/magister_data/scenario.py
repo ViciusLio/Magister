@@ -24,7 +24,7 @@ from magister import (
     verify_records,
 )
 from magister.engine import TERMINAL
-from magister.llm import LLMResponse
+from magister.llm import LLMAdapter, LLMResponse
 from magister.simulation import ScriptEntry
 from opentelemetry import trace
 
@@ -221,6 +221,7 @@ class ScenarioResult:
     audit_head: str
     audit_error: str
     narrative: list[Narrative] = field(default_factory=list)
+    live: bool = False  # a real model answered; the planted story is not guaranteed
 
     @property
     def status(self) -> RunStatus:
@@ -242,6 +243,8 @@ class ScenarioResult:
     def exit_code(self) -> int:
         if not self.audit_ok:
             return 2
+        if self.live:  # a real model need not follow the script: only a failed run is an error
+            return 1 if self.status is RunStatus.FAILED else 0
         return 0 if self.as_expected else 1
 
 
@@ -254,8 +257,20 @@ def run_scenario(
     out: TextIO | None = None,
     script: Mapping[str, Sequence[ScriptEntry]] | None = None,
     prepare_incoming: Callable[[Path], None] | None = None,
+    llm: LLMAdapter | None = None,
+    json_repairs: int = 0,
+    budget_usd: float | None = None,
 ) -> ScenarioResult:
-    """Generate the data, run the line with a simulated model and humans, verify the audit."""
+    """Generate the data, run the line with a simulated model and humans, verify the audit.
+
+    With `llm` (a real adapter, `--live`), the same personas decide at the gates, but the
+    answers come from that model: the planted story is not guaranteed. The chain stays flagged
+    simulated, because the people are. `budget_usd` replaces the line's budget (real models
+    need more than the simulator's cents)."""
+    if llm is not None and chaos:
+        raise ValueError(
+            "--chaos injects a simulated cost spike; it cannot be used with a real model"
+        )
     if persona not in PERSONAS:
         raise ValueError(f"unknown persona '{persona}'")
     ws = Workspace(out_dir)
@@ -286,12 +301,18 @@ def run_scenario(
         say("generator", f"{len(truth.files)} exports from 3 branches in {ws.incoming}")
         sim = SimulatedLLM(dict(script) if script is not None else load_script())
         spike = CostSpike(sim, station=SPIKE_STATION, factor=SPIKE_FACTOR) if chaos else None
+        model: LLMAdapter = llm if llm is not None else (spike if spike is not None else sim)
+        line = load_line()
+        if budget_usd is not None:
+            if budget_usd <= 0:
+                raise ValueError("the budget must be positive")
+            line = LineDef.from_dict({**line.model_dump(), "budget_usd": budget_usd})
         reviewer = make_persona(persona)
         sqlite = SqliteAuditStore(ws.audit_db)
         try:
             engine = Engine(
-                make_handlers(ws.root),
-                llm=spike if spike is not None else sim,
+                make_handlers(ws.root, json_repairs=json_repairs),
+                llm=model,
                 audit_store=ObservedAuditStore(sqlite, on_record),
                 clock=SimClock(),
                 simulated=True,
@@ -300,16 +321,17 @@ def run_scenario(
                 },
             )
             run = engine.start(
-                load_line(),
+                line,
                 triggered_by=ARCHITECT,
                 initial={
                     "incoming_dir": ws.incoming.name,
                     "staging_dir": ws.staging.name,
                     "publish_dir": ws.published.name,
                 },
-                run_id=f"retail-{persona}{'-chaos' if chaos else ''}-seed{seed}",
+                run_id=f"retail-{persona}{'-chaos' if chaos else ''}"
+                f"{'-live' if llm is not None else ''}-seed{seed}",
             )
-            _drive(engine, run, reviewer, say)
+            _drive(engine, run, reviewer, say, live=llm is not None)
             if run.status is RunStatus.AWAITING_GATE:
                 assert run.pending_gate is not None  # noqa: S101
                 say(
@@ -352,15 +374,34 @@ def run_scenario(
         audit_head=head,
         audit_error=error,
         narrative=narrative,
+        live=llm is not None,
     )
 
 
-def _drive(engine: Engine, run: Run, reviewer: Persona, say: Callable[[str, str], None]) -> None:
-    """Act as the people around the line until the run ends or waits for someone absent."""
+def _drive(
+    engine: Engine,
+    run: Run,
+    reviewer: Persona,
+    say: Callable[[str, str], None],
+    *,
+    live: bool = False,
+) -> None:
+    """Act as the people around the line until the run ends or waits for someone absent.
+
+    With a real model the simulated manager never grants extra budget: that is real money,
+    so a budget stop stays stopped until a real person decides."""
     for _ in range(20):  # a safety bound; a normal story needs a handful of steps
         if run.status is RunStatus.STOPPED:
             andon = run.andon
             if andon is None or andon.reason != "budget_exceeded":
+                return
+            if live:
+                say(
+                    MANAGER.id,
+                    f"budget stop on a live run (spent ${run.cost_usd:.4f} of "
+                    f"${run.budget_usd or 0:.4f}): real money, so the simulated manager does "
+                    "not grant more. Re-run with a larger --budget-usd if intended.",
+                )
                 return
             say(
                 MANAGER.id,
@@ -393,6 +434,12 @@ def _drive(engine: Engine, run: Run, reviewer: Persona, say: Callable[[str, str]
 
 def describe_outcome(result: ScenarioResult) -> str:
     run = result.run
+    if result.live:
+        return (
+            f"Live run with a real model: {run.status.value} "
+            f"({run.end_reason or 'no end reason yet'}). Real models do not follow the planted "
+            "story, so the outcome is not compared with the simulated one."
+        )
     if result.persona == "careful" and run.status is RunStatus.COMPLETED:
         return (
             "The rules gate caught the planted error (refunds dropped); the agent revised the "

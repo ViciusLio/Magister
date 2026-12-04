@@ -19,10 +19,12 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from magister import StationContext, compose_prompt
 from magister.engine import Handler
+from magister.structured import complete_structured
+from pydantic import BaseModel
 
 from .generator import KNOWN_EXPORTS
 from .schemas import (
@@ -39,6 +41,8 @@ from .schemas import (
     TestSuite,
     parse_model_json,
 )
+
+M = TypeVar("M", bound=BaseModel)
 
 CLEAN_FILE = "sales_clean.csv"
 _EXPORT_NAME = re.compile(r"^([a-z]+)_(\d{4}-\d{2}-\d{2})\.csv$")
@@ -118,6 +122,23 @@ def write_files_atomically(folder: Path, contents: Mapping[str, bytes]) -> None:
         for path in [*temps.values(), *done]:
             path.unlink(missing_ok=True)
         raise
+
+
+def _ask(ctx: StationContext, system: str, prompt: str, model: type[M], repairs: int) -> M:
+    """Ask for a JSON answer and validate it. With repairs (real models), the JSON Schema of
+    the answer is added to the instructions and an invalid answer may be repaired; the
+    simulator path (repairs=0) sends exactly the prompts its script was written for."""
+    if repairs:
+        schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
+        system = f"{system}\nThe JSON object must validate against this JSON Schema: {schema}"
+    answer, _ = complete_structured(
+        ctx.llm,
+        system=system,
+        prompt=prompt,
+        parse=lambda text: parse_model_json(text, model),
+        repairs=repairs,
+    )
+    return answer
 
 
 def _dumps(obj: Any) -> str:
@@ -231,12 +252,11 @@ PROFILE_SYSTEM = (
 )
 
 
-def profile(ctx: StationContext) -> Mapping[str, Any]:
+def profile(ctx: StationContext, *, repairs: int = 0) -> Mapping[str, Any]:
     stats = profile_stats(ctx.inputs["ingest"]["exports"])
     compact = {"totals": stats["totals"], "encodings": stats["encodings"]}
     compact["headers"] = stats["headers"]
-    reply = ctx.llm.complete(system=PROFILE_SYSTEM, prompt=f"Statistics: {_dumps(compact)}")
-    findings = parse_model_json(reply.text, ProfileFindings)
+    findings = _ask(ctx, PROFILE_SYSTEM, f"Statistics: {_dumps(compact)}", ProfileFindings, repairs)
     return {"report": {"stats": stats, "findings": findings.model_dump(mode="json")}}
 
 
@@ -249,7 +269,7 @@ RULES_SYSTEM = (
 )
 
 
-def propose_rules(ctx: StationContext) -> Mapping[str, Any]:
+def propose_rules(ctx: StationContext, *, repairs: int = 0) -> Mapping[str, Any]:
     exports = ctx.inputs["ingest"]["exports"]
     samples = {
         f["branch"]: {"header": f["header"], "sample": f["rows"][:2]}
@@ -264,8 +284,7 @@ def propose_rules(ctx: StationContext) -> Mapping[str, Any]:
         f"Approved profile: {_dumps(profile_facts)}\nBranch exports: {_dumps(samples)}",
         **_feedback_sections(ctx.feedback),
     )
-    reply = ctx.llm.complete(system=RULES_SYSTEM, prompt=prompt)
-    ruleset = parse_model_json(reply.text, RuleSet)
+    ruleset = _ask(ctx, RULES_SYSTEM, prompt, RuleSet, repairs)
     return {
         "rules": {
             "ruleset": ruleset.model_dump(mode="json"),
@@ -378,7 +397,7 @@ TESTS_SYSTEM = (
 )
 
 
-def generate_tests(ctx: StationContext) -> Mapping[str, Any]:
+def generate_tests(ctx: StationContext, *, repairs: int = 0) -> Mapping[str, Any]:
     ruleset = _approved_ruleset(ctx.inputs)
     dataset = ctx.inputs["transform"]["dataset"]
     facts = {
@@ -386,8 +405,7 @@ def generate_tests(ctx: StationContext) -> Mapping[str, Any]:
         "columns": dataset["columns"],
         "row_count": dataset["row_count"],
     }
-    reply = ctx.llm.complete(system=TESTS_SYSTEM, prompt=f"Dataset facts: {_dumps(facts)}")
-    suite = parse_model_json(reply.text, TestSuite)
+    suite = _ask(ctx, TESTS_SYSTEM, f"Dataset facts: {_dumps(facts)}", TestSuite, repairs)
     return {"suite": suite.model_dump(mode="json")}
 
 
@@ -421,7 +439,7 @@ def expected_totals(exports: Mapping[str, Any], mapping: Mapping[str, str]) -> d
     return {"rows": rows, "refund_rows": negatives, "net_revenue": f"{revenue:.2f}"}
 
 
-def inspect(ctx: StationContext) -> Mapping[str, Any]:
+def inspect(ctx: StationContext, *, repairs: int = 0) -> Mapping[str, Any]:
     ruleset = _approved_ruleset(ctx.inputs)
     mapping = next(r for r in ruleset.rules if isinstance(r, MapColumns)).mapping
     dataset = ctx.inputs["transform"]["dataset"]
@@ -461,8 +479,7 @@ def inspect(ctx: StationContext) -> Mapping[str, Any]:
             checks.append(check(test.id, test.kind, ok, detail))
     verdict = "pass" if all(c["passed"] for c in checks) else "fail"
     results = [{k: c[k] for k in ("id", "passed", "detail")} for c in checks]
-    reply = ctx.llm.complete(system=INSPECT_SYSTEM, prompt=f"Check results: {_dumps(results)}")
-    note = parse_model_json(reply.text, InspectorNote)
+    note = _ask(ctx, INSPECT_SYSTEM, f"Check results: {_dumps(results)}", InspectorNote, repairs)
     return {
         "verdict": {
             "verdict": verdict,  # computed from the checks; the model cannot override it
@@ -610,19 +627,29 @@ def catalogue(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
     return {"entry": entry}
 
 
-def make_handlers(root: Path) -> dict[str, Handler]:
-    """Handlers bound to one workspace root (tools resolve their folders inside it)."""
+def make_handlers(root: Path, *, json_repairs: int = 0) -> dict[str, Handler]:
+    """Handlers bound to one workspace root (tools resolve their folders inside it).
+
+    `json_repairs`: how many times an agent may ask a real model to fix an invalid JSON answer
+    (each repair is an extra, budget-checked, audited model call). 0 for the simulator, whose
+    scripts are deterministic; with repairs the agents also send the JSON Schema of the answer.
+    """
 
     def bind(fn: Callable[..., Mapping[str, Any]]) -> Handler:
         return lambda ctx: fn(ctx, root=root)
 
+    def agent(fn: Callable[..., Mapping[str, Any]]) -> Handler:
+        if not json_repairs:
+            return fn
+        return lambda ctx: fn(ctx, repairs=json_repairs)
+
     return {
         "data.ingest": bind(ingest),
-        "data.profile": profile,
-        "data.propose_rules": propose_rules,
+        "data.profile": agent(profile),
+        "data.propose_rules": agent(propose_rules),
         "data.transform": bind(transform),
         "data.reconcile": reconcile,
-        "data.generate_tests": generate_tests,
-        "data.inspect": inspect,
+        "data.generate_tests": agent(generate_tests),
+        "data.inspect": agent(inspect),
         "data.catalogue": bind(catalogue),
     }

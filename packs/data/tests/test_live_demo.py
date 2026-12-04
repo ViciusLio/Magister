@@ -1,0 +1,172 @@
+"""`magister demo data --live` against a local fake OpenAI-compatible server (ADR 0007).
+
+The fake server answers like a model would, using the pack's simulator script and choosing the
+station from the system prompt. No real network and no real key.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+from magister import When, verify_records
+
+from magister_data import demo, handlers, load_script
+
+pytest.importorskip("httpx")
+
+KEY = "sk-test-LIVEDEMO-0123456789abcdef"
+SYSTEMS = {
+    handlers.PROFILE_SYSTEM: "profile",
+    handlers.RULES_SYSTEM: "propose_rules",
+    handlers.TESTS_SYSTEM: "generate_tests",
+    handlers.INSPECT_SYSTEM: "inspect",
+}
+
+
+class FakeModel:
+    def __init__(self, invalid_first: set[str]) -> None:
+        script = load_script()
+        self.answers: dict[str, list[str]] = {
+            station: [e.answer if isinstance(e, When) else str(e) for e in entries]
+            for station, entries in script.items()
+        }
+        self.invalid_first = set(invalid_first)
+        self.requests: list[dict[str, Any]] = []
+        model = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                model.requests.append({"auth": self.headers.get("authorization"), "body": body})
+                system = body["messages"][0]["content"]
+                station = next(v for k, v in SYSTEMS.items() if system.startswith(k))
+                if station in model.invalid_first:
+                    model.invalid_first.discard(station)
+                    text = "Sorry, here is my answer in prose."
+                else:
+                    text = model.answers[station].pop(0)
+                reply = json.dumps(
+                    {
+                        "model": "fake-live-1",
+                        "choices": [{"message": {"role": "assistant", "content": text}}],
+                        "usage": {"prompt_tokens": 500, "completion_tokens": 300},
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("content-length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+
+
+@pytest.fixture
+def fake() -> Iterator[FakeModel]:
+    model = FakeModel({"profile"})
+    yield model
+    model.server.shutdown()
+    model.server.server_close()
+
+
+def config(tmp_path: Path, fake: FakeModel, extra: str = "") -> Path:
+    path = tmp_path / "magister.models.yaml"
+    path.write_text(
+        f"providers:\n  fakeai:\n    kind: openai\n    base_url: {fake.url}\n"
+        f"    api_key_env: FAKE_KEY\n    model: fake-live\n    max_tokens: 2000\n"
+        f"    prices:\n      fake-live: {{input: 1.0, output: 4.0}}\n{extra}",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_live_demo_runs_the_line_with_a_real_adapter(
+    tmp_path: Path,
+    fake: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    out = tmp_path / "run"
+    argv = ["--live", "--provider", "fakeai", "--models", str(config(tmp_path, fake))]
+    code = demo.main([*argv, "--out", str(out), "--persona", "careful"])
+    printed = capsys.readouterr().out
+    assert code == 0, printed
+    assert "live model: not compared" in printed and KEY not in printed
+    db = out / "audit.db"
+    assert KEY.encode() not in db.read_bytes()
+    conn = sqlite3.connect(db)
+    rows = [json.loads(r[0]) for r in conn.execute("SELECT record FROM audit ORDER BY seq")]
+    conn.close()
+    calls = [r for r in rows if r["type"] == "llm.call"]
+    assert {c["data"]["provider"] for c in calls} == {"fakeai"}
+    assert calls[0]["data"]["model_version"] == "fake-live-1"
+    assert [c["data"].get("purpose") for c in calls[:2]] == [None, "json_repair"]
+    assert rows[0]["simulated"] is True  # the people are personas
+    # agents send the JSON Schema of the answer to real models; the key only in the header
+    assert "JSON Schema" in fake.requests[0]["body"]["messages"][0]["content"]
+    assert fake.requests[0]["auth"] == f"Bearer {KEY}"
+
+
+def test_live_demo_budget_stops_before_calls(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    out = tmp_path / "run"
+    argv = ["--live", "--provider", "fakeai", "--models", str(config(tmp_path, fake))]
+    code = demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"])
+    assert code == 0  # stopped by the Andon, waiting for a manager: not a failure
+    assert fake.requests == []
+    conn = sqlite3.connect(out / "audit.db")
+    rows = [json.loads(r[0]) for r in conn.execute("SELECT record FROM audit ORDER BY seq")]
+    conn.close()
+    pulled = [r for r in rows if r["type"] == "andon.pulled"]
+    assert pulled and pulled[0]["data"]["reason"] == "budget_exceeded"
+    assert not [r for r in rows if r["type"] == "andon.released"]  # no money granted by a bot
+
+
+def test_live_demo_argument_errors(
+    tmp_path: Path, fake: FakeModel, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        demo.main(["--live"])
+    with pytest.raises(SystemExit):
+        demo.main(["--live", "--provider", "x", "--chaos"])
+    with pytest.raises(SystemExit):
+        demo.main(["--provider", "x"])
+    cfg = config(tmp_path, fake)
+    assert demo.main(["--live", "--provider", "fakeai", "--models", str(cfg)]) == 2
+    assert "FAKE_KEY is not set" in capsys.readouterr().err
+
+
+def test_audit_of_a_live_run_verifies(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    out = tmp_path / "run"
+    cfg = config(tmp_path, fake)
+    assert (
+        demo.main(["--live", "--provider", "fakeai", "--models", str(cfg), "--out", str(out)]) == 0
+    )
+    from magister import SqliteAuditStore
+
+    store = SqliteAuditStore(out / "audit.db")
+    try:
+        for run_id in store.run_ids():
+            verify_records(store.records(run_id))
+    finally:
+        store.close()
