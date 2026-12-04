@@ -37,9 +37,11 @@ modified.
   and the check file, and nothing else; the check and the PR are refused if one of them changed
   since. Other files of the repository, including modules the tested code imports, are not
   bound.
-- **The PR is the one approved.** `gate_release` reviews the exact PR payload (sanitised title and
+- **The PR is the one approved.** `gate_release` reviews the exact PR payload (title,
   description, branches, files with diffs, patch, base and check hashes) and its hash; `open_pr`
-  rebuilds it and refuses any difference or a failed check.
+  rebuilds it and refuses any difference or a failed check. Title and description have common
+  mentions, links, images and HTML tags removed (best effort, one pass: not a defence against
+  crafted markup; a real Bitbucket adapter must escape on its side).
 - The AI review is advisory.
 
 ## What is not guaranteed

@@ -62,8 +62,9 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
    `sandbox_test` is declared `side_effect: external`: it runs approved code that could act on
    the host. The line still validates (both AI inputs are reviewed by earlier gates).
 5. **The release gate reviews the exact pull request** (`change_summary`: the PR payload with
-   title and description sanitised of mentions, links, images and HTML, branches, files, unified
-   diffs, patch, base and check hashes, check result, and the payload's hash), as ADR 0009
+   title and description with common mentions, links, images and HTML tags removed (best
+   effort, one pass: not a defence against crafted markup; a real Bitbucket adapter must escape
+   on its side), branches, files, unified diffs, patch, base and check hashes, check result, and the payload's hash), as ADR 0009
    requires. The AI `review` is advisory.
 6. **`open_pr` re-checks, independent of people.** It re-validates the patch, rebuilds the PR
    payload and refuses any difference from the approved summary, refuses failed checks and a

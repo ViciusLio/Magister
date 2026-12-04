@@ -193,7 +193,9 @@ _MENTION = re.compile(r"(?<![\w@])@(?=[\w.\-])")
 
 
 def sanitise(text: str, limit: int) -> str:
-    """PR text from untrusted sources: no images, links, URLs, HTML or @mentions; printable."""
+    """PR text from untrusted sources: common images, links, URLs, HTML tags and @mentions
+    removed, non-printable characters replaced. Best effort, one pass: not a defence against
+    crafted markup (nested tags survive); a real Bitbucket adapter must escape on its side."""
     text = _IMAGE.sub("", text)
     text = _LINK.sub(r"\1", text)
     text = _TAG.sub("", text)
