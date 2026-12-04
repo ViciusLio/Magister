@@ -124,8 +124,8 @@ and in one process. ADR 0001 decision 3 stands, now with reasons. This is review
 trigger below fires, not on a schedule.
 
 ### 2. A versioned, language-neutral process boundary for pack handlers
-- A handler may run **out of process**, as a worker (by default a container per station
-  execution), and talk to the engine over a small, versioned protocol. The worker can be written
+- A handler may run **out of process**, as a worker (one isolated process per station
+  execution; which runtime is open question 7), and talk to the engine over a small, versioned protocol. The worker can be written
   in any language that can speak the protocol; a Python worker library comes first.
 - **What crosses the boundary** (details in the non-binding Appendix):
   - engine to worker: the station's inputs and the run's initial data as canonical JSON, each
@@ -257,7 +257,10 @@ in-process: its stations fail instead.
 ## Security consequences
 What an out-of-process, containerised handler gives, compared with today:
 - its own address space and process namespace: it cannot read the engine's memory or
-  `/proc/<engine pid>/environ`, so it cannot read provider keys;
+  `/proc/<engine pid>/environ`, so it cannot read provider keys. This holds only with a private
+  PID namespace, no host environment passed in, and no mount of the models file (the `0600`
+  `magister.models.yaml` that may hold inline keys); each is a requirement of the profile, not a
+  default to assume;
 - only the files and network the profile grants;
 - CPU, memory, process and time limits enforced from outside the process;
 - a kill that does not depend on the handler's cooperation (Andon, deadline);
@@ -267,21 +270,31 @@ What an out-of-process, containerised handler gives, compared with today:
 What it does **not** give:
 - **A container is not a perfect sandbox.** Containers share the host kernel; a kernel bug or a
   misconfiguration (privileged mode, a mounted container-runtime socket, broad mounts) can let
-  code escape. Stronger profiles (a user-space kernel such as gVisor, or a micro-VM) can be
-  offered later for hostile code; which one is an open question.
-- **Still trusted:** the engine, its adapters, the container runtime and whoever configures it
-  (access to a Docker daemon is equivalent to root on the host; a rootless runtime reduces
-  this), the worker images and their supply chain, the deployment configuration that grants
-  mounts, egress and credentials, and the check files and line definitions written by the
-  architect.
+  code escape. Escape and the shared kernel remain residual risks with any container profile.
+  Stronger profiles (a user-space kernel such as gVisor, or a micro-VM) can be offered later for
+  hostile code; which one is an open question.
+- **More privilege for the engine.** To start containers, the engine (which is also the Control
+  Room web server and holds the provider keys, the audit HMAC key and the ledger) needs access
+  to a container runtime. Access to a Docker daemon is root on the host: Docker's own
+  documentation says the `docker` group "grants root-level privileges to the user"
+  ([post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/)). An
+  engine that itself runs in a container needs a pod API (with its own permissions) or a mounted
+  runtime socket, which is exactly the misconfiguration listed above. A rootless or daemonless
+  runtime reduces this; which one is an open question.
+- **Still trusted:** the engine, its adapters, the container runtime and whoever configures it,
+  the worker images and their supply chain, the deployment configuration that grants mounts,
+  egress and credentials, and the check files and line definitions written by the architect.
+- **The threat model and guarantees do not change with this ADR.** Threat model items 1 and 9
+  and guarantees "Not enforced today" 1 stay as written until a deployment can require
+  isolation (decision 2) and that is implemented and reviewed.
 - **An `external` handler can still leak what it is given** through the egress it is allowed.
   The boundary limits what it is given and where it can send it; it does not make its output
   harmless. People at gates remain the control for what an external step does.
 - **Provenance and `side_effect` are still declared by trusted configuration** (threat model
   items 9 and 10); the boundary enforces the declared profile, it does not check that the
   declaration is right.
-- **Windows and macOS** hosts usually run Linux containers in a virtual machine; profiles and limits may
-  behave differently there and must be tested before they are claimed.
+- **Windows and macOS** hosts usually run Linux containers in a virtual machine; profiles and
+  limits may behave differently there and must be tested before they are claimed.
 
 ## AI Act relevance
 [ADR 0002](0002-engine-gates-audit-telemetry.md) maps the audit chain to Art. 12
@@ -303,12 +316,26 @@ specific obligation is for legal review, not for this ADR.
   process; only the code under test runs in the sandbox.
 - **Contributors**: Python remains the language to learn for the engine and for packs. A
   worker library in another language is welcome only once the protocol is specified.
-- **Cost**: specifications and a worker runner are new work and new surface to review; the
-  runner touches the engine and needs a second-model review (AGENTS.md).
+- **Cost** (effort not sized): two specifications (chain format, handler protocol), a runner, and
+  an image pipeline (build, registry, digest pinning, signature check, a cadence for CVE
+  updates, egress control). The runner touches the engine and needs a second-model review
+  (AGENTS.md). Also:
+  - per-station container cold start, unmeasured (Performance, item 6);
+  - protocol ownership and compatibility: protocol changes by ADR from the Architect, and a
+    stated number of protocol versions the engine supports at once;
+  - image licensing: published images that carry GPL or LGPL userland bring their obligations;
+  - observability across processes: trace-context propagation into workers, and worker spans
+    and metrics (AGENTS.md principle 4);
+  - deployment grants (mounts, egress, credentials) shown to the person at the gate, as ADR 0009
+    does for what side effects act on, not only recorded in `station.started`.
+- **Python version**: `requires-python` is `>=3.10`, and Python 3.10 reached end of life on
+  2026-10-01 ([status of Python versions](https://devguide.python.org/versions/)). Raising the
+  floor is a separate change. The `magister` name on PyPI has not been checked.
 
 ## Open questions for the Architect
-1. **Protocol**: JSON-RPC 2.0 messages over the worker's standard input and output (proposed in
-   the Appendix), JSON over a Unix socket, HTTP, or gRPC?
+1. **Protocol**: MCP (stdio transport, with sampling for model calls; to be evaluated first,
+   AGENTS.md principle 6), JSON-RPC 2.0 messages of our own over the worker's standard input and
+   output (outlined in the Appendix), JSON over a Unix socket, HTTP, or gRPC?
 2. **Verifier language**: Go (simpler, larger pool of reviewers) or Rust (stronger guarantees,
    smaller pool)? Or neither until a trigger fires?
 3. **Are packs in other languages a goal**, or only a possibility the protocol allows? The answer
@@ -317,8 +344,11 @@ specific obligation is for legal review, not for this ADR.
    Linux containers elsewhere) enough for now?
 5. **Isolation levels**: is a container profile enough for the SDLC pack's model-written code,
    or must the first profile already be a stronger one (user-space kernel or micro-VM)?
-6. Should model calls from a worker be allowed at all for `external` stations, or only for
-   read-only ones?
+6. **Model calls from tools**: tools cannot call the model today (`write` and `external`
+   stations are always tools, and tools get no model client). Should that stay true for worker
+   tools? (proposed: yes)
+7. **Runtime for the first profile**: rootless container, bubblewrap/nsjail, or a pod API when
+   the engine itself runs in a container?
 
 ## Alternatives considered
 - **Full rewrite in Go or Rust.** Gives static binaries, stronger types and, for Rust, memory
@@ -345,6 +375,27 @@ specific obligation is for legal review, not for this ADR.
   seccomp (or similar system-call filters) applied to a child process reduces what it can call
   but does not by itself hide the user's files or the engine's environment, is Linux-only and is
   easy to get wrong; it is useful as one layer inside a worker, not as the boundary.
+- **MCP as the worker protocol.** AGENTS.md principle 6 says "MCP for tools" and
+  [ADR 0002](0002-engine-gates-audit-telemetry.md) decision 5 plans tools via MCP. An MCP server
+  over stdio, launched by the engine as its client, with model calls as MCP sampling requests
+  answered (and metered) by the engine, could replace a protocol of our own. Not decided here:
+  migration step 2 evaluates it first, before any protocol of our own is written. Points to
+  check then: how a station's inputs, attempt, feedback and cancellation map onto tool calls;
+  whether sampling can carry `purpose` and be refused for tool stations; and how MCP's own
+  version changes fit the compatibility policy (see Consequences, Cost).
+- **Daemonless unprivileged sandbox** (bubblewrap, nsjail, Landlock, rootless podman). Avoids a
+  root-equivalent daemon and may be enough for the SDLC check on Linux. Not excluded: it is one
+  of the candidates for the first profile (open question 7). Linux-only; Landlock restricts
+  file access (and, on recent kernels, some network operations) but is not a full sandbox on
+  its own.
+- **A line field for isolation that keeps old fingerprints.** A field omitted from the
+  fingerprint's dump when it has its default (as ADR 0008 did for its record fields) would keep
+  every existing fingerprint and put the requirement where the gate's reviewer sees the line.
+  Not used here: where a handler runs (image, profile, grants) is deployment configuration, and
+  the worker-only requirement belongs to the handler registration, the code that is untrusted,
+  not to each line that uses it; and changing how the fingerprint is computed needs golden
+  fingerprints of existing lines first. Kept as the likely form for the separate ADR that marks
+  untrusted tool stations in the line (decision 2).
 - **Move the LLM adapters to a separate "model gateway" process.** Would isolate provider keys
   from the engine as well. Not chosen now: once a handler is moved out, that handler's process
   holds no provider key, which is what decision 2 needs. The engine still holds the provider
@@ -362,14 +413,27 @@ decision and will change.
   the same messages when the worker runs elsewhere; gRPC is not proposed for now because it adds
   a large native dependency and code generation to the core for little gain at these message
   rates.
-- **Handshake**: worker sends `hello` with the protocol versions it speaks and its own identity;
-  engine answers with the chosen version or refuses.
-- **Engine to worker**: `station.run` with `run_id`, `station_id`, `attempt`, `inputs` (id to
-  canonical JSON and SHA-256), `initial` (and SHA-256), `feedback`, `limits` (deadline, maximum
-  output bytes, maximum model calls); `station.cancel` with a reason.
-- **Worker to engine**: `llm.complete` (`system`, `prompt`, `purpose`) answered with text and
-  usage, or with a refusal (budget, Andon, cancelled); `station.result` with outputs; `log` with
-  bounded, size-capped lines that go to telemetry, never into prompts or the audit as content.
+- **Handshake**: worker sends `hello` with the protocol versions it speaks and a
+  self-description; engine answers with the chosen version or refuses. The self-description may
+  go to telemetry and may be compared with what the engine launched, but it is never recorded
+  as fact: `station.started` is appended before the handler runs (`engine.py`, `_execute`) and
+  holds what the engine launched (image digest as pinned in deployment configuration, profile
+  name, protocol version, grant names).
+- **Engine to worker**: `station.run` with `run_id`, `station_id`, handler name, station kind
+  and `side_effect`, principal id, `attempt`, `inputs` (id to canonical JSON and SHA-256),
+  `initial` (and SHA-256), `feedback`, deployment-supplied handler configuration, trace context,
+  the profile the worker runs under, `limits` (deadline, maximum output bytes, maximum model
+  calls); `station.cancel` with a reason.
+- **Worker to engine**: `llm.complete` (`system`, `prompt`, `purpose`) answered with text,
+  `provider`, `model`, `model_version`, usage and cost, or with a refusal (budget, Andon,
+  cancelled, or a tool station: tools get no model, as in-process); `station.result` with
+  outputs; `log` with bounded, size-capped lines, never into prompts or the audit as content,
+  and not exported to telemetry by default, because they may quote model output (the engine
+  already keeps exception texts out of spans for that reason, `engine.py`, `_execute`).
+- **Profiles**: deny-by-default; the deployment grants per station mounts, egress and
+  credentials by name, within what `side_effect` allows. A read-only tool that calls a remote
+  service (for example a Jira read) still needs an egress grant. Per-destination allow-lists
+  need a proxy or firewall in front of the worker; that work is not sized.
 - **Engine checks**: every message size-capped and schema-validated; outputs canonicalised and
   hashed by the engine (a hash sent by the worker is ignored or compared, never trusted); a
   result after cancellation is discarded; a worker that breaks the protocol fails the station.

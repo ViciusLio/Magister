@@ -20,11 +20,15 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] ADR 0012 implementation language and process boundaries (Proposed, awaiting the
   Architect): engine stays Python; language-neutral, versioned protocol for out-of-process pack
   handlers; optional independent audit verifier later. Follow-ups if accepted, in order:
-  - [ ] chain format specification with conformance vectors (follow-up ADR; documents format v1,
-    changes no record)
-  - [ ] handler protocol specification (follow-up ADR, from ADR 0012's non-binding appendix)
-  - [ ] worker runner behind a flag, off by default; first user: SDLC pack `sandbox_test`
-  - [ ] optional: independent audit verifier (Go or Rust), same conformance vectors
+  - [ ] isolated runner for the SDLC check only: `sandbox_test` stays in-process and keeps the
+    comparison; only the code under test runs in the sandbox (no new protocol)
+  - [ ] handler protocol ADR from what that taught; evaluate MCP (stdio, sampling) first
+  - [ ] worker runner behind a flag, off by default; worker-only handlers fail closed
+  - [ ] other untrusted handlers, as packs choose
+  - [ ] chain format draft with conformance vectors (documents format v1, changes no record);
+    public follow-up ADR only after ADRs 0008 to 0010 are accepted
+  - [ ] optional, after Ed25519 head signing: independent audit verifier (Go or Rust), same
+    conformance vectors
 
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
