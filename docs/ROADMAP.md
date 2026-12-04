@@ -62,7 +62,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
   `magister demo sdlc`, line v2). Second-model adversarial review done 2026-12-04, findings
   H1-H7, M1-M6, L1-L7 fixed with regression tests (checks out of process and judged by the
   engine, one path rule, base and PR payload binding, live models refused). Next: out-of-process
-  sandbox (then live models), MCP tools for Jira/Bitbucket/Jenkins
+  sandbox first; only then MCP tools with real credentials (Jira/Bitbucket/Jenkins), live models
+  and a hosted line
 - [ ] Commercial pack: request → quote → margin check → contract draft
 - [ ] HR pack: job brief → screening → shortlist → interview kit (propose-only, human decides)
 - [ ] `docs/ai-act/` mapping per pack, flagged for legal review

@@ -116,10 +116,12 @@ and in `docs/guarantees.md`.
 - The factory's agents map onto stations of SDLC lines; Testbook and Test Automation become
   check stations, Release Manager becomes `gate_release` + `open_pr`, Re-engineering a variant
   of `patch` with a spec from a knowledge source.
-- Next steps, in order: MCP tools (Jira read, Bitbucket PR, Jenkins build) as `tool` handlers;
-  out-of-process sandbox (container or VM per check, no network, no access to the engine's
-  environment), after which live models can be allowed; a hosted line in the Control Room;
-  AI Act note (a coding assistant is not high-risk by default; flagged for legal review).
+- Next steps, in order: out-of-process sandbox first (container or VM per check, no network,
+  no access to the engine's environment); only then MCP tools with real credentials (Jira read,
+  Bitbucket PR, Jenkins build, as `tool` handlers), live models and a hosted line in the
+  Control Room.
+- AI Act classification of this pack is not assessed (Art. 6 and Annex III to be checked by
+  legal review).
 
 ## Alternatives considered
 - One "coding agent" station with tool calling that edits the repo itself: rejected, it puts
