@@ -30,6 +30,8 @@ data = "magister_data.demo:main"
 
 [project.entry-points."magister.lines"]
 retail_sales = "magister_data.hosted:retail_sales"
+# ADR 0010: a live variant; the Control Room hosts it only when live_lines names it.
+retail_sales_live = "magister_data.hosted:retail_sales_live"
 
 [project.urls]
 Homepage = "https://github.com/ViciusLio/Magister"
