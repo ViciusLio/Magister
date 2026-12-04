@@ -29,7 +29,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-server = ["fastapi>=0.110", "uvicorn>=0.29"]
+server = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  # FastAPI's built-in OpenTelemetry hook calls opentelemetry._logs.get_logger with a signature
+  # that opentelemetry-api 1.46.0 rejects (TypeError on every request, seen with FastAPI 0.162.5
+  # to 0.165.1). Remove the cap once FastAPI or OpenTelemetry fixes it.
+  "opentelemetry-api>=1.25,<1.46",
+]
 live = ["httpx>=0.27"]  # real model providers (ADR 0007)
 
 [project.scripts]
