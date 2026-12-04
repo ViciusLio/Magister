@@ -177,7 +177,7 @@ invisible characters, base64-encoded) and in the model version. Not redacted in 
 providers' keys, other environment values, and key-shaped strings that are not the configured
 key (to keep legitimate output intact).
 
-### 8. Robustness of accounting and audit (review R1, R3, R4, R8)
+### 8. Robustness of accounting and audit (review R1, R3, R4, I8)
 - **A billed call never vanishes.** If the ledger cannot be written after an attempt was sent
   (for example the database is locked longer than its 30 s timeout), the adapter raises a
   `ProviderError` charging what the provider may have billed (`charged + worst case`), so the
@@ -207,7 +207,8 @@ key (to keep legitimate output intact).
   was charged is in the ledger and in the chain, and attempts in flight are charged their worst
   case on recovery.
 - Stations still run in the request thread: a slow provider makes the start or decision request
-  slow (bounded by the provider's `timeout_s`/`deadline_s`).
+  slow. The provider's `timeout_s` bounds each attempt and `deadline_s` each model call, not the
+  request: a request that runs several AI stations can take several deadlines.
 - One server process per database is still the supported deployment. The ledger is safe with
   several processes on one file (transactions), the rest of the server is not.
 - The cap covers what Magister can bound and what providers report (ADR 0007): set the
@@ -236,6 +237,26 @@ key (to keep legitimate output intact).
 - The audit database now also holds mutable tables (`spend_ledger`, `spend_reservations`), and a
   folder `<db>.owners/` with lock files sits next to it: backups, permissions and retention
   policies for the audit file must account for both.
+
+## Alternatives considered
+- **Permission in the room layer only**: rejected; the engine is the one place every host goes
+  through (ADR 0006: the engine authorises), and a script would bypass a room-only check.
+- **A grantable permission, so a `system` scheduler can start live runs**: deferred; non-humans
+  hold no permissions today, and granting one would change `Principal.has` for every action.
+  Open decision 2.
+- **A separate ledger file instead of the audit database**: not chosen; the Architect's
+  decision (Context, item 2) puts it in the Control Room's database, one file to back up and
+  one path to configure. The cost is that the audit file now holds mutable tables (see
+  "What this does not solve").
+- **Per-period caps (daily, monthly)**: deferred; the provider's own console limit covers it,
+  and a period needs a clock and reset rules nobody has decided.
+- **A second person approving each paid start**: deferred; not part of the Architect's decision,
+  which names who may start; listed as not addressed in the threat model.
+
+This ADR departs slightly from ADR 0006 ("the ADR does not invent a second policy in the web
+layer"): `GET /api/v1/models` is refused to principals without `start_live_run`, and the room
+requires `confirm_live` for a live line (`server/room.py`, `Room.models` and `Room.start_run`).
+Both reuse the engine's permission or add a confirmation, not a new role rule.
 
 ## Open decisions (for the Architect)
 1. **Refuse hosted live lines without a provider cap.** Today `live_lines` accepts a line with a
