@@ -17,8 +17,15 @@ from pathlib import Path
 from typing import Any
 
 from ..artifacts import Artifact, ArtifactStatus
-from ..audit import SEALING_TYPES, AuditRecord, AuditStore, canonical_json, verify_records
-from ..engine import TERMINAL, AndonState, Decision, Engine, Run
+from ..audit import (
+    SEALING_TYPES,
+    AuditRecord,
+    AuditStore,
+    canonical_json,
+    run_provenance,
+    verify_records,
+)
+from ..engine import TERMINAL, AndonState, Decision, Engine, Run, declares_simulated
 from ..errors import AuditIntegrityError, MagisterError
 from ..hosting import LineSpec
 from ..line import AI_KINDS, StationKind
@@ -179,6 +186,13 @@ class ControlRoom:
         workspace.mkdir(parents=True, exist_ok=False)
         try:
             bundle = spec.build(workspace)
+            if bundle.llm is not None and not declares_simulated(bundle.llm):
+                # ADR 0007 section 8 and ADR 0008: hosted lines stay simulated-only until who
+                # may start a paid run is decided (ADR 0006, open question 1).
+                raise MagisterError(
+                    f"line '{line_key}' uses a real model; the Control Room hosts simulated "
+                    "models only"
+                )
             run = self.engine.start(  # the engine decides who may start
                 spec.line,
                 triggered_by=principal,
@@ -186,7 +200,7 @@ class ControlRoom:
                 run_id=run_id,
                 handlers=bundle.handlers,
                 llm=bundle.llm,
-                simulated=spec.simulated,
+                people_simulated=False,  # real people decide here (ADR 0008)
             )
         except Exception:
             if not self.store.records(run_id):  # refused before anything was recorded
@@ -260,7 +274,9 @@ class ControlRoom:
             name=spec.name,
             title=spec.title,
             description=spec.description,
-            simulated=spec.simulated,
+            simulated=False,  # the people are real
+            model_simulated=spec.simulated,
+            people_simulated=False,
             line_name=line.name,
             version=str(line.version),
             fingerprint=line.fingerprint(),
@@ -278,7 +294,10 @@ class ControlRoom:
             line_title=spec.title if spec else run.line.name,
             live=True,
             status=run.status.value,
-            simulated=spec.simulated if spec else False,
+            simulated=run.model_simulated and run.people_simulated,
+            model_simulated=run.model_simulated,
+            people_simulated=run.people_simulated,
+            provenance_declared=True,
             triggered_by=run.triggered_by.id,
             started_at=self._started_at.get(run.id) or None,
             cost_usd=run.cost_usd,
@@ -300,7 +319,10 @@ class ControlRoom:
             line_title="?",
             live=False,
             status="unreadable",
-            simulated=False,
+            simulated=False,  # nothing is claimed about an unverified chain
+            model_simulated=False,
+            people_simulated=False,
+            provenance_declared=False,
             triggered_by="?",
             started_at=None,
             cost_usd=0.0,
@@ -335,6 +357,7 @@ class ControlRoom:
     def _history_fields(run_id: str, records: list[AuditRecord]) -> RunSummary:
         first, last = records[0], records[-1]
         sealed = last.type in SEALING_TYPES
+        provenance = run_provenance(records)
         cost = (
             _num(last.data.get("cost_usd"))
             if sealed
@@ -346,7 +369,10 @@ class ControlRoom:
             line_title=_str(first.data.get("line"), "?"),
             live=False,
             status=_str(last.data.get("status"), "ended") if sealed else "interrupted",
-            simulated=first.simulated,
+            simulated=provenance.rehearsal,
+            model_simulated=provenance.model_simulated,
+            people_simulated=provenance.people_simulated,
+            provenance_declared=provenance.declared,
             triggered_by=first.actor,
             started_at=first.ts,
             cost_usd=round(cost, 8),
@@ -516,6 +542,8 @@ class ControlRoom:
                     gate_id=request.gate_id,
                     artifacts=len(request.artifact_ids),
                     simulated=summary.simulated,
+                    model_simulated=summary.model_simulated,
+                    people_simulated=summary.people_simulated,
                 )
             )
         return items

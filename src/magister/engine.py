@@ -120,11 +120,20 @@ class Run:
     line_fingerprint: str = ""
     handlers: dict[str, Handler] | None = field(default=None, repr=False)  # per-run override
     llm: LLMAdapter | None = field(default=None, repr=False)  # per-run override
+    # Provenance (ADR 0008), fixed at start: the model follows the adapter, the people are
+    # declared by the caller. The record flag `simulated` is true only when both are.
+    model_simulated: bool = False
+    people_simulated: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def declares_simulated(adapter: object) -> bool:
+    """An adapter that costs nothing real says so with `simulated = True` (the simulator)."""
+    return getattr(adapter, "simulated", False) is True
 
 
 class _NoLLM:
@@ -150,7 +159,7 @@ class _MeteredLLM:
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
         bounded = isinstance(adapter, BudgetAware)
-        if not bounded and run.budget_usd is not None and not getattr(adapter, "simulated", False):
+        if not bounded and run.budget_usd is not None and not declares_simulated(adapter):
             # fail closed: a real adapter that cannot bound its cost cannot run under a budget
             raise MagisterError(
                 f"model adapter '{getattr(adapter, 'provider', '?')}' cannot bound the cost of a "
@@ -325,11 +334,16 @@ class Engine:
         directory: Mapping[str, Principal] | None = None,
         audit_key: bytes | None = None,
         denial_window_seconds: float = 60.0,
+        people_simulated: bool | None = None,
     ) -> None:
         """`denial_window_seconds`: refusals of the same kind by the same principal on the same
         chain are written once per window; the next record carries how many were not written,
         and a run's closing record is preceded by the count still pending (no refusal is lost,
-        but nobody can flood a chain)."""
+        but nobody can flood a chain).
+
+        `people_simulated`: the people deciding at gates and acting on the Andon are scripted
+        personas (ADR 0008). `simulated` is its older name and is used when it is not given.
+        Whether the model is simulated is never declared: it follows the adapter."""
         self._directory = (
             {k.strip().casefold(): v for k, v in directory.items()} if directory else None
         )
@@ -338,7 +352,7 @@ class Engine:
         self._llm = llm
         self._store: AuditStore = audit_store if audit_store is not None else MemoryAuditStore()
         self._clock = clock
-        self._simulated = simulated
+        self._people_simulated = simulated if people_simulated is None else people_simulated
         self._runs: list[Run] = []
         self._global_andon: AndonState | None = None
         self._denial_window = timedelta(seconds=denial_window_seconds)
@@ -381,7 +395,7 @@ class Engine:
                     f"control-{uuid.uuid4().hex[:12]}",
                     self._store,
                     clock=self._clock,
-                    simulated=self._simulated,
+                    simulated=self._people_simulated,  # no model in this chain (ADR 0008)
                     key=self._audit_key,
                 )
                 log.append("run.started", SYSTEM.id, line=CONTROL_LINE, control=True)
@@ -417,11 +431,12 @@ class Engine:
         handlers: Mapping[str, Handler] | None = None,
         llm: LLMAdapter | None = None,
         simulated: bool | None = None,
+        people_simulated: bool | None = None,
     ) -> Run:
-        """Start a run. `handlers`, `llm` and `simulated` replace the engine's own for this run
-        only, so one engine (one directory, one global Andon, one audit store) can host runs
-        that each need their own workspace or stateful model adapter, and the audit chain of
-        a simulated run is flagged as such even when the engine also hosts real ones."""
+        """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
+        replace the engine's own for this run only, so one engine (one directory, one global
+        Andon, one audit store) can host runs that each need their own workspace or stateful
+        model adapter, and each chain says truthfully what was simulated (ADR 0008)."""
         self.check_can_start(triggered_by)
         line = LineDef.from_dict(
             line.model_dump()
@@ -433,15 +448,20 @@ class Engine:
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
+        adapter = llm if llm is not None else self._llm
+        model_simulated = adapter is None or declares_simulated(adapter)
+        if people_simulated is None:
+            people_simulated = simulated if simulated is not None else self._people_simulated
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
         if self._store.records(rid):
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
+        rehearsal = model_simulated and people_simulated
         audit = AuditLog(
             rid,
             self._store,
             clock=self._clock,
-            simulated=self._simulated if simulated is None else simulated,
+            simulated=rehearsal,
             key=self._audit_key,
         )
         run = Run(
@@ -454,6 +474,14 @@ class Engine:
             line_fingerprint=line.fingerprint(),
             handlers=run_handlers,
             llm=llm,
+            model_simulated=model_simulated,
+            people_simulated=people_simulated,
+        )
+        # Written only when the flag is false, so full rehearsals keep their exact bytes.
+        provenance = (
+            {}
+            if rehearsal
+            else {"model_simulated": model_simulated, "people_simulated": people_simulated}
         )
         audit.append(
             "run.started",
@@ -464,6 +492,7 @@ class Engine:
             separation_of_duties=line.separation_of_duties,
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
+            **provenance,
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)

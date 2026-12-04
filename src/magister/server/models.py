@@ -82,7 +82,11 @@ class LineOut(BaseModel):
     name: str
     title: str
     description: str
+    # ADR 0008: `simulated` is true only for a full rehearsal (model and people simulated). In
+    # the Control Room the people are real, so it is false for every hosted line.
     simulated: bool
+    model_simulated: bool
+    people_simulated: bool
     line_name: str
     version: str
     fingerprint: str
@@ -109,7 +113,11 @@ class RunSummary(BaseModel):
     line_title: str
     live: bool  # False: only the persisted audit chain is left (earlier process)
     status: str
-    simulated: bool
+    simulated: bool  # full rehearsal: model and people simulated (ADR 0008)
+    model_simulated: bool
+    people_simulated: bool
+    # False: read from the legacy flag (a full rehearsal, or a chain written before ADR 0008)
+    provenance_declared: bool
     triggered_by: str
     started_at: str | None
     cost_usd: float
@@ -186,6 +194,8 @@ class GateQueueItem(BaseModel):
     gate_id: str
     artifacts: int
     simulated: bool
+    model_simulated: bool
+    people_simulated: bool
 
 
 class VerifyOut(BaseModel):

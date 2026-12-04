@@ -116,7 +116,13 @@ def test_live_demo_runs_the_line_with_a_real_adapter(
     assert {c["data"]["provider"] for c in calls} == {"fakeai"}
     assert calls[0]["data"]["model_version"] == "fake-live-1"
     assert [c["data"].get("purpose") for c in calls[:2]] == [None, "json_repair"]
-    assert rows[0]["simulated"] is True  # the people are personas
+    # ADR 0008: real spend is never flagged as a simulation; the people are personas.
+    assert not any(r["simulated"] for r in rows)
+    assert rows[0]["data"]["model_simulated"] is False
+    assert rows[0]["data"]["people_simulated"] is True
+    report = (out / "report.html").read_text(encoding="utf-8")
+    assert "live model (real calls, billed by the provider)" in report
+    assert "no real model" not in report
     # agents send the JSON Schema of the answer to real models; the key only in the header
     assert "JSON Schema" in fake.requests[0]["body"]["messages"][0]["content"]
     assert fake.requests[0]["auth"] == f"Bearer {KEY}"

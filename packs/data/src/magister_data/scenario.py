@@ -265,9 +265,10 @@ def run_scenario(
     """Generate the data, run the line with a simulated model and humans, verify the audit.
 
     With `llm` (a real adapter, `--live`), the same personas decide at the gates, but the
-    answers come from that model: the planted story is not guaranteed. The chain stays flagged
-    simulated, because the people are. `budget_usd` replaces the line's budget (real models
-    need more than the simulator's cents)."""
+    answers come from that model: the planted story is not guaranteed. The chain is then not
+    flagged `simulated` (ADR 0008): its `run.started` says `model_simulated: false` and
+    `people_simulated: true`. `budget_usd` replaces the line's budget (real models need more
+    than the simulator's cents)."""
     if llm is not None and chaos:
         raise ValueError(
             "--chaos injects a simulated cost spike; it cannot be used with a real model"
@@ -316,7 +317,7 @@ def run_scenario(
                 llm=model,
                 audit_store=ObservedAuditStore(sqlite, on_record),
                 clock=SimClock(),
-                simulated=True,
+                people_simulated=True,  # personas; the model fact follows the adapter (ADR 0008)
                 directory={
                     p.id: p for p in (ARCHITECT, MANAGER, *(c.principal for c in PERSONAS.values()))
                 },

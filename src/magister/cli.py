@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import __version__
-from .audit import SqliteAuditStore, verify_records
+from .audit import SqliteAuditStore, run_provenance, verify_records
 from .errors import AuditIntegrityError
 
 
@@ -100,7 +100,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 expect_head=args.expect_head,
                 require_sealed=args.require_sealed,
             )
-            print(f"OK    {run_id}  {len(records)} records  head {head[:16]}")
+            provenance = run_provenance(records).label()  # ADR 0008
+            print(f"OK    {run_id}  {len(records)} records  head {head[:16]}  {provenance}")
         except AuditIntegrityError as exc:
             print(f"FAIL  {run_id}  {exc}")
             status = 2

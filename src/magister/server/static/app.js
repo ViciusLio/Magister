@@ -119,6 +119,14 @@
   function chip(text, kind) {
     return h("span", { class: "chip" + (kind ? " chip-" + kind : "") }, text);
   }
+  // ADR 0008: say what was simulated. `simulated` alone means a full rehearsal.
+  function provenanceChips(o) {
+    if (o.simulated) return [chip(t("simulated"), "sim")];
+    return [
+      o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn"),
+      o.people_simulated ? chip(t("people_sim"), "sim") : null,
+    ];
+  }
   function statusChip(status) {
     const kind = { completed: "ok", running: "info", awaiting_gate: "wait", stopped: "bad", rejected: "warn", failed: "bad", interrupted: "warn" }[status];
     return chip(statusText(status), kind || "");
@@ -417,7 +425,7 @@
       { class: "card run" + (run.andon ? " has-andon" : "") },
       h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, run.simulated ? chip(t("simulated"), "sim") : null, run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run)
     );
     if (run.andon) {
@@ -437,7 +445,7 @@
     if (!state.lines) state.lines = await api("GET", "/lines");
     if (!state.me || state.me.principal.kind === "agent") return null;
     if (!state.lines.length) return h("section", { class: "card" }, h("h2", null, t("start_title")), h("p", { class: "muted" }, t("no_lines")));
-    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, l.title + (l.simulated ? " (" + t("simulated") + ")" : ""))));
+    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : ""))));
     const error = h("p", { class: "error", role: "alert", hidden: true });
     const button = h("button", { type: "submit", class: "primary" }, t("start"));
     return h(
@@ -572,7 +580,7 @@
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
         run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, run.end_reason)] : null),
-      h("div", { class: "chips" }, run.simulated ? chip(t("simulated"), "sim") : null, run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
@@ -613,7 +621,7 @@
       gates.length
         ? h("div", { class: "grid" }, gates.map((g) =>
           h("article", { class: "card" },
-            h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), g.simulated ? chip(t("simulated"), "sim") : null),
+            h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), h("span", { class: "chips" }, provenanceChips(g))),
             h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
             h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
             h("div", { class: "actions" }, link(["gates", g.run_id], t("review"))))))
@@ -887,7 +895,7 @@
       h("p", { class: "muted" }, t("lines_intro")),
       state.lines.length ? state.lines.map((l) =>
         h("section", { class: "card" },
-          h("div", { class: "row spread" }, h("h2", null, l.title), l.simulated ? chip(t("simulated"), "sim") : null),
+          h("div", { class: "row spread" }, h("h2", null, l.title), h("span", { class: "chips" }, provenanceChips(l))),
           h("p", { class: "muted" }, l.description),
           h("dl", { class: "kv" },
             h("dt", null, t("line")), h("dd", { class: "mono" }, l.line_name),

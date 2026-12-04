@@ -34,7 +34,13 @@ def test_happy_path_on_the_retail_line(make_server: MakeServer) -> None:
     server = make_server(lines={"retail_sales": lines["retail_sales"]})
     run = server.start("retail_sales", who="anna")
     rid = run["id"]
-    assert run["status"] == "awaiting_gate" and run["simulated"] is True
+    assert run["status"] == "awaiting_gate"
+    # ADR 0008: simulated model, real people, so not a rehearsal.
+    assert (run["simulated"], run["model_simulated"], run["people_simulated"]) == (
+        False,
+        True,
+        False,
+    )
     assert run["pending_gate"]["gate_id"] == "gate_profile"
 
     assert server.decide(rid, "vera", "approve", note="profile is right").status_code == 200
@@ -79,7 +85,9 @@ def test_happy_path_on_the_retail_line(make_server: MakeServer) -> None:
         ("vera", "approve"),
     ]
     assert {c["station"] for c in detail["costs"]} >= {"profile", "propose_rules", "inspect"}
-    assert all(r["simulated"] for r in detail["timeline"])
+    assert not any(r["simulated"] for r in detail["timeline"])
+    started = detail["timeline"][0]["data"]
+    assert started["model_simulated"] is True and started["people_simulated"] is False
 
 
 def test_an_unrelated_note_fails_the_simulated_revision(make_server: MakeServer) -> None:
