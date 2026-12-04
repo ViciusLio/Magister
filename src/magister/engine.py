@@ -24,7 +24,7 @@ from .errors import (
     PermissionDenied,
 )
 from .line import LineDef, StationDef, StationKind
-from .llm import LLMAdapter, LLMResponse
+from .llm import BudgetAware, LLMAdapter, LLMResponse
 from .principals import Permission, Principal, PrincipalKind
 
 SYSTEM = Principal.system("magister")
@@ -71,7 +71,9 @@ class _DenialWindow:
 
 
 class LLMClient(Protocol):
-    def complete(self, *, system: str, prompt: str) -> LLMResponse: ...
+    """What a handler sees. `purpose` labels an extra call in the audit (e.g. "json_repair")."""
+
+    def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse: ...
 
 
 @dataclass
@@ -124,7 +126,7 @@ def _utc_now() -> datetime:
 class _NoLLM:
     """Tools are deterministic code: they never get a model."""
 
-    def complete(self, *, system: str, prompt: str) -> LLMResponse:
+    def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse:
         raise MagisterError("tool stations cannot call a model; use an agent station")
 
 
@@ -136,18 +138,14 @@ class _MeteredLLM:
         self._run = run
         self._station = station
 
-    def complete(self, *, system: str, prompt: str) -> LLMResponse:
+    def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse:
         engine, run, st = self._engine, self._run, self._station
         if engine._stopped(run):
             raise LineStopped("the Andon is pulled")
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
-        if run.budget_usd is not None and run.cost_usd >= run.budget_usd:
-            engine._auto_andon(
-                run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
-            )
-            raise LineStopped("budget exhausted before the call")
+        self._check_budget(adapter, system, prompt)
         with telemetry.tracer.start_as_current_span(
             "magister.llm.call", attributes={"magister.station": st.id}
         ) as span:
@@ -170,6 +168,7 @@ class _MeteredLLM:
             tokens_out=response.tokens_out,
             cost_usd=response.cost_usd,
             latency_ms=response.latency_ms,
+            **self._optional_fields(response, purpose),
         )
         attrs = {"station": st.id, "model": response.model}
         telemetry.llm_cost.add(response.cost_usd, attrs)
@@ -181,6 +180,45 @@ class _MeteredLLM:
             )
             raise LineStopped("budget exceeded")
         return response
+
+    def _check_budget(self, adapter: LLMAdapter, system: str, prompt: str) -> None:
+        """Stop before the call if past spend, or past spend plus the adapter's worst case,
+        would exceed the run's budget or the provider's own cap (ADR 0007)."""
+        engine, run = self._engine, self._run
+        estimate = 0.0
+        provider_left: float | None = None
+        if isinstance(adapter, BudgetAware):
+            estimate = max(0.0, float(adapter.estimate_max_cost_usd(system=system, prompt=prompt)))
+            provider_left = adapter.remaining_budget_usd()
+        if run.budget_usd is not None and (
+            run.cost_usd >= run.budget_usd
+            or (estimate > 0 and run.cost_usd + estimate > run.budget_usd)
+        ):
+            details: dict[str, Any] = {"spent_usd": run.cost_usd, "budget_usd": run.budget_usd}
+            if estimate > 0:
+                details["next_call_max_usd"] = round(estimate, 8)
+            engine._auto_andon(run, "budget_exceeded", **details)
+            raise LineStopped("budget exhausted before the call")
+        if provider_left is not None and (provider_left <= 0 or estimate > provider_left):
+            engine._auto_andon(
+                run,
+                "provider_budget_exceeded",
+                provider=str(getattr(adapter, "provider", "unknown")),
+                provider_remaining_usd=round(max(provider_left, 0.0), 8),
+                next_call_max_usd=round(estimate, 8),
+            )
+            raise LineStopped("the provider's budget cap would be exceeded")
+
+    @staticmethod
+    def _optional_fields(response: LLMResponse, purpose: str | None) -> dict[str, Any]:
+        """Fields written only when they carry information, so simulated chains are unchanged."""
+        extra: dict[str, Any] = {}
+        if response.cost_basis != "priced":
+            extra["cost_basis"] = response.cost_basis
+            extra["cost_known"] = False
+        if purpose is not None:
+            extra["purpose"] = str(purpose)[:40]
+        return extra
 
 
 class Engine:
