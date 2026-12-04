@@ -207,7 +207,7 @@ class Provenance:
             model = "simulated" if self.model_simulated else "live"
             people = "simulated" if self.people_simulated else "real"
             text = f"model {model}, people {people}"
-        return text if self.declared else f"{text} (legacy flag)"
+        return text if self.declared else f"{text} (flag only)"
 
 
 # The `provider` the engine's simulator writes in `llm.call` (simulation.SimulatedLLM).

@@ -80,7 +80,7 @@ longer drop real spend or real decisions. Consequences:
 - HTML report of the data pack: states model and people separately (a `--live` report no
   longer says "no real model").
 - `magister audit verify`: each line ends with the run's provenance (`rehearsal`, or
-  `model ... people ...`), marked `(legacy flag)` when not declared.
+  `model ... people ...`), marked `(flag only)` when not declared.
 
 ### 6. Hosts stay simulated-only
 The Control Room refuses to start a run whose adapter does not declare `simulated = True`

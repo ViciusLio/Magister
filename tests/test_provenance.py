@@ -136,7 +136,7 @@ def test_chains_written_before_adr_0008_still_verify_and_read_as_legacy(tmp_path
     )
     old_live = run_provenance(chains["old-live"])
     assert old_live.model_simulated is False  # an llm.call names a real provider
-    assert old_live.label() == "model live, people simulated (legacy flag)"
+    assert old_live.label() == "model live, people simulated (flag only)"
 
     # Also from an SQLite database, through the CLI.
     db = tmp_path / "old.db"

@@ -47,7 +47,8 @@ each run, and `magister.audit.run_provenance(records)` reads it in Python.
 **Older chains** need no migration and verify as before: nothing in the record format, hashing
 or signing changed. Chains written before ADR 0008 have no provenance fields, and the Control Room
 and `--live` flagged them `simulated: true`. `run_provenance` then reports the model as live if
-any `llm.call` names a provider other than `simulated`, and marks the result `(legacy flag)`. It
+any `llm.call` names a provider other than `simulated`, and marks the result `(flag only)`
+(also printed for full rehearsals, which by design add no fields). It
 cannot tell real people from personas in those chains: treat Control Room runs from before ADR
 0008 as decided by real people. Real spend is always in `llm.call.cost_usd` and
 `llm.call_failed.charged_usd`, whatever the flag says.
@@ -62,7 +63,7 @@ magister audit verify --db audit.db --run <id> --expect-head <hash> --require-se
 ```
 
 Each `OK` line ends with the run's provenance, for example `rehearsal (simulated model and
-people)` or `model simulated, people real`.
+people) (flag only)` for a demo run or `model simulated, people real` for a Control Room run.
 
 From Python: `magister.verify_records(records, key, expect_head, require_sealed)`.
 The Control Room runs the same check server-side and shows the result on each run.
