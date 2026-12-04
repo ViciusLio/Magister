@@ -1,0 +1,37 @@
+# EU AI Act
+
+> **This page is a mapping of features to obligations, not legal advice and not a certification.**
+> Whether a given deployment is compliant depends on its risk class, its operator and its
+> context. Have it reviewed by your legal counsel. The per-pack mapping documents are planned
+> and will be flagged for legal review.
+
+## Where the dates stand
+
+Regulation (EU) 2026/1744 (the "omnibus") postponed the high-risk rules: **2 December 2027** for
+Annex III systems (which include several employment uses) and **2 August 2028** for Annex I
+products. Verify the current text before relying on a date. In Italy, Law 132/2025 has applied
+since 10 October 2025; its Article 11 concerns AI in the workplace, including informing workers.
+
+## What Magister gives you
+
+| AI Act topic | What Magister provides | What stays with you |
+|---|---|---|
+| Art. 9 risk management | Lines with declared gates, budget and side-effect rules, frozen at run time | The risk assessment itself |
+| Art. 12 record-keeping | Per-run hash-chained log of events, model calls and decisions, verifiable with a command | Retention policy, protecting and anchoring the log |
+| Art. 13 transparency | Provenance of every artifact: producer, inputs, model, decision | Instructions for use and information to deployers and affected people |
+| Art. 14 human oversight | Gates that bind data flow, separation of duties, decisions tied to what was seen, Andon to stop the line | Competent, trained and not overloaded people |
+| Art. 15 accuracy, robustness, cybersecurity | Deterministic checks, budget limits, a [threat model](security/threat-model.md) | Model quality, infrastructure security, testing |
+
+## GDPR Article 22
+
+Solely automated decisions with significant effects face limits, and the Court of Justice
+(SCHUFA, C-634/21) read "decision" broadly: a score that largely determines another party's
+decision can count. Magister makes human intervention **demonstrable** (who decided, what they
+saw, when). Whether that intervention is meaningful enough for your case is a judgment for you
+and your adviser.
+
+## Honest limits
+
+- No software can make a person think. The design reduces reliance on attention alone ([Guarantees](guarantees.md)).
+- Magister does not classify your system's risk level.
+- Planned: `docs/ai-act/` mapping per pack, waivers, external head anchoring.

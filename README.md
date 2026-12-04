@@ -2,79 +2,69 @@
 
 > **Agents run the line. Humans hold the cord.**
 
-Magister is an open-source framework for running **factories of AI agents under human control**.
-Agents do the production work; people stay in charge as **Architect** (designs the line and the rules),
-**Validator** (approves at gates) and **Manager** (monitors, stops and restarts).
+Magister is an open-source Python framework for running **factories of AI agents under human control**.
+Agents produce; people stay in charge as **Architect** (designs the line), **Validator** (approves at gates)
+and **Manager** (watches cost, stops the line).
 
 🇮🇹 [Leggi in italiano](README.it.md)
 
-> **Status: pre-alpha (0.0.x).** The foundations are in place; the engine is under active development.
-> See the [roadmap](docs/ROADMAP.md).
+> **Status: pre-alpha (0.0.x).** Not yet on PyPI; the [guarantees page](docs/guarantees.md) lists what is
+> enforced today and what is not.
 
-## Why Magister
+## What it is, in 30 seconds
 
-- **Human gates are structural.** An agent cannot skip an approval step.
-- **Domain-agnostic engine.** Domains (data, commercial, HR) are installable *packs*.
-- **Auditable.** Every artifact records who or what made it, with which inputs and model, and who approved it.
-- **Observable.** OpenTelemetry traces, metrics and logs by default.
-- **EU AI Act by design.** Human oversight, record-keeping and transparency are built into the engine.
-- **Open standards.** MCP for tools, OpenTelemetry for telemetry, OpenAPI for the API, and model-agnostic LLM adapters.
+You describe a production line as data: stations done by AI agents or deterministic tools, and **gates**
+where a person decides. The engine enforces the rules; they are not prompts the model may ignore.
 
-## Install
-
-```bash
-pip install magister
+```
+ingest ─ profile ─ [ GATE ] ─ propose rules ─ [ GATE ] ─ transform ─ reconcile ─ … ─ [ GATE ] ─ publish
+  tool    agent      human       agent          human       tool       tool                human    tool
 ```
 
-## Demo
+- **Gates are structural.** Nothing downstream reads an artifact no human approved.
+- **Separation of duties.** The starter cannot approve; an editor cannot approve their own edit.
+- **Andon.** Stop one run or all, by hand or automatically when the budget would be exceeded.
+- **Tamper-evident audit.** A hash-chained record of every step, model call and decision, verifiable with a command.
+- **Observable.** OpenTelemetry spans and metrics.
+- **AI Act oriented.** Features map to oversight, record-keeping and transparency duties (a mapping, not a certification).
+- **Modular.** A domain-agnostic engine plus installable packs (data today; commercial and HR planned).
 
-See a whole factory run in a minute, offline, with no API keys: a simulated model, simulated
-validators and synthetic retail sales data with a planted error.
+## Try it
 
 ```bash
+git clone https://github.com/ViciusLio/Magister && cd Magister
 pip install -e . -e packs/data
-magister demo data                       # careful validator: the rules gate catches the error
-magister demo data --persona hasty       # the inspector flags it, publication is stopped
-magister demo data --persona absent      # nobody decides: the run waits at the gate
-magister demo data --persona rubberstamp # approves everything: a deterministic check still blocks it
-magister demo data --chaos               # cost spike: automatic Andon, manager releases it
+magister demo data --persona rubberstamp   # a careless validator approves everything; wrong data is still blocked
 ```
 
-Each run prints a live timeline, writes a self-contained HTML report and an audit database you
-can check with `magister audit verify --db <folder>/audit.db`. The story is told in
-[packs/data/README.md](packs/data/README.md).
+No API keys, no cost: a simulated model and synthetic retail data. More in [Getting started](docs/getting-started.md).
 
-## Control Room
+## Documentation map
 
-A web page where the people work, from a phone too: validators decide gates (seeing exactly
-what they approve, with its hash), managers watch cost and pull or release the Andon,
-architects see the lines. English and Italian, light and dark.
+| | |
+|---|---|
+| [Concepts](docs/concepts.md) | line, station, gate, artifact, Andon, roles, pack |
+| [Getting started](docs/getting-started.md) | install, demo, audit check, commands |
+| [Guarantees](docs/guarantees.md) | what the engine enforces, and what it does not |
+| [Audit trail](docs/audit.md) | the hash chain, how to verify it, its limits |
+| [Observability](docs/observability.md) | spans, metrics, OpenTelemetry setup |
+| [AI Act](docs/ai-act.md) | mapping to articles, dates, GDPR Art. 22 |
+| [Packs](docs/packs.md) | the data pack and how to write one |
+| [Control Room](docs/control-room.md) | web page for validators and managers |
+| [FAQ and objections](docs/faq.md) | hard questions, honest answers |
+| [Roadmap](docs/ROADMAP.md) · [ADRs](docs/adr/) · [Threat model](docs/security/threat-model.md) | where it goes and why |
 
-```bash
-pip install -e ".[server]" -e packs/data
-magister serve --hash-token            # prints a new token and its SHA-256 for the config
-magister serve --config server.yaml    # http://127.0.0.1:8000
-```
-
-Live run state is kept in memory in this version (a restart loses runs in progress; the audit
-trail stays). Setup, roles, screens and the security model: [docs/control-room.md](docs/control-room.md).
+Full index: [docs/README.md](docs/README.md).
 
 ## Develop
 
 ```bash
-git clone https://github.com/ViciusLio/Magister && cd Magister
 python -m venv .venv && source .venv/bin/activate
-pip install -e . pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+pip install -e ".[server]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
 ruff check . && mypy && pytest
 ```
 
-## Project docs
-
-- [AGENTS.md](AGENTS.md): rules for every contributor, human or model
-- [Roadmap](docs/ROADMAP.md)
-- [Architecture decisions](docs/adr/)
-- [Control Room](docs/control-room.md)
-- [Threat model](docs/security/threat-model.md)
+Contributor rules: [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md).
 
 ## Licence
 
