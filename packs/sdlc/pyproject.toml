@@ -29,5 +29,12 @@ select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
 
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+# The fixture repository is data for the demo line (a toy project under test), not pack code.
+exclude = ["src/magister_sdlc/fixture_repo/"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
