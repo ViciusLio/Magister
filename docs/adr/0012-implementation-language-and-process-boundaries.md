@@ -1,0 +1,330 @@
+# ADR 0012 — Implementation language and process boundaries
+
+- Status: **Proposed** (2026-12-04), awaiting the Architect's decision. Documentation only: no
+  code, record format or line fingerprint changes with this ADR.
+- Date: 2026-12-04
+- Depends on: ADR 0001 (foundations), ADR 0002 (engine, audit), ADR 0007 (live adapters),
+  ADR 0010 (Control Room live lines and ledger, Proposed, PR #11), ADR 0011 (SDLC pack,
+  Proposed, PR #12; the links to it resolve once that PR is merged)
+- Origin: the Architect asked whether Python is the best language for Magister, and whether
+  parts could be rewritten in another language and run in containers while staying modular.
+
+## Context
+[ADR 0001](0001-foundations.md) decision 3 says "Python for the engine, distributed via
+`pip install magister`", without reasons or alternatives. Python was the default because the
+AI tooling the project expected to use lives there and because `pip install` is the
+distribution channel its users already have. This ADR records the reasons, checks them per
+component and says what would change the answer.
+
+The question "should Magister be rewritten in X?" mixes two different problems:
+
+1. **Which language each component is written in.**
+2. **Which code runs in which process, with which rights.**
+
+The repository's own list of weak points is mostly about the second problem:
+
+- **Handlers are trusted code in the engine's process**, and "Python cannot sandbox them"
+  ([threat model](../security/threat-model.md), item 1; [guarantees](../guarantees.md),
+  "Not enforced today" 1).
+- The SDLC pack's review found that approved, model-written code run by `sandbox_test` can read
+  the engine's environment through `/proc/<ppid>/environ`, API keys included, and read and write
+  anything the engine's user can ([ADR 0011](0011-sdlc-pack-change-request-to-pr.md), "What this
+  does not guarantee"; threat model item 12 on that branch). The pack refuses live models until
+  checks run in a container or VM.
+- `side_effect` is self-declared by the line author and handlers are trusted, so a `read` tool
+  can still exfiltrate (threat model item 9).
+- Run state and the global Andon are in memory: a restart loses live runs (threat model item 4).
+
+None of these is fixed by changing the language of the engine. A Go or Rust engine that loads
+pack code into its own process has the same trust problem, and in-memory run state is a design
+choice, not a language property. What fixes the first three is a **process boundary** with
+real isolation around the code that is not trusted. What fixes the fourth is persistence.
+
+Where the language does matter:
+
+- **Isolation inside one process.** Python has no supported way to confine code inside the
+  interpreter. Even the subinterpreters of Python 3.14 ([PEP 734](https://peps.python.org/pep-0734/))
+  share process-global state such as file descriptors, environment variables and process memory.
+- **The audit format is defined by Python behaviour.** `canonical_json` is
+  `json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)`;
+  timestamps are `datetime.isoformat()`; costs are JSON floats. Today the only complete
+  description of the chain format is the Python code. A verifier in another language would have
+  to reproduce these rules exactly (see "Impact on the audit format").
+- **Distribution.** `pip install` needs a Python 3.10+ on the host. A static binary or a
+  container image does not.
+- **Who writes packs.** Pack authors are expected to be the largest group of contributors.
+  Python is the usual language of AI and data tooling; enterprise integration teams often work
+  in Java or TypeScript. We have no survey of our own users.
+
+### Performance
+The workload is network-bound and human-bound: a station waits seconds for a model and a gate
+waits minutes or days for a person. The engine's own work per station is validation, hashing of
+canonical JSON and one SQLite insert per record. We have **no measurements** that show the
+engine as a bottleneck, and this ADR does not claim any numbers. These measurements would show
+otherwise, and should be taken before any performance argument is used:
+
+1. engine overhead per station (time outside handler and model call) against model latency, on
+   the demo lines and on a line with large artifacts;
+2. time to canonicalise and hash the largest artifacts a real pack produces;
+3. `magister audit verify` time and memory on a database with many runs;
+4. Control Room latency under the expected number of concurrent people and live runs;
+5. memory per live run, once run state is persisted.
+
+### Size and pace
+Core modules are about 2,700 lines, the Control Room server about 2,000, the live adapters about
+1,500, and the tests about 6,100 lines, many of them security regressions written by a second
+model against the Python API. ADRs 0008 to 0011 were all written on 2026-12-04, and 0008, 0009
+and 0010 change engine behaviour or audit records. The engine is still changing fast.
+
+## Evaluation
+
+### Candidate languages
+Short comparison. "Good" means good for this project, not in general.
+
+| Criterion | Python (today) | Go | Rust | TypeScript / Node | JVM (Kotlin / Java) |
+|---|---|---|---|---|---|
+| LLM provider access | Official SDKs of major providers; Magister's adapters use plain HTTP (`httpx`) anyway | Official Anthropic SDK; plain HTTP is easy | Plain HTTP; no official Anthropic SDK | Official SDKs; plain HTTP | Official Anthropic Java SDK; plain HTTP |
+| OpenTelemetry | Mature API and SDK | Mature | SDK exists; traces listed as Beta, metrics and logs Stable ([opentelemetry.io](https://opentelemetry.io/docs/languages/rust/)) | Mature | Mature |
+| Web server for the Control Room | FastAPI today | Standard library is enough | Several frameworks, more code | Natural fit | Mature frameworks |
+| Who writes packs | Usual language of AI and data work | Less common in AI work | Less common in AI work | Common, web-oriented | Common in enterprise integration |
+| Correctness aids | Optional typing (`mypy --strict`, pydantic at boundaries); not enforced at run time | Static types, simple language, GC | Strong static types, memory safety without GC, no data races in safe code | Static types erased at run time | Static types, GC |
+| Isolation of untrusted code inside the process | None | None | None (WASM embedding possible, see Alternatives) | Limited, not a security boundary | Security Manager deprecated |
+| Distribution | `pip install`; needs Python on the host | Single static binary | Single static binary | Needs Node, or a bundle | Needs a JVM, or a native image |
+| Supply chain | PyPI; small core dependency set (pydantic, pyyaml, opentelemetry-api) | Go modules, small standard-library-heavy builds | crates.io, often many small crates | npm, typically large dependency trees | Maven Central |
+| Cost of rewriting the engine now | None | High | Highest | High | High |
+
+The JVM row about the Security Manager refers to its deprecation for removal in Java 17
+(JEP 411); it is listed only to show that no mainstream runtime offers in-process confinement
+we could rely on.
+
+### Per component
+
+| Component | Today | Recommendation | Why |
+|---|---|---|---|
+| (a) Engine core: line, gates, artifacts, Andon, budgets | Python, in-process | **Stay Python.** No rewrite | Changes weekly; its guarantees are pinned by Python tests; no measured bottleneck; the language does not fix its trust problems |
+| (b) Audit chain writer and sealer | Python, same process and lock as the engine | **Stay Python, in the engine's process** | The engine writes the record before it changes a decision or a release; moving the writer to another process adds a failure mode between the two |
+| (c) Audit verifier (`magister audit verify`) | Python, shares code with the writer | **Keep it; later add an independent verifier** (Go or Rust), see decision 3 | A verifier that shares code with the writer cannot catch a bug they share. A static binary lets an auditor check a chain without installing Magister |
+| (d) Pack handlers (user and pack code, model-written code run by checks) | Python, in the engine's process, trusted | **Define a language-neutral process boundary** (decision 2); Python stays the default language for handlers | This is where untrusted code runs. The problem is the process, not the language |
+| (e) Live LLM adapters and spend ledger | Python, in the engine's process; keys in the engine | **Stay Python, in the engine's process** | Plain HTTP; the engine meters every call; keeping keys in the one process that is not running untrusted code is the point of decision 2 |
+| (f) Control Room server | Python (FastAPI) calling the engine in-process; browser code is plain JavaScript | **Stay Python** | It is a thin layer over the engine; a separate service in another language needs a stable engine API first |
+| (g) CLI and Python SDK | Python | **Stay Python** | The SDK is the in-process handler API. Other languages get a small worker library for the handler protocol, not a second SDK |
+| (h) Simulation and demos | Python | **Stay Python** | Tied to the engine and the packs; no reason to move |
+
+## Decision (recommended to the Architect)
+
+### 1. The engine stays Python; no rewrite
+The engine core, audit writer, adapters, ledger, Control Room, CLI and simulator stay in Python
+and in one process. ADR 0001 decision 3 stands, now with reasons. This is reviewed when a
+trigger below fires, not on a schedule.
+
+### 2. A versioned, language-neutral process boundary for pack handlers
+- A handler may run **out of process**, as a worker (by default a container per station
+  execution), and talk to the engine over a small, versioned protocol. The worker can be written
+  in any language that can speak the protocol; a Python worker library comes first.
+- **What crosses the boundary** (details in the non-binding Appendix):
+  - engine to worker: the station's inputs and the run's initial data as canonical JSON, each
+    with its SHA-256; feedback notes; attempt number; limits (deadline, output size); the
+    protocol version;
+  - worker to engine: model calls (system, prompt, purpose), which the engine meters, checks
+    against the budget and the Andon, records and answers. **The worker never holds a provider
+    key**; only the engine's adapter does;
+  - worker to engine: outputs as JSON, which the engine canonicalises, hashes, size-checks and
+    stores. A worker's output is untrusted data, like model output;
+  - engine to worker: cancellation (Andon, deadline), followed by a kill after a short grace
+    period. Outputs of a stopped station are discarded, as today.
+- **No secrets by default.** The worker's environment is empty apart from the protocol's own
+  settings. Credentials for a tool (for example a future MCP tool for a Git host) are an
+  explicit, per-station grant in deployment configuration, recorded in the audit by name, never
+  by value.
+- **Side effects shape the sandbox.** The station's declared `side_effect` (from the line, not
+  from the worker) selects the default isolation profile: `read` gets no network and read-only
+  mounts; `write` gets only the mounts the deployment names; `external` gets only the egress the
+  deployment names. The worker cannot widen its profile.
+- **The in-process handler API stays** as the default and as the compatibility layer. Existing
+  packs, demos and tests keep working unchanged. A pack can ship a handler both ways.
+- **Fingerprints do not change.** Which handlers run out of process, and with which image, is
+  deployment configuration, not part of the line YAML (adding a field with a default to the
+  line model would change every line's fingerprint, because the fingerprint hashes the dumped
+  model including defaults). For out-of-process stations only, `station.started` records the
+  worker identity (image digest, protocol version); in-process runs keep writing exactly the
+  records they write today, as ADR 0008 required for its fields.
+
+### 3. Later: an independent audit verifier in Go or Rust
+Only after the chain format is specified (see "What must be specified first"), consider a small
+verifier written independently of the Python writer: a static binary that needs no Python,
+reads the audit database or an export, and checks hashes, sequence, sealing, HMAC, the expected
+head and provenance consistency. It must pass the same published conformance vectors as
+`magister audit verify`. It is a way to build trust with auditors and operators, not a rewrite:
+the Python verifier stays, and the two must agree on every vector.
+
+### 4. Triggers that reopen this decision
+- A **measurement** (the list under "Performance") shows the engine, not the model or the
+  people, limits throughput or cost.
+- A **pack ecosystem in another language** appears: several real packs, or an adopter whose
+  teams cannot ship Python workers.
+- A **certification or procurement requirement** for a memory-safe implementation, a single
+  binary, or an implementation independent of the writer, from a real adopter.
+- The **engine API stabilises** (no engine change for several releases), which lowers the cost of
+  a second implementation.
+- Python's own limits bite in production: for example packaging the engine for a target where
+  installing Python is not acceptable.
+
+## What must be specified first
+In this order, each as its own document with test vectors:
+
+1. **Chain format specification**: record fields, the canonical JSON rule exactly as the code
+   applies it today, the hash and HMAC inputs, `GENESIS_HASH`, sealing record types, the
+   control chain, and how provenance fields are read. Proposed as a **follow-up ADR** (next free
+   number) that makes this format a public, versioned specification. The golden demo chains of
+   ADR 0008 become its first conformance vectors.
+2. **Artifact canonicalisation**: the same rule applied to artifact content and the line
+   fingerprint, including what is refused (NaN, infinity).
+3. **Handler protocol**: messages, versioning, errors, limits, cancellation, isolation profiles.
+   Starts from the Appendix.
+
+## Impact on the audit format and fingerprints
+- This ADR changes no record, hash, HMAC or fingerprint. Existing chains verify as before.
+- Writing the specification **documents** format version 1 as the code writes it; it does not
+  redesign it. Python's encoding may differ from published canonical JSON schemes such as
+  RFC 8785 (for example in how floating-point numbers are written and in the order of keys with
+  characters outside the Basic Multilingual Plane). The specification work must find each
+  difference with test vectors, not assume there is none. Moving to another canonical form
+  would be a new format version with an explicit marker and a verifier that reads both; it is
+  not proposed here.
+- Records of out-of-process stations gain worker identity fields (decision 2). These are data
+  fields inside the hashed body; no new record type and no change to verification.
+
+## Migration, in small reversible steps
+1. Write the chain format specification and conformance vectors; test the Python verifier
+   against them (follow-up ADR).
+2. Write the handler protocol specification (follow-up ADR, starting from the Appendix).
+3. Add a worker runner to the engine behind a flag, off by default, with one isolation profile
+   (container, no network, no secrets, read-only inputs). In-process remains the default.
+4. Move the SDLC pack's `sandbox_test` to a worker first: it is the clearest case (ADR 0011
+   next steps), and it is what lets that pack accept live models later.
+5. Move other untrusted or third-party handlers as packs choose to; the data pack can stay
+   in-process.
+6. Only then, if the Architect wants it, the independent verifier (decision 3).
+
+Each step can be reverted by turning the flag off or not taking the next step; none changes the
+in-process path.
+
+## What stays unchanged
+- The engine's gate, Andon, budget, separation-of-duties and audit rules, and where they are
+  enforced (in the engine).
+- `pip install magister`, the Python API, the in-process handler API, entry-point discovery of
+  packs, the Control Room, the CLI and the demos.
+- The record format and every existing chain; line fingerprints.
+
+## Security consequences
+What an out-of-process, containerised handler gives, compared with today:
+- its own address space and process namespace: it cannot read the engine's memory or
+  `/proc/<engine pid>/environ`, so it cannot read provider keys;
+- only the files and network the profile grants;
+- CPU, memory, process and time limits enforced from outside the process;
+- a kill that does not depend on the handler's cooperation (Andon, deadline);
+- its output becomes untrusted data that the engine validates, instead of trusted code acting
+  inside the engine.
+
+What it does **not** give:
+- **A container is not a perfect sandbox.** Containers share the host kernel; a kernel bug or a
+  misconfiguration (privileged mode, a mounted container-runtime socket, broad mounts) can let
+  code escape. Stronger profiles (a user-space kernel such as gVisor, or a micro-VM) can be
+  offered later for hostile code; which one is an open question.
+- **Still trusted:** the engine, its adapters, the container runtime and whoever configures it
+  (access to a Docker daemon is equivalent to root on the host; a rootless runtime reduces
+  this), the worker images and their supply chain, the deployment configuration that grants
+  mounts, egress and credentials, and the check files and line definitions written by the
+  architect.
+- **An `external` handler can still leak what it is given** through the egress it is allowed.
+  The boundary limits what it is given and where it can send it; it does not make its output
+  harmless. People at gates remain the control for what an external step does.
+- **Provenance and `side_effect` are still declared by trusted configuration** (threat model
+  items 9 and 10); the boundary enforces the declared profile, it does not check that the
+  declaration is right.
+- **Windows and macOS** hosts usually run Linux containers in a virtual machine; profiles and limits may
+  behave differently there and must be tested before they are claimed.
+
+## AI Act relevance
+[ADR 0002](0002-engine-gates-audit-telemetry.md) maps the audit chain to Art. 12
+(record-keeping) and gates and Andon to Art. 14 (human oversight), flagged for legal review.
+This ADR adds no new legal claim. A public chain specification and an independent verifier may
+make records easier for third parties to check; whether that helps an operator meet any
+specific obligation is for legal review, not for this ADR.
+
+## Consequences
+- **ROADMAP**: add Proposed items for this ADR, the chain format specification, the handler
+  protocol specification, the worker runner, and the optional independent verifier. The existing
+  item "Out-of-process handlers (sandbox)" in Phase 1 is the same work and points here.
+- **ADR 0011**: its next step "out-of-process sandbox (container or VM per check, no network, no
+  access to the engine's environment)" becomes step 4 of the migration above. Running the
+  handler out of process is the real sandbox; the subprocess runner with rlimits stays as a
+  defence-in-depth layer inside the worker, not as the boundary.
+- **Contributors**: Python remains the language to learn for the engine and for packs. A
+  worker library in another language is welcome only once the protocol is specified.
+- **Cost**: specifications and a worker runner are new work and new surface to review; the
+  runner touches the engine and needs a second-model review (AGENTS.md).
+
+## Open questions for the Architect
+1. **Protocol**: JSON-RPC 2.0 messages over the worker's standard input and output (proposed in
+   the Appendix), JSON over a Unix socket, HTTP, or gRPC?
+2. **Verifier language**: Go (simpler, larger pool of reviewers) or Rust (stronger guarantees,
+   smaller pool)? Or neither until a trigger fires?
+3. **Are packs in other languages a goal**, or only a possibility the protocol allows? The answer
+   decides how much effort goes into non-Python worker libraries.
+4. **Windows support**: must out-of-process handlers work on Windows hosts, or is Linux (and
+   Linux containers elsewhere) enough for now?
+5. **Isolation levels**: is a container profile enough for the SDLC pack's model-written code,
+   or must the first profile already be a stronger one (user-space kernel or micro-VM)?
+6. Should model calls from a worker be allowed at all for `external` stations, or only for
+   read-only ones?
+
+## Alternatives considered
+- **Full rewrite in Go or Rust.** Gives static binaries, stronger types and, for Rust, memory
+  safety without a GC. Rejected for now: it does not fix the trust problems above (handlers in
+  the same process are trusted in any language), it would stop feature work while the engine
+  still changes weekly, it would have to re-establish every security regression test, and it
+  would push pack authors away from the language most of them use. Kept as a trigger-based
+  option.
+- **Stay Python forever, all in one process.** Cheapest. Rejected because it leaves untrusted and
+  model-written code able to read the engine's keys and files, which already blocks live models
+  in the SDLC pack, and leaves the audit format defined only by code.
+- **WebAssembly sandbox for handlers.** A WASM runtime gives an in-process boundary where the
+  host grants each capability (files, network) explicitly, which is attractive. Not chosen as
+  the first boundary: handlers are Python today, and running Python with its native extensions
+  (pydantic's core is one) under WASM depends on WebAssembly builds of each extension, which we
+  have not verified for the packs' dependencies; the runtime itself becomes trusted code; and
+  checks that run a repository's own tests need a full language runtime. Worth revisiting for
+  small, pure handlers written for it, as one more isolation profile behind the same protocol.
+- **Python subinterpreters, or seccomp only.** Subinterpreters share process-global state,
+  including environment variables and file descriptors (PEP 734), so they are not a boundary.
+  seccomp (or similar system-call filters) applied to a child process reduces what it can call
+  but does not by itself hide the user's files or the engine's environment, is Linux-only and is
+  easy to get wrong; it is useful as one layer inside a worker, not as the boundary.
+- **Move the LLM adapters to a separate "model gateway" process.** Would isolate keys from the
+  engine as well. Not needed for this decision: once untrusted code leaves the engine's process,
+  the engine is the only process holding keys. Can be revisited if the engine itself must run
+  with fewer rights.
+
+## Appendix: outline of the handler protocol (non-binding)
+This outline is a starting point for the protocol specification. It is **not** part of the
+decision and will change.
+
+- **Transport**: one worker process per station execution; JSON-RPC 2.0 messages, one per line,
+  over the worker's standard input and output (works in a container started with an attached
+  input stream, and on every host operating system). A Unix socket or HTTP transport can carry
+  the same messages when the worker runs elsewhere; gRPC is not proposed for now because it adds
+  a large native dependency and code generation to the core for little gain at these message
+  rates.
+- **Handshake**: worker sends `hello` with the protocol versions it speaks and its own identity;
+  engine answers with the chosen version or refuses.
+- **Engine to worker**: `station.run` with `run_id`, `station_id`, `attempt`, `inputs` (id to
+  canonical JSON and SHA-256), `initial` (and SHA-256), `feedback`, `limits` (deadline, maximum
+  output bytes, maximum model calls); `station.cancel` with a reason.
+- **Worker to engine**: `llm.complete` (`system`, `prompt`, `purpose`) answered with text and
+  usage, or with a refusal (budget, Andon, cancelled); `station.result` with outputs; `log` with
+  bounded, size-capped lines that go to telemetry, never into prompts or the audit as content.
+- **Engine checks**: every message size-capped and schema-validated; outputs canonicalised and
+  hashed by the engine (a hash sent by the worker is ignored or compared, never trusted); a
+  result after cancellation is discarded; a worker that breaks the protocol fails the station.
+- **Never sent**: provider keys, other runs' data, artifacts not listed as inputs, the audit key.

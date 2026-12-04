@@ -177,7 +177,7 @@ flowchart TB
 ```
 
 - **Model output is data.** AI stations cannot act on the world; only gates and tools can.
-- **Handlers are trusted code** in the engine's process. Untrusted tools need an out-of-process sandbox (planned).
+- **Handlers are trusted code** in the engine's process. Untrusted tools need an out-of-process sandbox (planned; design and the language choice per component proposed in [ADR 0012](adr/0012-implementation-language-and-process-boundaries.md)).
 - **Audit tamper-evidence** needs an HMAC key and an externally stored head to cover truncation.
 - **Run state is in memory** today; the audit chains persist.
 
