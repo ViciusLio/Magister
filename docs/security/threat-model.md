@@ -15,8 +15,14 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
 - Provenance (ADR 0008): the record flag `simulated` is true only for a full rehearsal; runs with a real
   model or real people say so in `run.started`. The model fact follows the adapter.
 - Spend: a run with a real model is refused at start when nothing bounds what it can spend, and caps or
-  worst cases that are not finite numbers are no bound (ADR 0007, amended); the Control Room refuses
-  real models altogether for now, checking the adapter the run would really use.
+  worst cases that are not finite numbers are no bound (ADR 0007, amended). Only managers and
+  architects may start a run with a real model (engine rule, every host; refusals audited as
+  `run.start_denied` in the control chain). The Control Room hosts a real model only for lines its
+  config opts in (`live_lines`), builds the adapter itself and refuses a bundle that swaps it, and
+  otherwise refuses real models, checking the adapter the run would really use (ADR 0010).
+- Provider caps hold across restarts: the ledger is persisted in the Control Room's database (own
+  tables, `BEGIN IMMEDIATE` per reservation), and reservations open at a crash are charged their
+  worst case on recovery (ADR 0010).
 - Second-model review of ADRs 0008/0009 (2026-12-04): edit deadlock at the gate page, undeclared history
   shown as rehearsal, forged rows crashing `audit verify`, `simulated` provider name, pass-through stations
   around the binding, over-limit content, invalid caps, loose provenance arguments and adapter swaps:
@@ -48,10 +54,16 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    hostile server echoes them truncated, case-changed, split or base64-encoded; anyone who can read
    the process environment or the config file has them, and a malicious server can put anything in
    the *answer text*, which is model output and not redacted. Spend accounting relies on the usage
-   providers report and is per process: set the provider's own spend limit. Model output stays
+   providers report and is per ledger (in memory per process, or per SQLite file with `--ledger` and
+   in the Control Room): set the provider's own spend limit. Anyone who can write the database file
+   can rewrite the ledger tables (they are not HMAC-protected like the audit chain); what each run
+   was charged stays verifiable in its chain. Crash recovery relies on POSIX `flock` on a local
+   filesystem. The configured key is removed from model answers; other secrets a malicious server
+   puts in an answer are not. Model output stays
    untrusted data, parsed and validated, never executed. Subscription logins are not supported.
    Adapters were tested against a local fake server only.
-8. **Control Room (v0)**: every authenticated principal, **agent tokens included**, can read every run, gate
+8. **Control Room (v0)**: every authenticated principal, **agent tokens included**, can read every run (live
+   runs included; only `/api/v1/models` is limited to managers and architects), gate
    content and audit timeline; the server must sit behind a
    TLS proxy to leave the machine, which must overwrite `X-Forwarded-For` and time out slow request
    bodies; sessions and rate-limit counters are in memory. See ADR 0006.
@@ -90,3 +102,46 @@ the timeline is paged; a correct token is never locked out; non-loopback origins
 proxy headers; cookie sessions are for humans only, five per principal; starts are checked before a
 workspace is prepared and capped; persisted history is verified before it is shown; the engine writes
 the audit record before it changes a decision or a release; a late halt after a release does nothing.
+
+## Control Room live lines (ADR 0010, Proposed, 2026-12-04)
+New assets: the right to spend real money and the provider ledger. Considered:
+- **A validator, system or agent token starting a paid run**: refused by the engine
+  (`start_live_run`: managers and architects), before a workspace is prepared, and recorded in the
+  control chain (`run.start_denied`, coalesced so refusals cannot flood it).
+- **A paid line appearing by installing a pack**: live variants are hidden unless the server config
+  names them in `live_lines`; a misconfigured entry (unknown line, provider, missing key, no bound on
+  spend) stops the server.
+- **A pack choosing its own model, key or ledger**: the room builds the adapter from the server's
+  models config and refuses a bundle whose adapter is not that object. (Packs remain trusted code: a
+  handler that calls a provider directly is invisible, as before.)
+- **A script starting a billed run by mistake**: `confirm_live: true` is required.
+- **Restarts and crashes forgetting spend**: the ledger persists; open reservations are charged as
+  worst case on recovery. Over-counting is possible (a second process on the same file). Under-counting
+  is possible too: a recovered reservation is deleted and its late settle ignored, so an overrun of that
+  attempt is not recorded, and an unreliable `flock` or a removed lock file in `<db>.owners/` can make a
+  live owner look gone.
+- **Key exposure through the new surfaces**: `/models` returns names, models and a boolean; tests read
+  the database file, every API response of a live run (with a provider that echoes the key in an
+  error) and the captured logs.
+Not addressed: per-period budgets, ledger integrity against someone with write access to the database,
+multi-process servers, approval of each paid start by a second person.
+
+Second-model review of ADR 0010 (2026-12-04), fixed with regression tests
+(`tests/test_review_adr_0010.py`, `tests/live/test_review_adr_0010.py`,
+`tests/server/test_review_adr_0010.py`, `tests/test_spend_ledger.py`):
+- **Locked database**: a billed call whose ledger settle failed disappeared from the chain, and an audit
+  lock could leave a chain without its closing record. Now the adapter charges the call in a
+  `ProviderError` (recorded as `llm.call_failed`), the audit store retries a locked append for 30 s, and
+  `run.ended` is attempted even when the failure record could not be written.
+- **Recovery against live owners**: opening the ledger (even read-only) charged a running server's
+  in-flight reservations. Recovery now needs proof that the owner is gone (a per-owner `flock` the kernel
+  releases at process death) and never runs on read paths.
+- **Refusal flooding**: unregistered identities of any kind are refused before any record; actors and line
+  names are capped; coalescing is per principal; windows are evicted with their counts written; pending
+  counts are written at shutdown.
+- **Leaks**: httpx/httpcore logged the provider URL and echoed response headers (with the key, at DEBUG);
+  both loggers are now held at WARNING. The configured key is removed from model answers before they
+  become artifacts (other secrets in answers are not: model output is untrusted data).
+- **Ledger hygiene and input strictness**: settle by id and provider, at most once; full-precision
+  amounts; invalid caps refused by the ledgers themselves; renamed providers warned about; strict
+  `confirm_live` and `budget_usd`; duplicate JSON keys refused; `build_live` must be callable.

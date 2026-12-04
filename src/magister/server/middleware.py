@@ -58,6 +58,29 @@ def _host_name(host_header: str) -> str:
     return match["v6"] or match["name"] or ""
 
 
+class _Duplicate(Exception):
+    pass
+
+
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise _Duplicate
+    return dict(pairs)
+
+
+def _has_duplicate_keys(body: bytes) -> bool:
+    """True if the body is JSON with an object that repeats a key. Anything that is not JSON
+    is left to the application (which answers with its own error)."""
+    try:
+        json.loads(body, object_pairs_hook=_no_duplicates)
+    except _Duplicate:
+        return True
+    except (ValueError, RecursionError):
+        return False
+    return False
+
+
 async def _send_error(send: Send, status: int, code: str, message: str) -> None:
     body = json.dumps({"error": {"code": code, "message": message}}).encode()
     await send(
@@ -147,6 +170,10 @@ class SecurityMiddleware:
             chunks.append(chunk)
             more = bool(message.get("more_body", False))
         body = b"".join(chunks)
+        if body and method not in SAFE_METHODS and _has_duplicate_keys(body):
+            # {"confirm_live": false, "confirm_live": true} must not mean what the last key says
+            await _send_error(send, 400, "invalid_request", "duplicate keys in a JSON object")
+            return
         sent = False
 
         async def replay() -> Message:

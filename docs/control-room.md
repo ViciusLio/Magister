@@ -1,7 +1,7 @@
 # Control Room
 
 The Control Room is a small web service where the three human roles work
-([ADR 0006](adr/0006-control-room.md), status Proposed):
+([ADR 0006](adr/0006-control-room.md), Accepted):
 
 - **Validators** decide at gates: approve, reject with a note, or edit.
 - **Managers** watch cost and status, and pull or release the Andon for one run or all runs.
@@ -140,18 +140,73 @@ retail_sales = "magister_data.hosted:retail_sales"
 `retail_sales` uses the simulated model and synthetic data. There are no scripted personas: you
 decide, so its runs are **not** flagged as a rehearsal: their records say `simulated: false`, and
 `run.started` says `model_simulated: true, people_simulated: false`
-([ADR 0008](adr/0008-run-provenance-model-and-people.md), Proposed). The page shows a "simulated
-model" chip. The server refuses to start a run whose model adapter is not simulated: live lines
-are not hosted yet (ADR 0007, section 8). The first rules proposal hides an
+([ADR 0008](adr/0008-run-provenance-model-and-people.md), Accepted). The page shows a "simulated
+model" chip. Unless the config opts a line in to a real model (see [Live lines](#live-lines-real-models)),
+the server refuses to start a run whose model adapter is not simulated. The first rules proposal hides an
 error (rule R5 drops negative amounts, which are refunds). The simulated agent revises the
 rules only if your rejection note at `gate_rules` says the negative rows **are refunds**;
 any other note makes the station fail, exactly as in `magister demo data`.
+
+## Live lines (real models)
+
+A line can run on a real, billed model ([ADR 0010](adr/0010-control-room-live-lines.md),
+Proposed), but only when the server config says so, line by line. Without `live_lines` nothing
+changes: every hosted line uses the simulator and no models config is even read.
+
+```bash
+pip install -e ".[server,live]" -e packs/data   # the data pack also registers retail_sales_live
+```
+
+```yaml
+# server.yaml, in addition to the principals and the audit key
+models_config: magister.models.yaml   # relative to this file; default $MAGISTER_MODELS or
+                                      # ./magister.models.yaml (see docs/models.md for the file)
+live_lines:
+  retail_sales_live:                  # an installed line with a live variant
+    provider: groq                    # a provider name from the models config
+    model: llama-3.3-70b-versatile    # optional; default: that provider's model
+    budget_usd: 0.50                  # optional; replaces the line's run budget (here 0.03)
+```
+
+- **Explicit opt-in.** Packs can register a *live variant* of a line (the data pack registers
+  `retail_sales_live`); the server hides it unless `live_lines` names it. The key, prices and the
+  provider cap (`budget_usd`) stay in the models config; the key comes from the environment
+  variable named there, as for `magister models`.
+- **Fail closed at startup.** The server does not start if a `live_lines` entry names a line that
+  is not installed (or not allowed by `lines`), a line without a live variant, a provider that is
+  not configured, a provider whose key is missing or invalid, or a line with neither a run budget
+  nor a provider cap. It also needs the `live` extra (httpx).
+- **Who may start.** Only a **manager** or an **architect** can start a run with a real model
+  (permission `start_live_run`). Validators, system tokens and agent tokens are refused (403); the
+  refusal is written to the engine's control chain as `run.start_denied`, coalesced like other
+  refusals. Simulated lines are unchanged: anyone registered except agents can start them.
+- **Confirmation.** `POST /api/v1/runs` for a live line needs `"confirm_live": true` (exactly
+  the JSON value `true`); the page shows provider, model and budget and asks for a second click.
+  Request bodies that repeat a JSON key are refused.
+- **Truthful labels.** Live runs record `model_simulated: false, people_simulated: false` (so
+  `simulated: false`); the API returns `model_provider` and `model_name`; the page shows a "live
+  model: real spend" chip with the provider and model, and the run's cost against its budget.
+- **Spend.** The engine applies the rules of [Real models](models.md#cost-and-budgets): a worst-case
+  check before every call against the run budget and the provider cap, atomic reservations, and
+  the Andon (automatic `budget_exceeded` or `provider_budget_exceeded`, or pulled by a manager).
+  The provider ledger is stored in the server's database (`--db`), in its own tables, so a
+  restart remembers what each provider has spent; a call in flight when the server stopped is
+  charged its worst case when it starts again. A database locked by another process cannot make
+  a billed call disappear: the call is charged in the run, and the closing audit record is
+  retried for 30 seconds. Refusals still pending in the coalescing window are written to the
+  audit chain when the server shuts down.
+- **Secrets.** No key, key variable or provider URL appears in the API, the page, the audit chain,
+  the ledger tables or the logs. `GET /api/v1/models` (managers and architects only) returns, per
+  configured provider, its name, model and whether a key is present (`key_present`), nothing else.
+
+Live runs still execute in the request that starts or decides them: a slow provider makes that
+request slow (bounded by the provider's `timeout_s` and `deadline_s`).
 
 ## Screens
 
 | Screen | Who uses it | What it shows |
 |---|---|---|
-| Runs | everyone | status, cost against budget, Andon flag, waiting gate; start a run |
+| Runs | everyone | status, cost against budget, Andon flag, waiting gate, live model and provider; start a run (live lines: managers and architects, after a confirmation) |
 | Approvals | validators | the queue of gate requests; for each, the artifacts under review with their content, who produced them, the recorded SHA-256 and the SHA-256 the page computed itself; inspector verdicts and AI output nobody reviewed are labelled **AI-generated, advisory**; Approve, Reject (note required), Edit |
 | Run detail | everyone | summary, cost per station and model, audit verification recomputed by the server, the timeline from the audit chain (oldest first, in pages of 200, filterable: gates, Andon, refusals, model calls) |
 | Andon | managers, architects | stop one run or all, release (with extra budget after a budget stop), always behind a confirmation step with a reason |
@@ -181,7 +236,7 @@ artifacts were derived from, possibly a version an edit replaced) is hash-checke
 "shown for context only" and never bound. Content over 64 KiB (UTF-8 bytes) is listed with a
 visible warning, recorded as `unseen_context` and not bound; if any listed artifact is reported
 altered, the buttons stay disabled ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md),
-Proposed).
+Accepted).
 
 History runs whose chain does not state its provenance (written before ADR 0008) carry a
 "flag only: written before ADR 0008, people may be real" chip and are never shown as a
@@ -200,6 +255,9 @@ assets from a CDN). Errors always look like `{"error": {"code": "...", "message"
 B=http://127.0.0.1:8000/api/v1
 H="Authorization: Bearer $TOKEN"
 curl -s -H "$H" -X POST -H 'Content-Type: application/json' -d '{"line":"retail_sales"}' $B/runs
+curl -s -H "$H" -X POST -H 'Content-Type: application/json' \
+  -d '{"line":"retail_sales_live","confirm_live":true}' $B/runs   # managers, architects
+curl -s -H "$H" $B/models     # managers, architects: provider, model, key_present
 curl -s -H "$H" $B/gates
 curl -s -H "$H" $B/runs/RUN_ID/gate          # content + content_sha256; side_effects, acts_on
 curl -s -H "$H" -X POST -H 'Content-Type: application/json' \
@@ -243,7 +301,8 @@ Andon).
   written before the run's closing record. Refusals of the global Andon go once to the
   engine's control chain (`control-...`, linked from the Andon page's API as `control_chain`).
 - Starts are checked by the engine before a workspace is prepared and capped (50 active runs,
-  10 per principal by default).
+  10 per principal by default). A start with a real model needs a manager or an architect; the
+  refusal is recorded in the control chain (`run.start_denied`).
 - Persisted runs of earlier processes are shown only after their chain verifies with the key;
   a forged or malformed chain shows as `unreadable`.
 - The page inserts every server value as text; a test fails if its code uses `innerHTML`,
@@ -260,8 +319,9 @@ Andon).
 
 - Run state, the global Andon, sessions and rate-limit counters are in memory. A restart
   loses them; the audit chain stays.
-- Every authenticated principal can read every run, gate and line. Any registered human or
-  system principal can start a run (agents cannot). See the open questions in ADR 0006.
+- Every authenticated principal can read every run, gate and line (live runs included; only
+  `/models` is restricted). Any registered human or system principal can start a simulated run
+  (agents cannot); a run with a real model needs a manager or an architect (ADR 0010).
 - No TLS in the server, no OIDC/SSO/MFA, no token rotation without restart.
 - Behind a proxy, the auth-failure limit counts per address the proxy reports; with
   `X-Forwarded-For` missing, everyone shares one counter (only failures are affected).
@@ -269,6 +329,8 @@ Andon).
 - Runs that ended stay in memory until restart (only active runs are capped).
 - Stations run in the thread of the request that triggered them; a slow real model makes that
   request slow.
+- The provider spend ledger is cumulative and has no time window or reset command; raise the
+  provider's `budget_usd` to allow more. Set the provider's own spend limit too.
 - Installed packs are trusted code, like handlers (see
   [the threat model](security/threat-model.md)).
 - Telemetry: one span per request with method, route template and status code only. Recent

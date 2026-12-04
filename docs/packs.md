@@ -53,7 +53,7 @@ retail_sales = "magister_data.hosted:retail_sales"   # appears in the Control Ro
 ## Gates that release a side effect
 
 A gate placed before a `write` or `external` station is, in practice, the approval of that side
-effect. Pack requirement ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed):
+effect. Pack requirement ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Accepted):
 
 - the gate should **review a deterministic, tool-made summary** of what the side effect will do
   (what, where, a content hash, counts), not only an AI verdict about it;

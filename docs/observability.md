@@ -43,4 +43,6 @@ trace.set_tracer_provider(provider)
 Configure the provider once at start-up, before runs begin. A ready-made docker-compose demo with a collector and
 dashboard is on the [roadmap](ROADMAP.md).
 
+Pending: Control Room live lines ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed) add no span or metric yet. Refused real-model starts are in the control chain, ledger recoveries only in the logs; provider spend is visible through `magister.llm.cost`.
+
 Telemetry is a monitoring aid, not evidence: the [audit trail](audit.md) is the record.

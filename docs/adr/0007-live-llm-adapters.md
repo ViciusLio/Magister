@@ -225,7 +225,31 @@ this; `magister models check` is how a user verifies a provider with their own k
 5. Open questions below remain open; question 3 depends on ADR 0006 open question 1, and until
    it is answered the Control Room refuses live adapters (ADR 0008, section 6).
 
+## Amendment (2026-12-04, Architect decisions on live hosting and spend)
+The Architect answered the open questions below on 2026-12-04. How they are implemented is in
+[ADR 0010](0010-control-room-live-lines.md) (Proposed, pending its second-model review).
+1. **Who may start a paid run** (question 3, and ADR 0006 open question 1): only principals with
+   role **architect** or **manager** may start a run that uses a real (non-simulated) model from
+   the Control Room; validators and others cannot; **agents and system tokens never can**. The
+   check lives in the engine/room layer, and a refused start is audited, coalesced like the
+   existing refusals (`run.start_denied` in the engine's control chain).
+2. **Persistent provider ledger** (question 2): the per-provider spend ledger persists across
+   restarts in the same SQLite database the Control Room uses, in a new table that is never part
+   of the audit chain tables. The reservation/settle semantics of section 4 are preserved.
+   Crash-safe: a reservation outstanding at a crash is charged as its worst case on recovery.
+   The CLI and the demo keep working with an explicit `--ledger` path or the in-memory default.
+   This replaces "The ledger is in memory, per process" in section 4.
+3. **Unknown prices** (question 1): calls with no price stay charged at the cap derived from the
+   provider's `max_call_cost_usd` and `max_tokens`, as already scaled (`max_call_cost_usd` per
+   started 1024 tokens of `max_tokens`, default 0.05 USD), recorded as `cost_basis: cap`. Kept
+   as is and documented (docs/models.md).
+4. Section 8 (Control Room stays simulated-only) is superseded by ADR 0010: live lines are
+   hosted only with an explicit opt-in in the server config; the default stays simulated.
+
 ## Open questions for the Architect
-1. Is 0.05 USD a sensible default per-call charge for unknown prices?
-2. Should the provider ledger be persisted (and where) before 0.1.0?
-3. Control Room live lines: which role may start a paid run?
+1. ~~Is 0.05 USD a sensible default per-call charge for unknown prices?~~ Answered 2026-12-04:
+   kept (amendment above, item 3).
+2. ~~Should the provider ledger be persisted (and where) before 0.1.0?~~ Answered 2026-12-04:
+   yes, in the Control Room's SQLite database (item 2).
+3. ~~Control Room live lines: which role may start a paid run?~~ Answered 2026-12-04: architect
+   or manager (item 1).

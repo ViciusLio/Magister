@@ -6,9 +6,13 @@ the authenticated principal, and the engine refuses (and records) what the role 
 
 from __future__ import annotations
 
+import contextlib
+import importlib
 import logging
+import os
+import sqlite3
 import tempfile
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -32,7 +36,13 @@ from ..errors import (
 from ..hosting import LineSpec, discover_lines
 from ..principals import Permission, Principal, PrincipalKind
 from .auth import FailureLimiter, Session, SessionStore
-from .config import ServerConfig, TokenDirectory, constant_time_equals, load_audit_key
+from .config import (
+    ConfigError,
+    ServerConfig,
+    TokenDirectory,
+    constant_time_equals,
+    load_audit_key,
+)
 from .middleware import SAFE_METHODS, SecurityMiddleware, TelemetryMiddleware
 from .models import (
     AndonIn,
@@ -45,6 +55,7 @@ from .models import (
     LineOut,
     LoginIn,
     PrincipalOut,
+    ProviderOut,
     ReleaseIn,
     RunDetail,
     RunSummary,
@@ -53,7 +64,15 @@ from .models import (
     VerifyOut,
     VerifyPage,
 )
-from .room import Busy, ControlRoom, NotFound, TooMany
+from .room import (
+    Busy,
+    ConfirmationRequired,
+    ControlRoom,
+    LineError,
+    LiveBinding,
+    NotFound,
+    TooMany,
+)
 
 log = logging.getLogger("magister.server")
 STATIC = Path(__file__).parent / "static"
@@ -193,6 +212,10 @@ def _install_error_handlers(app: FastAPI) -> None:
             return _error(409, "busy", str(exc))
         if isinstance(exc, TooMany):
             return _error(429, "too_many_runs", str(exc))
+        if isinstance(exc, LineError):
+            return _error(500, "line_error", str(exc))
+        if isinstance(exc, ConfirmationRequired):
+            return _error(400, "confirm_required", str(exc))
         if isinstance(exc, PermissionDenied):
             return _error(403, "forbidden", str(exc))
         if isinstance(exc, LineStopped):
@@ -288,9 +311,18 @@ def _api_router() -> APIRouter:
 
     @api.post("/runs", tags=["runs"], status_code=201)
     def start_run(body: StartRunIn, ctx: Auth, request: Request) -> RunSummary:
+        """Start a run. A line with a real model needs a manager or an architect and
+        `confirm_live: true` (ADR 0010)."""
         room = _state(request).room
-        run = room.start_run(ctx.principal, body.line)
+        run = room.start_run(ctx.principal, body.line, confirm_live=body.confirm_live is True)
         return room.summary(run)
+
+    # ----------------------------------------------------------------- models
+    @api.get("/models", tags=["lines"])
+    def models(ctx: Auth, request: Request) -> list[ProviderOut]:
+        """Configured model providers: names, models and whether a key is present. Managers
+        and architects only; never a key (ADR 0010)."""
+        return _state(request).room.models(ctx.principal)
 
     @api.get("/runs/{run_id}", tags=["runs"])
     def run_detail(
@@ -415,8 +447,12 @@ def create_app(
     lines: Mapping[str, LineSpec],
     workspace_dir: Path,
     hsts: bool = False,
+    live: Mapping[str, LiveBinding] | None = None,
+    providers: Sequence[ProviderOut] = (),
+    on_shutdown: Sequence[Callable[[], None]] = (),
 ) -> FastAPI:
-    """HSTS is on with `hsts` or whenever the config's public origin is not loopback."""
+    """HSTS is on with `hsts` or whenever the config's public origin is not loopback.
+    `live`: lines opted in to a real model (ADR 0010); `providers`: what `/models` shows."""
     hsts = hsts or config.remote
     room = ControlRoom(
         principals=config.principal_list(),
@@ -426,8 +462,19 @@ def create_app(
         workspace_dir=workspace_dir,
         max_active_runs=config.max_active_runs,
         max_active_runs_per_principal=config.max_active_runs_per_principal,
+        live=live,
+        providers=providers,
     )
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        room.close()  # pending refusal counts go to the audit chains
+        for close in on_shutdown:
+            close()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Magister Control Room",
         version=__version__,
         description="Human control of Magister lines: gates, Andon, cost and audit (ADR 0006).",
@@ -488,6 +535,7 @@ def app_from_config(
         for name in unknown:
             log.warning("line '%s' is in the config but not installed", name)
         found = {k: v for k, v in found.items() if k in config.lines}
+    found, live, providers, registry = live_setup(config, found, db=db, environ=environ)
     workspace = config.workspace_dir or Path(tempfile.mkdtemp(prefix="magister-serve-"))
     workspace.mkdir(parents=True, exist_ok=True)
     return create_app(
@@ -497,4 +545,97 @@ def app_from_config(
         lines=found,
         workspace_dir=workspace,
         hsts=remote,
+        live=live,
+        providers=providers,
+        on_shutdown=[registry.close] if registry is not None else [],
     )
+
+
+def live_setup(
+    config: ServerConfig,
+    found: Mapping[str, LineSpec],
+    *,
+    db: Path,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[dict[str, LineSpec], dict[str, LiveBinding], list[ProviderOut], Any]:
+    """Explicit opt-in of live lines (ADR 0010). Live variants not named in `live_lines` are
+    dropped; every named one must be installed, have a live variant, use a configured provider
+    with a usable key, and have a bound on spend (a run budget or a provider cap). Anything
+    else stops the server (fail closed). The provider spend ledger lives in `db`; the
+    returned model registry (None without live lines) holds it open until `close()`."""
+    lines = dict(found)
+    wanted = dict(config.live_lines or {})
+    for key, spec in found.items():
+        if spec.live_variant and key not in wanted:
+            log.info("line '%s' needs a real model and is not in live_lines: not hosted", key)
+            del lines[key]
+    if not wanted:
+        return lines, {}, [], None
+    try:
+        importlib.import_module("httpx")
+    except ImportError:
+        raise ConfigError("live_lines need the live extra: pip install 'magister[live]'") from None
+    from ..live import ModelRegistry, resolve_path
+    from ..live.config import ModelsConfigError
+
+    env = dict(os.environ if environ is None else environ)
+    path = config.models_config or resolve_path(None, env)
+    try:
+        registry = ModelRegistry.from_file(path, env, ledger=db)
+    except ModelsConfigError as exc:
+        raise ConfigError(f"live_lines: {exc}") from None
+    except sqlite3.Error as exc:
+        raise ConfigError(
+            f"live_lines: cannot open the spend ledger ({type(exc).__name__})"
+        ) from None
+    try:
+        live = _bind_live_lines(wanted, lines, registry)
+    except BaseException:
+        registry.close()
+        raise
+    providers = [
+        ProviderOut(
+            provider=name,
+            model=registry.provider(name).model,
+            key_present=registry.provider(name).key is not None,
+        )
+        for name in registry.names()
+    ]
+    return lines, live, providers, registry
+
+
+def _bind_live_lines(
+    wanted: Mapping[str, Any], lines: Mapping[str, LineSpec], registry: Any
+) -> dict[str, LiveBinding]:
+    from ..live.config import ModelsConfigError
+
+    live: dict[str, LiveBinding] = {}
+    for key, entry in sorted(wanted.items()):
+        chosen_spec = lines.get(key)
+        if chosen_spec is None:
+            raise ConfigError(f"live_lines: line '{key}' is not installed (or not in lines)")
+        if not chosen_spec.live_variant:
+            raise ConfigError(f"live_lines: line '{key}' has no live variant (build_live)")
+        try:
+            provider = registry.provider(entry.provider)
+            probe = registry.adapter(entry.provider, model=entry.model)  # key, URL, model
+        except ModelsConfigError as exc:
+            raise ConfigError(f"live_lines: line '{key}': {exc}") from None
+        model = str(getattr(probe, "model", "") or entry.model or provider.model or "")
+        budget = entry.budget_usd if entry.budget_usd is not None else chosen_spec.line.budget_usd
+        if budget is None and provider.config.budget_usd is None:
+            raise ConfigError(
+                f"live_lines: line '{key}' has no run budget and provider '{entry.provider}' "
+                "has no budget_usd cap: set one of them (a real model needs a bound on spend)"
+            )
+
+        def make(name: str = entry.provider, chosen: str | None = entry.model) -> Any:
+            return registry.adapter(name, model=chosen)
+
+        live[key] = LiveBinding(
+            provider=entry.provider,
+            model=model,
+            budget_usd=None if entry.budget_usd is None else float(entry.budget_usd),
+            adapter=make,
+        )
+    return live

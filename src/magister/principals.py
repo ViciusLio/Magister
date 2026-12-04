@@ -27,11 +27,15 @@ class Permission(str, Enum):
     PULL_ANDON = "pull_andon"
     RELEASE_ANDON = "release_andon"
     EDIT_LINE = "edit_line"
+    # Start a run whose model is real and billed (ADR 0010). Managers and architects only.
+    START_LIVE_RUN = "start_live_run"
 
 
 _ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.VALIDATOR: frozenset({Permission.DECIDE_GATE}),
-    Role.MANAGER: frozenset({Permission.PULL_ANDON, Permission.RELEASE_ANDON}),
+    Role.MANAGER: frozenset(
+        {Permission.PULL_ANDON, Permission.RELEASE_ANDON, Permission.START_LIVE_RUN}
+    ),
     Role.ARCHITECT: frozenset(Permission),
 }
 

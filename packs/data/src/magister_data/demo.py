@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import sqlite3
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -57,27 +58,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--models", help="models config (default: $MAGISTER_MODELS or ./magister.models.yaml)"
     )
     live.add_argument(
+        "--ledger",
+        type=Path,
+        help="SQLite file where provider spend persists across runs (with --live; default: "
+        "in memory, this run only)",
+    )
+    live.add_argument(
         "--budget-usd",
         type=_budget,
         default=LIVE_BUDGET_USD,
         help=f"run budget for --live (default {LIVE_BUDGET_USD}); the provider cap also applies",
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
-    if not args.live and (args.provider or args.model or args.models):
-        parser.error("--provider, --model and --models need --live")
+    if not args.live and (args.provider or args.model or args.models or args.ledger):
+        parser.error("--provider, --model, --models and --ledger need --live")
     if args.live and args.chaos:
         parser.error("--chaos simulates a cost spike and cannot be used with --live")
     if args.live and not args.provider:
         parser.error("--live needs --provider NAME (see: magister models list)")
 
     adapter = None
+    registry = None
     if args.live:
         try:
             from magister.live import ModelRegistry
 
-            adapter = ModelRegistry.from_file(args.models).adapter(args.provider, model=args.model)
+            registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
+            adapter = registry.adapter(args.provider, model=args.model)
         except MagisterError as exc:
+            if registry is not None:
+                registry.close()
             print(f"error: {exc}", file=sys.stderr)
+            return 2
+        except sqlite3.Error as exc:
+            print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
             return 2
         print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
 
@@ -99,6 +113,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         if adapter is not None:
             adapter.close()
+        if registry is not None:
+            registry.close()
     result.workspace.report.write_text(build_report(result), encoding="utf-8")
 
     f = facts(result)

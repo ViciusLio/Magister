@@ -35,3 +35,4 @@ and your adviser.
 - No software can make a person think. The design reduces reliance on attention alone ([Guarantees](guarantees.md)).
 - Magister does not classify your system's risk level.
 - Planned: `docs/ai-act/` mapping per pack, waivers, external head anchoring.
+- Pending: the mapping above does not yet cover Control Room live lines ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed): who may start a run with a real model, the persistent spend ledger, and prompts sent to an external provider. To be reviewed with legal counsel before relying on it.
