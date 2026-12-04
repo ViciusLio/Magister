@@ -27,7 +27,7 @@ rebuild or truncation by someone with write access needs an HMAC key and an exte
 to detect ([Audit trail](audit.md)).
 
 ## "Can an agent skip a gate?"
-No. Downstream stations read only approved artifacts and the line stops at the gate by position.
+Not in the way that matters. Output of a station a gate reviews stays unreadable until a person approves it, the line stops at the gate by position, and a line is refused at load time if unreviewed AI output could reach a station that writes or sends. Unreviewed AI output can still feed read-only stations, where it is advisory.
 Agents and system accounts cannot decide at all.
 
 ## "What stops runaway cost?"
