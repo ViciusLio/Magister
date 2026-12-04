@@ -331,6 +331,7 @@ def _api_router() -> APIRouter:
             seen_sha256=body.seen_sha256,
             replacements=body.replacements,
             seen_context_sha256=body.seen_context_sha256,
+            unseen_context=body.unseen_context,
         )
         return room.summary(run)
 

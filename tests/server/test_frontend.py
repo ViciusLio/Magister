@@ -164,7 +164,8 @@ def test_hostile_content_is_shown_as_text_in_a_real_browser(live_server: str) ->
         main_text = page.inner_text("main")
         assert HOSTILE.replace('"', '\\"') in main_text  # shown as JSON text, escaped quotes
         assert page.locator("main img, main script").count() == 0
-        assert page.locator(".chip-ok").count() == len(gate["artifacts"])  # hashes match
+        # hashes match: the artifacts under review plus the run's initial data (ADR 0009)
+        assert page.locator(".chip-ok").count() == len(gate["artifacts"]) + 1
         width = page.evaluate("document.documentElement.scrollWidth")
         assert width <= 380, f"horizontal overflow at 380px: {width}"
         page.click(".decision-actions button.primary >> nth=0")
@@ -205,7 +206,7 @@ def test_invisible_and_bidi_characters_are_shown_as_codes(live_server: str) -> N
         codes = page.locator("pre .hidden-char").all_inner_texts()
         assert codes == ["\\u{202E}", "\\u{202C}", "\\u{200B}"]
         assert "\u202e" not in page.inner_text("main pre")
-        assert page.locator(".chip-ok").count() == 2  # the hash still covers the stored text
+        assert page.locator(".chip-ok").count() == 3  # the hash still covers the stored text
         page.goto(f"{live_server}/#/runs/{rid}")
         page.wait_for_selector(".timeline")
         page.select_option("#timeline-filter", "andon.,run.halted")
@@ -248,6 +249,8 @@ def test_the_publication_gate_shows_and_binds_what_catalogue_reads(tmp_path: Pat
         gate = httpx.get(f"{live}/api/v1/runs/{rid}/gate", headers=vera).json()
         assert gate["gate_id"] == "gate_publish"
         shown = [a for a in gate["acts_on"] + gate["context"] if a["content"] is not None]
+        bound = {a["id"]: a["content_sha256"] for a in gate["acts_on"] if a["content"] is not None}
+        bound["@initial"] = gate["initial"]["sha256"]
         pw, browser = _browser()
         try:
             page = browser.new_page(viewport={"width": 380, "height": 800})
@@ -262,7 +265,7 @@ def test_the_publication_gate_shows_and_binds_what_catalogue_reads(tmp_path: Pat
             text = page.inner_text("main")
             assert "After approval, these steps act on the world" in text
             assert "sales_clean.csv" in text  # the staged dataset is on screen
-            assert page.locator(".chip-ok").count() == len(gate["artifacts"]) + len(shown)
+            assert page.locator(".chip-ok").count() == len(gate["artifacts"]) + len(shown) + 1
             page.click(".decision-actions button.primary >> nth=0")
             page.wait_for_selector(".timeline")
             assert errors == []
@@ -275,8 +278,8 @@ def test_the_publication_gate_shows_and_binds_what_catalogue_reads(tmp_path: Pat
         assert detail["status"] == "failed"
         decided = [r for r in detail["timeline"] if r["type"] == "gate.decided"][-1]
         assert decided["data"]["gate"] == "gate_publish" and decided["actor"] == "hugo"
-        assert decided["data"]["seen_context_sha256"] == {
-            a["id"]: a["content_sha256"] for a in shown
-        }
+        # Only what is expanded on screen is bound: acts_on and the initial data, not the
+        # collapsed context.
+        assert decided["data"]["seen_context_sha256"] == bound
     finally:
         next(served, None)

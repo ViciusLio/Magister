@@ -95,9 +95,12 @@ def test_history_reads_old_and_new_chains(make_server: MakeServer, tmp_path: Pat
     runs = {r["id"]: r for r in second.client.get("/api/v1/runs", headers=bearer("anna")).json()}
     old_room, old_live, recent = runs["old-control-room"], runs["old-live"], runs[new["id"]]
     assert old_room["status"] == "completed" and old_room["provenance_declared"] is False
-    assert old_room["simulated"] is True  # what the old chain says; ADR 0008: assume real people
+    # The old chain says simulated: true, but real people decided: an undeclared chain is never
+    # shown as a rehearsal, and its people are assumed real (review finding 2).
+    assert old_room["simulated"] is False and old_room["people_simulated"] is False
+    assert old_room["model_simulated"] is True
     assert old_live["simulated"] is False and old_live["model_simulated"] is False
-    assert old_live["people_simulated"] is True and old_live["provenance_declared"] is False
+    assert old_live["people_simulated"] is False and old_live["provenance_declared"] is False
     assert recent["live"] is False and recent["provenance_declared"] is True
     assert recent["model_simulated"] is True and recent["people_simulated"] is False
     verify = second.client.get("/api/v1/audit/verify", headers=bearer("anna")).json()

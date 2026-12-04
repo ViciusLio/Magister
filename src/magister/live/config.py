@@ -231,6 +231,8 @@ def _check_entry(name: str, entry: ProviderConfig) -> None:
         raise ModelsConfigError(
             "invalid provider name (use 1 to 32 of a-z, 0-9, - and _, starting with a letter)"
         )
+    if name == "simulated":  # reserved for the simulator: real spend must never look simulated
+        raise ModelsConfigError("the provider name 'simulated' is reserved for the simulator")
     preset_name = entry.preset or (name if name in PRESETS else None)
     if entry.preset is not None and entry.preset not in PRESETS:
         raise ModelsConfigError(

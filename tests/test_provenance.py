@@ -97,12 +97,23 @@ def test_the_model_follows_the_adapter_not_the_keyword() -> None:
     assert first.data["model_simulated"] is False and first.data["people_simulated"] is True
 
 
-def test_people_simulated_wins_over_the_old_keyword_and_engine_default() -> None:
+def test_people_simulated_and_the_old_keyword_must_be_booleans_and_agree() -> None:
+    """Review finding 8: no truthy strings or numbers, no contradicting keywords."""
     engine = Engine({"draft": draft, "publish": publish}, llm=sim(), people_simulated=True)
     line = LineDef.from_yaml(TOY_LINE)
-    assert engine.start(line, triggered_by=BOB).audit.records()[0].simulated is True
-    run = engine.start(line, triggered_by=BOB, simulated=True, people_simulated=False)
+    assert engine.start(line, triggered_by=BOB, initial=TOPIC).audit.records()[0].simulated
+    run = engine.start(line, triggered_by=BOB, initial=TOPIC, people_simulated=False)
     assert run.audit.records()[0].data["people_simulated"] is False
+    odds: list[Any] = ["no", "false", 1, 0, [], 2.5]
+    for odd in odds:
+        with pytest.raises(TypeError):
+            engine.start(line, triggered_by=BOB, initial=TOPIC, people_simulated=odd)
+        with pytest.raises(TypeError):
+            Engine({}, simulated=odd)
+    with pytest.raises(ValueError, match="disagree"):
+        engine.start(line, triggered_by=BOB, simulated=True, people_simulated=False)
+    with pytest.raises(ValueError, match="disagree"):
+        Engine({}, simulated=False, people_simulated=True)
 
 
 def test_the_control_chain_follows_the_people() -> None:

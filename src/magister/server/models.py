@@ -34,6 +34,8 @@ class DecisionIn(_In):
     # ADR 0009: hashes of other artifacts the page displayed in full (what the side-effect
     # steps after the gate will read, and context). Optional; checked and recorded if given.
     seen_context_sha256: dict[str, str] | None = Field(default=None, max_length=200)
+    # Ids the page listed without showing their content (too large): recorded as not seen.
+    unseen_context: list[str] | None = Field(default=None, max_length=200)
     # Edits: the replacement of each artifact as JSON text, parsed by the server.
     replacements: dict[str, str] | None = Field(default=None, max_length=100)
 
@@ -171,6 +173,9 @@ class ArtifactOut(BaseModel):
     derived_from: list[str]
     content_sha256: str
     intact: bool
+    # Current and approved or released: a decision may bind it (seen_context_sha256). A
+    # superseded or rejected parent is shown for context only (ADR 0009).
+    bindable: bool
     # Canonical JSON text exactly as hashed; None for context artifacts not shown in full.
     content: str | None
 
@@ -182,6 +187,13 @@ class SideEffectOut(BaseModel):
     side_effect: str
     reads: list[str]  # artifact ids it will read, as they exist now
     pending: list[str]  # input stations that run after the approval: nobody has seen them
+
+
+class InitialOut(BaseModel):
+    """The run's initial data, which every station can read (ADR 0009)."""
+
+    sha256: str  # SHA-256 of the canonical JSON, as in run.started `initial_sha256`
+    content: str | None  # None when larger than the limit (then not bound)
 
 
 class GateDetail(BaseModel):
@@ -197,6 +209,7 @@ class GateDetail(BaseModel):
     context: list[ArtifactOut]
     side_effects: list[SideEffectOut]
     acts_on: list[ArtifactOut]  # read by side_effects, not under review; full content if small
+    initial: InitialOut  # every station, the side effects included, can read it
 
 
 class GateQueueItem(BaseModel):
