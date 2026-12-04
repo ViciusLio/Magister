@@ -85,23 +85,23 @@ def test_a_reservation_open_at_a_crash_is_charged_as_worst_case(
 
 
 def test_a_late_settle_of_a_recovered_reservation_never_counts_twice(db: Path) -> None:
-    """A second process opening the same file recovers the first one's open reservation; when
-    the first one settles it afterwards, only what exceeds the worst case is added, and a
-    release refunds nothing. The ledger may over-count, never under-count."""
+    """If a reservation was recovered (charged its worst case) and its attempt settles after
+    all, only what exceeds the worst case is added, and a release refunds nothing. The ledger
+    may over-count, never under-count."""
     first = SqliteLedgerStore(db)
     ledger = first.ledger("groq", 10.0)
-    a = ledger.reserve_attempt(0.5)
-    b = ledger.reserve_attempt(0.5)
-    c = ledger.reserve_attempt(0.5)
-    second = SqliteLedgerStore(db)
-    assert second.spent("groq") == pytest.approx(1.5)
+    a, b, c = (ledger.reserve_attempt(0.5) for _ in range(3))
+    # as a recovery would do, had this owner been found gone
+    conn = sqlite3.connect(db, isolation_level=None)
+    conn.execute("UPDATE spend_reservations SET state = 'recovered'")
+    conn.execute("INSERT INTO spend_ledger VALUES ('groq', 1.5)")
+    conn.close()
     ledger.settle_attempt(a, 0.2)  # cheaper than the worst case: no refund
     ledger.settle_attempt(b, 0.8)  # dearer: the 0.3 over the worst case is added
     ledger.release_attempt(c)  # nothing sent after all: no refund
-    assert second.spent("groq") == pytest.approx(1.8)
-    assert second.reserved("groq") == 0
+    assert first.spent("groq") == pytest.approx(1.8)
+    assert first.reserved("groq") == 0
     first.close()
-    second.close()
 
 
 def test_reservations_are_atomic_across_threads_and_connections(db: Path) -> None:
@@ -170,3 +170,132 @@ def test_the_in_memory_ledger_keeps_its_float_api_and_the_attempt_api() -> None:
     ledger.settle_attempt(r, 0.1)
     ledger.release_attempt(ledger.reserve_attempt(0.5))
     assert ledger.spent_usd == pytest.approx(0.1) and ledger.remaining() == pytest.approx(0.9)
+
+
+# ------------------------------------------------- review 2026-12-04 (items 2 and 7)
+_CRASH = """
+import sys
+sys.path.insert(0, {src!r})
+from magister.live.ledger import SqliteLedgerStore
+SqliteLedgerStore({db!r}).ledger("groq", 10.0).reserve_attempt(0.25)
+import os; os._exit(0)  # dies mid-call: no settle, no close
+"""
+
+
+def _crash_in_a_child(db: Path) -> None:
+    import subprocess
+    import sys
+
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    code = _CRASH.format(src=src, db=str(db))
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
+
+
+def test_r2_only_owners_that_are_gone_are_recovered(db: Path) -> None:
+    alive = SqliteLedgerStore(db)
+    held = alive.ledger("groq", 1.0).reserve_attempt(0.3)  # in flight in a live process
+    _crash_in_a_child(db)  # another process died holding 0.25
+    opened = SqliteLedgerStore(db)
+    assert [(r.provider, r.count, r.amount_usd) for r in opened.recovered] == [("groq", 1, 0.25)]
+    assert opened.spent("groq") == pytest.approx(0.25)
+    assert opened.reserved("groq") == pytest.approx(0.3)  # the live owner's: untouched
+    alive.ledger("groq", 1.0).settle_attempt(held, 0.1)
+    assert opened.spent("groq") == pytest.approx(0.35)  # charged once, at its real cost
+    opened.close()
+    alive.close()
+
+
+def test_r2_a_read_only_store_never_recovers_or_reserves(db: Path) -> None:
+    _crash_in_a_child(db)
+    viewer = SqliteLedgerStore(db, read_only=True)
+    assert viewer.recovered == [] and viewer.spent("groq") == 0
+    assert viewer.reserved("groq") == pytest.approx(0.25)  # still open, still counted
+    with pytest.raises(ValueError, match="read-only"):
+        viewer.ledger("groq", 1.0).reserve_attempt(0.1)
+    viewer.close()
+    writer = SqliteLedgerStore(db)  # a writer recovers it
+    assert writer.spent("groq") == pytest.approx(0.25)
+    writer.close()
+
+
+def test_r7_settle_matches_id_and_provider_and_never_twice(db: Path) -> None:
+    store = SqliteLedgerStore(db)
+    x, y = store.ledger("x", 1.0), store.ledger("y", 1.0)
+    r = x.reserve_attempt(0.5)
+    y.settle_attempt(r, 0.01)  # the wrong provider: nothing charged, x stays reserved
+    assert store.spent("y") == 0 and store.reserved("x") == pytest.approx(0.5)
+    y.settle_attempt(Reservation(0.1, "nope"), 0.2)  # an unknown id: nothing charged
+    assert store.spent("y") == 0
+    x.settle_attempt(r, 0.2)
+    x.settle_attempt(r, 0.2)  # twice: charged once
+    x.release_attempt(r)
+    assert store.spent("x") == pytest.approx(0.2) and store.reserved("x") == 0
+    store.close()
+
+
+def test_r7_recovered_rows_are_purged(db: Path) -> None:
+    for _ in range(5):
+        _crash_in_a_child(db)
+        SqliteLedgerStore(db).close()  # recovers the child's reservation, then purges it
+    conn = sqlite3.connect(db, isolation_level=None)
+    assert conn.execute("SELECT count(*) FROM spend_reservations").fetchone()[0] == 0
+    # rows marked 'recovered' (allowed a late settle) are purged once old
+    conn.execute(
+        "INSERT INTO spend_reservations VALUES "
+        "('old', 'groq', 0.5, 'x', 'recovered', '2000-01-01T00:00:00+00:00')"
+    )
+    conn.close()
+    store = SqliteLedgerStore(db)
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT count(*) FROM spend_reservations").fetchone()[0] == 0
+    conn.close()
+    assert store.spent("groq") == pytest.approx(1.25)  # charged once each, kept
+    assert len(list((db.parent / (db.name + ".owners")).iterdir())) == 1  # this owner only
+    store.close()
+    assert list((db.parent / (db.name + ".owners")).iterdir()) == []
+
+
+def test_r7_tiny_charges_are_not_rounded_away(db: Path) -> None:
+    store = SqliteLedgerStore(db)
+    ledger = store.ledger("p", 1.0)
+    memory = SpendLedger(1.0)
+    for _ in range(1000):
+        ledger.settle_attempt(ledger.reserve_attempt(4e-9), 4e-9)
+        memory.settle_attempt(memory.reserve_attempt(4e-9), 4e-9)
+    assert ledger.spent_usd == pytest.approx(4e-6, rel=1e-9)
+    assert memory.spent_usd == pytest.approx(4e-6, rel=1e-9)
+    store.close()
+
+
+@pytest.mark.parametrize("cap", [float("nan"), float("inf"), -1.0, "1.0", True])
+def test_r7_the_ledgers_refuse_invalid_caps(db: Path, cap: object) -> None:
+    store = SqliteLedgerStore(db)
+    with pytest.raises(ValueError, match="cap"):
+        store.ledger("p", cap)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="cap"):
+        SpendLedger(cap)  # type: ignore[arg-type]
+    store.close()
+
+
+@pytest.mark.parametrize("amount", [True, "0.2", None, -0.1])
+def test_r7_amounts_must_be_numbers(db: Path, amount: object) -> None:
+    store = SqliteLedgerStore(db)
+    with pytest.raises(ValueError):
+        store.ledger("p", 1.0).reserve_attempt(amount)  # type: ignore[arg-type]
+    store.close()
+
+
+def test_r7_a_renamed_provider_is_reported(db: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from magister.live import ModelRegistry
+    from magister.live.config import ModelsConfig
+
+    store = SqliteLedgerStore(db)
+    store.ledger("oldname", 1.0).settle_attempt(
+        store.ledger("oldname", 1.0).reserve_attempt(0.1), 0.1
+    )
+    store.close()
+    config = ModelsConfig.model_validate({"providers": {"groq": {}}})
+    with caplog.at_level("WARNING", logger="magister.live"):
+        registry = ModelRegistry(config, {}, ledger=db)
+    assert "provider oldname has recorded spend but is not in the models config" in caplog.text
+    registry.close()

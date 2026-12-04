@@ -124,7 +124,12 @@ def _models(args: argparse.Namespace) -> int:
     from .live.config import ModelsConfigError
 
     try:
-        registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
+        ledger: Any = args.ledger
+        if ledger and args.models_command == "list":  # a read path: never recover or reserve
+            from .live.ledger import SqliteLedgerStore
+
+            ledger = SqliteLedgerStore(ledger, read_only=True)
+        registry = ModelRegistry.from_file(args.models, ledger=ledger)
     except ModelsConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

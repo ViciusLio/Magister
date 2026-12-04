@@ -5,6 +5,7 @@ Importing this package does not need httpx; building an adapter does (`magister[
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ from .config import (
 )
 from .ledger import Ledger, SpendLedger, SqliteLedgerStore
 from .presets import PRESETS, Preset
+
+log = logging.getLogger("magister.live")
 
 __all__ = [
     "DEFAULT_FILE",
@@ -81,6 +84,14 @@ class ModelRegistry:
             self.ledger_store = ledger
         else:
             self.ledger_store = SqliteLedgerStore(Path(ledger))
+        if self.ledger_store is not None:
+            for orphan in sorted(set(self.ledger_store.providers()) - set(self._providers)):
+                log.warning(
+                    "spend ledger: provider %s has recorded spend but is not in the models "
+                    "config; if it was renamed, its spend does not count against the new "
+                    "name's cap",
+                    orphan[:40],
+                )
 
     @classmethod
     def from_file(
