@@ -223,6 +223,19 @@ key (to keep legitimate output intact).
   a live owner can be taken for gone and its reservations charged early; its later settles are
   then ignored, so an overrun of those attempts is not recorded (under-counting is possible).
 - Read permissions are unchanged except `/models`: everyone authenticated can read live runs.
+- Prompts go to the provider, including what a pack puts in them from the run: the data pack
+  sends a validator's rejection notes to the model on rework. Nothing here filters them.
+- The AI Act mapping (`docs/ai-act.md`) and the telemetry (`docs/observability.md`) are not
+  updated for live lines: no new span or metric for refused starts, ledger state or recoveries.
+  Both are pending.
+- Recovery charges are logged as warnings, not audited: no chain records them.
+- The global Andon is still in memory (threat model, item 4): it does not survive a restart,
+  while the live lines it stopped can be started again.
+- The ledger lives in the audit database: restoring a backup of that file rolls recorded spend
+  back to the backup's state (the chains of later runs are lost with it).
+- The audit database now also holds mutable tables (`spend_ledger`, `spend_reservations`), and a
+  folder `<db>.owners/` with lock files sits next to it: backups, permissions and retention
+  policies for the audit file must account for both.
 
 ## Open decisions (for the Architect)
 1. **Refuse hosted live lines without a provider cap.** Today `live_lines` accepts a line with a
