@@ -4,24 +4,34 @@
 - `AnthropicAdapter`: the native Messages API.
 
 Both implement `LLMAdapter` and `BudgetAware`. Keys travel only in request headers, are never
-put in URLs, messages, records or `repr`; every error text is redacted.
+put in URLs, messages, records or `repr`; every error text is redacted before it is shortened.
+
+Accounting (ADR 0007, review 2026-12-04):
+- every attempt reserves its worst case in the provider ledger atomically before it is sent;
+- an attempt that was sent and did not come back as a clean, parsed 200 is charged its worst
+  case (the provider may have billed it); one that was never sent, or was refused before any
+  processing (429, other 4xx, redirects), releases its reservation;
+- a clean answer is charged from the reported usage, never less than reported; reported usage
+  above the worst case is charged in full and flagged `estimate_exceeded`.
 """
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import email.utils
 import json
 import math
 import re
+import socket
 import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlsplit
 
-from ..errors import MagisterError
+from ..errors import MagisterError, ModelBudgetExceeded, ModelCallError
 from ..llm import LLMResponse
 from .config import (
     ModelsConfigError,
@@ -33,17 +43,22 @@ from .config import (
 )
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
+MAX_REPORTED_TOKENS = 10**8  # larger usage figures are refused as implausible
+MESSAGE_OVERHEAD_TOKENS = 64  # role markers, special tokens
+UNKNOWN_PRICE_TOKENS_PER_CAP = 1024  # max_call_cost_usd covers this many output tokens
 _KEY_SHAPES = re.compile(
     r"(sk-ant-[A-Za-z0-9_\-]{6,}|sk-[A-Za-z0-9_\-]{6,}|gsk_[A-Za-z0-9]{6,}|AIza[0-9A-Za-z_\-]{10,}"
     r"|nvapi-[A-Za-z0-9_\-]{6,}|(?i:bearer)\s+[A-Za-z0-9._~+/\-]{6,}=*)"
 )
+# whitespace, controls, zero-width and bidi characters a hostile echo may insert in a key
+_GAP = "[\\s\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u200b-\\u200f\\u2028-\\u202f\\u2060-\\u206f\\ufeff]*"
 
 
-class ProviderError(MagisterError):
+class ProviderError(ModelCallError):
     """A provider call failed. The message is redacted and short; it never holds the key."""
 
 
-class BudgetExceededError(ProviderError):
+class BudgetExceededError(ProviderError, ModelBudgetExceeded):
     """The provider's own budget cap (`budget_usd` in the models config) would be exceeded."""
 
 
@@ -51,11 +66,40 @@ class LiveExtraMissing(MagisterError):
     """The `live` extra (httpx) is not installed."""
 
 
+def printable(text: str, limit: int | None = None) -> str:
+    """Replace control, format and surrogate characters with '?'; optionally truncate."""
+    out = "".join(
+        ch if ch.isprintable() and not 0xD800 <= ord(ch) <= 0xDFFF else "?" for ch in text
+    )
+    return out if limit is None else out[:limit]
+
+
+def _b64_cores(secret: bytes) -> list[str]:
+    """Base64 fragments of the secret that appear whatever its alignment in a longer blob."""
+    cores = []
+    for offset in range(3):
+        for enc in (base64.b64encode, base64.urlsafe_b64encode):
+            text = enc(b"\0" * offset + secret).decode("ascii").rstrip("=")
+            core = text[math.ceil(offset * 4 / 3) + 1 : -2]
+            if len(core) >= 8:
+                cores.append(core)
+    return cores
+
+
 def redact(text: str, secrets: list[str] | None = None) -> str:
-    """Remove configured secrets and common key shapes from a text."""
+    """Remove secrets (also case-changed, split by blanks or invisible characters, base64-encoded,
+    or cut short at the end of the text) and common key shapes."""
     for secret in secrets or []:
-        if secret and len(secret) >= 4:
-            text = text.replace(secret, "***")
+        if not secret or len(secret) < 8:
+            continue
+        gap_tolerant = _GAP.join(re.escape(ch) for ch in secret)
+        text = re.sub(gap_tolerant, "***", text, flags=re.IGNORECASE)
+        for core in _b64_cores(secret.encode("utf-8")):
+            text = text.replace(core, "***")
+        for n in range(len(secret) - 1, 7, -1):  # a prefix left at the end by a truncation
+            if text.lower().endswith(secret[:n].lower()):
+                text = text[:-n] + "***"
+                break
     return _KEY_SHAPES.sub("***", text)
 
 
@@ -70,11 +114,13 @@ def _httpx() -> Any:
 
 
 class SpendLedger:
-    """What one provider has spent in this process, against its optional cap."""
+    """What one provider has spent (and has reserved for calls in flight) in this process,
+    against its optional cap. Reservations are atomic: concurrent calls cannot overshoot."""
 
     def __init__(self, cap_usd: float | None) -> None:
         self.cap_usd = cap_usd
         self._spent = 0.0
+        self._reserved = 0.0
         self._lock = threading.Lock()
 
     @property
@@ -82,15 +128,38 @@ class SpendLedger:
         with self._lock:
             return self._spent
 
-    def charge(self, usd: float) -> None:
+    def reserve(self, usd: float) -> float:
+        """Reserve `usd` or raise BudgetExceededError. Returns the amount reserved."""
+        usd = max(float(usd), 0.0)
         with self._lock:
-            self._spent = round(self._spent + max(usd, 0.0), 8)
+            if self.cap_usd is not None and self._spent + self._reserved + usd > self.cap_usd:
+                left = max(self.cap_usd - self._spent - self._reserved, 0.0)
+                raise BudgetExceededError(
+                    f"budget cap reached (next attempt up to ${usd:.6f}, ${left:.6f} left of "
+                    f"${self.cap_usd:.4f})"
+                )
+            self._reserved += usd
+        return usd
+
+    def settle(self, reserved: float, actual: float) -> None:
+        """The attempt is over: drop its reservation and charge what it cost (never less than
+        that, even beyond the cap: an overrun then blocks every later reservation)."""
+        with self._lock:
+            self._reserved = max(self._reserved - reserved, 0.0)
+            self._spent = round(self._spent + max(actual, 0.0), 8)
+
+    def release(self, reserved: float) -> None:
+        """Nothing was sent (or nothing processed): drop the reservation, charge nothing."""
+        self.settle(reserved, 0.0)
+
+    def charge(self, usd: float) -> None:
+        self.settle(0.0, usd)
 
     def remaining(self) -> float | None:
         if self.cap_usd is None:
             return None
         with self._lock:
-            return round(self.cap_usd - self._spent, 8)
+            return round(self.cap_usd - self._spent - self._reserved, 8)
 
 
 @dataclass(frozen=True)
@@ -99,15 +168,42 @@ class _Reply:
     model_version: str
     tokens_in: int | None
     tokens_out: int | None
+    cache_write: int = 0  # Anthropic cache writes: charged as input twice (worst case)
+
+
+@dataclass
+class _Attempt:
+    sent: bool = False
+    status: int = 0
+    data: bytes = b""
+    retry_after: str | None = None
+    problem: str | None = None
+    billable: bool = False  # sent and may have been processed and billed
+    retryable: bool = False
+
+
+class _Unusable(Exception):
+    """A 200 answer that cannot be used. Raised inside the adapter only."""
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class _Expired(Exception):
+    pass
 
 
 def estimate_input_tokens(system: str, prompt: str) -> int:
-    """Conservative: one token per 3 UTF-8 bytes (CJK: one per character), plus overhead."""
-    return math.ceil(len((system + prompt).encode("utf-8")) / 3) + 16
+    """An upper bound: one token per UTF-8 byte (no tokenizer emits a token for less than a
+    byte), plus a fixed overhead for message markup."""
+    size = len(system.encode("utf-8", "replace")) + len(prompt.encode("utf-8", "replace"))
+    return size + MESSAGE_OVERHEAD_TOKENS
 
 
 class _HTTPAdapter:
     path = ""
+    input_multiplier = 1  # Anthropic: 2, a cache write costs at most twice the input price
 
     def __init__(
         self,
@@ -126,30 +222,38 @@ class _HTTPAdapter:
         self.model = model or provider.model or ""
         if not self.model:
             raise ModelsConfigError(f"provider {provider.name}: no model configured")
+        if provider.key_source == "invalid":
+            raise ModelsConfigError(
+                f"provider {provider.name}: the key must be 8 to 4096 printable ASCII "
+                "characters without spaces (check for pasted quotes or line breaks)"
+            )
         if provider.requires_key and provider.key is None:
             env_name = provider.api_key_env
             where = f"environment variable {env_name}" if env_name else "key"
             raise ModelsConfigError(f"provider {provider.name}: {where} is not set")
         self._key: Secret | None = provider.key
-        self._url = expanded_base_url(provider, env) + self.path
+        try:
+            self._url = self._httpx.URL(expanded_base_url(provider, env) + self.path)
+        except (self._httpx.InvalidURL, ValueError, TypeError):
+            raise ModelsConfigError(f"provider {provider.name}: invalid base_url") from None
+        host = self._url.host or ""
+        if self._url.scheme != "https" and not (self._url.scheme == "http" and is_loopback(host)):
+            raise ModelsConfigError(
+                f"provider {provider.name}: plain http is only allowed to a loopback host"
+            )
+        self._trust_env = not is_loopback(host)  # local models: never through a proxy
         self._max_tokens = max_tokens or self._cfg.max_tokens
         self._tokens_field = provider.max_tokens_field
         self._price: Price | None = provider.price(self.model)
         self._ledger = ledger if ledger is not None else SpendLedger(self._cfg.budget_usd)
         self._sleep = sleep
-        host = urlsplit(self._url).hostname or ""
-        self._client = self._httpx.Client(
-            timeout=self._httpx.Timeout(self._cfg.timeout_s),
-            follow_redirects=False,  # a redirect is an error, never followed with the key
-            transport=transport,
-            trust_env=not is_loopback(host),  # local models: never through a proxy
-        )
+        self._transport = transport
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(provider={self.provider!r}, model={self.model!r})"
 
-    def close(self) -> None:
-        self._client.close()
+    def close(self) -> None:  # clients are per attempt; nothing stays open
+        pass
 
     # ---------------------------------------------------------------- cost
     @property
@@ -158,48 +262,109 @@ class _HTTPAdapter:
             return "priced"
         return "assumed" if self._cfg.assume_price is not None else "cap"
 
+    def _unknown_price_cap(self) -> float:
+        units = max(1, math.ceil(self._max_tokens / UNKNOWN_PRICE_TOKENS_PER_CAP))
+        return round(self._cfg.max_call_cost_usd * units, 8)
+
     def _cost(self, tokens_in: int, tokens_out: int) -> float:
         price = self._price or self._cfg.assume_price
         if price is None:
-            return self._cfg.max_call_cost_usd
+            return self._unknown_price_cap()
         return round((tokens_in * price.input + tokens_out * price.output) / 1_000_000, 8)
 
+    def _worst(self, system: str, prompt: str) -> float:
+        tokens_in = estimate_input_tokens(system, prompt) * self.input_multiplier
+        return self._cost(tokens_in, self._max_tokens)
+
     def estimate_max_cost_usd(self, *, system: str, prompt: str) -> float:
-        return self._cost(estimate_input_tokens(system, prompt), self._max_tokens)
+        """The most one attempt can be charged."""
+        return self._worst(system, prompt)
 
     def remaining_budget_usd(self) -> float | None:
         return self._ledger.remaining()
 
     # ---------------------------------------------------------------- calls
     def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
-        worst = self.estimate_max_cost_usd(system=system, prompt=prompt)
-        left = self._ledger.remaining()
-        if left is not None and worst > left:
-            raise BudgetExceededError(
-                f"{self.provider}: budget cap reached (next call up to ${worst:.6f}, "
-                f"${max(left, 0):.6f} left of ${self._ledger.cap_usd:.4f})"
-            )
+        return self.complete_bounded(
+            system=system, prompt=prompt, station_id=station_id, max_cost_usd=None
+        )
+
+    def complete_bounded(
+        self, *, system: str, prompt: str, station_id: str, max_cost_usd: float | None
+    ) -> LLMResponse:
+        """One call, with retries. `max_cost_usd`: what the caller (the run's budget) still
+        allows; no attempt starts whose worst case would go beyond it."""
+        worst = self._worst(system, prompt)
+        payload = self._body(system, prompt)
+        cfg = self._cfg
         started = time.monotonic()
-        body = self._post(self._body(system, prompt), worst)
-        reply = self._parse(body)
-        latency = int((time.monotonic() - started) * 1000)
-        tokens_in = reply.tokens_in
-        tokens_out = reply.tokens_out
-        if tokens_in is None or tokens_out is None:  # no usage reported: assume the worst
+        deadline = started + cfg.deadline_s
+        charged = 0.0
+        attempts = cfg.max_retries + 1
+        for attempt in range(attempts):
+            if max_cost_usd is not None and charged + worst > max_cost_usd + 1e-12:
+                raise self._fail("the run's budget does not cover another attempt", charged)
+            try:
+                reserved = self._ledger.reserve(worst)
+            except BudgetExceededError as exc:
+                raise BudgetExceededError(f"{self.provider}: {exc}", charged_usd=charged) from None
+            outcome = self._attempt(payload, deadline)
+            if outcome.problem is None and outcome.status == 200:
+                unusable = ""
+                try:
+                    reply = self._parse(outcome.data)
+                    response = self._response(reply, system, prompt, worst, started)
+                except _Unusable as exc:
+                    unusable = str(exc)
+                if unusable:  # raised outside the handler: no chained exception
+                    self._ledger.settle(reserved, worst)  # sent and answered: may be billed
+                    raise self._fail(unusable, charged + worst)
+                self._ledger.settle(reserved, response.cost_usd)
+                return response
+            if outcome.billable:
+                self._ledger.settle(reserved, worst)
+                charged = round(charged + worst, 8)
+            else:
+                self._ledger.release(reserved)
+            problem = outcome.problem or f"HTTP {outcome.status}{self._error_detail(outcome.data)}"
+            if not outcome.retryable or attempt == attempts - 1:
+                suffix = f" after {attempt + 1} attempts" if outcome.retryable else ""
+                raise self._fail(problem + suffix, charged)
+            wait = self._wait(attempt, outcome.retry_after)
+            if wait is None:
+                raise self._fail(f"{problem}; Retry-After exceeds max_retry_wait_s", charged)
+            if time.monotonic() + wait >= deadline:
+                raise self._fail(f"{problem}; no time left before deadline_s", charged)
+            self._sleep(wait)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _response(
+        self, reply: _Reply, system: str, prompt: str, worst: float, started: float
+    ) -> LLMResponse:
+        text = reply.text.encode("utf-8", "replace").decode("utf-8")  # no lone surrogates
+        tokens_in, tokens_out = reply.tokens_in, reply.tokens_out
+        reported = tokens_in is not None and tokens_out is not None
+        implausible = reported and (tokens_in == 0 or (tokens_out == 0 and text != ""))
+        if tokens_in is None or tokens_out is None or implausible:
+            # missing or implausible usage: charge the worst case
             tokens_in = estimate_input_tokens(system, prompt)
             tokens_out = self._max_tokens
-        cost = self._cost(tokens_in, tokens_out)
-        self._ledger.charge(cost)
+            cost = worst
+        else:
+            cost = self._cost(tokens_in + reply.cache_write, tokens_out)
+        version = printable(redact(reply.model_version, self._secrets()), 120) or self.model
         return LLMResponse(
-            text=reply.text,
+            text=text,
             provider=self.provider,
             model=self.model,
-            model_version=reply.model_version[:120] or self.model,
+            model_version=version,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=cost,
-            latency_ms=latency,
+            latency_ms=int((time.monotonic() - started) * 1000),
             cost_basis=self.cost_basis,
+            usage_reported=bool(reported and not implausible),
+            estimate_exceeded=cost > worst + 1e-12,
         )
 
     def _headers(self) -> dict[str, str]:
@@ -214,64 +379,109 @@ class _HTTPAdapter:
     def _secrets(self) -> list[str]:
         return [self._key.reveal()] if self._key is not None else []
 
-    def _fail(self, message: str) -> ProviderError:
-        return ProviderError(redact(f"{self.provider}: {message}", self._secrets())[:400])
+    def _fail(self, message: str, charged: float) -> ProviderError:
+        text = redact(f"{self.provider}: {message}", self._secrets())
+        return ProviderError(printable(text, 400), charged_usd=round(charged, 8))
 
-    def _post(self, payload: dict[str, Any], worst_case: float) -> bytes:
-        """POST with bounded retries. Errors are built outside `except` blocks so the httpx
-        exception (which holds the request and its headers) is never chained."""
+    def _attempt(self, payload: dict[str, Any], deadline: float) -> _Attempt:
+        """One HTTP exchange, bounded as a whole (connect, headers, body) by `timeout_s` and
+        by the call's `deadline`.
+
+        A watchdog shuts the socket down at the deadline, so neither a slow drip nor slow
+        headers can hold a call open. Exceptions are turned into an `_Attempt` here, so the
+        httpx exception (which holds the request and its headers) is never chained."""
         httpx = self._httpx
-        attempts = self._cfg.max_retries + 1
-        for attempt in range(attempts):
-            problem: str | None = None
-            charge_worst = False
-            retry = False
-            status = 0
-            data = b""
-            retry_after: str | None = None
-            try:
-                with self._client.stream(
-                    "POST", self._url, json=payload, headers=self._headers()
-                ) as response:
-                    status = response.status_code
-                    retry_after = response.headers.get("retry-after")
-                    data = self._read_capped(response)
-            except _TooLarge:
-                problem, charge_worst = "response larger than max_response_bytes", True
-            except (httpx.ConnectError, httpx.ConnectTimeout):
-                problem, retry = "cannot connect", True  # nothing was sent: safe to retry
-            except httpx.TimeoutException:
-                problem, charge_worst = "timed out (the provider may still bill it)", True
-            except httpx.HTTPError as exc:
-                problem, charge_worst = f"transport error ({type(exc).__name__})", True
-            if problem is None and status == 200:
-                return data
-            if problem is None:
-                retry = status in RETRY_STATUSES
-                problem = f"HTTP {status}{self._error_detail(data)}"
-            if charge_worst:
-                self._ledger.charge(worst_case)  # outcome unknown: assume it was billed
-                raise self._fail(problem)
-            if not retry or attempt == attempts - 1:
-                raise self._fail(problem + (f" after {attempt + 1} attempts" if retry else ""))
-            wait = self._wait(attempt, retry_after)
-            if wait is None:
-                raise self._fail(f"{problem}; Retry-After exceeds max_retry_wait_s")
-            self._sleep(wait)
-        raise AssertionError("unreachable")  # pragma: no cover
+        out = _Attempt()
+        now = time.monotonic()
+        if deadline - now <= 0:
+            out.problem = "deadline_s exceeded"
+            return out
+        # timeout_s bounds the whole attempt (not each read); deadline_s the whole call
+        left = min(self._cfg.timeout_s, deadline - now)
+        deadline = now + left
+        socks: list[Any] = []
+        expired = threading.Event()
 
-    def _read_capped(self, response: Any) -> bytes:
+        def trace(event: str, info: Mapping[str, Any]) -> None:
+            if event in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+                stream = info.get("return_value")
+                if stream is not None:
+                    socks.append(stream.get_extra_info("socket"))
+            elif event.endswith("send_request_headers.started"):
+                out.sent = True
+
+        def stop() -> None:
+            expired.set()
+            for sock in socks:
+                with contextlib.suppress(OSError, AttributeError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+        watchdog = threading.Timer(left, stop)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            with (
+                httpx.Client(
+                    timeout=httpx.Timeout(min(self._cfg.timeout_s, left)),
+                    follow_redirects=False,  # a redirect is an error, never followed with the key
+                    transport=self._transport,
+                    trust_env=self._trust_env,
+                ) as client,
+                client.stream(
+                    "POST",
+                    self._url,
+                    json=payload,
+                    headers=self._headers(),
+                    extensions={"trace": trace},
+                ) as response,
+            ):
+                out.sent = True
+                out.status = response.status_code
+                out.retry_after = response.headers.get("retry-after")
+                out.data = self._read_capped(response, deadline, expired)
+        except _TooLarge:
+            out.problem = "response larger than max_response_bytes"
+        except _Expired:
+            out.problem = "timed out (the provider may still bill it)"
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            out.problem, out.sent = "cannot connect", False
+        except httpx.TimeoutException:
+            out.problem = "timed out (the provider may still bill it)"
+        except httpx.HTTPError as exc:
+            if expired.is_set():
+                out.problem = "timed out (the provider may still bill it)"
+            else:
+                out.problem = f"transport error ({type(exc).__name__})"
+        except (ValueError, OverflowError, RecursionError, UnicodeError) as exc:
+            out.problem = f"invalid request or response ({type(exc).__name__})"
+        finally:
+            watchdog.cancel()
+        status = out.status
+        if out.problem is None and status != 200:
+            out.retryable = status in RETRY_STATUSES
+            # 2xx other than 200 and 5xx may have been processed; 429, 4xx and 3xx were not
+            out.billable = 200 <= status < 300 or status >= 500
+        elif out.problem is not None:
+            out.retryable = out.problem == "cannot connect"
+            out.billable = out.sent
+        return out
+
+    def _read_capped(self, response: Any, deadline: float, expired: threading.Event) -> bytes:
         cap = self._cfg.max_response_bytes
-        length = response.headers.get("content-length")
-        if length and length.isdigit() and int(length) > cap:
+        length = response.headers.get("content-length", "")
+        if length.isdigit() and int(length) > cap:
             raise _TooLarge
         chunks: list[bytes] = []
         size = 0
         for chunk in response.iter_bytes():
+            if expired.is_set() or time.monotonic() > deadline:
+                raise _Expired
             size += len(chunk)
             if size > cap:
                 raise _TooLarge
             chunks.append(chunk)
+        if expired.is_set():
+            raise _Expired
         return b"".join(chunks)
 
     def _wait(self, attempt: int, retry_after: str | None) -> float | None:
@@ -280,13 +490,13 @@ class _HTTPAdapter:
         if retry_after:
             value = retry_after.strip()
             asked: float | None = None
-            if re.fullmatch(r"\d{1,6}(\.\d+)?", value):
+            if re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6})?", value):
                 asked = float(value)
             else:
                 try:
                     when = email.utils.parsedate_to_datetime(value)
                     asked = max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     asked = None
             if asked is not None:
                 if asked > cap:
@@ -296,8 +506,8 @@ class _HTTPAdapter:
 
     def _error_detail(self, data: bytes) -> str:
         try:
-            obj = json.loads(data[:20_000])
-        except (ValueError, UnicodeDecodeError):
+            obj = json.loads(data[:20_000].decode("utf-8", "replace"))
+        except (ValueError, RecursionError):
             return ""
         err = obj.get("error") if isinstance(obj, dict) else None
         if isinstance(err, dict):
@@ -308,16 +518,22 @@ class _HTTPAdapter:
             text = err
         else:
             return ""
-        text = "".join(ch if ch.isprintable() else " " for ch in str(text))[:200]
+        # redact the whole text first, then make it printable, then shorten it
+        text = printable(redact(str(text), self._secrets()), 200)
+        text = redact(text, self._secrets())  # a key prefix left at the end by the cut
         return f" ({text})" if text.strip() else ""
 
     def _json(self, body: bytes) -> dict[str, Any]:
+        obj: Any = None
+        valid = True
         try:
             obj = json.loads(body)
-        except (ValueError, UnicodeDecodeError):
-            raise self._fail("the response is not valid JSON") from None
+        except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+            valid = False  # raised below, outside the handler: JSONDecodeError.doc is the body
+        if not valid:
+            raise _Unusable("the response is not valid JSON")
         if not isinstance(obj, dict):
-            raise self._fail("the response is not a JSON object")
+            raise _Unusable("the response is not a JSON object")
         return obj
 
     def _count(self, usage: Any, *names: str) -> int | None:
@@ -330,14 +546,12 @@ class _HTTPAdapter:
             if value is None:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise self._fail(f"usage.{name} is not a non-negative integer")
+                raise _Unusable(f"usage.{name} is not a non-negative integer")
+            if value > MAX_REPORTED_TOKENS:
+                raise _Unusable(f"usage.{name} is implausibly large")
             total += value
             found = True
         return total if found else None
-
-
-class _TooLarge(Exception):
-    pass
 
 
 class OpenAICompatibleAdapter(_HTTPAdapter):
@@ -369,13 +583,15 @@ class OpenAICompatibleAdapter(_HTTPAdapter):
         obj = self._json(body)
         choices = obj.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise self._fail("the response has no choices")
+            raise _Unusable("the response has no choices")
         message = choices[0].get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, list):  # some servers return content parts
-            content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+            content = "".join(
+                p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str)
+            )
         if not isinstance(content, str):
-            raise self._fail("the response has no text content")
+            raise _Unusable("the response has no text content")
         usage = obj.get("usage")
         model = obj.get("model")
         return _Reply(
@@ -390,6 +606,7 @@ class AnthropicAdapter(_HTTPAdapter):
     """Messages API (`POST {base_url}/v1/messages`, `x-api-key`, `anthropic-version`)."""
 
     path = "/v1/messages"
+    input_multiplier = 2
 
     def _headers(self) -> dict[str, str]:
         headers = {
@@ -416,7 +633,7 @@ class AnthropicAdapter(_HTTPAdapter):
         obj = self._json(body)
         blocks = obj.get("content")
         if not isinstance(blocks, list):
-            raise self._fail("the response has no content blocks")
+            raise _Unusable("the response has no content blocks")
         text = "".join(
             b["text"]
             for b in blocks
@@ -427,11 +644,12 @@ class AnthropicAdapter(_HTTPAdapter):
         return _Reply(
             text=text,
             model_version=model if isinstance(model, str) else "",
-            # cache writes and reads are input tokens too (priced conservatively as input)
+            # cache reads are input tokens; cache writes cost more than input: charged twice
             tokens_in=self._count(
                 usage, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"
             ),
             tokens_out=self._count(usage, "output_tokens"),
+            cache_write=self._count(usage, "cache_creation_input_tokens") or 0,
         )
 
 

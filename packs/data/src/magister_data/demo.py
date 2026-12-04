@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -15,6 +16,18 @@ from .report import build_report
 from .scenario import describe_outcome, facts, run_scenario
 
 LIVE_BUDGET_USD = 0.25
+
+
+def _budget(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("a number of US dollars") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("a positive, finite number of US dollars")
+    return value
+
+
 LIVE_JSON_REPAIRS = 1
 
 
@@ -45,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     live.add_argument(
         "--budget-usd",
-        type=float,
+        type=_budget,
         default=LIVE_BUDGET_USD,
         help=f"run budget for --live (default {LIVE_BUDGET_USD}); the provider cap also applies",
     )

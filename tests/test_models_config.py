@@ -49,7 +49,7 @@ def test_inline_key_in_a_private_file_is_accepted(tmp_path: Path) -> None:
 
 def test_env_keys_in_a_readable_file_are_fine(tmp_path: Path) -> None:
     p = write(tmp_path, "providers:\n  groq: {}\n", 0o644)
-    reg = ModelRegistry(load_models_config(p), env={"GROQ_API_KEY": "gsk_x"})
+    reg = ModelRegistry(load_models_config(p), env={"GROQ_API_KEY": "gsk_test_0123456789"})
     row = reg.summaries()[0]
     assert (row.key_env, row.key_present, row.key_source) == ("GROQ_API_KEY", "yes", "env")
     assert row.model == PRESETS["groq"].default_model
@@ -147,3 +147,80 @@ def test_models_cli_reports_config_errors(
 ) -> None:
     assert main(["models", "--models", str(tmp_path / "none.yaml"), "list"]) == 2
     assert "not found" in capsys.readouterr().err
+
+
+# ------------------------------------------------ review fixes (2026-12-04), no httpx needed
+SHAPELESS = "Zq9XvT4mB7eK2pL8wR5yN3cH6dJ1fG0a"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"providers:\n  groq:\n    {SHAPELESS}: 1\n",  # key pasted as a field name
+        f"providers:\n  {SHAPELESS}:\n    preset: groq\n",  # as a provider name
+        f"providers:\n  x:\n    preset: {SHAPELESS}\n",  # as a preset
+    ],
+)
+def test_l3_misplaced_keys_are_not_echoed(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ModelsConfigError) as info:
+        load_models_config(write(tmp_path, text))
+    assert SHAPELESS not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'providers:\n  "groq\\n":\n    preset: groq\n',
+        'providers:\n  groq:\n    api_key_env: "PATH\\n"\n',
+        "providers:\n  groq:\n    budget_usd: .inf\n",
+        "providers:\n  groq:\n    prices: {m: {input: true, output: '3'}}\n",
+        "providers: " + "[" * 5000 + "]" * 5000 + "\n",
+    ],
+)
+def test_l3_names_need_a_full_match_and_numbers_must_be_finite(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ModelsConfigError):
+        load_models_config(write(tmp_path, text))
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_l3_non_regular_files_are_refused_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "fifo.yaml"
+    os.mkfifo(fifo)
+    with pytest.raises(ModelsConfigError, match="not a regular file"):
+        load_models_config(fifo)  # O_NONBLOCK: returns at once although no writer exists
+
+
+@pytest.mark.parametrize(
+    "url, match",
+    [
+        ("https://api.example.com/${SECRET_TOKEN}/v1", "_ACCOUNT_ID"),
+        ("https://${X_ACCOUNT_ID}/v1", "not allowed in the host"),
+        ("http://localhost\\@evil.com/v1", "malformed"),
+        ("http://loc\u0430lhost/v1", "printable ASCII"),
+    ],
+)
+def test_l3_placeholders_only_for_account_ids_in_the_path(
+    tmp_path: Path, url: str, match: str
+) -> None:
+    text = f"providers:\n  x:\n    kind: openai\n    base_url: '{url}'\n"
+    with pytest.raises(ModelsConfigError, match=match):
+        load_models_config(write(tmp_path, text))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership")
+def test_l3_inline_key_owned_by_someone_else_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = write(tmp_path, INLINE)
+    monkeypatch.setattr(os, "geteuid", lambda: os.stat(p).st_uid + 1)
+    with pytest.raises(ModelsConfigError, match="another user"):
+        load_models_config(p)
+
+
+def test_l1_invalid_keys_show_as_invalid_in_list(tmp_path: Path) -> None:
+    reg = ModelRegistry(
+        load_models_config(write(tmp_path, "providers:\n  groq: {}\n", 0o644)),
+        env={"GROQ_API_KEY": "\u201c" + SHAPELESS + "\u201d"},
+    )
+    row = reg.summaries()[0]
+    assert row.key_present.startswith("invalid") and SHAPELESS not in repr(row)

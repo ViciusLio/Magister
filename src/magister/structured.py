@@ -47,7 +47,7 @@ def extract_json_object(text: str) -> dict[str, Any]:
     for block in _FENCE.findall(text):
         try:
             value = json.loads(block)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # JSONDecodeError, too-long ints, deep nesting
             continue
         if isinstance(value, dict):
             return value
@@ -57,7 +57,7 @@ def extract_json_object(text: str) -> dict[str, Any]:
         tries += 1
         try:
             value, _ = _decoder.raw_decode(text, at)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             at = text.find("{", at + 1)
             continue
         if isinstance(value, dict):
@@ -72,9 +72,28 @@ def parse_json_model(text: str, model: type[M]) -> M:
     try:
         return model.model_validate(data)
     except ValidationError as exc:
-        first = exc.errors()[0]
-        where = ".".join(str(p) for p in first["loc"]) or "root"
-        raise ValueError(f"{model.__name__}: {where}: {first['msg']}") from None
+        raise ValueError(f"{model.__name__}: {describe_validation_error(exc)}") from None
+    except RecursionError:
+        raise ValueError(f"{model.__name__}: the answer is nested too deeply") from None
+
+
+def describe_validation_error(exc: ValidationError) -> str:
+    """The first problem, without echoing what the model wrote: an unexpected field is named
+    by where it is, not by its (untrusted) key, and the text is made printable."""
+    first = exc.errors()[0]
+    loc = [str(p) for p in first["loc"]]
+    if first.get("type") == "extra_forbidden" and loc:
+        loc = [*loc[:-1], "<unexpected field>"]
+    where = ".".join(loc) or "root"
+    return printable_text(f"{where}: {first['msg']}", 200)
+
+
+def printable_text(text: str, limit: int) -> str:
+    """Control, format (bidi) and lone surrogate characters become '?'; then shortened."""
+    out = "".join(
+        ch if ch.isprintable() and not 0xD800 <= ord(ch) <= 0xDFFF else "?" for ch in text
+    )
+    return out[:limit]
 
 
 def complete_structured(
@@ -90,17 +109,19 @@ def complete_structured(
     `parse` raises ValueError (or a subclass) on invalid answers. With `repairs=0` the first
     error is raised unchanged; after at least one repair a StructuredOutputError is raised.
     """
-    if not 0 <= repairs <= MAX_REPAIRS:
+    if isinstance(repairs, bool) or not isinstance(repairs, int) or not 0 <= repairs <= MAX_REPAIRS:
         raise MagisterError(f"repairs must be between 0 and {MAX_REPAIRS}")
     reply = llm.complete(system=system, prompt=prompt)
     for attempt in range(repairs + 1):
         try:
             return parse(reply.text), reply
-        except ValueError as exc:
-            error = str(exc)[:300]
+        except (ValueError, RecursionError) as exc:
+            if isinstance(exc, RecursionError):
+                exc = ValueError("the answer is nested too deeply")
+            error = printable_text(str(exc), 300)
             if attempt == repairs:
                 if repairs == 0:
-                    raise
+                    raise exc from None
                 raise StructuredOutputError(
                     f"invalid structured answer after {repairs} repair(s): {error}"
                 ) from None
@@ -113,7 +134,7 @@ def complete_structured(
                 f"{error}\nAnswer again with exactly one JSON object as the instructions say, "
                 "and nothing else."
             ),
-            previous_answer=reply.text[:_ECHO_CHARS],
+            previous_answer=printable_text(reply.text, _ECHO_CHARS),
         )
         reply = llm.complete(system=system, prompt=repair_prompt, purpose="json_repair")
     raise AssertionError("unreachable")  # pragma: no cover

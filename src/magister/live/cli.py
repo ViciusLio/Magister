@@ -16,7 +16,17 @@ CHECK_MAX_TOKENS = 16
 
 
 def _clean(text: str, limit: int = 60) -> str:
-    return "".join(ch if ch.isprintable() else "?" for ch in text)[:limit]
+    return "".join(
+        ch if ch.isprintable() and not 0xD800 <= ord(ch) <= 0xDFFF else "?" for ch in text
+    )[:limit]
+
+
+def redact(text: str, secrets: list[str]) -> str:
+    try:  # the adapters module needs httpx only to build adapters, not to redact
+        from .adapters import redact as _redact
+    except ImportError:  # pragma: no cover
+        return "provider error (details hidden)"
+    return _redact(text, secrets)
 
 
 def list_models(registry: ModelRegistry, out: TextIO) -> int:
@@ -65,10 +75,18 @@ def check_models(
             response = adapter.complete(
                 system=CHECK_SYSTEM, prompt=CHECK_PROMPT, station_id="models.check"
             )
-        except (MagisterError, ModelsConfigError) as exc:
+        except Exception as exc:  # one broken provider must not stop the others
             status = 1
             ms = int((time.monotonic() - started) * 1000)
-            print(f"FAIL  {_clean(name, 20):<12} {ms:>6} ms  {_clean(str(exc), 200)}", file=out)
+            secrets = []
+            try:
+                key = registry.provider(name).key
+                secrets = [key.reveal()] if key is not None else []
+            except ModelsConfigError:
+                pass
+            text = str(exc) if isinstance(exc, MagisterError) else type(exc).__name__
+            text = redact(text, secrets)
+            print(f"FAIL  {_clean(name, 20):<12} {ms:>6} ms  {_clean(text, 200)}", file=out)
             continue
         finally:
             if adapter is not None and hasattr(adapter, "close"):

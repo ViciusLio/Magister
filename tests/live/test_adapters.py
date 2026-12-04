@@ -125,7 +125,6 @@ def test_timeout_fails_and_charges_the_worst_case(
     reg = registry(tmp_path, fake, env, "    budget_usd: 1.0")
     a = reg.adapter("fakeai", sleep=lambda s: None)
     a._cfg = a._cfg.model_copy(update={"timeout_s": 0.2})
-    a._client.timeout = a._httpx.Timeout(0.2)
     worst = a.estimate_max_cost_usd(system="sys", prompt="hello")
     with pytest.raises(ProviderError, match="timed out"):
         call(a)
@@ -200,17 +199,17 @@ def test_unknown_price_charges_the_per_call_cap(
 
 
 def test_unknown_price_with_assume_price(tmp_path: Path, fake: FakeProvider, env: Any) -> None:
-    fake.replies = [openai_ok("x", 1_000_000, 0)]
+    fake.replies = [openai_ok("x", 1_000_000, 1)]
     reg = registry(tmp_path, fake, env, "    assume_price: {input: 3.0, output: 15.0}")
     r = call(adapter(reg, model="unpriced-model"))
-    assert (r.cost_usd, r.cost_basis) == (3.0, "assumed")
+    assert (r.cost_usd, r.cost_basis) == (3.000015, "assumed")
 
 
 def test_worst_case_estimate(tmp_path: Path, fake: FakeProvider, env: Any) -> None:
     a = adapter(registry(tmp_path, fake, env))
-    # (ceil(30 bytes / 3) + 16) input tokens at $1/M + 100 max output tokens at $10/M
+    # (30 bytes + 64 overhead) input tokens at $1/M + 100 max output tokens at $10/M
     assert a.estimate_max_cost_usd(system="s" * 10, prompt="p" * 20) == pytest.approx(
-        (26 * 1.0 + 100 * 10.0) / 1e6
+        (94 * 1.0 + 100 * 10.0) / 1e6
     )
 
 

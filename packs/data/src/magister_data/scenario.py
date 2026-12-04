@@ -74,6 +74,7 @@ class CostSpike:
     """Chaos injection: the first call of one station costs `factor` times the normal price."""
 
     provider = "simulated"
+    simulated = True
 
     def __init__(self, inner: SimulatedLLM, *, station: str, factor: float) -> None:
         self._inner = inner

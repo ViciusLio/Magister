@@ -50,7 +50,7 @@ class ProviderSummary:
     model: str
     host: str
     key_env: str
-    key_present: str  # "yes", "no", or "not needed"
+    key_present: str  # "yes", "no", "not needed" or "invalid ..."
     key_source: str
     budget_usd: float | None
     priced: bool
@@ -88,7 +88,10 @@ class ModelRegistry:
         for name in self.names():
             p = self._providers[name]
             model = p.model or "(not set)"
-            present = "yes" if p.key is not None else ("no" if p.requires_key else "not needed")
+            if p.key_source == "invalid":
+                present = "invalid (not printable ASCII)"
+            else:
+                present = "yes" if p.key is not None else ("no" if p.requires_key else "not needed")
             rows.append(
                 ProviderSummary(
                     name=name,

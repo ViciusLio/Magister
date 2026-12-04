@@ -25,10 +25,13 @@ from .presets import PRESETS, Kind, TokensField
 DEFAULT_FILE = "magister.models.yaml"
 ENV_VAR = "MAGISTER_MODELS"
 MAX_CONFIG_BYTES = 256_000
-_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # always used with fullmatch
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]{0,63})\}")
-_PLACEHOLDER_VALUE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+# Placeholders are for account ids in URL paths (Cloudflare), never for hosts or secrets.
+_PLACEHOLDER_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,50}_ACCOUNT_ID")
+_PLACEHOLDER_VALUE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_KEY_CHARS = re.compile(r"[\x21-\x7e]{8,4096}")  # printable ASCII, no spaces
 
 
 class ModelsConfigError(MagisterError):
@@ -62,13 +65,13 @@ class Secret:
 class Price(BaseModel):
     """USD per 1 million tokens. Free tiers are 0."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
     input: float = Field(ge=0, le=10_000)
     output: float = Field(ge=0, le=10_000)
 
 
 class ProviderConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     preset: str | None = None
     kind: Kind | None = None
@@ -82,6 +85,7 @@ class ProviderConfig(BaseModel):
     timeout_s: float = Field(default=60.0, gt=0, le=600)
     max_retries: int = Field(default=2, ge=0, le=5)
     max_retry_wait_s: float = Field(default=30.0, ge=0, le=300)
+    deadline_s: float = Field(default=180.0, gt=0, le=3600)  # whole call, retries included
     max_response_bytes: int = Field(default=2_000_000, ge=1_000, le=50_000_000)
     budget_usd: float | None = Field(default=None, ge=0)
     assume_price: Price | None = None
@@ -117,7 +121,7 @@ class ResolvedProvider:
     config: ProviderConfig
     doc_url: str = ""
     key: Secret | None = field(default=None, repr=False)
-    key_source: str = "none"  # "env", "inline" or "none"; never the value
+    key_source: str = "none"  # "env", "inline", "invalid" or "none"; never the value
 
     def price(self, model: str) -> Price | None:
         return self.config.prices.get(model)
@@ -141,54 +145,100 @@ def _has_inline_key(raw: Any) -> bool:
 
 
 def load_models_config(path: str | os.PathLike[str]) -> ModelsConfig:
-    """Read and validate the file. A file holding an inline key must not be readable by group
-    or others (POSIX): otherwise this fails closed, naming the file and the fix, not the key."""
+    """Read and validate the file. A file holding an inline key must belong to the current
+    user, not be readable or writable by group or others, and sit in a folder others cannot
+    write to (POSIX): otherwise this fails closed, naming the file and the fix, never the key."""
     p = Path(path)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)  # a FIFO cannot block the open
     try:
-        fd = os.open(p, os.O_RDONLY)
+        fd = os.open(p, flags)
     except FileNotFoundError:
         raise ModelsConfigError(
             f"models config {p} not found (copy magister.models.example.yaml, see docs/models.md)"
         ) from None
     except OSError as exc:
         raise ModelsConfigError(f"cannot open models config {p}: {exc.strerror}") from None
-    with os.fdopen(fd, "rb") as fh:
-        info = os.fstat(fh.fileno())  # the mode of the file actually read (no race)
+    try:
+        info = os.fstat(fd)  # the file actually opened (no race with a rename)
         if not stat.S_ISREG(info.st_mode):
             raise ModelsConfigError(f"models config {p} is not a regular file")
-        data = fh.read(MAX_CONFIG_BYTES + 1)
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            data = fh.read(MAX_CONFIG_BYTES + 1)
+    finally:
+        os.close(fd)
     if len(data) > MAX_CONFIG_BYTES:
         raise ModelsConfigError(f"models config {p} is larger than {MAX_CONFIG_BYTES} bytes")
     try:
         raw = yaml.safe_load(data.decode("utf-8")) or {}
-    except (UnicodeDecodeError, yaml.YAMLError):
+    except (UnicodeDecodeError, yaml.YAMLError, RecursionError):
         raise ModelsConfigError(f"models config {p} is not valid UTF-8 YAML") from None
-    if _has_inline_key(raw) and os.name == "posix" and info.st_mode & 0o077:
-        raise ModelsConfigError(
-            f"models config {p} holds an inline api_key but is readable by group or others "
-            f"(mode {stat.S_IMODE(info.st_mode):o}); run: chmod 600 {p}, or use api_key_env"
-        )
+    if _has_inline_key(raw):
+        _check_private(p, info)
     try:
         config = ModelsConfig.model_validate(raw)
     except ValidationError as exc:
         first = exc.errors()[0]
-        where = ".".join(str(x) for x in first["loc"]) or "root"
-        # The message never echoes input values (an inline key could be among them).
+        # Only known field names and valid provider names are echoed: a key pasted in the
+        # wrong place (as a field or provider name) must not end up in an error message.
+        where = ".".join(_loc_part(x) for x in first["loc"]) or "root"
         raise ModelsConfigError(f"models config {p}: {where}: {first['msg']}") from None
+    except RecursionError:
+        raise ModelsConfigError(f"models config {p}: nested too deeply") from None
     for name, entry in config.providers.items():
         _check_entry(name, entry)
     return config
 
 
+_KNOWN_FIELDS = (
+    set(ModelsConfig.model_fields) | set(ProviderConfig.model_fields) | set(Price.model_fields)
+)
+
+
+def _loc_part(part: Any) -> str:
+    text = str(part)
+    if isinstance(part, int) or text in _KNOWN_FIELDS or _NAME.fullmatch(text):
+        return text
+    return "<?>"
+
+
+def _check_private(p: Path, info: os.stat_result) -> None:
+    if os.name != "posix":
+        return
+    mode = stat.S_IMODE(info.st_mode)
+    if mode & 0o077:
+        raise ModelsConfigError(
+            f"models config {p} holds an inline api_key but is accessible by group or others "
+            f"(mode {mode:o}); run: chmod 600 {p}, or use api_key_env"
+        )
+    if info.st_uid != os.geteuid():
+        raise ModelsConfigError(
+            f"models config {p} holds an inline api_key but belongs to another user; "
+            "use your own copy, or api_key_env"
+        )
+    try:
+        parent = os.stat(p.resolve().parent)
+    except OSError:
+        raise ModelsConfigError(f"cannot check the folder of models config {p}") from None
+    if parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX:
+        raise ModelsConfigError(
+            f"models config {p} holds an inline api_key in a folder others can write to "
+            "(they could replace the file); move it, or use api_key_env"
+        )
+
+
 def _check_entry(name: str, entry: ProviderConfig) -> None:
-    if not _NAME.match(name):
-        raise ModelsConfigError(f"invalid provider name {name[:40]!r}")
+    if not _NAME.fullmatch(name):
+        raise ModelsConfigError(
+            "invalid provider name (use 1 to 32 of a-z, 0-9, - and _, starting with a letter)"
+        )
     preset_name = entry.preset or (name if name in PRESETS else None)
     if entry.preset is not None and entry.preset not in PRESETS:
-        raise ModelsConfigError(f"provider {name}: unknown preset {entry.preset[:40]!r}")
+        raise ModelsConfigError(
+            f"provider {name}: unknown preset (known: {', '.join(sorted(PRESETS))})"
+        )
     if preset_name is None and (entry.kind is None or entry.base_url is None):
         raise ModelsConfigError(f"provider {name}: give a preset, or both kind and base_url")
-    if entry.api_key_env is not None and not _ENV_NAME.match(entry.api_key_env):
+    if entry.api_key_env is not None and not _ENV_NAME.fullmatch(entry.api_key_env):
         raise ModelsConfigError(f"provider {name}: api_key_env must be an env var NAME")
     if entry.base_url is not None:
         check_base_url(entry.base_url, provider=name)
@@ -196,9 +246,22 @@ def _check_entry(name: str, entry: ProviderConfig) -> None:
 
 def check_base_url(url: str, *, provider: str) -> None:
     """HTTPS only, except plain HTTP to a loopback host (local models). No credentials,
-    query or fragment in the URL."""
+    query or fragment in the URL. `${NAME_ACCOUNT_ID}` placeholders only in the path. When
+    httpx is installed, the URL is also parsed the way it will be sent, and both parsers must
+    agree on scheme, host and port."""
+    if any(ch.isspace() or not ch.isprintable() or ord(ch) > 0x7E for ch in url):
+        raise ModelsConfigError(f"provider {provider}: base_url must be plain printable ASCII")
+    for match in _PLACEHOLDER.finditer(url):
+        if not _PLACEHOLDER_NAME.fullmatch(match.group(1)):
+            raise ModelsConfigError(
+                f"provider {provider}: only ${{..._ACCOUNT_ID}} placeholders are allowed"
+            )
     probe = _PLACEHOLDER.sub("x", url)
+    if "$" in probe or "\\" in probe:
+        raise ModelsConfigError(f"provider {provider}: base_url has a malformed placeholder")
     parts = urlsplit(probe)
+    if _PLACEHOLDER.search(urlsplit(url).netloc):
+        raise ModelsConfigError(f"provider {provider}: placeholders are not allowed in the host")
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise ModelsConfigError(f"provider {provider}: base_url must be an http(s) URL")
     if parts.username or parts.password or parts.query or parts.fragment:
@@ -209,6 +272,24 @@ def check_base_url(url: str, *, provider: str) -> None:
         raise ModelsConfigError(
             f"provider {provider}: plain http is only allowed to a loopback host; use https"
         )
+    try:
+        port = parts.port
+    except ValueError:
+        raise ModelsConfigError(f"provider {provider}: base_url has an invalid port") from None
+    try:
+        import httpx  # type: ignore[import-not-found,unused-ignore]
+    except ImportError:
+        return
+    try:
+        sent = httpx.URL(probe)
+    except Exception:  # httpx.InvalidURL and friends
+        raise ModelsConfigError(f"provider {provider}: invalid base_url") from None
+    if (sent.scheme, (sent.host or "").lower(), sent.port) != (
+        parts.scheme,
+        parts.hostname.lower(),
+        port,
+    ):
+        raise ModelsConfigError(f"provider {provider}: base_url is ambiguous; write it plainly")
 
 
 def is_loopback(host: str) -> bool:
@@ -235,10 +316,16 @@ def resolve(config: ModelsConfig, env: Mapping[str, str]) -> dict[str, ResolvedP
         )
         key: Secret | None = None
         source = "none"
+        raw_key = ""
         if entry.api_key is not None and entry.api_key.get_secret_value().strip():
-            key, source = Secret(entry.api_key.get_secret_value().strip()), "inline"
+            raw_key, source = entry.api_key.get_secret_value().strip(), "inline"
         elif key_env and env.get(key_env, "").strip():
-            key, source = Secret(env[key_env].strip()), "env"
+            raw_key, source = env[key_env].strip(), "env"
+        if raw_key:
+            if _KEY_CHARS.fullmatch(raw_key):
+                key = Secret(raw_key)
+            else:  # pasted quotes, zero-width spaces, line breaks: refused, never echoed
+                source = "invalid"
         out[name] = ResolvedProvider(
             name=name,
             kind=kind,
@@ -266,12 +353,13 @@ def expanded_base_url(provider: ResolvedProvider, env: Mapping[str, str]) -> str
             raise ModelsConfigError(
                 f"provider {provider.name}: environment variable {match.group(1)} is not set"
             )
-        if not _PLACEHOLDER_VALUE.match(value):
+        if not _PLACEHOLDER_VALUE.fullmatch(value):
             raise ModelsConfigError(
                 f"provider {provider.name}: {match.group(1)} must be letters, digits, - or _"
             )
         return value
 
+    check_base_url(provider.base_url, provider=provider.name)  # the template: placeholder rules
     url = _PLACEHOLDER.sub(fill, provider.base_url)
     check_base_url(url, provider=provider.name)
     return url

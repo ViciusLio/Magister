@@ -49,6 +49,8 @@ class FakeProvider:
     def __init__(self) -> None:
         self.replies: list[Reply] = []
         self.requests: list[dict[str, Any]] = []
+        # optional: writes the whole response itself (slow drips, raw bytes)
+        self.handler: Any = None
         provider = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -62,6 +64,9 @@ class FakeProvider:
                         "body": json.loads(raw or b"{}"),
                     }
                 )
+                if provider.handler is not None:
+                    provider.handler(self)
+                    return
                 reply = provider.replies.pop(0) if provider.replies else Reply(500, b"{}")
                 if reply.delay:
                     time.sleep(reply.delay)

@@ -23,10 +23,17 @@ class LLMResponse:
     cost_usd: float
     latency_ms: int
     cost_basis: str = "priced"
+    usage_reported: bool = True  # False: missing or implausible usage, charged at worst case
+    estimate_exceeded: bool = False  # True: the reported usage cost more than the worst case
 
 
 class LLMAdapter(Protocol):
-    """Implemented by provider adapters (Claude, OpenAI, local) and by the simulator."""
+    """Implemented by provider adapters (Claude, OpenAI, local) and by the simulator.
+
+    In a line with a budget, an adapter must either implement `BudgetAware` or declare
+    `simulated = True` (it costs nothing real): otherwise the engine refuses the call, because
+    it could not bound its cost (ADR 0007).
+    """
 
     provider: str
 
@@ -41,6 +48,16 @@ class BudgetAware(Protocol):
     or the provider's own cap. The simulator does not implement it.
     """
 
-    def estimate_max_cost_usd(self, *, system: str, prompt: str) -> float: ...
+    def estimate_max_cost_usd(self, *, system: str, prompt: str) -> float:
+        """The most one attempt of this call can be charged."""
+        ...
 
-    def remaining_budget_usd(self) -> float | None: ...
+    def remaining_budget_usd(self) -> float | None:
+        """What the adapter's own cap still allows (None: no cap)."""
+        ...
+
+    def complete_bounded(
+        self, *, system: str, prompt: str, station_id: str, max_cost_usd: float | None
+    ) -> LLMResponse:
+        """`complete`, starting no attempt whose worst case would exceed `max_cost_usd`."""
+        ...

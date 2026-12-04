@@ -31,3 +31,17 @@ class LineStopped(MagisterError):
 
 class SimulationError(MagisterError):
     """The simulator ran out of scripted behaviour."""
+
+
+class ModelCallError(MagisterError):
+    """A model call failed. `charged_usd` is what the failure was charged, because the provider
+    may have billed it (a request that was sent and did not come back clean). The engine adds
+    it to the run's cost and records it (ADR 0007)."""
+
+    def __init__(self, message: str, *, charged_usd: float = 0.0) -> None:
+        super().__init__(message)
+        self.charged_usd = charged_usd
+
+
+class ModelBudgetExceeded(ModelCallError):
+    """The adapter's own budget cap (for example a provider's `budget_usd`) refused the call."""

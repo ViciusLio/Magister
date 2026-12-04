@@ -170,3 +170,9 @@ def test_audit_of_a_live_run_verifies(
             verify_records(store.records(run_id))
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("budget", ["nan", "inf", "-1", "0", "1e400"])
+def test_live_demo_refuses_non_finite_budgets(budget: str) -> None:
+    with pytest.raises(SystemExit):
+        demo.main(["--live", "--provider", "x", "--budget-usd", budget])
