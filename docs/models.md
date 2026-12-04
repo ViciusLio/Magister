@@ -116,8 +116,11 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
 - **Your prices.** Magister ships no price table: prices change and depend on your account. Put
   the prices of the models you use in `prices`, with free tiers at 0.
 - **Unknown price is never free.** A model without a price is charged `assume_price` if set,
-  otherwise `max_call_cost_usd` per call for each started 1024 tokens of `max_tokens`. The
-  `llm.call` audit record then says `cost_basis: assumed` or `cap` and `cost_known: false`.
+  otherwise a cap per call: `max_call_cost_usd × ceil(max_tokens / 1024)` (default 0.05 USD per
+  started 1024 tokens of `max_tokens`; with `max_tokens: 4096`, 0.20 USD per call). That cap is
+  charged whatever the provider reports and is also the call's worst case for the budget check.
+  The `llm.call` audit record then says `cost_basis: assumed` or `cap` and `cost_known: false`.
+  The Architect confirmed this rule on 2026-12-04 (ADR 0007, amendment).
 - **Worst case before every attempt.** Worst case = (UTF-8 bytes of system and prompt + 64) ×
   input price + `max_tokens` × output price (input doubled for Anthropic, where a cache write
   costs up to twice the input price). One token per byte is an upper bound for real tokenizers.
@@ -133,7 +136,7 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
   provider may have billed it; 429, other 4xx and redirects are not. Such charges are added to
   the run's cost and recorded as `llm.call_failed` and in `station.failed` (`charged_usd`).
 - **Two budgets, the stricter wins.** The line's `budget_usd` (per run) and the provider's
-  `budget_usd` (per process, shared by every run using that provider). Each attempt reserves its
+  `budget_usd` (shared by every run using that provider, in one ledger). Each attempt reserves its
   worst case atomically before it is sent, so concurrent runs cannot overshoot the cap together.
   Hitting it pulls the Andon with reason `provider_budget_exceeded`; raise the cap and restart.
 - **A cap, not an invoice guarantee.** No attempt starts unless its worst case fits, but a
@@ -143,8 +146,19 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
   that call is budget-checked and audited as an extra `llm.call` with `purpose: json_repair`.
 - `magister demo data --live` uses a 0.25 USD run budget by default (`--budget-usd`, a positive
   finite number), and its simulated manager never grants extra budget on a live run.
-- The provider ledger lives in memory: a new process starts from zero. **Also set a spend limit
-  in the provider's console**; it is the only cap that holds across processes and machines.
+- **Where the provider ledger lives.** By default in memory: a new process starts from zero.
+  With `--ledger PATH` (`magister models --ledger PATH check`, `magister demo data --live --ledger
+  PATH`) it is an SQLite file, and the Control Room always uses its own database (`--db`): spend
+  then persists across restarts and processes sharing the file
+  ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed). Two tables of their own
+  (`spend_ledger`, `spend_reservations`), never the audit table. Every reservation is one
+  `BEGIN IMMEDIATE` transaction. **Crash-safe**: an attempt still reserved when a process died is
+  charged its worst case the next time the file is opened (the provider may have billed it); if
+  that process was in fact still running, its later settle adds only what exceeds the worst
+  case. The ledger can over-count, never under-count. It is cumulative, with no time window:
+  raise `budget_usd` to allow more. `magister models --ledger PATH list` shows what each provider
+  has spent. **Also set a spend limit in the provider's console**; it is the only cap that holds
+  for other software and other machines.
 - **No run without a bound.** `Engine.start` refuses, before anything is recorded, a line with
   AI stations whose model adapter is not a simulator (`simulated = True`) when the adapter
   cannot bound its cost (it does not implement `BudgetAware`), whatever the budget, or when
@@ -164,11 +178,20 @@ version the provider reported, token counts, cost (and its basis), latency and h
 and answer. Prompts and answers are not put in telemetry. A provider failure (HTTP error,
 timeout, malformed body, oversized answer) becomes an audited `station.failed` and a failed run,
 never a crash. A run with a real model is **never** flagged as a simulation
-([ADR 0008](adr/0008-run-provenance-model-and-people.md), Proposed): the records of
+([ADR 0008](adr/0008-run-provenance-model-and-people.md), Accepted): the records of
 `magister demo data --live` say `simulated: false`, and `run.started` says
 `model_simulated: false, people_simulated: true` (the validators are personas). The HTML report
 and `magister audit verify` say the same. Chains written before ADR 0008 by `--live` were flagged
 `simulated: true`; see [Audit trail](audit.md#provenance-simulated-model-and-people).
+
+## Who may start a run with a real model
+
+Since [ADR 0010](adr/0010-control-room-live-lines.md) the engine itself refuses to start a run
+whose model adapter is not simulated unless `triggered_by` is a **manager** or an **architect**
+(permission `start_live_run`), in the Control Room and in the Python API alike. Validators,
+humans without a role, system principals and agents are refused with `PermissionDenied`, and
+the refusal is written to the engine's control chain as `run.start_denied`. `magister demo data
+--live` starts as the architect persona, so it is unaffected.
 
 ## Not supported, on purpose
 
@@ -178,9 +201,9 @@ and `magister audit verify` say the same. Chains written before ADR 0008 by `--l
   subscription is allowed is set by each provider's terms; read them yourself, Magister does not
   interpret them. Use an API key from the provider's developer console.
 - **Streaming, tool calling, images**: not needed by the current packs.
-- **The Control Room hosting live lines**: follow-up work (ADR 0007, roadmap). It stays
-  simulated-only, and the server refuses to start a run whose model adapter is not simulated.
-- **Persisted provider spend** across processes: follow-up work; use the provider's spend limit.
+- **Live lines in the Control Room by default.** They are hosted only when the server config
+  opts a line in (`live_lines`), and only managers and architects may start them: see
+  [Control Room, live lines](control-room.md#live-lines-real-models).
 
 ## Troubleshooting
 
@@ -193,7 +216,8 @@ and `magister audit verify` say the same. Chains written before ADR 0008 by `--l
 | `HTTP 404` | wrong `base_url` or `model` |
 | `HTTP 429 ... after 3 attempts` | rate limit; wait or use a paid tier |
 | `Retry-After exceeds max_retry_wait_s` | the provider asked to wait longer than allowed |
-| `budget cap reached` | the provider's `budget_usd` is spent (or reserved) for this process |
+| `budget cap reached` | the provider's `budget_usd` is spent (or reserved) in this ledger (this process, or the `--ledger` file / Control Room database) |
+| `only a manager or an architect can start a run with a real model` | start the run as a manager or architect (ADR 0010) |
 | `timed out (the provider may still bill it)` | an attempt took longer than `timeout_s`; it was charged its worst case |
 | `no time left before deadline_s` | retries would pass `deadline_s` |
 | `only ${..._ACCOUNT_ID} placeholders are allowed` | base URL placeholders are only for account ids, in the path |
