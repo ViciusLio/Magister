@@ -41,10 +41,18 @@ simulated models only, exactly as before.
   `real_model` is true and the principal lacks `start_live_run`. `Engine.start` derives
   `real_model` from the adapter the run would use (not simulated, as for `model_simulated`) and
   makes the same check **before** the spend-bound check and before anything is recorded for the
-  run. So the rule holds for every host, the Python API included: a script that starts a
-  real-model run must do it as a manager or architect. (Stricter than "from the Control Room";
-  chosen because the engine has no notion of which host calls it, and fail-closed is the rule.
-  Existing callers, `magister demo data --live` included, already start as architect or manager.)
+  run. So the rule holds for every host that configures a directory of principals. Without a
+  directory the role is whatever the caller declares (threat model, item 2). System principals
+  can therefore never start a real-model run: a scheduler needs a manager's identity. That is
+  wider than the Architect's decision and needs confirming (see "Open decisions"). (Stricter
+  than "from the Control Room"; chosen because the engine has no notion of which host calls it,
+  and fail-closed is the rule. Existing callers, `magister demo data --live` included, already
+  start as architect or manager.)
+- The permission covers starting. Once a run exists, a validator's approval, or a rejection
+  that sends the work back to an earlier station, runs the next AI stations and spends within
+  the run budget, and a manager can raise that budget on an Andon release by any positive finite
+  amount (`Engine.release_andon`; the HTTP API accepts up to 1,000,000 USD per release); only
+  the provider cap limits that.
 - A refused real-model start has no run chain yet, so it is written to the engine's **control
   chain** (`control-...`, ADR 0006 engine change 2) as `run.start_denied` with `reason`, `line`
   and `real_model: true`, through the same coalescing as `andon.denied` (one record per
@@ -119,6 +127,10 @@ live_lines:
   line by itself. `live_lines` naming a line that is not installed, not allowed by `lines`, or
   has no `build_live`, a provider that is not configured, a missing or invalid key, or a line
   with neither a run budget nor a provider cap: the server **does not start** (`ConfigError`).
+  A run budget alone bounds one run, not the total: without `budget_usd` on the provider, runs
+  can be started one after another and the ledger only records. Set a provider cap for every
+  hosted live line. (Whether the server should refuse a hosted live line without a provider cap
+  is an open decision: see "Open decisions".)
 - The room builds a **fresh adapter per run** from the registry (sharing the provider's
   persistent ledger) and calls `build_live(workspace, adapter)`; the bundle's adapter must be
   **that same object** and must not declare `simulated`, otherwise the start is refused. A
@@ -208,6 +220,14 @@ key (to keep legitimate output intact).
   filesystems where `flock` is unreliable, open reservations of dead processes keep counting
   until removed by hand.
 - Read permissions are unchanged except `/models`: everyone authenticated can read live runs.
+
+## Open decisions (for the Architect)
+1. **Refuse hosted live lines without a provider cap.** Today `live_lines` accepts a line with a
+   run budget and no provider `budget_usd` (the `ConfigError` in `_bind_live_lines`,
+   `server/app.py`, needs only one of the two). Unchanged by this ADR until decided.
+2. **System principals and real models.** The engine refuses every system principal a
+   real-model start, so a scheduler must run under a manager's identity. Confirm, or decide a
+   way to grant it (see "Alternatives considered").
 
 ## Tests that must exist
 1. Engine: manager and architect can start a real-model run; validator, role-less human, agent,
