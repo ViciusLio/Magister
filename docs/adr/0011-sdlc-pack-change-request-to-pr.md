@@ -73,8 +73,8 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
    (demo persona `rubberstamp`). The demo binds every decision with `seen_sha256` and
    `seen_context_sha256` (ADR 0009).
 7. **Live models are refused** by the pack (any answer whose provider is not the simulator fails
-   the station) until an out-of-process sandbox exists. Note: the refusal happens after the
-   first answer, so one bounded call may be billed.
+   the station) until an out-of-process sandbox exists. The refusal happens after the first
+   answer, so up to two bounded calls (the answer and one JSON repair) may be billed.
 8. **Bitbucket is simulated** by a local outbox. A real adapter comes with MCP tool support
    (roadmap), behind the same refusal rules.
 
@@ -92,6 +92,10 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
   at `gate_code`. Read the code before approving it.
 - The check files belong to the architect: the line trusts them, and refuses a ticket that lets
   the patch change one.
+- **Approving at `gate_code` gives the patch the engine user's privileges**: on a server (once the
+  line is hosted) that includes the audit key and the audit database. One validator can do it. The reviewer sees
+  whole files, not a diff. Per-case results are written by the code under test and are stored
+  and shown.
 - A whole-file replacement patch is simple to verify but costly on large files; a unified-diff
   format is a later version of the line (new fingerprint).
 
@@ -103,8 +107,9 @@ the repository, a PR file outside the outbox); approvals were not bound to the f
 symlinks were followed and FIFOs broke the copy; daemons outlived the run; output was buffered in
 memory; human edits bypassed the scope check (or a legitimate edit was refused); duplicate paths
 diverged between test and PR; a quadratic regex in the parser; unbounded model fields; the PR
-text was not what `gate_release` showed; a second run overwrote the first PR. All fixed with
-regression tests (`packs/sdlc/tests/test_review_fixes.py`); the residual risks are listed above
+text was not what `gate_release` showed; a second run overwrote the first PR. Fixed with
+regression tests, except that the base binding covers only the allowed files and the check file,
+and the PR text sanitiser is best effort (`packs/sdlc/tests/test_review_fixes.py`); the residual risks are listed above
 and in `docs/guarantees.md`.
 
 ## Consequences
