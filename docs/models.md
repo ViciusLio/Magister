@@ -149,7 +149,11 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
   AI stations whose model adapter is not a simulator (`simulated = True`) when the adapter
   cannot bound its cost (it does not implement `BudgetAware`), whatever the budget, or when
   there is neither a run budget (`budget_usd` on the line) nor a provider cap (`budget_usd` in
-  the models config). The error is `UnboundedSpendError` and says which bound is missing.
+  the models config). The error is `UnboundedSpendError` and says which bound is missing. A cap
+  that is not a finite number of USD up to 1e9 (NaN, infinity, a boolean) counts as no cap.
+- The provider name `simulated` is reserved for the simulator: the models config refuses it, and
+  the engine refuses a real adapter that calls itself or answers as `simulated`, so real spend
+  never looks simulated in the audit.
 - **Custom adapters** must therefore implement `BudgetAware` (or be a free simulator declaring
   `simulated = True`). The call-time check stays as a second line of defence.
 

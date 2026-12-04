@@ -14,8 +14,13 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
   to what the `write`/`external` steps after the gate will read (`seen_context_sha256`, ADR 0009).
 - Provenance (ADR 0008): the record flag `simulated` is true only for a full rehearsal; runs with a real
   model or real people say so in `run.started`. The model fact follows the adapter.
-- Spend: a run with a real model is refused at start when nothing bounds what it can spend (ADR 0007,
-  amended); the Control Room refuses real models altogether for now.
+- Spend: a run with a real model is refused at start when nothing bounds what it can spend, and caps or
+  worst cases that are not finite numbers are no bound (ADR 0007, amended); the Control Room refuses
+  real models altogether for now, checking the adapter the run would really use.
+- Second-model review of ADRs 0008/0009 (2026-12-04): edit deadlock at the gate page, undeclared history
+  shown as rehearsal, forged rows crashing `audit verify`, `simulated` provider name, pass-through stations
+  around the binding, over-limit content, invalid caps, loose provenance arguments and adapter swaps:
+  fixed with regression tests (`tests/test_review_adr_0008_0009.py`, `tests/server/test_review_adr_0008_0009.py`).
 - Humans decide: agents and system principals are refused; the starter cannot approve; the editor cannot
   approve their own edit (it returns to the gate for a second person). Identities are case-normalised.
 - Audit: SHA-256 chain per run, sealed by a closing record, append-only SQLite triggers (including a sequence
@@ -63,7 +68,9 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
 11. **What a publication gate binds** (ADR 0009): the engine does not force a write step to read exactly
     what was shown at the gate (artifacts are immutable and hash-checked, and the audit lets anyone
     compare `seen_context_sha256` with the step's `consumed`); inputs produced after the approval are
-    listed as pending and nobody has seen them; content over 64 KiB is not shown or bound; the Python
+    listed as pending and nobody has seen them; content over 64 KiB is not shown or bound (it is recorded
+    as `unseen_context`); a malicious server could still omit artifacts from the page (the server is
+    trusted); the Python
     API and the demo personas do not send context hashes.
 
 ## Live adapters review (2026-12-04)

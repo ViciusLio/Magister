@@ -43,6 +43,12 @@ not bound). The page shows them **expanded**, before the decision form, under "A
 these steps act on the world". It hashes every artifact it displays in full, `acts_on` and
 context alike, refuses to enable the buttons if a hash differs, and sends the context hashes as
 `seen_context_sha256`. The HTTP field is optional, so existing API clients keep working.
+*Amended after the review (2026-12-04):* only what is **expanded** on screen is bound: the
+`acts_on` artifacts marked `bindable` (current, approved or released) and the run's initial
+data (key `@initial`, which every station can read). The collapsed context, which may hold a
+superseded parent after an edit, is checked and shown "for context only", never bound. Pending
+stations are followed transitively: what they read is in `acts_on` too. Artifacts listed
+without content are sent as `unseen_context` and recorded. The limit counts UTF-8 bytes.
 
 For `retail_sales` at `gate_publish`, `catalogue` (write) reads `ingest`, `propose_rules`,
 `transform` and `reconcile`: the dataset (rows, row count, net revenue, staged file hash) and
@@ -63,6 +69,21 @@ line v2 with a reviewed summary station is follow-up work and will change the li
 - The Python API and the demo personas do not send `seen_context_sha256`; it stays optional,
   like `seen_sha256` in the Python API.
 - Content over 64 KiB cannot be shown on the phone page and is not bound.
+
+## Review (2026-12-04)
+A second model (probes in `/tmp/probes3`, not committed) confirmed that refusals leave state
+and audit untouched, that tampered pages disable the buttons and that demo chains keep their
+bytes. It found, and the branch fixes with regression tests
+(`tests/test_review_adr_0008_0009.py`, `tests/server/test_review_adr_0008_0009.py`):
+- **H** after a human edit the page bound the superseded parent shown as context, and the engine
+  refused every decision: nobody could approve or reject. Now only bindable, expanded artifacts
+  are bound (real-browser test: one person edits, another approves; on another run, rejects).
+- **M** a read-only station placed between the gate and the side effect could carry data the
+  page never showed: inputs are now followed transitively, and the initial data is shown and
+  bound.
+- **M/L** over-limit content: a visible alert, a byte limit, buttons disabled when an unshown
+  artifact is reported altered, unshown ids recorded as `unseen_context`.
+- **I** malformed `seen_context_sha256` raises `MagisterError`; no stray "null" text in cards.
 
 ## Tests that must exist
 1. A decision with correct context hashes is recorded with them; wrong hash, unknown id,

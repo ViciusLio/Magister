@@ -62,7 +62,8 @@ effect. Pack requirement ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-o
   `reconcile`).
 
 The engine helps without any pack change: the Control Room shows, at every gate, what the
-`write`/`external` stations after it will read (as it exists now, full content up to 64 KiB),
+`write`/`external` stations after it will read (as it exists now, followed through the stations
+in between, full content up to 64 KiB of UTF-8, plus the run's initial data),
 lists the inputs that will only be produced after the approval, and binds what it showed with
 `seen_context_sha256`.
 

@@ -80,7 +80,8 @@ longer drop real spend or real decisions. Consequences:
 - HTML report of the data pack: states model and people separately (a `--live` report no
   longer says "no real model").
 - `magister audit verify`: each line ends with the run's provenance (`rehearsal`, or
-  `model ... people ...`), marked `(flag only)` when not declared.
+  `model ... people ...`), marked `(flag only)` when not declared and prefixed with
+  `inconsistent provenance, treat as real` when the chain contradicts itself.
 
 ### 6. Hosts stay simulated-only
 The Control Room refuses to start a run whose adapter does not declare `simulated = True`
@@ -103,6 +104,31 @@ page (`LineOut.model_simulated`); the run's own provenance always comes from its
   trusted code, like handlers. A host that lies is not detected.
 - A handler that calls a model directly (not through the engine's client) is invisible to the
   engine, as today.
+
+## Review (2026-12-04)
+A second model probed this ADR. It confirmed that no tested path records a real run as a
+rehearsal, that pre-ADR chains verify and that the demo chains keep their bytes. It found, and
+the branch fixes with regression tests (`tests/test_review_adr_0008_0009.py`,
+`tests/server/test_review_adr_0008_0009.py`):
+- **M** the Control Room showed a pre-ADR chain as a plain rehearsal: undeclared history is now
+  never shown as one (chip "flag only: written before ADR 0008, people may be real"; people
+  assumed real in the API).
+- **M** the provider heuristic ignored `llm.call_failed`, and a real adapter could call itself
+  `simulated`: failed calls count, the name is reserved in the models config and refused at
+  start, and an answer whose provider contradicts the adapter's declaration is charged,
+  recorded as a failed call and refused (both directions).
+- **M** `magister audit verify` crashed on a forged row, and `run_provenance` trusted the first
+  record only: it now never raises on odd data, requires the flag of every record to be the same
+  boolean and to agree with the fields, and reports anything else as "inconsistent, treat as
+  real" (never a rehearsal); the CLI prints `FAIL` for an unreadable run and goes on.
+- **L** `people_simulated`/`simulated` must be booleans and may not disagree (`TypeError`,
+  `ValueError`).
+- **L** a run started with a simulated model refuses a real adapter swapped in later (or an
+  adapter that stops declaring `simulated`); the Control Room checks the adapter the run would
+  really use and explains a `LineSpec.simulated` mismatch (warning at registration, refusal at
+  start).
+- Residual: a chain written **before** this ADR by an adapter that named itself `simulated` still
+  reads as a rehearsal; nothing in it says otherwise.
 
 ## Tests that must exist
 1. Golden heads of the five demo combinations (`careful`, `hasty`, `absent`, `careful --chaos`,

@@ -172,11 +172,20 @@ characters) are shown as visible `\u{XXXX}` codes, with a warning above the cont
 
 Below the artifacts under review, the page lists the steps after the gate that write or send
 ("After approval, these steps act on the world"), with what each will read **as it exists now**,
-shown in full, and the inputs that will only be produced after the approval (nobody can have seen
-those). It hashes every artifact it shows in full, these and the context artifacts alike, and
-sends them as `seen_context_sha256`; the engine refuses the decision if any of them changed or
-is not current. Content over 64 KiB is listed without content and not bound
-([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed).
+shown in full, including what steps placed between the gate and the write step pass along, the
+run's initial data (every step can read it), and the inputs that will only be produced after the
+approval (nobody can have seen those). It hashes what it shows and sends the hashes of these
+expanded artifacts and of the initial data as `seen_context_sha256`; the engine refuses the
+decision if any of them changed or is not current. The collapsed context (what the reviewed
+artifacts were derived from, possibly a version an edit replaced) is hash-checked but marked
+"shown for context only" and never bound. Content over 64 KiB (UTF-8 bytes) is listed with a
+visible warning, recorded as `unseen_context` and not bound; if any listed artifact is reported
+altered, the buttons stay disabled ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md),
+Proposed).
+
+History runs whose chain does not state its provenance (written before ADR 0008) carry a
+"flag only: written before ADR 0008, people may be real" chip and are never shown as a
+rehearsal.
 
 An **edit** is sent as JSON text and parsed by the server. It becomes a new artifact that
 returns to the same gate: the engine refuses an approval by the person who edited it, so a

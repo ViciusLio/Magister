@@ -8,9 +8,11 @@ failed call the provider may have billed, see [Real models](models.md)), each ga
 how the run ended.
 
 A `gate.decided` record carries `seen_context_sha256` when the person also had other artifacts on
-screen, for example what the writing or sending steps after the gate will read
-([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed). The engine checks those
-hashes against the current artifacts before it accepts the decision.
+screen, for example what the writing or sending steps after the gate will read, and `@initial`
+for the run's initial data, and `unseen_context` for artifacts listed without their content
+(too large) ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed). The engine
+checks those hashes against the current artifacts and the initial data before it accepts the
+decision.
 
 ## How it is built
 
@@ -48,7 +50,11 @@ each run, and `magister.audit.run_provenance(records)` reads it in Python.
 or signing changed. Chains written before ADR 0008 have no provenance fields, and the Control Room
 and `--live` flagged them `simulated: true`. `run_provenance` then reports the model as live if
 any `llm.call` names a provider other than `simulated`, and marks the result `(flag only)`
-(also printed for full rehearsals, which by design add no fields). It
+(also printed for full rehearsals, which by design add no fields). A chain that contradicts
+itself (flags that differ between records or are not booleans, fields that disagree with the
+flag, a "simulated" model with calls to a real provider) is reported as `inconsistent
+provenance, treat as real` and is never a rehearsal; a row that cannot be read at all makes
+`magister audit verify` print `FAIL` for that run and go on with the others. It
 cannot tell real people from personas in those chains: treat Control Room runs from before ADR
 0008 as decided by real people. Real spend is always in `llm.call.cost_usd` and
 `llm.call_failed.charged_usd`, whatever the flag says.
