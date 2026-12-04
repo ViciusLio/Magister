@@ -1,0 +1,219 @@
+"""Typed request and response bodies of the v1 API."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+# Stripped before the length check, so "   " is refused instead of being recorded as "".
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+_HEX64 = r"^[0-9a-f]{64}$"
+_ID = r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,199}$"
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ----------------------------------------------------------------------------- requests
+class LoginIn(_In):
+    token: str = Field(min_length=1, max_length=512)
+
+
+class StartRunIn(_In):
+    line: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
+
+
+class DecisionIn(_In):
+    decision: Literal["approve", "reject", "edit"]
+    note: str = Field(default="", max_length=4000)
+    # The hashes the page computed over the exact artifact text it displayed.
+    seen_sha256: dict[str, str] = Field(min_length=1, max_length=100)
+    # Edits: the replacement of each artifact as JSON text, parsed by the server.
+    replacements: dict[str, str] | None = Field(default=None, max_length=100)
+
+
+class AndonIn(_In):
+    reason: Reason
+    confirm: Literal[True]
+
+
+class ReleaseIn(AndonIn):
+    extra_budget_usd: float | None = Field(default=None, gt=0, le=1_000_000, allow_inf_nan=False)
+
+
+# ---------------------------------------------------------------------------- responses
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+
+
+class ErrorOut(BaseModel):
+    error: ErrorBody
+
+
+class PrincipalOut(BaseModel):
+    id: str
+    kind: str
+    role: str | None
+
+
+class SessionOut(BaseModel):
+    principal: PrincipalOut
+    permissions: list[str]
+    auth: Literal["session", "bearer"]
+    csrf_token: str | None = None
+
+
+class StationOut(BaseModel):
+    id: str
+    kind: str
+    handler: str | None
+    inputs: list[str]
+    side_effect: str
+    reviews: list[str]
+    on_reject: str | None
+    max_retries: int | None
+
+
+class LineOut(BaseModel):
+    name: str
+    title: str
+    description: str
+    simulated: bool
+    line_name: str
+    version: str
+    fingerprint: str
+    budget_usd: float | None
+    separation_of_duties: bool
+    stations: list[StationOut]
+
+
+class AndonOut(BaseModel):
+    reason: str
+    by: str
+    automatic: bool
+
+
+class GateSummary(BaseModel):
+    request_id: str
+    gate_id: str
+    artifact_ids: list[str]
+
+
+class RunSummary(BaseModel):
+    id: str
+    line: str
+    line_title: str
+    live: bool  # False: only the persisted audit chain is left (earlier process)
+    status: str
+    simulated: bool
+    triggered_by: str
+    started_at: str | None
+    cost_usd: float
+    budget_usd: float | None
+    andon: AndonOut | None
+    pending_gate: GateSummary | None
+    end_reason: str | None
+
+
+class CostRow(BaseModel):
+    station: str
+    model: str
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+
+
+class RecordOut(BaseModel):
+    seq: int
+    ts: str
+    type: str
+    actor: str
+    simulated: bool
+    data: dict[str, Any]
+
+
+class RunDetail(RunSummary):
+    costs: list[CostRow]
+    timeline: list[RecordOut]  # one page, oldest first
+    timeline_total: int  # records matching the filter
+    timeline_offset: int
+    timeline_next: int | None  # offset of the next page, if any
+
+
+class ArtifactOut(BaseModel):
+    id: str
+    station_id: str
+    station_kind: str
+    name: str
+    version: int
+    status: str
+    produced_by: str
+    ai_generated: bool
+    advisory: bool
+    edited_by: str | None
+    decided_by: str | None
+    derived_from: list[str]
+    content_sha256: str
+    intact: bool
+    # Canonical JSON text exactly as hashed; None for context artifacts not shown in full.
+    content: str | None
+
+
+class GateDetail(BaseModel):
+    run_id: str
+    line: str
+    line_title: str
+    triggered_by: str
+    request_id: str
+    gate_id: str
+    reviews: list[str]
+    on_reject: str | None
+    artifacts: list[ArtifactOut]
+    context: list[ArtifactOut]
+
+
+class GateQueueItem(BaseModel):
+    run_id: str
+    line: str
+    line_title: str
+    triggered_by: str
+    request_id: str
+    gate_id: str
+    artifacts: int
+    simulated: bool
+
+
+class VerifyOut(BaseModel):
+    run_id: str
+    ok: bool
+    records: int
+    head: str | None
+    error: str | None
+    anchored: bool  # compared with the head held in memory by this process
+    sealed: bool
+    keyed: bool
+
+
+class VerifyPage(BaseModel):
+    items: list[VerifyOut]
+    total: int
+    next_offset: int | None
+
+
+class AndonStateOut(BaseModel):
+    global_andon: AndonOut | None
+    runs: list[RunSummary]
+    control_chain: str | None  # the engine's chain for global Andon events and refusals
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok"]
+
+
+SHA256_PATTERN = _HEX64
+ID_PATTERN = _ID

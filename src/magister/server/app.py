@@ -1,0 +1,497 @@
+"""The Control Room FastAPI application (ADR 0006).
+
+Authentication happens here; authorisation never does: every action calls the engine with
+the authenticated principal, and the engine refuses (and records) what the role cannot do.
+"""
+
+from __future__ import annotations
+
+import logging
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi import Path as PathParam
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import __version__
+from ..audit import AuditStore, SqliteAuditStore
+from ..engine import TERMINAL
+from ..errors import (
+    ArtifactIntegrityError,
+    AuditIntegrityError,
+    LineStopped,
+    MagisterError,
+    PermissionDenied,
+)
+from ..hosting import LineSpec, discover_lines
+from ..principals import Permission, Principal, PrincipalKind
+from .auth import FailureLimiter, Session, SessionStore
+from .config import ServerConfig, TokenDirectory, constant_time_equals, load_audit_key
+from .middleware import SAFE_METHODS, SecurityMiddleware, TelemetryMiddleware
+from .models import (
+    AndonIn,
+    AndonStateOut,
+    DecisionIn,
+    ErrorOut,
+    GateDetail,
+    GateQueueItem,
+    HealthOut,
+    LineOut,
+    LoginIn,
+    PrincipalOut,
+    ReleaseIn,
+    RunDetail,
+    RunSummary,
+    SessionOut,
+    StartRunIn,
+    VerifyOut,
+    VerifyPage,
+)
+from .room import Busy, ControlRoom, NotFound, TooMany
+
+log = logging.getLogger("magister.server")
+STATIC = Path(__file__).parent / "static"
+RUN_ID = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$"
+REQUEST_ID = r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,199}$"
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+@dataclass(frozen=True)
+class AuthContext:
+    principal: Principal
+    via: str  # "session" or "bearer"
+    session: Session | None = None
+    session_id: str | None = None
+
+
+@dataclass
+class AppState:
+    config: ServerConfig
+    room: ControlRoom
+    tokens: TokenDirectory
+    sessions: SessionStore
+    limiter: FailureLimiter
+
+    def cookie(self, request: Request) -> tuple[str, bool]:
+        """Name and Secure flag of the session cookie. Secure (with the `__Host-` prefix)
+        whenever the page is served over HTTPS, unless the config says otherwise."""
+        secure = self.config.cookie_secure
+        if secure is None:
+            origin = self.config.public_origin or ""
+            secure = origin.startswith("https://") or request.url.scheme == "https"
+        return ("__Host-magister_session", True) if secure else ("magister_session", False)
+
+
+def _state(request: Request) -> AppState:
+    state: AppState = request.app.state.magister
+    return state
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _check_token(state: AppState, request: Request, token: str) -> Principal:
+    """A correct token is always accepted: failures are counted per client address and
+    only change the answer to further failures (429 instead of 401) and stop logging them.
+    Tokens are 256-bit random values, so the limit is about noise, not about guessing."""
+    principal = state.tokens.lookup(token)
+    if principal is not None:
+        return principal
+    client = _client(request)
+    blocked = state.limiter.blocked(client)
+    state.limiter.record_failure(client)
+    if blocked:
+        raise ApiError(429, "rate_limited", "too many failed sign-in attempts; try again later")
+    log.warning("authentication failed from %s", client)  # never the token
+    raise ApiError(401, "unauthenticated", "invalid credentials")
+
+
+def _bearer_token(request: Request) -> str | None:
+    """The token of an `Authorization: Bearer` header. Other schemes (a browser may send
+    Basic for http://user:pass@host URLs) are ignored, not counted as failures."""
+    header = request.headers.get("authorization")
+    if header is None:
+        return None
+    scheme, _, token = header.strip().partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else None
+
+
+def authenticate(request: Request) -> AuthContext:
+    """Bearer token, or session cookie plus CSRF token on every state-changing request."""
+    state = _state(request)
+    token = _bearer_token(request)
+    if token is not None:
+        return AuthContext(_check_token(state, request, token), "bearer")
+    session_id = request.cookies.get(state.cookie(request)[0], "")
+    polling = request.headers.get("x-magister-poll") == "1"
+    session = state.sessions.get(session_id, touch=not polling)
+    if session is None:
+        raise ApiError(401, "unauthenticated", "not signed in")
+    if request.method not in SAFE_METHODS:
+        csrf = request.headers.get("x-csrf-token", "")
+        if not constant_time_equals(csrf, session.csrf_token):
+            raise ApiError(403, "csrf", "missing or invalid CSRF token")
+    return AuthContext(session.principal, "session", session, session_id)
+
+
+Auth = Annotated[AuthContext, Depends(authenticate)]
+RunId = Annotated[str, PathParam(pattern=RUN_ID)]
+RequestId = Annotated[str, PathParam(pattern=REQUEST_ID)]
+
+
+def _principal_out(p: Principal) -> PrincipalOut:
+    return PrincipalOut(id=p.id, kind=p.kind.value, role=p.role.value if p.role else None)
+
+
+def _session_out(ctx: AuthContext) -> SessionOut:
+    p = ctx.principal
+    return SessionOut(
+        principal=_principal_out(p),
+        permissions=[perm.value for perm in Permission if p.has(perm)],  # a UI hint only
+        auth="session" if ctx.via == "session" else "bearer",
+        csrf_token=ctx.session.csrf_token if ctx.session else None,
+    )
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    body = ErrorOut.model_validate({"error": {"code": code, "message": message}})
+    return JSONResponse(body.model_dump(), status_code=status)
+
+
+def _install_error_handlers(app: FastAPI) -> None:
+    async def api_error(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, ApiError)  # noqa: S101
+        return _error(exc.status, exc.code, exc.message)
+
+    async def invalid(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, RequestValidationError)  # noqa: S101
+        # Locations and messages only: input values (a token, say) are never echoed.
+        parts = [
+            f"{'.'.join(str(p) for p in err.get('loc', ()))}: {err.get('msg', 'invalid')}"
+            for err in exc.errors()[:10]
+        ]
+        return _error(422, "invalid_request", "; ".join(parts) or "invalid request")
+
+    async def engine_error(_: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, NotFound):
+            return _error(404, "not_found", str(exc))
+        if isinstance(exc, Busy):
+            return _error(409, "busy", str(exc))
+        if isinstance(exc, TooMany):
+            return _error(429, "too_many_runs", str(exc))
+        if isinstance(exc, PermissionDenied):
+            return _error(403, "forbidden", str(exc))
+        if isinstance(exc, LineStopped):
+            return _error(409, "andon_pulled", str(exc))
+        if isinstance(exc, ArtifactIntegrityError):
+            return _error(409, "integrity", str(exc))
+        if isinstance(exc, AuditIntegrityError):
+            return _error(409, "audit_integrity", str(exc))
+        return _error(409, "conflict", str(exc))
+
+    async def bad_value(_: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, RecursionError):
+            return _error(400, "invalid_request", "the request is nested too deeply")
+        return _error(400, "invalid_request", "the request contains a value that is not JSON")
+
+    async def internal(_: Request, exc: Exception) -> JSONResponse:
+        log.error("internal error: %s", type(exc).__name__)
+        return _error(500, "internal", "internal error")
+
+    app.add_exception_handler(ApiError, api_error)
+    app.add_exception_handler(RequestValidationError, invalid)
+    app.add_exception_handler(MagisterError, engine_error)
+    app.add_exception_handler(RecursionError, bad_value)
+    app.add_exception_handler(ValueError, bad_value)
+    app.add_exception_handler(TypeError, bad_value)
+    app.add_exception_handler(Exception, internal)
+
+
+_ERRORS: dict[int | str, dict[str, Any]] = {
+    code: {"model": ErrorOut} for code in (400, 401, 403, 404, 409, 413, 422, 429)
+}
+
+
+def _api_router() -> APIRouter:
+    api = APIRouter(prefix="/api/v1", responses=_ERRORS)
+
+    # ---------------------------------------------------------------- session
+    @api.post("/session", tags=["session"])
+    def sign_in(body: LoginIn, request: Request, response: Response) -> SessionOut:
+        """Exchange a token for an HTTP-only session cookie and a CSRF token."""
+        state = _state(request)
+        principal = _check_token(state, request, body.token)
+        if principal.kind is not PrincipalKind.HUMAN:
+            raise ApiError(
+                403, "forbidden", "only people sign in to the page; scripts use a Bearer token"
+            )
+        name, secure = state.cookie(request)
+        old = request.cookies.get(name)
+        if old:
+            state.sessions.delete(old)
+        session_id, session = state.sessions.create(principal)
+        response.set_cookie(
+            name,
+            session_id,
+            max_age=state.config.session_max_hours * 3600,
+            path="/",
+            secure=secure,
+            httponly=True,
+            samesite="strict",
+        )
+        return _session_out(AuthContext(principal, "session", session, session_id))
+
+    @api.get("/session", tags=["session"])
+    def whoami(ctx: Auth) -> SessionOut:
+        return _session_out(ctx)
+
+    @api.delete("/session", tags=["session"], status_code=204)
+    def sign_out(ctx: Auth, request: Request) -> Response:
+        state = _state(request)
+        if ctx.session_id:
+            state.sessions.delete(ctx.session_id)
+        response = Response(status_code=204)
+        name, secure = state.cookie(request)
+        response.delete_cookie(
+            name,
+            path="/",
+            secure=secure,
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    # ------------------------------------------------------------------ lines
+    @api.get("/lines", tags=["lines"])
+    def lines(ctx: Auth, request: Request) -> list[LineOut]:
+        room = _state(request).room
+        return [room.line_out(spec) for spec in room.lines.values()]
+
+    # ------------------------------------------------------------------- runs
+    @api.get("/runs", tags=["runs"])
+    def runs(ctx: Auth, request: Request) -> list[RunSummary]:
+        return _state(request).room.summaries()
+
+    @api.post("/runs", tags=["runs"], status_code=201)
+    def start_run(body: StartRunIn, ctx: Auth, request: Request) -> RunSummary:
+        room = _state(request).room
+        run = room.start_run(ctx.principal, body.line)
+        return room.summary(run)
+
+    @api.get("/runs/{run_id}", tags=["runs"])
+    def run_detail(
+        run_id: RunId,
+        ctx: Auth,
+        request: Request,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        types: Annotated[str, Query(max_length=200, pattern=r"^[a-z_.,]*$")] = "",
+    ) -> RunDetail:
+        """One page of the timeline, oldest first; `types` filters by record type prefixes,
+        comma-separated (`gate.,andon.`)."""
+        prefixes = tuple(t for t in types.split(",") if t)
+        return _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+
+    # ------------------------------------------------------------------ gates
+    @api.get("/gates", tags=["gates"])
+    def gate_queue(ctx: Auth, request: Request) -> list[GateQueueItem]:
+        return _state(request).room.gate_queue()
+
+    @api.get("/runs/{run_id}/gate", tags=["gates"])
+    def gate_detail(run_id: RunId, ctx: Auth, request: Request) -> GateDetail:
+        return _state(request).room.gate_detail(run_id)
+
+    @api.post("/runs/{run_id}/gates/{request_id}/decision", tags=["gates"])
+    def decide(
+        run_id: RunId, request_id: RequestId, body: DecisionIn, ctx: Auth, request: Request
+    ) -> RunSummary:
+        """Decide at a gate. `seen_sha256` must equal the hashes of the content shown."""
+        room = _state(request).room
+        run = room.decide(
+            run_id,
+            request_id,
+            ctx.principal,
+            decision=body.decision,
+            note=body.note,
+            seen_sha256=body.seen_sha256,
+            replacements=body.replacements,
+        )
+        return room.summary(run)
+
+    # ------------------------------------------------------------------ Andon
+    @api.post("/runs/{run_id}/andon", tags=["andon"])
+    def pull_andon(run_id: RunId, body: AndonIn, ctx: Auth, request: Request) -> RunSummary:
+        room = _state(request).room
+        return room.summary(room.pull_andon(run_id, ctx.principal, body.reason))
+
+    @api.post("/runs/{run_id}/andon/release", tags=["andon"])
+    def release_andon(run_id: RunId, body: ReleaseIn, ctx: Auth, request: Request) -> RunSummary:
+        room = _state(request).room
+        run = room.release_andon(run_id, ctx.principal, body.reason, body.extra_budget_usd)
+        return room.summary(run)
+
+    def andon_state(room: ControlRoom) -> AndonStateOut:
+        active = [r for r in room.live_runs() if r.status not in TERMINAL]
+        return AndonStateOut(
+            global_andon=room.global_andon(),
+            runs=[room.summary(r) for r in active],
+            control_chain=room.engine.control_chain_id,
+        )
+
+    @api.get("/andon", tags=["andon"])
+    def andon(ctx: Auth, request: Request) -> AndonStateOut:
+        return andon_state(_state(request).room)
+
+    @api.post("/andon", tags=["andon"])
+    def pull_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:
+        room = _state(request).room
+        room.pull_global_andon(ctx.principal, body.reason)
+        return andon_state(room)
+
+    @api.post("/andon/release", tags=["andon"])
+    def release_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:
+        room = _state(request).room
+        room.release_global_andon(ctx.principal, body.reason)
+        return andon_state(room)
+
+    # ------------------------------------------------------------------ audit
+    @api.get("/runs/{run_id}/audit/verify", tags=["audit"])
+    def verify_run(run_id: RunId, ctx: Auth, request: Request) -> VerifyOut:
+        return _state(request).room.verify(run_id)
+
+    @api.get("/audit/verify", tags=["audit"])
+    def verify_all(
+        ctx: Auth,
+        request: Request,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> VerifyPage:
+        return _state(request).room.verify_page(offset, limit)
+
+    return api
+
+
+def _metrics(room: ControlRoom) -> str:
+    """Aggregate counts only: no ids, names, notes or amounts per run."""
+    counts: dict[str, int] = {}
+    for run in room.live_runs():
+        counts[run.status.value] = counts.get(run.status.value, 0) + 1
+    lines = [
+        "# HELP magister_live_runs Runs held in memory by this process, by status.",
+        "# TYPE magister_live_runs gauge",
+        *(f'magister_live_runs{{status="{s}"}} {n}' for s, n in sorted(counts.items())),
+        "# HELP magister_pending_gates Gate requests waiting for a human.",
+        "# TYPE magister_pending_gates gauge",
+        f"magister_pending_gates {len(room.gate_queue())}",
+        "# HELP magister_global_andon 1 if the line-wide Andon is pulled.",
+        "# TYPE magister_global_andon gauge",
+        f"magister_global_andon {1 if room.global_andon() else 0}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def create_app(
+    config: ServerConfig,
+    *,
+    audit_key: bytes,
+    store: AuditStore,
+    lines: Mapping[str, LineSpec],
+    workspace_dir: Path,
+    hsts: bool = False,
+) -> FastAPI:
+    """HSTS is on with `hsts` or whenever the config's public origin is not loopback."""
+    hsts = hsts or config.remote
+    room = ControlRoom(
+        principals=config.principal_list(),
+        lines=lines,
+        store=store,
+        audit_key=audit_key,
+        workspace_dir=workspace_dir,
+        max_active_runs=config.max_active_runs,
+        max_active_runs_per_principal=config.max_active_runs_per_principal,
+    )
+    app = FastAPI(
+        title="Magister Control Room",
+        version=__version__,
+        description="Human control of Magister lines: gates, Andon, cost and audit (ADR 0006).",
+        docs_url=None,  # Swagger UI loads assets from a CDN; the OpenAPI document stays
+        redoc_url=None,
+        openapi_url="/api/v1/openapi.json",
+    )
+    app.state.magister = AppState(
+        config=config,
+        room=room,
+        tokens=TokenDirectory(config.principals),
+        sessions=SessionStore(
+            idle_seconds=config.session_idle_minutes * 60,
+            max_age_seconds=config.session_max_hours * 3600,
+        ),
+        limiter=FailureLimiter(
+            limit=config.auth_failure_limit, window_seconds=config.auth_failure_window_seconds
+        ),
+    )
+    _install_error_handlers(app)
+    app.include_router(_api_router())
+
+    @app.get("/healthz", tags=["ops"])
+    def healthz() -> HealthOut:
+        return HealthOut(status="ok")
+
+    @app.get("/metrics", tags=["ops"], response_class=PlainTextResponse)
+    def metrics(ctx: Auth, request: Request) -> PlainTextResponse:
+        return PlainTextResponse(
+            _metrics(_state(request).room), media_type="text/plain; version=0.0.4"
+        )
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.add_middleware(TelemetryMiddleware)
+    app.add_middleware(
+        SecurityMiddleware,
+        public_origin=config.public_origin,
+        max_body=config.max_body_bytes,
+        hsts=hsts,
+    )
+    return app
+
+
+def app_from_config(
+    config: ServerConfig, *, db: Path, environ: Mapping[str, str] | None = None, remote: bool
+) -> FastAPI:
+    """Assemble the app from a config file's settings: key, audit store, installed lines."""
+    key = load_audit_key(config, environ)
+    found, problems = discover_lines()
+    for problem in problems:
+        log.warning("%s", problem)
+    if config.lines is not None:
+        unknown = sorted(set(config.lines) - set(found))
+        for name in unknown:
+            log.warning("line '%s' is in the config but not installed", name)
+        found = {k: v for k, v in found.items() if k in config.lines}
+    workspace = config.workspace_dir or Path(tempfile.mkdtemp(prefix="magister-serve-"))
+    workspace.mkdir(parents=True, exist_ok=True)
+    return create_app(
+        config,
+        audit_key=key,
+        store=SqliteAuditStore(db),
+        lines=found,
+        workspace_dir=workspace,
+        hsts=remote,
+    )

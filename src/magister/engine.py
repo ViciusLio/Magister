@@ -7,7 +7,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Protocol
 
@@ -16,6 +16,7 @@ from .artifacts import CONSUMABLE, Artifact, ArtifactStatus, ArtifactStore
 from .audit import AuditLog, AuditStore, MemoryAuditStore, canonical_json, sha256_hex
 from .errors import (
     ArtifactIntegrityError,
+    AuditIntegrityError,
     GateViolation,
     LineDefinitionError,
     LineStopped,
@@ -27,6 +28,7 @@ from .llm import LLMAdapter, LLMResponse
 from .principals import Permission, Principal, PrincipalKind
 
 SYSTEM = Principal.system("magister")
+CONTROL_LINE = "magister.control"  # `line` of the engine's own chain (see Engine.control_log)
 
 
 class RunStatus(str, Enum):
@@ -60,6 +62,12 @@ class GateRequest:
     gate_id: str
     artifact_ids: list[str]
     content_sha256: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class _DenialWindow:
+    opened: datetime
+    repeats: int = 0  # identical refusals seen since `opened` and not written
 
 
 class LLMClient(Protocol):
@@ -104,6 +112,8 @@ class Run:
     gate_seq: int = 0
     end_reason: str | None = None
     line_fingerprint: str = ""
+    handlers: dict[str, Handler] | None = field(default=None, repr=False)  # per-run override
+    llm: LLMAdapter | None = field(default=None, repr=False)  # per-run override
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
@@ -130,7 +140,8 @@ class _MeteredLLM:
         engine, run, st = self._engine, self._run, self._station
         if engine._stopped(run):
             raise LineStopped("the Andon is pulled")
-        if engine._llm is None:
+        adapter = run.llm if run.llm is not None else engine._llm
+        if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
         if run.budget_usd is not None and run.cost_usd >= run.budget_usd:
             engine._auto_andon(
@@ -140,7 +151,7 @@ class _MeteredLLM:
         with telemetry.tracer.start_as_current_span(
             "magister.llm.call", attributes={"magister.station": st.id}
         ) as span:
-            response = engine._llm.complete(system=system, prompt=prompt, station_id=st.id)
+            response = adapter.complete(system=system, prompt=prompt, station_id=st.id)
             span.set_attribute("gen_ai.system", response.provider)
             span.set_attribute("gen_ai.request.model", response.model)
             span.set_attribute("gen_ai.usage.input_tokens", response.tokens_in)
@@ -183,7 +194,12 @@ class Engine:
         simulated: bool = False,
         directory: Mapping[str, Principal] | None = None,
         audit_key: bytes | None = None,
+        denial_window_seconds: float = 60.0,
     ) -> None:
+        """`denial_window_seconds`: refusals of the same kind by the same principal on the same
+        chain are written once per window; the next record carries how many were not written,
+        and a run's closing record is preceded by the count still pending (no refusal is lost,
+        but nobody can flood a chain)."""
         self._directory = (
             {k.strip().casefold(): v for k, v in directory.items()} if directory else None
         )
@@ -195,6 +211,63 @@ class Engine:
         self._simulated = simulated
         self._runs: list[Run] = []
         self._global_andon: AndonState | None = None
+        self._denial_window = timedelta(seconds=denial_window_seconds)
+        self._denials: dict[tuple[str, str, str, str], _DenialWindow] = {}
+        self._denials_lock = threading.Lock()
+        self._control: AuditLog | None = None
+        self._control_lock = threading.Lock()
+
+    # ------------------------------------------------------------- refusals
+    def _record_denial(self, log: AuditLog, type_: str, actor: str, what: str, **data: Any) -> None:
+        """Write a refusal, coalescing repeats per chain, principal, kind (`type_` and `what`,
+        e.g. the action or the reason) and time window."""
+        key = (log.run_id, actor, type_, what)
+        now = self._clock()
+        with self._denials_lock:
+            window = self._denials.get(key)
+            if window is not None and now - window.opened < self._denial_window:
+                window.repeats += 1
+                return
+            not_written = window.repeats if window is not None else 0
+            self._denials[key] = _DenialWindow(now)
+        log.append(type_, actor, repeats_not_recorded=not_written, **data)
+
+    def _flush_denials(self, log: AuditLog) -> None:
+        """Before a chain is sealed, write the refusals counted but not yet written."""
+        with self._denials_lock:
+            pending = [(k, w) for k, w in self._denials.items() if k[0] == log.run_id]
+            for k, _ in pending:
+                del self._denials[k]
+        for (_, actor, type_, what), window in pending:
+            if window.repeats:
+                log.append(type_, actor, coalesced=what, repeats_not_recorded=window.repeats)
+
+    def control_log(self) -> AuditLog:
+        """The engine's own chain for events that concern no single run: the global Andon
+        and its refusals. Created on first use, signed like run chains."""
+        with self._control_lock:
+            if self._control is None:
+                log = AuditLog(
+                    f"control-{uuid.uuid4().hex[:12]}",
+                    self._store,
+                    clock=self._clock,
+                    simulated=self._simulated,
+                    key=self._audit_key,
+                )
+                log.append("run.started", SYSTEM.id, line=CONTROL_LINE, control=True)
+                self._control = log
+            return self._control
+
+    @property
+    def control_chain_id(self) -> str | None:
+        return self._control.run_id if self._control is not None else None
+
+    def check_can_start(self, principal: Principal) -> None:
+        """The checks `start` makes on who starts a run, so a host can make them before it
+        prepares anything (raises PermissionDenied)."""
+        if principal.kind is PrincipalKind.AGENT:
+            raise PermissionDenied("agents cannot start runs")
+        self._authenticate(principal)
 
     def _authenticate(self, principal: Principal) -> None:
         """With a directory configured, only registered identities are accepted."""
@@ -211,15 +284,22 @@ class Engine:
         triggered_by: Principal,
         initial: Mapping[str, Any] | None = None,
         run_id: str | None = None,
+        handlers: Mapping[str, Handler] | None = None,
+        llm: LLMAdapter | None = None,
+        simulated: bool | None = None,
     ) -> Run:
-        if triggered_by.kind is PrincipalKind.AGENT:
-            raise PermissionDenied("agents cannot start runs")
-        self._authenticate(triggered_by)
+        """Start a run. `handlers`, `llm` and `simulated` replace the engine's own for this run
+        only, so one engine (one directory, one global Andon, one audit store) can host runs
+        that each need their own workspace or stateful model adapter, and the audit chain of
+        a simulated run is flagged as such even when the engine also hosts real ones."""
+        self.check_can_start(triggered_by)
         line = LineDef.from_dict(
             line.model_dump()
         )  # never trust an object that may have been altered
+        run_handlers = dict(handlers) if handlers is not None else None
+        available = run_handlers if run_handlers is not None else self._handlers
         missing = sorted(
-            {s.handler for s in line.stations if s.handler and s.handler not in self._handlers}
+            {s.handler for s in line.stations if s.handler and s.handler not in available}
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
@@ -228,7 +308,11 @@ class Engine:
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
         audit = AuditLog(
-            rid, self._store, clock=self._clock, simulated=self._simulated, key=self._audit_key
+            rid,
+            self._store,
+            clock=self._clock,
+            simulated=self._simulated if simulated is None else simulated,
+            key=self._audit_key,
         )
         run = Run(
             id=rid,
@@ -238,6 +322,8 @@ class Engine:
             audit=audit,
             budget_usd=line.budget_usd,
             line_fingerprint=line.fingerprint(),
+            handlers=run_handlers,
+            llm=llm,
         )
         audit.append(
             "run.started",
@@ -340,7 +426,8 @@ class Engine:
                 llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st),
             )
             assert st.handler is not None  # noqa: S101  (guaranteed by the line validator)
-            outputs = self._handlers[st.handler](ctx)
+            handlers = run.handlers if run.handlers is not None else self._handlers
+            outputs = handlers[st.handler](ctx)
             if self._stopped(run):  # a handler may have swallowed LineStopped; commit nothing
                 raise LineStopped("the Andon was pulled while the station ran")
             if not outputs:
@@ -463,8 +550,13 @@ class Engine:
             elif any(run.artifacts.get(a).edited_by == principal.id for a in request.artifact_ids):
                 reason = "the person who edited an artifact cannot approve their own edit"
             if reason:
-                run.audit.append(
-                    "gate.decision_denied", principal.id, gate=request.gate_id, reason=reason
+                self._record_denial(
+                    run.audit,
+                    "gate.decision_denied",
+                    principal.id,
+                    reason,
+                    gate=request.gate_id,
+                    reason=reason,
                 )
                 raise PermissionDenied(reason)
             if run.status is RunStatus.STOPPED or self._stopped(run):
@@ -489,16 +581,19 @@ class Engine:
             if seen_sha256 is not None and dict(seen_sha256) != request.content_sha256:
                 raise MagisterError("the content changed since the human looked at it")
 
+            # Plan the outcome without changing anything, write the audit records, and only
+            # then apply it: if the chain cannot be written, the run is left as it was.
+            new_status = {
+                Decision.REJECT: ArtifactStatus.REJECTED,
+                Decision.APPROVE: ArtifactStatus.APPROVED,
+                Decision.EDIT: ArtifactStatus.APPROVED,  # artifacts not edited are approved
+            }[decision]
+            planned: dict[str, Artifact] = {}
             resulting: list[str] = []
             for aid in request.artifact_ids:
                 artifact = run.artifacts.get(aid)
-                if decision is Decision.REJECT:
-                    artifact.status = ArtifactStatus.REJECTED
-                    artifact.decided_by, artifact.note = principal.id, note
-                elif aid in edits:
-                    artifact.status = ArtifactStatus.SUPERSEDED
-                    artifact.decided_by, artifact.note = principal.id, note
-                    new = run.artifacts.add(
+                if decision is Decision.EDIT and aid in edits:
+                    new = run.artifacts.prepare(
                         station_id=artifact.station_id,
                         name=artifact.name,
                         payload=edits[aid],
@@ -507,18 +602,18 @@ class Engine:
                         derived_from=(aid,),
                         edited_by=principal.id,
                     )
+                    planned[aid] = new
                     resulting.append(new.id)
-                    run.audit.append(
-                        "artifact.edited",
-                        principal.id,
-                        artifact=new.id,
-                        replaces=aid,
-                        content_sha256=new.content_hash,
-                    )
-                else:
-                    artifact.status = ArtifactStatus.APPROVED
-                    artifact.decided_by, artifact.note = principal.id, note
+                elif decision is not Decision.REJECT:
                     resulting.append(aid)
+            for aid, new in planned.items():
+                run.audit.append(
+                    "artifact.edited",
+                    principal.id,
+                    artifact=new.id,
+                    replaces=aid,
+                    content_sha256=new.content_hash,
+                )
             run.audit.append(
                 "gate.decided",
                 principal.id,
@@ -530,6 +625,12 @@ class Engine:
                 resulting=resulting,
                 note=note,
             )
+            for aid in request.artifact_ids:
+                artifact = run.artifacts.get(aid)
+                artifact.status = ArtifactStatus.SUPERSEDED if aid in planned else new_status
+                artifact.decided_by, artifact.note = principal.id, note
+            for new in planned.values():
+                run.artifacts.insert(new)
             telemetry.gate_decisions.add(1, {"gate": request.gate_id, "decision": decision.value})
 
             run.pending_gate = None
@@ -548,11 +649,19 @@ class Engine:
             return self.advance(run)
 
     # ------------------------------------------------------------------ Andon
+    @property
+    def global_andon(self) -> AndonState | None:
+        """The line-wide Andon, if one is pulled (a copy: changing it changes nothing)."""
+        andon = self._global_andon
+        return None if andon is None else AndonState(andon.reason, andon.by, andon.automatic)
+
     def _stopped(self, run: Run) -> bool:
         return run.andon is not None or self._global_andon is not None
 
     def _halt(self, run: Run) -> None:
-        if run.status in TERMINAL or run.status is RunStatus.STOPPED:
+        # Not if the stop was released meanwhile (a global pull racing a global release would
+        # otherwise leave a run STOPPED with no Andon anywhere, and nothing could resume it).
+        if run.status in TERMINAL or run.status is RunStatus.STOPPED or not self._stopped(run):
             return
         run.resume_status = run.status
         run.status = RunStatus.STOPPED
@@ -566,10 +675,31 @@ class Engine:
         )
         telemetry.andon_pulled.add(1, {"automatic": True, "reason": reason})
 
+    def _require_andon(self, run: Run | None, principal: Principal, permission: Permission) -> None:
+        """Refuse and record the refusal, like gate decisions: in the run's chain, or once in
+        the engine's control chain for the global Andon (not once per live run)."""
+        if principal.has(permission):
+            return
+        if run is None:
+            log: AuditLog | None = self.control_log()
+        else:
+            log = run.audit if run.status not in TERMINAL else None
+        if log is not None:
+            self._record_denial(
+                log,
+                "andon.denied",
+                principal.id,
+                permission.value,
+                action=permission.value,
+                scope="run" if run is not None else "global",
+                reason="role does not allow this Andon action",
+            )
+        principal.require(permission)  # raises PermissionDenied
+
     def pull_andon(self, run: Run, principal: Principal, reason: str) -> Run:
         """Stop one run (managers and architects). Takes effect at the next check at the latest."""
         self._authenticate(principal)
-        principal.require(Permission.PULL_ANDON)
+        self._require_andon(run, principal, Permission.PULL_ANDON)
         if run.status in TERMINAL:
             raise MagisterError("the run has already ended")
         run.andon = AndonState(reason=reason, by=principal.id, automatic=False)
@@ -588,47 +718,72 @@ class Engine:
     ) -> Run:
         """Resume a stopped run. Needs a human; a budget stop needs extra budget to move on."""
         self._authenticate(principal)
-        principal.require(Permission.RELEASE_ANDON)
+        self._require_andon(run, principal, Permission.RELEASE_ANDON)
         with run.lock:
             if run.andon is None:
                 raise MagisterError("this run has no Andon pulled")
             if run.andon.reason == "budget_exceeded" and not extra_budget_usd:
                 raise MagisterError("a budget stop can only be released with extra_budget_usd")
+            budget = run.budget_usd
             if extra_budget_usd is not None:
                 if extra_budget_usd <= 0:
                     raise MagisterError("extra budget must be positive")
-                run.budget_usd = max(run.budget_usd or 0.0, run.cost_usd) + extra_budget_usd
-            run.audit.append(
+                budget = max(run.budget_usd or 0.0, run.cost_usd) + extra_budget_usd
+            run.audit.append(  # first the record; nothing changes if it cannot be written
                 "andon.released",
                 principal.id,
                 reason=reason,
                 extra_budget_usd=extra_budget_usd,
-                budget_usd=run.budget_usd,
+                budget_usd=budget,
             )
+            run.budget_usd = budget
             run.andon = None
             return self._resume(run)
 
     def pull_global_andon(self, principal: Principal, reason: str) -> None:
+        """Stop every run. Recorded first in the control chain (nothing changes if that fails),
+        then in each live run's chain as it is stopped."""
         self._authenticate(principal)
-        principal.require(Permission.PULL_ANDON)
+        self._require_andon(None, principal, Permission.PULL_ANDON)
+        self.control_log().append("andon.pulled", principal.id, scope="global", reason=reason)
         self._global_andon = AndonState(reason=reason, by=principal.id, automatic=False)
-        for run in self._runs:
+        failed = []
+        for run in list(self._runs):
             if run.status not in TERMINAL:
-                run.audit.append(
-                    "andon.pulled", principal.id, scope="global", automatic=False, reason=reason
-                )
+                try:
+                    run.audit.append(
+                        "andon.pulled", principal.id, scope="global", automatic=False, reason=reason
+                    )
+                except Exception:  # its chain cannot be written; the global flag still stops it
+                    failed.append(run.id)
                 self._halt_if_idle(run)
         telemetry.andon_pulled.add(1, {"automatic": False, "reason": reason})
+        if failed:
+            raise AuditIntegrityError(f"stopped, but could not record it in: {', '.join(failed)}")
 
     def release_global_andon(self, principal: Principal, reason: str) -> None:
+        """Resume runs stopped only by the global Andon. Recorded first in the control chain;
+        a run is resumed only after its own release record is written."""
         self._authenticate(principal)
-        principal.require(Permission.RELEASE_ANDON)
+        self._require_andon(None, principal, Permission.RELEASE_ANDON)
+        if self._global_andon is None:
+            raise MagisterError("the global Andon is not pulled")
+        self.control_log().append("andon.released", principal.id, scope="global", reason=reason)
         self._global_andon = None
-        for run in self._runs:
+        failed = []
+        for run in list(self._runs):
             with run.lock:
                 if run.status is RunStatus.STOPPED and run.andon is None:
-                    run.audit.append("andon.released", principal.id, scope="global", reason=reason)
+                    try:
+                        run.audit.append(
+                            "andon.released", principal.id, scope="global", reason=reason
+                        )
+                    except Exception:  # left stopped: its chain says it never resumed
+                        failed.append(run.id)
+                        continue
                     self._resume(run)
+        if failed:
+            raise AuditIntegrityError(f"released, but these runs stay stopped: {failed}")
 
     def _halt_if_idle(self, run: Run) -> None:
         """Halt now unless a station is executing; that one halts at its next check."""
@@ -648,6 +803,7 @@ class Engine:
 
     # --------------------------------------------------------------- finishing
     def _finish(self, run: Run, status: RunStatus, reason: str) -> None:
+        self._flush_denials(run.audit)
         run.status = status
         run.end_reason = reason
         run.audit.append(

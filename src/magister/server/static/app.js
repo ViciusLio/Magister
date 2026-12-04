@@ -1,0 +1,950 @@
+/* Magister Control Room: one page, vanilla JS, no build step.
+ *
+ * Safety rules for this file (enforced by tests/server/test_frontend.py):
+ * - every value that comes from the server is inserted as text (textContent, text nodes,
+ *   setAttribute on a fixed allow-list), never parsed as HTML;
+ * - no innerHTML, outerHTML, insertAdjacentHTML, document.write, eval or Function;
+ * - the server decides every permission: hidden buttons are only a convenience.
+ */
+"use strict";
+
+(() => {
+  const I18N = window.MAGISTER_I18N;
+  const POLL_MS = 5000;
+  const state = {
+    me: null,
+    csrf: null,
+    lang: "en",
+    lines: null,
+    seq: 0,
+    view: "",
+    busy: false,
+    polling: false,
+    timeline: { run: "", offset: 0, types: "" },
+  };
+  const TIMELINE_PAGE = 200;
+  const TIMELINE_FILTERS = [
+    ["", "filter_all"],
+    ["gate.", "filter_gates"],
+    ["andon.,run.halted", "filter_andon"],
+    ["gate.decision_denied,andon.denied", "filter_denials"],
+    ["llm.", "filter_models"],
+  ];
+
+  // ------------------------------------------------------------------ storage
+  function load(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+  function save(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (_) {
+      /* private mode: the preference is simply not kept */
+    }
+  }
+
+  // --------------------------------------------------------------------- i18n
+  function pickLang() {
+    const saved = load("magister.lang");
+    if (saved && Object.prototype.hasOwnProperty.call(I18N, saved)) return saved;
+    const wanted = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
+    for (const tag of wanted) {
+      const code = String(tag).slice(0, 2).toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(I18N, code)) return code;
+    }
+    return "en";
+  }
+  function t(key) {
+    const table = I18N[state.lang] || I18N.en;
+    if (Object.prototype.hasOwnProperty.call(table, key)) return table[key];
+    if (Object.prototype.hasOwnProperty.call(I18N.en, key)) return I18N.en[key];
+    return key;
+  }
+  function applyStatic() {
+    document.documentElement.lang = state.lang;
+    document.title = "Magister " + t("app_sub");
+    for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+    for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(el.dataset.i18nLabel));
+    $("lang").value = state.lang;
+  }
+
+  // ---------------------------------------------------------------------- DOM
+  const $ = (id) => document.getElementById(id);
+  const PROPS = new Set(["value", "checked", "disabled", "hidden", "required", "selected", "open", "rows", "maxLength", "readOnly", "spellcheck"]);
+  const ATTRS = new Set(["id", "href", "type", "for", "name", "role", "title", "lang", "min", "max", "step", "low", "high", "optimum",
+    "inputmode", "autocomplete", "placeholder", "tabindex", "aria-label", "aria-live", "aria-current", "aria-describedby",
+    "aria-labelledby", "aria-invalid", "aria-expanded", "aria-controls", "colspan", "scope", "datetime", "translate"]);
+
+  /** Build an element. Strings always become text nodes; unknown attributes are refused. */
+  function h(tag, props, ...children) {
+    const el = document.createElement(tag);
+    if (props) {
+      for (const [key, value] of Object.entries(props)) {
+        if (value === null || value === undefined || value === false) continue;
+        if (key === "class") el.className = value;
+        else if (key === "text") el.textContent = String(value);
+        else if (key === "on") for (const [ev, fn] of Object.entries(value)) el.addEventListener(ev, fn);
+        else if (key === "data") for (const [k, v] of Object.entries(value)) el.dataset[k] = String(v);
+        else if (PROPS.has(key)) el[key] = value;
+        else if (ATTRS.has(key)) {
+          if (key === "href" && !String(value).startsWith("#/")) throw new Error("only internal links");
+          el.setAttribute(key, value === true ? "" : String(value));
+        } else throw new Error("refused attribute " + key);
+      }
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child === null || child === undefined || child === false) continue;
+      el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return el;
+  }
+  const enc = encodeURIComponent;
+  const link = (path, ...children) => h("a", { href: "#/" + path.map(enc).join("/") }, ...children);
+  const money = (n) => (typeof n === "number" && isFinite(n) ? "$" + n.toFixed(4) : "–");
+  const short = (hash) => (typeof hash === "string" && hash.length > 16 ? hash.slice(0, 12) + "…" : String(hash));
+  function when(ts) {
+    if (!ts) return "–";
+    const d = new Date(ts);
+    return isNaN(d.getTime()) ? String(ts) : d.toLocaleString(state.lang === "it" ? "it-IT" : "en-GB");
+  }
+  function statusText(status) {
+    const key = "st_" + status;
+    const text = t(key);
+    return text === key ? String(status) : text;
+  }
+  function chip(text, kind) {
+    return h("span", { class: "chip" + (kind ? " chip-" + kind : "") }, text);
+  }
+  function statusChip(status) {
+    const kind = { completed: "ok", running: "info", awaiting_gate: "wait", stopped: "bad", rejected: "warn", failed: "bad", interrupted: "warn" }[status];
+    return chip(statusText(status), kind || "");
+  }
+  function roleText(p) {
+    if (!p) return "";
+    if (p.kind !== "human") return t("kind_" + p.kind);
+    return t("role_" + p.role);
+  }
+  const can = (perm) => !!(state.me && state.me.permissions.includes(perm));
+
+  function toast(text, kind) {
+    const el = $("toast");
+    el.textContent = text;
+    el.className = "toast" + (kind ? " toast-" + kind : "");
+    el.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => {
+      el.hidden = true;
+    }, 4000);
+  }
+  function alertBox(message) {
+    return h("p", { class: "error", role: "alert" }, message);
+  }
+
+  // ---------------------------------------------------------------------- API
+  class ApiError extends Error {
+    constructor(status, code, message) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  }
+  async function api(method, path, body) {
+    const headers = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
+    if (state.polling) headers["X-Magister-Poll"] = "1"; // background refresh: no session renewal
+    let res;
+    try {
+      res = await fetch("/api/v1" + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+      });
+    } catch (_) {
+      throw new ApiError(0, "network", t("err_network"));
+    }
+    if (res.status === 204) return null;
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = data && data.error ? data.error : { code: "http_" + res.status, message: res.statusText };
+      if (res.status === 401 && path !== "/session") signedOut();
+      throw new ApiError(res.status, String(err.code), String(err.message));
+    }
+    return data;
+  }
+
+  async function sha256hex(text) {
+    const bytes = new TextEncoder().encode(text);
+    const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  const cryptoReady = () => !!(window.isSecureContext && window.crypto && window.crypto.subtle);
+
+  /** Indent canonical JSON text without parsing it, so numbers are shown exactly as stored. */
+  function prettyJson(text) {
+    let out = "";
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    const pad = (n) => "\n" + "  ".repeat(n);
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (inString) {
+        out += c;
+        if (escaped) escaped = false;
+        else if (c === "\\") escaped = true;
+        else if (c === '"') inString = false;
+        continue;
+      }
+      if (c === '"') {
+        inString = true;
+        out += c;
+      } else if (c === "{" || c === "[") {
+        const next = text[i + 1];
+        if ((c === "{" && next === "}") || (c === "[" && next === "]")) {
+          out += c + next;
+          i++;
+        } else {
+          depth++;
+          out += c + pad(depth);
+        }
+      } else if (c === "}" || c === "]") {
+        depth = Math.max(0, depth - 1);
+        out += pad(depth) + c;
+      } else if (c === ",") out += "," + pad(depth);
+      else if (c === ":") out += ": ";
+      else out += c;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ session
+  function signedOut() {
+    state.me = null;
+    state.csrf = null;
+    renderChrome();
+    renderLogin(t("err_401"));
+  }
+
+  function renderChrome() {
+    const who = $("who");
+    const signedIn = !!state.me;
+    $("tabs").hidden = !signedIn;
+    $("logout").hidden = !signedIn;
+    who.hidden = !signedIn;
+    who.replaceChildren();
+    if (signedIn) {
+      const p = state.me.principal;
+      who.append(h("span", { class: "sr-only" }, t("signed_in_as") + " "), h("strong", null, p.id), " · ", roleText(p));
+    }
+    const linesTab = document.querySelector('[data-view="lines"]');
+    if (linesTab) linesTab.hidden = !can("edit_line");
+  }
+
+  function renderLogin(message) {
+    state.view = "login";
+    const input = h("input", { id: "token", type: "password", autocomplete: "off", required: true, spellcheck: false, maxLength: 512 });
+    const error = h("p", { class: "error", role: "alert", hidden: !message }, message || "");
+    const form = h(
+      "form",
+      { class: "card narrow", on: { submit: onSubmit } },
+      h("h1", null, t("sign_in_title")),
+      h("p", { class: "muted" }, t("sign_in_text")),
+      h("label", { for: "token" }, t("token")),
+      input,
+      error,
+      h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, t("sign_in")))
+    );
+    async function onSubmit(ev) {
+      ev.preventDefault();
+      const token = input.value.trim();
+      if (!token) return;
+      try {
+        const me = await api("POST", "/session", { token });
+        input.value = "";
+        state.me = me;
+        state.csrf = me.csrf_token;
+        renderChrome();
+        if (!location.hash || location.hash === "#/") location.hash = "#/runs";
+        else route();
+      } catch (err) {
+        input.value = "";
+        error.textContent = err.message;
+        error.hidden = false;
+      }
+    }
+    $("main").replaceChildren(form);
+    input.focus();
+  }
+
+  async function signOut() {
+    try {
+      await api("DELETE", "/session");
+    } catch (_) {
+      /* the session may already be gone */
+    }
+    state.me = null;
+    state.csrf = null;
+    renderChrome();
+    renderLogin("");
+  }
+
+  // ------------------------------------------------------------------- router
+  function parseHash() {
+    const raw = (location.hash || "#/runs").replace(/^#\/?/, "");
+    try {
+      return raw.split("/").filter(Boolean).map(decodeURIComponent);
+    } catch (_) {
+      return ["runs"];
+    }
+  }
+
+  async function route() {
+    if (!state.me) return;
+    const [view, id] = parseHash();
+    const seq = ++state.seq;
+    const views = { runs: renderRuns, gates: id ? renderGate : renderGates, andon: renderAndon, lines: renderLines };
+    const key = view === "runs" && id ? "run" : view === "gates" && id ? "gate" : views[view] ? view : "runs";
+    state.view = key;
+    for (const a of document.querySelectorAll("#tabs a")) {
+      if (a.dataset.view === (key === "run" ? "runs" : key === "gate" ? "gates" : key)) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+    const render = key === "run" ? renderRun : views[key === "gate" ? "gates" : key] || renderRuns;
+    const main = $("main");
+    if (!main.firstChild || main.dataset.view !== key + ":" + (id || "")) {
+      main.replaceChildren(h("p", { class: "muted" }, t("loading")));
+    }
+    main.dataset.view = key + ":" + (id || "");
+    try {
+      const content = await render(id);
+      if (seq !== state.seq) return; // a newer navigation won
+      main.replaceChildren(content);
+    } catch (err) {
+      if (seq !== state.seq || err.status === 401) return;
+      main.replaceChildren(
+        h("section", { class: "card" }, h("h1", null, t("error")), alertBox(err.message),
+          h("div", { class: "actions" }, h("button", { type: "button", on: { click: () => route() } }, t("retry"))))
+      );
+    }
+    refreshGateCount();
+  }
+
+  async function refreshGateCount() {
+    if (!state.me) return;
+    try {
+      const gates = await api("GET", "/gates");
+      const el = $("gate-count");
+      el.textContent = String(gates.length);
+      el.hidden = gates.length === 0;
+      const andon = await api("GET", "/andon");
+      const banner = $("global-andon");
+      banner.hidden = !andon.global_andon;
+      banner.replaceChildren();
+      if (andon.global_andon) {
+        banner.append(h("strong", null, t("global_on")), " — ", andon.global_andon.reason, " (", t("by"), " ", andon.global_andon.by, ")");
+      }
+    } catch (_) {
+      /* shown on the next navigation */
+    }
+  }
+
+  async function poll() {
+    if (document.hidden || !state.me || state.busy || state.polling) return;
+    if ($("confirm").open) return;
+    const active = document.activeElement;
+    if (active && $("main").contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    state.polling = true;
+    try {
+      if (["runs", "gates", "andon", "run"].includes(state.view)) await route();
+      else await refreshGateCount();
+    } finally {
+      state.polling = false;
+    }
+  }
+
+  // Characters that are invisible or change text direction can make a reviewer read something
+  // other than what is stored. Show them as visible escapes (the hash still covers the original).
+  const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB]|\uDB40[\uDC00-\uDDEF]/g;
+  function countHidden(text) {
+    const found = String(text).match(HIDDEN);
+    return found ? found.length : 0;
+  }
+  function visibleText(text) {
+    const value = String(text);
+    const nodes = [];
+    let last = 0;
+    for (const match of value.matchAll(HIDDEN)) {
+      if (match.index > last) nodes.push(document.createTextNode(value.slice(last, match.index)));
+      const code = match[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+      nodes.push(h("span", { class: "hidden-char", title: t("hidden_char") }, "\\u{" + code + "}"));
+      last = match.index + match[0].length;
+    }
+    if (last < value.length) nodes.push(document.createTextNode(value.slice(last)));
+    return nodes;
+  }
+
+  // --------------------------------------------------------------------- runs
+  function costMeter(run) {
+    const budget = run.budget_usd;
+    const wrap = h("div", { class: "cost" });
+    const label = h("span", { class: "cost-label" }, t("cost"), ": ", h("strong", null, money(run.cost_usd)), " / ", budget ? money(budget) + " " + t("budget") : t("no_budget"));
+    wrap.append(label);
+    if (budget) {
+      const meter = h("meter", { min: 0, max: budget, low: budget * 0.7, high: budget * 0.9, optimum: 0, "aria-label": t("cost") });
+      meter.value = Math.min(run.cost_usd, budget);
+      wrap.append(meter);
+    }
+    return wrap;
+  }
+
+  function runCard(run) {
+    const title = link(["runs", run.id], run.id);
+    const card = h(
+      "article",
+      { class: "card run" + (run.andon ? " has-andon" : "") },
+      h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
+      h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
+      h("div", { class: "chips" }, run.simulated ? chip(t("simulated"), "sim") : null, run.live ? null : chip(t("history"), "warn")),
+      costMeter(run)
+    );
+    if (run.andon) {
+      card.append(h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")"));
+    }
+    if (run.pending_gate) {
+      card.append(
+        h("p", { class: "row spread" }, h("span", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id)),
+          link(["gates", run.id], t("review")))
+      );
+    }
+    if (run.end_reason && !run.pending_gate) card.append(h("p", { class: "muted small" }, run.end_reason));
+    return card;
+  }
+
+  async function startForm() {
+    if (!state.lines) state.lines = await api("GET", "/lines");
+    if (!state.me || state.me.principal.kind === "agent") return null;
+    if (!state.lines.length) return h("section", { class: "card" }, h("h2", null, t("start_title")), h("p", { class: "muted" }, t("no_lines")));
+    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, l.title + (l.simulated ? " (" + t("simulated") + ")" : ""))));
+    const error = h("p", { class: "error", role: "alert", hidden: true });
+    const button = h("button", { type: "submit", class: "primary" }, t("start"));
+    return h(
+      "form",
+      {
+        class: "card",
+        on: {
+          submit: async (ev) => {
+            ev.preventDefault();
+            button.disabled = true;
+            state.busy = true;
+            try {
+              const run = await api("POST", "/runs", { line: select.value });
+              toast(t("started") + ": " + run.id, "ok");
+              location.hash = "#/runs/" + enc(run.id);
+            } catch (err) {
+              error.textContent = err.message;
+              error.hidden = false;
+            } finally {
+              button.disabled = false;
+              state.busy = false;
+            }
+          },
+        },
+      },
+      h("h2", null, t("start_title")),
+      h("label", { for: "start-line" }, t("line")),
+      h("div", { class: "row" }, select, button),
+      error
+    );
+  }
+
+  async function renderRuns() {
+    const [runs, form] = await Promise.all([api("GET", "/runs"), startForm()]);
+    return h(
+      "div",
+      null,
+      form,
+      h("h1", null, t("runs_title")),
+      runs.length ? h("div", { class: "grid" }, runs.map(runCard)) : h("p", { class: "muted" }, t("no_runs"))
+    );
+  }
+
+  // ---------------------------------------------------------------- run detail
+  function dataSummary(data) {
+    const list = h("dl", { class: "kv" });
+    for (const [key, value] of Object.entries(data || {})) {
+      let text;
+      if (typeof value === "string") text = /^[0-9a-f]{64}$/.test(value) ? short(value) : value;
+      else if (value === null || typeof value !== "object") text = String(value);
+      else if (Array.isArray(value)) text = value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(", ");
+      else text = Object.entries(value).map(([k, v]) => k + "=" + (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? short(v) : JSON.stringify(v))).join(", ");
+      if (text.length > 400) text = text.slice(0, 400) + "…";
+      list.append(h("dt", null, visibleText(key)), h("dd", null, text ? visibleText(text) : "–"));
+    }
+    return list;
+  }
+
+  function verifyCard(runId, result) {
+    const box = h("section", { class: "card" }, h("h2", null, t("verify_title")));
+    const body = h("div", null);
+    function show(v) {
+      body.replaceChildren(
+        ...[h("p", { class: v.ok ? "ok-text" : "error" }, v.ok ? "✔ " + t("verify_ok") : "✖ " + t("verify_fail")),
+        v.error ? alertBox(v.error) : null,
+        h("p", { class: "muted small" }, String(v.records), " ", t("records"), " · ", t("head"), " ", h("span", { class: "mono", title: v.head || "" }, v.head ? short(v.head) : "–"), " · ", v.sealed ? t("sealed") : t("open_chain")),
+        h("p", { class: "muted small" }, v.anchored ? t("anchored") : t("not_anchored"))].filter(Boolean)
+      );
+    }
+    show(result);
+    const again = h("button", {
+      type: "button",
+      on: {
+        click: async () => {
+          again.disabled = true;
+          try {
+            show(await api("GET", "/runs/" + enc(runId) + "/audit/verify"));
+          } catch (err) {
+            body.replaceChildren(alertBox(err.message));
+          } finally {
+            again.disabled = false;
+          }
+        },
+      },
+    }, t("verify_again"));
+    box.append(body, h("div", { class: "actions" }, again));
+    return box;
+  }
+
+  function andonButtons(run, after) {
+    const box = h("div", { class: "actions" });
+    if (!run.live || ["completed", "rejected", "failed"].includes(run.status)) return box;
+    if (run.andon && can("release_andon")) {
+      box.append(h("button", { type: "button", class: "primary", on: { click: () => releaseRun(run, after) } }, t("release_run")));
+    } else if (!run.andon && can("pull_andon")) {
+      box.append(h("button", { type: "button", class: "danger", on: { click: () => stopRun(run, after) } }, "⛔ ", t("stop_run")));
+    }
+    return box;
+  }
+
+  function timelineControls(run) {
+    const select = h("select", { id: "timeline-filter", on: { change: () => {
+      state.timeline.types = select.value;
+      state.timeline.offset = 0;
+      route();
+    } } }, TIMELINE_FILTERS.map(([value, key]) => h("option", { value, selected: value === state.timeline.types }, t(key))));
+    const first = run.timeline_total ? run.timeline_offset + 1 : 0;
+    const last = run.timeline_offset + run.timeline.length;
+    const move = (offset) => () => {
+      state.timeline.offset = Math.max(0, offset);
+      route();
+    };
+    return h("div", { class: "row spread timeline-controls" },
+      h("label", { for: "timeline-filter", class: "sr-only" }, t("filter")),
+      select,
+      h("span", { class: "muted small" }, first + "–" + last + " / " + run.timeline_total),
+      h("span", { class: "row" },
+        h("button", { type: "button", disabled: run.timeline_offset === 0, on: { click: move(run.timeline_offset - TIMELINE_PAGE) } }, "‹ " + t("previous")),
+        h("button", { type: "button", disabled: run.timeline_next === null, on: { click: move(run.timeline_next || 0) } }, t("next") + " ›")));
+  }
+
+  async function renderRun(runId) {
+    if (state.timeline.run !== runId) state.timeline = { run: runId, offset: 0, types: "" };
+    const query = "?offset=" + state.timeline.offset + "&limit=" + TIMELINE_PAGE + "&types=" + enc(state.timeline.types);
+    const [run, verify] = await Promise.all([api("GET", "/runs/" + enc(runId) + query), api("GET", "/runs/" + enc(runId) + "/audit/verify")]);
+    const summary = h(
+      "section",
+      { class: "card" },
+      h("div", { class: "row spread" }, h("h1", { class: "mono break" }, run.id), statusChip(run.status)),
+      h("dl", { class: "kv" },
+        h("dt", null, t("line")), h("dd", null, run.line_title),
+        h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
+        h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
+        run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, run.end_reason)] : null),
+      h("div", { class: "chips" }, run.simulated ? chip(t("simulated"), "sim") : null, run.live ? null : chip(t("history"), "warn")),
+      costMeter(run),
+      run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
+      run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
+      andonButtons(run, () => route())
+    );
+    const costs = h("section", { class: "card" }, h("h2", null, t("costs_title")));
+    if (run.costs.length) {
+      costs.append(
+        h("div", { class: "table-wrap" },
+          h("table", null,
+            h("thead", null, h("tr", null, h("th", { scope: "col" }, t("station")), h("th", { scope: "col" }, t("model")), h("th", { scope: "col" }, t("calls")), h("th", { scope: "col" }, t("tokens")), h("th", { scope: "col" }, t("cost")))),
+            h("tbody", null, run.costs.map((c) => h("tr", null, h("td", { class: "mono" }, c.station), h("td", null, c.model), h("td", { class: "num" }, String(c.calls)), h("td", { class: "num" }, c.tokens_in + " / " + c.tokens_out), h("td", { class: "num" }, money(c.cost_usd)))))))
+      );
+    } else costs.append(h("p", { class: "muted" }, t("no_costs")));
+    const timeline = h(
+      "section",
+      { class: "card" },
+      h("h2", null, t("timeline_title")),
+      timelineControls(run),
+      h("ol", { class: "timeline" },
+        run.timeline.map((r) =>
+          h("li", { class: "event ev-" + r.type.split(".")[0] },
+            h("div", { class: "row spread" }, h("span", { class: "mono" }, "#" + r.seq + " " + r.type), h("time", { datetime: r.ts, class: "muted small" }, when(r.ts))),
+            h("p", { class: "small" }, t("by"), " ", h("strong", null, r.actor), r.simulated ? " · " + t("simulated") : ""),
+            dataSummary(r.data))))
+    );
+    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, verifyCard(run.id, verify), costs, timeline);
+  }
+
+  // -------------------------------------------------------------------- gates
+  async function renderGates() {
+    const gates = await api("GET", "/gates");
+    return h(
+      "div",
+      null,
+      h("h1", null, t("gates_title")),
+      can("decide_gate") ? null : h("p", { class: "note" }, t("no_decide")),
+      gates.length
+        ? h("div", { class: "grid" }, gates.map((g) =>
+          h("article", { class: "card" },
+            h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), g.simulated ? chip(t("simulated"), "sim") : null),
+            h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
+            h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
+            h("div", { class: "actions" }, link(["gates", g.run_id], t("review"))))))
+        : h("p", { class: "muted" }, t("no_gates"))
+    );
+  }
+
+  function provenance(a) {
+    const chips = h("div", { class: "chips" });
+    if (a.ai_generated) chips.append(chip("🤖 " + t("ai_label"), "ai"));
+    if (a.advisory) chips.append(chip(t("advisory_label"), "advisory"));
+    if (a.edited_by) chips.append(chip("✍ " + t("human_label"), "human"));
+    if (!a.ai_generated && !a.edited_by) chips.append(chip(t("tool_label"), ""));
+    chips.append(chip(a.status, ""));
+    return chips;
+  }
+
+  function artifactCard(a, opts) {
+    const card = h("article", { class: "card artifact" + (a.ai_generated ? " is-ai" : "") });
+    card.append(
+      h("h3", { class: "mono break" }, a.id),
+      provenance(a),
+      a.advisory ? h("p", { class: "advisory-text" }, t("advisory_text")) : a.ai_generated && opts.review ? h("p", { class: "advisory-text" }, t("ai_proposal")) : null,
+      h("dl", { class: "kv" },
+        h("dt", null, t("station")), h("dd", null, h("span", { class: "mono" }, a.station_id), " (", t("k_" + a.station_kind), ")"),
+        h("dt", null, t("produced_by")), h("dd", { class: "mono" }, a.produced_by),
+        a.edited_by ? [h("dt", null, t("edited_by")), h("dd", { class: "mono" }, a.edited_by)] : null,
+        a.decided_by ? [h("dt", null, t("decided_by")), h("dd", { class: "mono" }, a.decided_by)] : null,
+        h("dt", null, t("hash_server")), h("dd", { class: "mono hash" }, a.content_sha256),
+        opts.review ? [h("dt", null, t("hash_seen")), h("dd", { class: "mono hash" }, a._seen || "–", " ",
+          a._seen === a.content_sha256 && a.intact ? chip("✔ " + t("hash_ok"), "ok") : chip("✖ " + t("hash_bad"), "bad"))] : null)
+    );
+    if (!a.intact) card.append(alertBox(t("not_intact")));
+    if (a.content !== null && a.content !== undefined) {
+      const hidden = countHidden(a.content);
+      if (hidden) card.append(alertBox(t("hidden_warning") + " (" + hidden + ")"));
+      card.append(h("pre", { class: "content", tabindex: 0, "aria-label": a.id }, visibleText(prettyJson(a.content))));
+    } else card.append(h("p", { class: "muted small" }, t("content_hidden")));
+    return card;
+  }
+
+  async function renderGate(runId) {
+    let gate;
+    try {
+      gate = await api("GET", "/runs/" + enc(runId) + "/gate");
+    } catch (err) {
+      if (err.status === 404) return h("div", null, h("p", null, link(["gates"], "← " + t("back"))), h("p", { class: "note" }, t("gate_gone")));
+      throw err;
+    }
+    const hashing = cryptoReady();
+    let consistent = hashing;
+    const seen = {};
+    for (const a of gate.artifacts) {
+      a._seen = hashing ? await sha256hex(a.content) : null;
+      seen[a.id] = a._seen;
+      if (a._seen !== a.content_sha256 || !a.intact) consistent = false;
+    }
+    state.view = "gate"; // never auto-refreshed: the content under review must not move
+    const wrap = h("div", null,
+      h("p", null, link(["gates"], "← " + t("back"))),
+      h("section", { class: "card" },
+        h("h1", null, t("gate_title"), ": ", h("span", { class: "mono" }, gate.gate_id)),
+        h("p", { class: "muted" }, gate.line_title, " · ", link(["runs", gate.run_id], gate.run_id), " · ", t("started_by"), " ", gate.triggered_by),
+        h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject)),
+      hashing ? null : alertBox(t("no_crypto")),
+      h("h2", null, t("reviewing")),
+      gate.artifacts.map((a) => artifactCard(a, { review: true })));
+    if (gate.context.length) {
+      wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
+        gate.context.map((a) => artifactCard(a, { review: false }))));
+    }
+    wrap.append(decisionForm(gate, seen, consistent));
+    return wrap;
+  }
+
+  function decisionForm(gate, seen, consistent) {
+    const box = h("section", { class: "card decision", id: "decision" }, h("h2", null, t("decision_title")));
+    if (!can("decide_gate")) {
+      box.append(h("p", { class: "note" }, t("no_decide")));
+      return box;
+    }
+    const note = h("textarea", { id: "note", rows: 3, maxLength: 4000, "aria-describedby": "note-hint" });
+    const error = h("div", { "aria-live": "assertive" });
+    const editors = gate.artifacts.map((a) => ({ id: a.id, original: a.content, area: h("textarea", { class: "mono editor", rows: 14, spellcheck: false, "aria-label": t("edit") + " " + a.id, value: prettyJson(a.content) }) }));
+    const editBox = h("div", { class: "editors", hidden: true },
+      h("p", { class: "note" }, t("edit_hint")),
+      editors.map((e) => h("div", null, h("p", { class: "mono small" }, e.id), e.area)));
+    const buttons = [];
+    const button = (label, cls, handler) => {
+      const b = h("button", { type: "button", class: cls, disabled: !consistent, on: { click: handler } }, label);
+      buttons.push(b);
+      return b;
+    };
+    async function send(body) {
+      error.replaceChildren();
+      buttons.forEach((b) => (b.disabled = true));
+      state.busy = true;
+      try {
+        await api("POST", "/runs/" + enc(gate.run_id) + "/gates/" + enc(gate.request_id) + "/decision", body);
+        toast(t("decided"), "ok");
+        location.hash = "#/runs/" + enc(gate.run_id);
+      } catch (err) {
+        error.replaceChildren(alertBox(err.message));
+        buttons.forEach((b) => (b.disabled = !consistent));
+      } finally {
+        state.busy = false;
+      }
+    }
+    const approve = button("✔ " + t("approve"), "primary", () => send({ decision: "approve", note: note.value, seen_sha256: seen }));
+    const reject = button("✖ " + t("reject"), "danger", () => {
+      if (!note.value.trim()) {
+        note.setAttribute("aria-invalid", "true");
+        error.replaceChildren(alertBox(t("note_required")));
+        note.focus();
+        return;
+      }
+      note.removeAttribute("aria-invalid");
+      send({ decision: "reject", note: note.value, seen_sha256: seen });
+    });
+    const editToggle = button("✍ " + t("edit"), "", () => {
+      editBox.hidden = !editBox.hidden;
+      editToggle.textContent = editBox.hidden ? "✍ " + t("edit") : t("cancel_edit");
+      submitEdit.hidden = editBox.hidden;
+    });
+    const submitEdit = button(t("submit_edit"), "primary", () => {
+      const replacements = {};
+      for (const e of editors) {
+        const text = e.area.value;
+        try {
+          JSON.parse(text); // early feedback only; the server parses the text itself
+        } catch (err) {
+          error.replaceChildren(alertBox(t("invalid_json") + " (" + e.id + ")"));
+          return;
+        }
+        if (text !== prettyJson(e.original)) replacements[e.id] = text;
+      }
+      if (!Object.keys(replacements).length) {
+        error.replaceChildren(alertBox(t("nothing_changed")));
+        return;
+      }
+      send({ decision: "edit", note: note.value, seen_sha256: seen, replacements });
+    });
+    submitEdit.hidden = true;
+    box.append(
+      h("label", { for: "note" }, t("note")),
+      note,
+      h("p", { id: "note-hint", class: "hint" }, t("note_hint")),
+      editBox,
+      error,
+      h("div", { class: "actions decision-actions" }, approve, reject, editToggle, submitEdit)
+    );
+    return box;
+  }
+
+  // -------------------------------------------------------------------- Andon
+  function confirmDialog({ title, text, budget }) {
+    const dialog = $("confirm");
+    const reason = $("confirm-reason");
+    const budgetRow = $("confirm-budget-row");
+    const budgetInput = $("confirm-budget");
+    const error = $("confirm-error");
+    $("confirm-title").textContent = title;
+    $("confirm-text").textContent = text;
+    reason.value = "";
+    budgetInput.value = "";
+    budgetRow.hidden = !budget;
+    $("confirm-budget-hint").textContent = budget && budget.required ? t("budget_needed") : "";
+    budgetInput.required = !!(budget && budget.required);
+    error.hidden = true;
+    return new Promise((resolve) => {
+      const form = $("confirm-form");
+      function cleanup(result) {
+        form.removeEventListener("submit", onSubmit);
+        $("confirm-cancel").removeEventListener("click", onCancel);
+        dialog.removeEventListener("cancel", onCancel);
+        if (dialog.open) dialog.close();
+        resolve(result);
+      }
+      function onSubmit(ev) {
+        ev.preventDefault();
+        const why = reason.value.trim();
+        if (!why) {
+          error.textContent = t("reason_required");
+          error.hidden = false;
+          return;
+        }
+        let extra = null;
+        if (budget && budgetInput.value !== "") extra = Number(budgetInput.value);
+        if (budget && budget.required && !(extra > 0)) {
+          error.textContent = t("budget_needed_short");
+          error.hidden = false;
+          return;
+        }
+        cleanup({ reason: why, extra });
+      }
+      function onCancel(ev) {
+        if (ev) ev.preventDefault();
+        cleanup(null);
+      }
+      form.addEventListener("submit", onSubmit);
+      $("confirm-cancel").addEventListener("click", onCancel);
+      dialog.addEventListener("cancel", onCancel);
+      dialog.showModal();
+      reason.focus();
+    });
+  }
+
+  async function andonAction(call) {
+    state.busy = true;
+    try {
+      await call();
+      toast(t("done"), "ok");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      state.busy = false;
+      route();
+    }
+  }
+
+  async function stopRun(run) {
+    const answer = await confirmDialog({ title: t("confirm_stop"), text: run.id + " — " + t("confirm_stop_text") });
+    if (answer) await andonAction(() => api("POST", "/runs/" + enc(run.id) + "/andon", { reason: answer.reason, confirm: true }));
+  }
+
+  async function releaseRun(run) {
+    const required = !!(run.andon && run.andon.reason === "budget_exceeded");
+    const answer = await confirmDialog({ title: t("confirm_release"), text: run.id + " — " + t("confirm_release_text"), budget: { required } });
+    if (!answer) return;
+    const body = { reason: answer.reason, confirm: true };
+    if (answer.extra !== null) body.extra_budget_usd = answer.extra;
+    await andonAction(() => api("POST", "/runs/" + enc(run.id) + "/andon/release", body));
+  }
+
+  async function renderAndon() {
+    const data = await api("GET", "/andon");
+    const global = h("section", { class: "card" + (data.global_andon ? " has-andon" : "") }, h("h1", null, t("andon_title")), h("p", { class: "muted" }, t("andon_intro")));
+    if (data.global_andon) {
+      global.append(h("p", { class: "andon-flag" }, "⛔ ", t("global_on"), ": ", data.global_andon.reason, " (", t("by"), " ", data.global_andon.by, ")"));
+    } else global.append(h("p", null, t("global_off")));
+    const actions = h("div", { class: "actions" });
+    if (!can("pull_andon") && !can("release_andon")) global.append(h("p", { class: "note" }, t("andon_no_perm")));
+    if (!data.global_andon && can("pull_andon")) {
+      actions.append(h("button", { type: "button", class: "danger big", on: { click: async () => {
+        const answer = await confirmDialog({ title: t("confirm_stop_all"), text: t("confirm_stop_all_text") });
+        if (answer) await andonAction(() => api("POST", "/andon", { reason: answer.reason, confirm: true }));
+      } } }, "⛔ ", t("stop_all")));
+    }
+    if (data.global_andon && can("release_andon")) {
+      actions.append(h("button", { type: "button", class: "primary big", on: { click: async () => {
+        const answer = await confirmDialog({ title: t("confirm_release_all"), text: t("confirm_release_all_text") });
+        if (answer) await andonAction(() => api("POST", "/andon/release", { reason: answer.reason, confirm: true }));
+      } } }, t("release_all")));
+    }
+    global.append(actions);
+    const list = data.runs.length
+      ? h("div", { class: "grid" }, data.runs.map((run) => {
+        const card = runCard(run);
+        card.append(andonButtons(run));
+        return card;
+      }))
+      : h("p", { class: "muted" }, t("no_active"));
+    return h("div", null, global, h("h2", null, t("runs_title")), list);
+  }
+
+  // -------------------------------------------------------------------- lines
+  async function renderLines() {
+    state.lines = await api("GET", "/lines");
+    return h("div", null,
+      h("h1", null, t("lines_title")),
+      h("p", { class: "muted" }, t("lines_intro")),
+      state.lines.length ? state.lines.map((l) =>
+        h("section", { class: "card" },
+          h("div", { class: "row spread" }, h("h2", null, l.title), l.simulated ? chip(t("simulated"), "sim") : null),
+          h("p", { class: "muted" }, l.description),
+          h("dl", { class: "kv" },
+            h("dt", null, t("line")), h("dd", { class: "mono" }, l.line_name),
+            h("dt", null, t("version")), h("dd", null, l.version),
+            h("dt", null, t("budget")), h("dd", null, l.budget_usd ? money(l.budget_usd) : t("no_budget")),
+            h("dt", null, t("sod")), h("dd", null, l.separation_of_duties ? t("yes") : t("no")),
+            h("dt", null, t("fingerprint")), h("dd", { class: "mono hash" }, l.fingerprint)),
+          h("ol", { class: "stations" }, l.stations.map((s) =>
+            h("li", { class: "station st-" + s.kind },
+              h("div", { class: "row spread" }, h("strong", { class: "mono" }, s.id), chip(t("k_" + s.kind), s.kind === "gate" ? "wait" : s.kind === "tool" ? "" : "ai")),
+              s.kind === "gate"
+                ? h("p", { class: "small" }, t("reviews"), ": ", s.reviews.join(", "), " · ", t("on_reject"), ": ", s.on_reject === "end" ? t("end_run") : t("retry_from") + " " + s.on_reject, " · ", t("max_retries"), ": ", String(s.max_retries))
+                : h("p", { class: "small" }, s.inputs.length ? [t("reads"), ": ", s.inputs.join(", "), " · "] : null, t("side_effect"), ": ", s.side_effect)))))) : h("p", { class: "muted" }, t("no_lines")));
+  }
+
+  // --------------------------------------------------------------------- boot
+  function applyTheme(theme) {
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+  }
+  function currentTheme() {
+    const set = document.documentElement.dataset.theme;
+    if (set) return set;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  async function boot() {
+    state.lang = pickLang();
+    applyTheme(load("magister.theme"));
+    applyStatic();
+    $("lang").addEventListener("change", (ev) => {
+      state.lang = Object.prototype.hasOwnProperty.call(I18N, ev.target.value) ? ev.target.value : "en";
+      save("magister.lang", state.lang);
+      applyStatic();
+      renderChrome();
+      if (state.me) route();
+      else renderLogin("");
+    });
+    $("theme").addEventListener("click", () => {
+      const next = currentTheme() === "dark" ? "light" : "dark";
+      applyTheme(next);
+      save("magister.theme", next);
+    });
+    $("logout").addEventListener("click", signOut);
+    window.addEventListener("hashchange", route);
+    try {
+      const me = await api("GET", "/session");
+      state.me = me;
+      state.csrf = me.csrf_token;
+      renderChrome();
+      route();
+    } catch (_) {
+      renderChrome();
+      renderLogin("");
+    }
+    setInterval(poll, POLL_MS);
+  }
+
+  boot();
+})();

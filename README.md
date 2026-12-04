@@ -44,6 +44,21 @@ Each run prints a live timeline, writes a self-contained HTML report and an audi
 can check with `magister audit verify --db <folder>/audit.db`. The story is told in
 [packs/data/README.md](packs/data/README.md).
 
+## Control Room
+
+A web page where the people work, from a phone too: validators decide gates (seeing exactly
+what they approve, with its hash), managers watch cost and pull or release the Andon,
+architects see the lines. English and Italian, light and dark.
+
+```bash
+pip install -e ".[server]" -e packs/data
+magister serve --hash-token            # prints a new token and its SHA-256 for the config
+magister serve --config server.yaml    # http://127.0.0.1:8000
+```
+
+Live run state is kept in memory in this version (a restart loses runs in progress; the audit
+trail stays). Setup, roles, screens and the security model: [docs/control-room.md](docs/control-room.md).
+
 ## Develop
 
 ```bash
@@ -58,6 +73,8 @@ ruff check . && mypy && pytest
 - [AGENTS.md](AGENTS.md): rules for every contributor, human or model
 - [Roadmap](docs/ROADMAP.md)
 - [Architecture decisions](docs/adr/)
+- [Control Room](docs/control-room.md)
+- [Threat model](docs/security/threat-model.md)
 
 ## Licence
 

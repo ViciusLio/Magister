@@ -37,6 +37,13 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] `docs/ai-act/` mapping per pack, flagged for legal review
 
 ## Phase 3 — Control Room and hardening
-- [ ] Control Room dashboard: approvals queue, cost, quality, incidents
-- [ ] OpenAPI service, authentication, multi-tenant considerations
+- [~] Control Room v0 (ADR 0006, Proposed; needs Architect approval and a second-model security
+  review): `magister serve` behind `magister[server]`, token-digest identities, sessions with
+  CSRF, approval queue bound to `seen_sha256` computed by the page, run detail with server-side
+  audit verification, Andon (one/all, budget release), read-only lines, EN/IT, light/dark;
+  lines discovered via `magister.lines` (data pack: `retail_sales`). Engine: per-run
+  handlers/model/simulated flag, audited Andon refusals. See docs/control-room.md
+  - [ ] persist run state (today in memory: a restart loses live runs), quality metrics,
+    incidents view, notifications, OIDC/SSO, per-role read permissions
+- [~] OpenAPI service (`/api/v1`, OpenAPI JSON) and authentication (tokens); multi-tenant considerations still to do
 - [ ] Helm chart, release automation, PyPI publishing

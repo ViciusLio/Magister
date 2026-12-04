@@ -55,7 +55,19 @@ class ArtifactStore:
     def __init__(self) -> None:
         self._by_id: dict[str, Artifact] = {}
 
-    def add(
+    def add(self, **fields: Any) -> Artifact:
+        """Create and store an artifact (see `prepare`)."""
+        artifact = self.prepare(**fields)
+        self.insert(artifact)
+        return artifact
+
+    def insert(self, artifact: Artifact) -> None:
+        """Store an artifact made by `prepare`. Its id must still be free."""
+        if artifact.id in self._by_id:
+            raise ValueError(f"artifact {artifact.id} already exists")
+        self._by_id[artifact.id] = artifact
+
+    def prepare(
         self,
         *,
         station_id: str,
@@ -87,8 +99,7 @@ class ArtifactStore:
             edited_by=edited_by,
             _json=canonical,
         )
-        self._by_id[artifact.id] = artifact
-        return artifact
+        return artifact  # not stored yet: the engine records it in the audit chain first
 
     def get(self, artifact_id: str) -> Artifact:
         return self._by_id[artifact_id]

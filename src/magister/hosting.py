@@ -1,0 +1,78 @@
+"""Lines that a host (the Control Room) can run, discovered from installed packs.
+
+Packs register a callable in the entry point group `magister.lines`. The entry point name is
+the line's key; the callable takes no arguments and returns a `LineSpec`. Nothing here knows
+about any domain, and nothing here needs the `server` extra.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from importlib.metadata import entry_points
+from pathlib import Path
+from typing import Any
+
+from .engine import Handler
+from .line import LineDef
+from .llm import LLMAdapter
+
+LINES_GROUP = "magister.lines"
+_KEY = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+
+
+@dataclass(frozen=True)
+class RunBundle:
+    """What one run of a line needs: handlers and model bound to its workspace, initial data."""
+
+    handlers: Mapping[str, Handler]
+    llm: LLMAdapter | None
+    initial: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class LineSpec:
+    """A runnable line. `build(workspace)` is called once per run with a new, empty folder."""
+
+    name: str
+    title: str
+    description: str
+    line: LineDef
+    simulated: bool
+    build: Callable[[Path], RunBundle]
+
+
+def _printable(text: str) -> str:
+    return "".join(ch if ch.isprintable() else "?" for ch in text)[:80]
+
+
+def discover_lines() -> tuple[dict[str, LineSpec], list[str]]:
+    """Load every installed line. Returns the lines by key and the problems found.
+
+    A key registered by more than one entry point, an invalid key, a factory that fails or
+    returns something else than a `LineSpec` is skipped and reported, never guessed.
+    """
+    found: dict[str, list[Any]] = {}
+    for ep in entry_points(group=LINES_GROUP):
+        found.setdefault(ep.name, []).append(ep)
+    lines: dict[str, LineSpec] = {}
+    problems: list[str] = []
+    for key, eps in sorted(found.items()):
+        shown = _printable(key)
+        if not _KEY.match(key):
+            problems.append(f"line '{shown}': invalid name")
+            continue
+        if len({ep.value for ep in eps}) > 1:
+            problems.append(f"line '{shown}': registered more than once; skipped")
+            continue
+        try:
+            spec = eps[0].load()()
+        except Exception as exc:  # a broken pack must not take the host down
+            problems.append(f"line '{shown}': failed to load ({type(exc).__name__})")
+            continue
+        if not isinstance(spec, LineSpec) or spec.name != key:
+            problems.append(f"line '{shown}': factory did not return a matching LineSpec")
+            continue
+        lines[key] = spec
+    return lines, problems

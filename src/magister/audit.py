@@ -240,6 +240,12 @@ class AuditLog:
     def records(self) -> list[AuditRecord]:
         return self._store.records(self.run_id)
 
+    def snapshot(self) -> tuple[list[AuditRecord], str]:
+        """The stored records and the head this log wrote, read together under the append
+        lock, so a concurrent append cannot make them disagree."""
+        with self._lock:
+            return self._store.records(self.run_id), self._head
+
     def verify(self) -> str:
         """Verify against the head this process wrote, which also catches truncation."""
         return verify_records(self.records(), key=self._key, expect_head=self._head)
