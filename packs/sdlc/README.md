@@ -33,8 +33,10 @@ modified.
   code under test runs in a separate process (`python -I -S -B`: standard library plus the
   repository) that receives only the inputs; the engine compares `str(result)` with the expected
   text. Exiting early, overriding `__eq__` or printing "PASS" fails the check.
-- **Bound to the base.** The ticket records hashes of the allowed files and the check file; the
-  check and the PR are refused if the repository changed since.
+- **Bound to the allowed files and the check.** The ticket records hashes of the allowed files
+  and the check file, and nothing else; the check and the PR are refused if one of them changed
+  since. Other files of the repository, including modules the tested code imports, are not
+  bound.
 - **The PR is the one approved.** `gate_release` reviews the exact PR payload (sanitised title and
   description, branches, files with diffs, patch, base and check hashes) and its hash; `open_pr`
   rebuilds it and refuses any difference or a failed check.

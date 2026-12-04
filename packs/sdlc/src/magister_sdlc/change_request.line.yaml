@@ -3,7 +3,8 @@
 # Engine rules this line relies on:
 # - spec and patch are AI output; each is reviewed by a gate before anything reads it.
 # - ticket validates the ticket and records the base: hashes of every allowed file and of the
-#   architect's check file. sandbox_test and open_pr refuse if the repository changed since.
+#   architect's check file, and nothing else. sandbox_test and open_pr refuse if one of those
+#   files changed since; other files of the repository are not bound.
 # - sandbox_test runs the approved, model-written patch on a throw-away copy of the repository,
 #   in a separate process with resource limits. It is declared `external`: the approved code
 #   runs as the engine's user and could act on the host. It is NOT an isolation boundary: see

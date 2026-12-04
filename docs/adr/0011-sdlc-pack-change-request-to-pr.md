@@ -32,7 +32,9 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
    on disk, regular files only. `spec` may name only allowed files; `patch` only files the
    approved spec names; duplicate paths are refused.
 2. **The base is recorded and bound.** `ticket` records the SHA-256 of every allowed file and
-   of the check file. `sandbox_test` checks the copy it tests against it, `open_pr` checks the
+   of the check file, and nothing else: other files of the repository, including modules the
+   tested code imports, are not bound and may change between the ticket, the check and the PR.
+   `sandbox_test` checks the copy it tests against it, `open_pr` checks the
    real repository against it; either refuses on a difference. Base and check identity appear
    in `change_summary` and in the PR.
 3. **Two content gates.** A person approves the spec, then the code. A rejection note returns to
@@ -96,7 +98,7 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
 A second model attacked v1 with reproducing probes: checks passed without running
 (`sys.exit(0)` at import, `__eq__` always true, stale `.pyc`); `check_command`, `allowed_paths`
 and the ticket key were path-traversable (secret read into the prompt, a check script outside
-the repository, a PR file outside the outbox); approvals were not bound to the repository state;
+the repository, a PR file outside the outbox); approvals were not bound to the files they acted on;
 symlinks were followed and FIFOs broke the copy; daemons outlived the run; output was buffered in
 memory; human edits bypassed the scope check (or a legitimate edit was refused); duplicate paths
 diverged between test and PR; a quadratic regex in the parser; unbounded model fields; the PR

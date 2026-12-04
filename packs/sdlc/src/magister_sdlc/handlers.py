@@ -8,8 +8,8 @@ acts on it, because a person may edit it at a gate.
 
 What a run binds, end to end:
 - `ticket` validates the ticket and records the *base*: the SHA-256 of every allowed file and
-  of the architect's check file. `sandbox_test` and `open_pr` refuse if the repository no
-  longer matches it.
+  of the architect's check file, and nothing else. `sandbox_test` and `open_pr` refuse if one
+  of those files no longer matches; other files of the repository are not bound.
 - `sandbox_test` recomputes the patch hash from the approved changes (never from a hash a model
   or a person wrote) and runs the check out of the engine's process (`checks.py`).
 - `change_summary` builds the exact pull request and its hash; `gate_release` reviews it;

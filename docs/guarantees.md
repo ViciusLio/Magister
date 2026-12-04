@@ -44,7 +44,7 @@ What the `change_request_to_pr` line enforces, independent of the people at its 
 |---|---|
 | The patch stays in scope | One path rule for ticket, check, patch, sandbox and PR (no `..`, dot or empty segments, absolute paths, symlinks, compiled Python); the patch may touch only files the ticket allows and the approved spec names; every acting step re-validates the approved patch and recomputes its hash, also after a human edit |
 | A check cannot pass without running | The check file is data, never executed; the code under test runs in a separate process that never receives the expected values; the engine compares and needs the run's nonce, every case and exit 0 |
-| What was tested is what ships, on the base that was read | The ticket records hashes of the allowed files and the check file; the check and the PR refuse a changed base; stale bytecode is never copied |
+| The allowed files and the check are the ones that were read | The ticket records hashes of the allowed files and the check file, and nothing else; the check and the PR refuse if one of them changed; stale bytecode is never copied. Other files of the repository (modules the tested code imports, for example) are not bound |
 | The PR is the one approved | `gate_release` reviews the exact PR payload and its hash; `open_pr` rebuilds it and refuses any difference, failed checks, or an existing PR file |
 | Bounded resources | Ticket, model answers, files, patch, repository copy, output and runtime are limited; the check runs with closed stdin, its own process group, rlimits and a stripped environment |
 
