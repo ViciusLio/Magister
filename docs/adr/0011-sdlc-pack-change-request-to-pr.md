@@ -61,6 +61,9 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
    output is never kept or sent to a model; only per-case results are.
    `sandbox_test` is declared `side_effect: external`: it runs approved code that could act on
    the host. The line still validates (both AI inputs are reviewed by earlier gates).
+   The station name `sandbox_test` is historical: it is not a sandbox, and the Architect may
+   decide to rename it (`run_checks`) before acceptance, because a rename changes the line
+   fingerprint.
 5. **The release gate reviews the exact pull request** (`change_summary`: the PR payload with
    title and description with common mentions, links, images and HTML tags removed (best
    effort, one pass: not a defence against crafted markup; a real Bitbucket adapter must escape
@@ -71,7 +74,11 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
    changed base, and creates `<KEY>.pr.json` exclusively inside the outbox (a second run for the
    same key is refused, never overwrites). A careless validator cannot ship a failing patch
    (demo persona `rubberstamp`). The demo binds every decision with `seen_sha256` and
-   `seen_context_sha256` (ADR 0009).
+   `seen_context_sha256` (ADR 0009). Its `shown_context` computes the context hashes from the
+   run (the current artifacts the write and external steps after the gate will read, and the
+   initial data); the demo script never looks at that content, so the hashes show the binding
+   mechanism, not that anyone read the context. ADR 0009 says the demo personas send no context
+   hashes; that was written for the data pack's demo and does not hold for this one.
 7. **Live models are refused** by the pack (any answer whose provider is not the simulator fails
    the station) until an out-of-process sandbox exists. The refusal happens after the first
    answer, so up to two bounded calls (the answer and one JSON repair) may be billed.
@@ -113,6 +120,8 @@ and the PR text sanitiser is best effort (`packs/sdlc/tests/test_review_fixes.py
 and in `docs/guarantees.md`.
 
 ## Consequences
+- The pack adds a fourth pack to the list in AGENTS.md (data, commercial, HR, and now SDLC);
+  AGENTS.md's mission line and repository layout name it.
 - The factory's agents map onto stations of SDLC lines; Testbook and Test Automation become
   check stations, Release Manager becomes `gate_release` + `open_pr`, Re-engineering a variant
   of `patch` with a spec from a knowledge source.
@@ -132,3 +141,7 @@ and in `docs/guarantees.md`.
   values to it is meaningful.
 - Running checks only in CI after the PR: kept as an extra layer, not a replacement; the gate
   should see check results before releasing an external side effect.
+- Open a draft PR and let isolated CI run the checks: recorded as the fallback until an
+  out-of-process sandbox exists. The draft PR is itself an external side effect, opened on
+  the code approved at `gate_code` before any check result is known; `gate_release` would then
+  review CI results instead of local ones.

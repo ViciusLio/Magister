@@ -7,8 +7,8 @@ This file is the single source of truth; `CLAUDE.md` simply points here.
 
 Magister is a production-ready framework (`pip install magister`) for running
 **factories of AI agents under human control**. Agents produce; humans are the
-architect, the validator and the manager. Domain packs (data, commercial, HR)
-run on the same domain-agnostic engine.
+architect, the validator and the manager. Domain packs (data, commercial, HR,
+SDLC) run on the same domain-agnostic engine.
 
 Tagline: *Agents run the line. Humans hold the cord.*
 
@@ -35,7 +35,7 @@ Tagline: *Agents run the line. Humans hold the cord.*
 
 ```
 src/magister/        core engine (domain-agnostic)
-packs/               domain packs: data, commercial, hr (each pip-installable)
+packs/               domain packs: data, commercial, hr, sdlc (each pip-installable)
 src/magister/server/ Control Room: web service and dashboard for approvals,
                      monitoring, cost (extra `magister[server]`, ADR 0006)
 docs/                architecture, ADRs, AI Act mapping, guides

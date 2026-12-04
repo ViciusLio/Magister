@@ -44,6 +44,10 @@ modified.
   crafted markup; a real Bitbucket adapter must escape on its side).
 - The AI review is advisory.
 
+The station name `sandbox_test` is historical: it is not a sandbox, and the Architect may
+decide to rename it (`run_checks`) before ADR 0011 is accepted, because a rename changes the
+line fingerprint.
+
 ## What is not guaranteed
 **The check is not a sandbox.** The approved code runs as your user with resource limits, a
 closed stdin, its own process group and a stripped environment, but it can still read your files,
