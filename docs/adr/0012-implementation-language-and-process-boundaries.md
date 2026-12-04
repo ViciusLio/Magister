@@ -125,8 +125,9 @@ trigger below fires, not on a schedule.
 
 ### 2. A versioned, language-neutral process boundary for pack handlers
 - A handler may run **out of process**, as a worker (one isolated process per station
-  execution; which runtime is open question 7), and talk to the engine over a small, versioned protocol. The worker can be written
-  in any language that can speak the protocol; a Python worker library comes first.
+  execution; which runtime is open question 7), and talk to the engine over a small, versioned
+  protocol. The worker can be written in any language that can speak the protocol; a Python
+  worker library comes first.
 - **What crosses the boundary** (details in the non-binding Appendix):
   - engine to worker: the station's inputs and the run's initial data as canonical JSON, each
     with its SHA-256; feedback notes; attempt number; limits (deadline, output size); the
