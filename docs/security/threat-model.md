@@ -73,6 +73,27 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     trusted); the Python
     API and the demo personas do not send context hashes.
 
+12. **SDLC pack (ADR 0011, Proposed): checks run approved, model-written code as the engine's user.**
+    `sandbox_test` is declared `external`. The runner is a separate process with closed stdin, its
+    own process group (killed on exit and timeout, plus a best-effort kill of processes carrying the
+    run's environment marker), rlimits (CPU, address space, file size, open files, processes), a
+    capped output file and a stripped environment, on a copy without `.git`, bytecode or the check
+    file. It is not an isolation boundary: the code can still read the engine's environment through
+    `/proc/<ppid>/environ`, read and write the user's files (the original repository, the outbox),
+    and use the network; as root the process limit does not apply. The pack refuses live models
+    until checks run in a container or VM. The check result proves that the listed inputs gave the
+    expected text in a process that did not know them, nothing more; a malicious patch is stopped
+    only by the person at `gate_code`.
+
+## SDLC pack review (2026-12-04)
+A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without
+running (`sys.exit(0)`, `__eq__` always true, stale `.pyc`), path traversal through
+`allowed_paths`, `check_command` and the ticket key, approvals not bound to the repository state,
+symlinks followed and FIFOs blocking the copy, daemons outliving the run, unbounded output and
+model fields, a quadratic parser regex, human edits bypassing the scope check, duplicate paths,
+a PR text different from what the release gate showed, and PR files overwritten. Fixed in line
+v2, each with a regression test (`packs/sdlc/tests/test_review_fixes.py`); limits in item 12.
+
 ## Live adapters review (2026-12-04)
 A second model probed the live adapters (key leaks, budgets under concurrency, hostile usage
 figures and bodies, slow responses, config tricks). Fixed, each with a regression test

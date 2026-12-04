@@ -34,6 +34,33 @@ AI output from a station that no gate reviews is `released` and **can feed read-
 5. **Waivers, gate timeouts and error-rate Andon** are designed but not implemented.
 6. **Provenance is declared by trusted code.** Whether the people are simulated is declared by the host (the Control Room says real people); whether the model is, by the adapter (`simulated = True`). Chains written before ADR 0008 by the Control Room or `--live` say `simulated: true` although real people decided or real money was spent ([Audit trail](audit.md#provenance-simulated-model-and-people)).
 7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
+8. **SDLC pack: running checks on model-written code is not sandboxed** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). See below.
+
+## SDLC pack (`magister-sdlc`)
+
+What the `change_request_to_pr` line enforces, independent of the people at its gates:
+
+| Guarantee | How |
+|---|---|
+| The patch stays in scope | One path rule for ticket, check, patch, sandbox and PR (no `..`, dot or empty segments, absolute paths, symlinks, compiled Python); the patch may touch only files the ticket allows and the approved spec names; every acting step re-validates the approved patch and recomputes its hash, also after a human edit |
+| A check cannot pass without running | The check file is data, never executed; the code under test runs in a separate process that never receives the expected values; the engine compares and needs the run's nonce, every case and exit 0 |
+| What was tested is what ships, on the base that was read | The ticket records hashes of the allowed files and the check file; the check and the PR refuse a changed base; stale bytecode is never copied |
+| The PR is the one approved | `gate_release` reviews the exact PR payload and its hash; `open_pr` rebuilds it and refuses any difference, failed checks, or an existing PR file |
+| Bounded resources | Ticket, model answers, files, patch, repository copy, output and runtime are limited; the check runs with closed stdin, its own process group, rlimits and a stripped environment |
+
+What it does **not** guarantee:
+
+- **The check is not an isolation boundary.** The approved code runs as the engine's user. It
+  can read and write anything that user can (including the original repository and the outbox),
+  reach the network the host allows, and read the engine's environment (`/proc/<ppid>/environ`,
+  so API keys). Running as root removes the process-count limit; a process that clears its
+  environment can outlive the check. The rlimits are tested on Linux.
+- **A passing check is not proof of correctness**, and a malicious patch can cheat it from the
+  outside (read the expected values from the original repository, write a fake PR file). Only the
+  person at `gate_code` stops that: read the code before approving it.
+- **Live models are refused** by the pack until an out-of-process sandbox exists (the refusal
+  comes after the first answer, so one bounded call may be billed). Run the demo, or a simulated
+  line, only on hosts and repositories where running the approved code is acceptable.
 
 The complete list, with reproduced attacks and fixes, is in the [threat model](security/threat-model.md).
 
