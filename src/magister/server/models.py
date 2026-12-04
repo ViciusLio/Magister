@@ -31,6 +31,11 @@ class DecisionIn(_In):
     note: str = Field(default="", max_length=4000)
     # The hashes the page computed over the exact artifact text it displayed.
     seen_sha256: dict[str, str] = Field(min_length=1, max_length=100)
+    # ADR 0009: hashes of other artifacts the page displayed in full (what the side-effect
+    # steps after the gate will read, and context). Optional; checked and recorded if given.
+    seen_context_sha256: dict[str, str] | None = Field(default=None, max_length=200)
+    # Ids the page listed without showing their content (too large): recorded as not seen.
+    unseen_context: list[str] | None = Field(default=None, max_length=200)
     # Edits: the replacement of each artifact as JSON text, parsed by the server.
     replacements: dict[str, str] | None = Field(default=None, max_length=100)
 
@@ -82,7 +87,11 @@ class LineOut(BaseModel):
     name: str
     title: str
     description: str
+    # ADR 0008: `simulated` is true only for a full rehearsal (model and people simulated). In
+    # the Control Room the people are real, so it is false for every hosted line.
     simulated: bool
+    model_simulated: bool
+    people_simulated: bool
     line_name: str
     version: str
     fingerprint: str
@@ -109,7 +118,11 @@ class RunSummary(BaseModel):
     line_title: str
     live: bool  # False: only the persisted audit chain is left (earlier process)
     status: str
-    simulated: bool
+    simulated: bool  # full rehearsal: model and people simulated (ADR 0008)
+    model_simulated: bool
+    people_simulated: bool
+    # False: read from the legacy flag (a full rehearsal, or a chain written before ADR 0008)
+    provenance_declared: bool
     triggered_by: str
     started_at: str | None
     cost_usd: float
@@ -160,8 +173,27 @@ class ArtifactOut(BaseModel):
     derived_from: list[str]
     content_sha256: str
     intact: bool
+    # Current and approved or released: a decision may bind it (seen_context_sha256). A
+    # superseded or rejected parent is shown for context only (ADR 0009).
+    bindable: bool
     # Canonical JSON text exactly as hashed; None for context artifacts not shown in full.
     content: str | None
+
+
+class SideEffectOut(BaseModel):
+    """A `write`/`external` station after the gate, before the next one (ADR 0009)."""
+
+    station_id: str
+    side_effect: str
+    reads: list[str]  # artifact ids it will read, as they exist now
+    pending: list[str]  # input stations that run after the approval: nobody has seen them
+
+
+class InitialOut(BaseModel):
+    """The run's initial data, which every station can read (ADR 0009)."""
+
+    sha256: str  # SHA-256 of the canonical JSON, as in run.started `initial_sha256`
+    content: str | None  # None when larger than the limit (then not bound)
 
 
 class GateDetail(BaseModel):
@@ -175,6 +207,9 @@ class GateDetail(BaseModel):
     on_reject: str | None
     artifacts: list[ArtifactOut]
     context: list[ArtifactOut]
+    side_effects: list[SideEffectOut]
+    acts_on: list[ArtifactOut]  # read by side_effects, not under review; full content if small
+    initial: InitialOut  # every station, the side effects included, can read it
 
 
 class GateQueueItem(BaseModel):
@@ -186,6 +221,8 @@ class GateQueueItem(BaseModel):
     gate_id: str
     artifacts: int
     simulated: bool
+    model_simulated: bool
+    people_simulated: bool
 
 
 class VerifyOut(BaseModel):

@@ -182,6 +182,83 @@ def verify_records(
     return prev
 
 
+@dataclass(frozen=True)
+class Provenance:
+    """Whether a run's model and its people were simulated (ADR 0008).
+
+    `declared` is True when `run.started` states both facts. Otherwise they are read from the
+    record flag `simulated`, which before ADR 0008 was also set on runs with a real model
+    (`--live`) or real people (Control Room); see `run_provenance`. `consistent` is False when
+    the chain contradicts itself (flags that differ between records or are not booleans, fields
+    that disagree with the flag, a "simulated" model with calls to a real provider): such a run
+    is never a rehearsal.
+    """
+
+    model_simulated: bool
+    people_simulated: bool
+    declared: bool
+    consistent: bool = True
+
+    @property
+    def rehearsal(self) -> bool:
+        """Nothing real happened: no real spend, no real human decision."""
+        return self.consistent and self.model_simulated and self.people_simulated
+
+    def label(self) -> str:
+        if self.rehearsal:
+            text = "rehearsal (simulated model and people)"
+        else:
+            model = "simulated" if self.model_simulated else "live"
+            people = "simulated" if self.people_simulated else "real"
+            text = f"model {model}, people {people}"
+        if not self.consistent:
+            text = f"inconsistent provenance, treat as real ({text})"
+        return text if self.declared else f"{text} (flag only)"
+
+
+# The `provider` the engine's simulator writes in `llm.call` (simulation.SimulatedLLM). Real
+# providers may not use it (models config, engine).
+SIMULATED_PROVIDER = "simulated"
+_SPEND_TYPES = frozenset({"llm.call", "llm.call_failed"})
+
+
+def run_provenance(records: Sequence[AuditRecord]) -> Provenance:
+    """Read a run's provenance from its chain (verify the chain first). Never raises on odd
+    record contents: anything unexpected makes the result inconsistent, never a rehearsal.
+
+    - `run.started` with boolean `model_simulated` and `people_simulated` (written whenever the
+      record flag is false since ADR 0008): those values.
+    - Otherwise (a full rehearsal, or a chain written before ADR 0008): both equal the record
+      flag of every record.
+    - In both cases the model counts as real if any `llm.call` or `llm.call_failed` names a
+      provider other than `simulated` (old `--live` chains). This only moves a run towards
+      "real".
+    """
+    if not records:
+        raise AuditIntegrityError("empty chain")
+    first = records[0]
+    data = first.data if isinstance(first.data, dict) else {}
+    flags = [r.simulated for r in records]
+    uniform = all(f is True for f in flags) or all(f is False for f in flags)
+    flag = uniform and flags[0] is True
+    live_call = any(
+        r.type in _SPEND_TYPES
+        and (not isinstance(r.data, dict) or r.data.get("provider") != SIMULATED_PROVIDER)
+        for r in records
+    )
+    consistent = uniform and isinstance(first.data, dict)
+    field_model, field_people = data.get("model_simulated"), data.get("people_simulated")
+    if (
+        first.type == "run.started"
+        and isinstance(field_model, bool)
+        and isinstance(field_people, bool)
+    ):
+        if flag != (field_model and field_people) or (field_model and live_call):
+            consistent = False
+        return Provenance(field_model and not live_call, field_people, True, consistent)
+    return Provenance(flag and not live_call, flag, False, consistent)
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 

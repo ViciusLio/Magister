@@ -260,8 +260,11 @@ def test_l3_infinite_line_budgets_are_refused() -> None:
         LineDef.from_yaml(LINE.replace("0.10", ".inf"))
 
 
-def test_simulators_stay_exempt_and_unbounded_adapters_without_budget_still_run() -> None:
-    from magister import SimulatedLLM
+def test_simulators_stay_exempt_and_unbounded_adapters_are_refused_at_start() -> None:
+    """ADR 0007, amended 2026-12-04: a real adapter that cannot bound its cost is refused at
+    start, with or without a budget, before anything is recorded; the simulator is exempt."""
+    from magister import MemoryAuditStore, SimulatedLLM
+    from magister.errors import UnboundedSpendError
 
     assert SimulatedLLM({}).simulated is True
 
@@ -269,10 +272,47 @@ def test_simulators_stay_exempt_and_unbounded_adapters_without_budget_still_run(
         provider = "plain"
 
         def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
-            return FakeAdapter(['{"value": 1}']).complete(
-                system=system, prompt=prompt, station_id=station_id
-            )
+            raise AssertionError("must not be called")
 
-    line = LineDef.from_yaml(LINE.replace("budget_usd: 0.10\n", ""))
-    engine = Engine({"think": structured_handler(0)}, llm=Plain(), clock=SimClock())
-    assert engine.start(line, triggered_by=BOB).status is RunStatus.COMPLETED
+    for yaml_text in (LINE, LINE.replace("budget_usd: 0.10\n", "")):
+        store = MemoryAuditStore()
+        engine = Engine(
+            {"think": structured_handler(0)}, llm=Plain(), clock=SimClock(), audit_store=store
+        )
+        with pytest.raises(UnboundedSpendError, match="cannot bound the cost"):
+            engine.start(LineDef.from_yaml(yaml_text), triggered_by=BOB)
+        assert store.run_ids() == []  # nothing recorded
+
+
+def test_a_live_run_with_no_budget_and_no_provider_cap_is_refused_at_start() -> None:
+    from magister import MemoryAuditStore
+    from magister.errors import UnboundedSpendError
+
+    no_budget = LineDef.from_yaml(LINE.replace("budget_usd: 0.10\n", ""))
+    store = MemoryAuditStore()
+    adapter = FakeAdapter(['{"value": 1}'], remaining=None)
+    engine = Engine({"think": structured_handler(0)}, llm=adapter, audit_store=store)
+    with pytest.raises(UnboundedSpendError, match="needs a bound on spend") as info:
+        engine.start(no_budget, triggered_by=BOB)
+    assert "budget_usd" in str(info.value) and "'fake'" in str(info.value)
+    assert store.run_ids() == [] and adapter.calls == []
+    # Either bound is enough: a provider cap without a run budget ...
+    capped = FakeAdapter(['{"value": 1}'], remaining=1.0)
+    run = Engine({"think": structured_handler(0)}, llm=capped).start(no_budget, triggered_by=BOB)
+    assert run.status is RunStatus.COMPLETED
+    # ... or a run budget without a provider cap.
+    assert run_with(FakeAdapter(['{"value": 1}']), repairs=0).status is RunStatus.COMPLETED
+
+
+def test_the_spend_check_ignores_lines_without_ai_stations_and_simulators() -> None:
+    from magister import SimulatedLLM
+
+    tools_only = LineDef.from_yaml(
+        "name: t\nversion: 1\nstations:\n  - {id: a, kind: tool, handler: a, side_effect: read}\n"
+    )
+    engine = Engine({"a": lambda ctx: {"x": 1}}, llm=FakeAdapter([], remaining=None))
+    assert engine.start(tools_only, triggered_by=BOB).status is RunStatus.COMPLETED
+    no_budget = LineDef.from_yaml(LINE.replace("budget_usd: 0.10\n", ""))
+    sim = SimulatedLLM({"think": ['{"value": 1}']})
+    run = Engine({"think": structured_handler(0)}, llm=sim).start(no_budget, triggered_by=BOB)
+    assert run.status is RunStatus.COMPLETED

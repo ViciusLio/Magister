@@ -119,6 +119,18 @@
   function chip(text, kind) {
     return h("span", { class: "chip" + (kind ? " chip-" + kind : "") }, text);
   }
+  // ADR 0008: say what was simulated. `simulated` alone means a full rehearsal.
+  function provenanceChips(o) {
+    // A chain that does not state its provenance may have had real people: never a rehearsal.
+    if (o.provenance_declared === false) {
+      return [chip(t("prov_flag_only"), "warn"), o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn")];
+    }
+    if (o.simulated) return [chip(t("simulated"), "sim")];
+    return [
+      o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn"),
+      o.people_simulated ? chip(t("people_sim"), "sim") : null,
+    ];
+  }
   function statusChip(status) {
     const kind = { completed: "ok", running: "info", awaiting_gate: "wait", stopped: "bad", rejected: "warn", failed: "bad", interrupted: "warn" }[status];
     return chip(statusText(status), kind || "");
@@ -417,7 +429,7 @@
       { class: "card run" + (run.andon ? " has-andon" : "") },
       h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, run.simulated ? chip(t("simulated"), "sim") : null, run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run)
     );
     if (run.andon) {
@@ -437,7 +449,7 @@
     if (!state.lines) state.lines = await api("GET", "/lines");
     if (!state.me || state.me.principal.kind === "agent") return null;
     if (!state.lines.length) return h("section", { class: "card" }, h("h2", null, t("start_title")), h("p", { class: "muted" }, t("no_lines")));
-    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, l.title + (l.simulated ? " (" + t("simulated") + ")" : ""))));
+    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : ""))));
     const error = h("p", { class: "error", role: "alert", hidden: true });
     const button = h("button", { type: "submit", class: "primary" }, t("start"));
     return h(
@@ -572,7 +584,7 @@
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
         run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, run.end_reason)] : null),
-      h("div", { class: "chips" }, run.simulated ? chip(t("simulated"), "sim") : null, run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
@@ -613,7 +625,7 @@
       gates.length
         ? h("div", { class: "grid" }, gates.map((g) =>
           h("article", { class: "card" },
-            h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), g.simulated ? chip(t("simulated"), "sim") : null),
+            h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), h("span", { class: "chips" }, provenanceChips(g))),
             h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
             h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
             h("div", { class: "actions" }, link(["gates", g.run_id], t("review"))))))
@@ -633,7 +645,7 @@
 
   function artifactCard(a, opts) {
     const card = h("article", { class: "card artifact" + (a.ai_generated ? " is-ai" : "") });
-    card.append(
+    card.append(...[
       h("h3", { class: "mono break" }, a.id),
       provenance(a),
       a.advisory ? h("p", { class: "advisory-text" }, t("advisory_text")) : a.ai_generated && opts.review ? h("p", { class: "advisory-text" }, t("ai_proposal")) : null,
@@ -643,15 +655,45 @@
         a.edited_by ? [h("dt", null, t("edited_by")), h("dd", { class: "mono" }, a.edited_by)] : null,
         a.decided_by ? [h("dt", null, t("decided_by")), h("dd", { class: "mono" }, a.decided_by)] : null,
         h("dt", null, t("hash_server")), h("dd", { class: "mono hash" }, a.content_sha256),
-        opts.review ? [h("dt", null, t("hash_seen")), h("dd", { class: "mono hash" }, a._seen || "–", " ",
-          a._seen === a.content_sha256 && a.intact ? chip("✔ " + t("hash_ok"), "ok") : chip("✖ " + t("hash_bad"), "bad"))] : null)
-    );
+        opts.review || "_seen" in a ? [h("dt", null, t("hash_seen")), h("dd", { class: "mono hash" }, a._seen || "–", " ",
+          a._seen === a.content_sha256 && a.intact ? chip("✔ " + t("hash_ok"), "ok") : chip("✖ " + t("hash_bad"), "bad"))] : null),
+    ].filter((x) => x !== null)); // DOM append would turn null into the text "null"
     if (!a.intact) card.append(alertBox(t("not_intact")));
     if (a.content !== null && a.content !== undefined) {
       const hidden = countHidden(a.content);
       if (hidden) card.append(alertBox(t("hidden_warning") + " (" + hidden + ")"));
       card.append(h("pre", { class: "content", tabindex: 0, "aria-label": a.id }, visibleText(prettyJson(a.content))));
-    } else card.append(h("p", { class: "muted small" }, t("content_hidden")));
+    } else if (opts.bound) card.append(alertBox(t("acts_on_large")));
+    else card.append(h("p", { class: "muted small" }, t("content_hidden")));
+    if (!opts.review && opts.bound === undefined && "_seen" in a) card.append(h("p", { class: "muted small" }, t("context_not_bound")));
+    return card;
+  }
+
+  // ADR 0009: the write/external steps after this gate and what they will read.
+  function sideEffectsSection(gate) {
+    if (!gate.side_effects || !gate.side_effects.length) return null;
+    return h("section", { class: "card" },
+      h("h2", null, t("effects_title")),
+      h("ul", null, gate.side_effects.map((e) => h("li", null,
+        h("span", { class: "mono" }, e.station_id), " (", e.side_effect, ") ", t("effects_reads"), ": ",
+        h("span", { class: "mono break" }, e.reads.join(", ") || "–"),
+        e.pending.length ? [h("br"), t("effects_pending"), " ", h("span", { class: "mono" }, e.pending.join(", "))] : null))),
+      gate.acts_on.map((a) => artifactCard(a, { review: false, bound: true })),
+      initialCard(gate.initial));
+  }
+
+  // Every station can read the run's initial data: shown and bound with the side effects.
+  function initialCard(init) {
+    if (!init) return null;
+    const card = h("article", { class: "card artifact" },
+      h("h3", null, t("initial_title")),
+      h("dl", { class: "kv" },
+        h("dt", null, t("hash_server")), h("dd", { class: "mono hash" }, init.sha256),
+        "_seen" in init ? [h("dt", null, t("hash_seen")), h("dd", { class: "mono hash" }, init._seen || "–", " ",
+          init._seen === init.sha256 ? chip("✔ " + t("hash_ok"), "ok") : chip("✖ " + t("hash_bad"), "bad"))] : null));
+    if (init.content !== null && init.content !== undefined) {
+      card.append(h("pre", { class: "content", tabindex: 0, "aria-label": t("initial_title") }, visibleText(prettyJson(init.content))));
+    } else card.append(alertBox(t("acts_on_large")));
     return card;
   }
 
@@ -671,6 +713,29 @@
       seen[a.id] = a._seen;
       if (a._seen !== a.content_sha256 || !a.intact) consistent = false;
     }
+    // ADR 0009: what the side-effect steps will read is shown expanded, hashed as displayed and
+    // bound (seen_context_sha256); what is too large to show is recorded as unseen. Collapsed
+    // context is checked but only shown, never bound: it may hold superseded versions.
+    const seenContext = {};
+    const unseen = [];
+    const effects = gate.side_effects && gate.side_effects.length;
+    for (const a of [...(gate.acts_on || []), ...gate.context]) {
+      if (!a.intact) consistent = false; // even when the content is not shown
+      if (a.content === null || a.content === undefined) {
+        if ((gate.acts_on || []).includes(a)) unseen.push(a.id);
+        continue;
+      }
+      a._seen = hashing ? await sha256hex(a.content) : null;
+      if (a._seen !== a.content_sha256) consistent = false;
+      if ((gate.acts_on || []).includes(a) && a.bindable) seenContext[a.id] = a._seen;
+    }
+    if (effects && gate.initial) {
+      if (gate.initial.content !== null && gate.initial.content !== undefined) {
+        gate.initial._seen = hashing ? await sha256hex(gate.initial.content) : null;
+        if (gate.initial._seen !== gate.initial.sha256) consistent = false;
+        seenContext["@initial"] = gate.initial._seen;
+      }
+    }
     state.view = "gate"; // never auto-refreshed: the content under review must not move
     const wrap = h("div", null,
       h("p", null, link(["gates"], "← " + t("back"))),
@@ -680,16 +745,17 @@
         h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject)),
       hashing ? null : alertBox(t("no_crypto")),
       h("h2", null, t("reviewing")),
-      gate.artifacts.map((a) => artifactCard(a, { review: true })));
+      gate.artifacts.map((a) => artifactCard(a, { review: true })),
+      sideEffectsSection(gate));
     if (gate.context.length) {
       wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
         gate.context.map((a) => artifactCard(a, { review: false }))));
     }
-    wrap.append(decisionForm(gate, seen, consistent));
+    wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent));
     return wrap;
   }
 
-  function decisionForm(gate, seen, consistent) {
+  function decisionForm(gate, seen, seenContext, unseen, consistent) {
     const box = h("section", { class: "card decision", id: "decision" }, h("h2", null, t("decision_title")));
     if (!can("decide_gate")) {
       box.append(h("p", { class: "note" }, t("no_decide")));
@@ -708,6 +774,8 @@
       return b;
     };
     async function send(body) {
+      if (Object.keys(seenContext).length) body.seen_context_sha256 = seenContext;
+      if (unseen.length) body.unseen_context = unseen;
       error.replaceChildren();
       buttons.forEach((b) => (b.disabled = true));
       state.busy = true;
@@ -887,7 +955,7 @@
       h("p", { class: "muted" }, t("lines_intro")),
       state.lines.length ? state.lines.map((l) =>
         h("section", { class: "card" },
-          h("div", { class: "row spread" }, h("h2", null, l.title), l.simulated ? chip(t("simulated"), "sim") : null),
+          h("div", { class: "row spread" }, h("h2", null, l.title), h("span", { class: "chips" }, provenanceChips(l))),
           h("p", { class: "muted" }, l.description),
           h("dl", { class: "kv" },
             h("dt", null, t("line")), h("dd", { class: "mono" }, l.line_name),

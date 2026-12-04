@@ -378,9 +378,11 @@ def test_engine_fails_closed_for_a_real_adapter_that_cannot_bound_cost() -> None
         def complete(self, *, system: str, prompt: str, station_id: str) -> Any:
             raise AssertionError("must not be called")
 
-    run, records = run_once(Unbounded())
-    assert run.status is RunStatus.FAILED
-    assert "cannot bound the cost" in of(records, "station.failed")[0].data["error"]
+    # Since ADR 0007's amendment the refusal happens at start, before any record exists.
+    from magister.errors import UnboundedSpendError
+
+    with pytest.raises(UnboundedSpendError, match="cannot bound the cost"):
+        run_once(Unbounded())
 
 
 def test_spans_never_carry_exception_texts(

@@ -1,9 +1,10 @@
 # ADR 0006 — Control Room v0 (web service for the three human roles)
 
-- Status: **Proposed** (2026-12-03), awaiting Architect approval. A second-model security
-  review (2026-12-04) found no break of gates, roles or audit; its findings (M1-M4, L1-L8)
-  are fixed as described below, each with a regression test (`tests/server/test_review_fixes.py`
-  and the tests named in the sections).
+- Status: **Accepted** (2026-12-04) by the Architect, with the changes the
+  [evaluation of 2026-12-04](EVALUATION-2026-12-04.md) asked for (see "Amendments"). Proposed
+  2026-12-03. A second-model security review (2026-12-04) found no break of gates, roles or
+  audit; its findings (M1-M4, L1-L8) are fixed as described below, each with a regression test
+  (`tests/server/test_review_fixes.py` and the tests named in the sections).
 - Date: 2026-12-03
 - Depends on: ADR 0002, ADR 0003, ADR 0004
 
@@ -112,6 +113,10 @@ permissions, and the ADR does not invent a second policy in the web layer.
    and simulation flag, so one engine (one directory, one global Andon, one audit store) can
    host runs that each need their own workspace and stateful simulated model, and simulated
    runs stay flagged `simulated=true`. Handlers are still checked against the line.
+   *Amended 2026-12-04:* the Control Room's runs are decided by real people, so flagging them
+   `simulated=true` was misleading. [ADR 0008](0008-run-provenance-model-and-people.md)
+   (Proposed) splits the flag: hosted runs record `model_simulated: true`,
+   `people_simulated: false`, and `simulated: false`.
    `Engine.check_can_start(principal)` exposes the checks `start` makes, so the host refuses
    before preparing a workspace.
 2. Refused Andon actions are recorded as `andon.denied`, like refused gate decisions
@@ -192,6 +197,11 @@ attributes. The engine's own spans nest inside.
 
 ## Out of scope for v0 (explicitly)
 - OIDC/SSO, MFA, token rotation without restart, per-run read permissions, multi-tenancy.
+  A possible path for remote mode is an OIDC-fronting proxy (for example oauth2-proxy) in
+  front of the server instead of token sessions; not designed yet.
+- Read permissions: **every authenticated principal, agent tokens included, can read every
+  run, gate content and audit timeline.** Acceptable on loopback; give agent tokens out with
+  that in mind once the server is remote.
 - Persistence of run state and resuming runs after a restart; Postgres.
 - TLS inside the server (use a reverse proxy), HA or multiple workers (state is per process:
   run uvicorn with **one** worker).
@@ -207,8 +217,21 @@ attributes. The engine's own spans nest inside.
   approve a gate or release an Andon the engine would refuse.
 - Live state is fragile until run persistence lands; the UI and docs say so.
 
+## Amendments (2026-12-04, from the evaluation)
+1. Repository layout (open question 3): the Control Room stays in `magister.server` behind the
+   `magister[server]` extra, so one version ships the engine and its API. AGENTS.md now says so;
+   a separate package would need a new ADR.
+2. Hosted lines stay simulated-only until open question 1 is answered: the server refuses a run
+   whose model adapter is not simulated (ADR 0008, section 6).
+3. Agent tokens can read everything (see "Out of scope" and the threat model).
+4. Publication gates: the gate page now shows, and the decision can bind, what the
+   `write`/`external` steps after the gate will act on (ADR 0009, Proposed). Packs should also
+   review a tool-made summary of what will be published (docs/packs.md).
+5. The `simulated` flag ambiguity is resolved by ADR 0008 (Proposed).
+
 ## Open questions for the Architect
 1. Should starting a run need a permission (today any registered human or system can start)?
+   Must be answered before any live (paid) hosted line.
 2. Should reading be restricted per role or per line in a later version?
-3. Is a separate service package (`control_room/` as in AGENTS.md) preferable to the extra?
-   v0 keeps it in `magister.server` so the same version ships the engine and its API.
+3. *Resolved 2026-12-04*: `magister.server`, not a separate `control_room/` package (see
+   "Amendments").

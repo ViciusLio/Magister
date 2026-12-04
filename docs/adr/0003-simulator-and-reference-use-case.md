@@ -17,6 +17,10 @@ should be able to rehearse a line before it touches production.
 - **Chaos injections**: tool timeouts, cost spikes, malformed model output, a confidently wrong agent proposal.
 - **Dry-run / what-if**: estimate cost, gate load and likely bottlenecks of a line before deployment.
 - Everything the simulator does is recorded in the same audit chain, flagged `simulated=true`, so simulated and real runs are never confused.
+  *Amended 2026-12-04:* the flag was later also set on runs with a real model (`--live`) and on
+  runs decided by real people (Control Room). [ADR 0008](0008-run-provenance-model-and-people.md)
+  (Proposed) splits it into `model_simulated` and `people_simulated`; `simulated=true` then means a
+  full rehearsal (both simulated).
 
 ### 2. Reference use case: Data Factory — "Retail sales consolidation"
 Three branches send messy daily CSV exports (different encodings, date formats, decimal separators, duplicates, refunds as negative amounts).

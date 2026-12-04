@@ -7,17 +7,23 @@ what it does **not** do, matters as much: read both before production.
 
 | Guarantee | How |
 |---|---|
-| No unapproved AI output flows downstream | Stations read only approved or released artifacts; a gate also stops the line by position |
+| No unreviewed AI output reaches a station that writes or sends | The line is refused at load time if any write or external station depends, directly or transitively, on AI output that no earlier gate reviewed. A gate also stops the line by position |
+| Gated output stays unreadable until approved | An artifact from a station that a gate reviews stays `proposed`; nothing can read it before a human approves it |
 | AI stations cannot act on the world | Agents and inspectors are read only; tools must declare their side effect |
 | The line cannot change under a run | Frozen definition, re-validated at start, fingerprint checked while live |
-| A human saw what they approved | Decisions bound to `seen_sha256`; artifacts hash-checked on open, decide and read |
+| A human saw what they approved | Decisions bound to `seen_sha256` (required by the Control Room's API, optional in the Python API); artifacts hash-checked on open, decide and read. In the Control Room the gate page also shows what the `write`/`external` steps after the gate will read (followed through the steps in between) and the run's initial data, and binds what it shows expanded with `seen_context_sha256`; what is too large to show is recorded as `unseen_context` ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed) |
 | Separation of duties | Agents and system accounts cannot decide; the starter cannot approve; an editor cannot approve their own edit |
 | A tamper-evident record | SHA-256 chain per run, sealed on close, append-only SQLite triggers, optional HMAC per record |
-| Spend cannot silently overrun | Budget checked before each model call, against past spend plus the worst case of the next attempt (real models must bound it, or the engine refuses them under a budget; [ADR 0007](adr/0007-live-llm-adapters.md)); per-provider caps with atomic reservations; failed attempts the provider may have billed are charged; unknown prices charged conservatively; a budget stop is released only with a finite extra budget. Accounting relies on the usage providers report: an overrun is recorded, not prevented |
+| Spend cannot silently overrun | Budget checked before each model call, against past spend plus the worst case of the next attempt (real models must bound it, or the engine refuses them under a budget; [ADR 0007](adr/0007-live-llm-adapters.md)); per-provider caps with atomic reservations; failed attempts the provider may have billed are charged; unknown prices charged conservatively; a budget stop is released only with a finite extra budget; a run with a real model is refused at start if nothing bounds its spend (an adapter that cannot bound a call, or neither a run budget nor a provider cap); a provider cap or worst case that is not a finite number of USD (NaN, infinity, a boolean, above 1e9) counts as no bound. Accounting relies on the usage providers report: an overrun is recorded, not prevented |
 | People can stop the line | Andon for one run or all runs, without waiting for a running station |
+| Real spend and real decisions are not labelled as a simulation | The record flag `simulated` is true only when both the model and the people are simulated; otherwise `run.started` states `model_simulated` and `people_simulated`. The model fact follows the adapter, not the caller; a run started with a simulated model refuses a real adapter later, and an answer whose provider contradicts the adapter is refused and charged; a chain that contradicts itself is never read as a rehearsal ([ADR 0008](adr/0008-run-provenance-model-and-people.md), Proposed) |
 
 Each guarantee has regression tests, many written from a second model's attempts to break the
 engine (`tests/test_security.py`, `tests/server/`).
+
+## What this does not mean
+
+AI output from a station that no gate reviews is `released` and **can feed read-only stations** (for example an AI inspector). Such output is *advisory*: it can inform people at a gate but never drives a write or a send. A validator approving a downstream artifact has not necessarily seen every AI step behind it, and at a gate they approve what is shown to them. Packs should show, and bind the approval to, what will actually be published.
 
 ## Not enforced today
 
@@ -26,7 +32,8 @@ engine (`tests/test_security.py`, `tests/server/`).
 3. **Truncation or rewrite of the audit database** needs an external anchor (store run heads elsewhere). Planned.
 4. **Run state and the global Andon are in memory**: a restart loses live runs (their audit chains stay).
 5. **Waivers, gate timeouts and error-rate Andon** are designed but not implemented.
-6. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
+6. **Provenance is declared by trusted code.** Whether the people are simulated is declared by the host (the Control Room says real people); whether the model is, by the adapter (`simulated = True`). Chains written before ADR 0008 by the Control Room or `--live` say `simulated: true` although real people decided or real money was spent ([Audit trail](audit.md#provenance-simulated-model-and-people)).
+7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
 
 The complete list, with reproduced attacks and fixes, is in the [threat model](security/threat-model.md).
 

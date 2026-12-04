@@ -34,7 +34,13 @@ def test_happy_path_on_the_retail_line(make_server: MakeServer) -> None:
     server = make_server(lines={"retail_sales": lines["retail_sales"]})
     run = server.start("retail_sales", who="anna")
     rid = run["id"]
-    assert run["status"] == "awaiting_gate" and run["simulated"] is True
+    assert run["status"] == "awaiting_gate"
+    # ADR 0008: simulated model, real people, so not a rehearsal.
+    assert (run["simulated"], run["model_simulated"], run["people_simulated"]) == (
+        False,
+        True,
+        False,
+    )
     assert run["pending_gate"]["gate_id"] == "gate_profile"
 
     assert server.decide(rid, "vera", "approve", note="profile is right").status_code == 200
@@ -60,9 +66,28 @@ def test_happy_path_on_the_retail_line(make_server: MakeServer) -> None:
     assert verdict["ai_generated"] and verdict["advisory"]  # labelled AI-generated and advisory
     context = {a["station_id"]: a for a in gate["context"]}
     assert context["generate_tests"]["advisory"] and context["generate_tests"]["content"]
-    assert context["transform"]["ai_generated"] is False and context["transform"]["content"] is None
+    assert "transform" not in context  # shown with what catalogue will read instead
     assert json.loads(verdict["content"])["verdict"] == "pass"
-    res = server.decide(rid, "vera", "approve", note="publish")
+    # ADR 0009: the page shows what catalogue (write) will act on, in full, and binds it.
+    assert [(e["station_id"], e["side_effect"], e["pending"]) for e in gate["side_effects"]] == [
+        ("catalogue", "write", [])
+    ]
+    acts_on = {a["station_id"]: a for a in gate["acts_on"]}
+    assert set(acts_on) == {"ingest", "propose_rules", "transform", "reconcile"}
+    assert all(a["content"] is not None for a in acts_on.values())
+    dataset = json.loads(acts_on["transform"]["content"])
+    assert dataset["staged_file"]["name"] == "sales_clean.csv" and dataset["row_count"] > 0
+    assert json.loads(acts_on["reconcile"]["content"])["ok"] is True
+    seen_context = {a["id"]: a["content_sha256"] for a in gate["acts_on"]}
+    res = server.decide(
+        rid,
+        "vera",
+        "approve",
+        note="publish",
+        seen_context_sha256={"transform.dataset.v1": "0" * 64},
+    )
+    assert res.status_code == 409 and "changed since" in res.json()["error"]["message"]
+    res = server.decide(rid, "vera", "approve", note="publish", seen_context_sha256=seen_context)
     assert res.status_code == 200 and res.json()["status"] == "completed"
 
     published = server.workspace / rid / "published"
@@ -79,7 +104,17 @@ def test_happy_path_on_the_retail_line(make_server: MakeServer) -> None:
         ("vera", "approve"),
     ]
     assert {c["station"] for c in detail["costs"]} >= {"profile", "propose_rules", "inspect"}
-    assert all(r["simulated"] for r in detail["timeline"])
+    assert not any(r["simulated"] for r in detail["timeline"])
+    started = detail["timeline"][0]["data"]
+    assert started["model_simulated"] is True and started["people_simulated"] is False
+    assert decisions[-1]["data"]["seen_context_sha256"] == seen_context
+    catalogue = next(
+        r
+        for r in detail["timeline"]
+        if r["type"] == "station.started" and r["data"]["station"] == "catalogue"
+    )
+    assert set(catalogue["data"]["consumed"]) == set(seen_context)  # what it read was seen
+    assert "seen_context_sha256" not in decisions[0]["data"]  # the test helper sent none
 
 
 def test_an_unrelated_note_fails_the_simulated_revision(make_server: MakeServer) -> None:

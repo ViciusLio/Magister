@@ -1,6 +1,8 @@
 # ADR 0007 — Live LLM adapters, model config and worst-case budget checks
 
-- Status: **Proposed** (2026-12-04), awaiting Architect approval. A second-model review
+- Status: **Accepted** (2026-12-04) by the Architect, with the changes the
+  [evaluation of 2026-12-04](EVALUATION-2026-12-04.md) asked for (see "Amendments"). Proposed
+  2026-12-04. A second-model review
   (2026-12-04) found 3 high, 3 medium and 3 low findings; all are fixed on the branch with a
   regression test each (`tests/live/test_review_fixes.py` and the review sections of
   `tests/test_models_config.py`, `tests/test_budget_and_structured.py`), see "Review".
@@ -28,6 +30,8 @@ and **untrusted, unreliable output** (real models do not always answer valid JSO
 - Presets (base URL, key env var, default model, doc URL) live in `magister.live.presets`, each
   with the official documentation URL it was checked against on 2026-12-04. Where the official
   page did not state something (for example the env var name), the preset says so in a comment.
+  Presets were checked against documentation only, never against the real endpoints: each one
+  is **unverified until the user runs `magister models check`** with their own key.
 - Both implement the existing `LLMAdapter` protocol (`complete(system, prompt, station_id)`
   returning `LLMResponse`). HTTP goes through **httpx**, an optional dependency behind the new
   `magister[live]` extra. The core (and `magister.live.config`, `magister models list`) imports
@@ -36,9 +40,11 @@ and **untrusted, unreliable output** (real models do not always answer valid JSO
 ### 2. Keys: the user's own API keys only
 - Keys are API keys the user creates in the provider's console and pays for (or a free tier
   of that API). **Subscription logins ("log in with Claude / ChatGPT", consumer OAuth tokens,
-  session cookies) are out of scope and will not be supported**: using a consumer subscription
-  to drive an automated system is against the providers' terms, and those credentials are not
-  meant for third-party software. No code path accepts them.
+  session cookies) are out of scope and not supported by design**: those credentials are issued
+  for the providers' own apps, not as API credentials for third-party software, and whether a
+  given use of a subscription is allowed is a question of each provider's terms, which
+  Magister does not interpret (amended 2026-12-04: the first version stated, without citing the
+  terms, that such use "is against the providers' terms"). No code path accepts them.
 - Keys are referenced by env var name (`api_key_env: GROQ_API_KEY`). An inline `api_key` is
   allowed for users who insist, but then the config file must not be readable by group or
   others (POSIX mode `& 0o077 == 0`): otherwise loading fails closed with an error that names
@@ -111,6 +117,13 @@ and **untrusted, unreliable output** (real models do not always answer valid JSO
   closed**: in a line with a budget, an adapter that is neither BudgetAware nor declares
   `simulated = True` is refused with a clear station failure. The simulator declares
   `simulated = True`, so its behaviour and chains are unchanged.
+- *Amended 2026-12-04 (evaluation, objection 2):* the refusal now happens **at start**, before
+  the run's chain exists, and **also when the line has no budget**: `Engine.start` refuses
+  (`UnboundedSpendError`) a line with AI stations whose adapter is not simulated and either
+  (a) is not BudgetAware, whatever the budget, or (b) is BudgetAware but there is neither a run
+  budget (`budget_usd`) nor a provider cap (`remaining_budget_usd()` is `None`). A non-simulated
+  adapter can therefore never run without some bound. The call-time check stays as a second
+  line of defence and no longer depends on the budget.
 - **Per-provider cap** `budget_usd` in the models config, in a ledger shared by every adapter
   the same registry builds for that provider (one process). Each attempt **reserves** its worst
   case atomically before it is sent and settles it afterwards (finding H1: the first version
@@ -160,7 +173,10 @@ and **untrusted, unreliable output** (real models do not always answer valid JSO
 - `magister demo data --live --provider X [--model M] [--models PATH] [--budget-usd B]`: the
   data pack with the same personas and a real adapter. The run's audit chain stays flagged
   `simulated=true` because the people are personas; its `llm.call` records name the real
-  provider and model. `--chaos` is refused with `--live`, the default run budget is 0.25 USD, and
+  provider and model. *Amended 2026-12-04:* a run with real spend must never read as a
+  simulation. With [ADR 0008](0008-run-provenance-model-and-people.md) (Proposed) the chain of a
+  `--live` run is flagged `simulated: false` and its `run.started` records
+  `model_simulated: false`, `people_simulated: true`. `--chaos` is refused with `--live`, the default run budget is 0.25 USD, and
   the simulated manager **never grants extra budget on a live run** (that would be a bot
   spending real money): a budget stop stays stopped.
 
@@ -200,6 +216,14 @@ this; `magister models check` is how a user verifies a provider with their own k
   on an expensive model needs a matching budget). That is the intended trade-off.
 - Audit records of live runs carry two optional fields (`cost_basis`/`cost_known`, `purpose`);
   `magister audit verify` is unaffected (records are canonical JSON).
+
+## Amendments (2026-12-04, from the evaluation)
+1. The `simulated` flag on paid runs: ADR 0008 (Proposed) splits it (section 7).
+2. No budget and no provider cap with a real model: refused at start (section 4).
+3. Subscription-terms statement softened (section 2).
+4. Presets marked unverified until `magister models check` passes (section 1, docs/models.md).
+5. Open questions below remain open; question 3 depends on ADR 0006 open question 1, and until
+   it is answered the Control Room refuses live adapters (ADR 0008, section 6).
 
 ## Open questions for the Architect
 1. Is 0.05 USD a sensible default per-call charge for unknown prices?
