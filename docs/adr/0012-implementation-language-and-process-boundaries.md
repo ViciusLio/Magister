@@ -37,8 +37,10 @@ The repository's own list of weak points is mostly about the second problem:
 
 None of these is fixed by changing the language of the engine. A Go or Rust engine that loads
 pack code into its own process has the same trust problem, and in-memory run state is a design
-choice, not a language property. What fixes the first three is a **process boundary** with
-real isolation around the code that is not trusted. What fixes the fourth is persistence.
+choice, not a language property. A **process boundary** with real isolation can fix the first
+three for the stations that are moved behind it; handlers that stay in-process stay trusted, and
+the entries in the threat model and guarantees stay as they are until a deployment can require
+isolation. What fixes the fourth is persistence.
 
 Where the language does matter:
 
@@ -68,13 +70,16 @@ otherwise, and should be taken before any performance argument is used:
 2. time to canonicalise and hash the largest artifacts a real pack produces;
 3. `magister audit verify` time and memory on a database with many runs;
 4. Control Room latency under the expected number of concurrent people and live runs;
-5. memory per live run, once run state is persisted.
+5. memory per live run, once run state is persisted;
+6. cold start of one worker container per station execution (decision 2), against model
+   latency, on the hosts we expect.
 
 ### Size and pace
 Core modules are about 2,700 lines, the Control Room server about 2,000, the live adapters about
 1,500, and the tests about 6,100 lines, many of them security regressions written by a second
-model against the Python API. ADRs 0008 to 0011 were all written on 2026-12-04, and 0008, 0009
-and 0010 change engine behaviour or audit records. The engine is still changing fast.
+model against the Python API. The repository's history is two days long (2026-12-03 and
+2026-12-04) and the engine changed on both; ADRs 0008 to 0011 were all written on 2026-12-04,
+and 0008, 0009 and 0010 change engine behaviour or audit records and are still Proposed.
 
 ## Evaluation
 
@@ -88,24 +93,25 @@ Short comparison. "Good" means good for this project, not in general.
 | Web server for the Control Room | FastAPI today | Standard library is enough | Several frameworks, more code | Natural fit | Mature frameworks |
 | Who writes packs | Usual language of AI and data work | Less common in AI work | Less common in AI work | Common, web-oriented | Common in enterprise integration |
 | Correctness aids | Optional typing (`mypy --strict`, pydantic at boundaries); not enforced at run time | Static types, simple language, GC | Strong static types, memory safety without GC, no data races in safe code | Static types erased at run time | Static types, GC |
-| Isolation of untrusted code inside the process | None | None | None (WASM embedding possible, see Alternatives) | Limited, not a security boundary | Security Manager deprecated |
+| Isolation of untrusted code inside the process | None | None | None (WASM embedding possible, see Alternatives) | None we could rely on (`node:vm` is documented as not a security mechanism) | None: Security Manager permanently disabled |
 | Distribution | `pip install`; needs Python on the host | Single static binary | Single static binary | Needs Node, or a bundle | Needs a JVM, or a native image |
 | Supply chain | PyPI; small core dependency set (pydantic, pyyaml, opentelemetry-api) | Go modules, small standard-library-heavy builds | crates.io, often many small crates | npm, typically large dependency trees | Maven Central |
 | Cost of rewriting the engine now | None | High | Highest | High | High |
 
-The JVM row about the Security Manager refers to its deprecation for removal in Java 17
-(JEP 411); it is listed only to show that no mainstream runtime offers in-process confinement
-we could rely on.
+The JVM entry: the Security Manager is removed as a mechanism (deprecated for removal in
+Java 17 by [JEP 411](https://openjdk.org/jeps/411), permanently disabled in JDK 24 by
+[JEP 486](https://openjdk.org/jeps/486)). It is listed only to show that no mainstream runtime
+offers in-process confinement we could rely on.
 
 ### Per component
 
 | Component | Today | Recommendation | Why |
 |---|---|---|---|
-| (a) Engine core: line, gates, artifacts, Andon, budgets | Python, in-process | **Stay Python.** No rewrite | Changes weekly; its guarantees are pinned by Python tests; no measured bottleneck; the language does not fix its trust problems |
+| (a) Engine core: line, gates, artifacts, Andon, budgets | Python, in-process | **Stay Python.** No rewrite | Changed on every day of its two-day history (ADRs 0008 to 0010 change engine behaviour or records and are still Proposed); its guarantees are pinned by Python tests; no measured bottleneck; the language does not fix its trust problems |
 | (b) Audit chain writer and sealer | Python, same process and lock as the engine | **Stay Python, in the engine's process** | The engine writes the record before it changes a decision or a release; moving the writer to another process adds a failure mode between the two |
 | (c) Audit verifier (`magister audit verify`) | Python, shares code with the writer | **Keep it; later add an independent verifier** (Go or Rust), see decision 3 | A verifier that shares code with the writer cannot catch a bug they share. A static binary lets an auditor check a chain without installing Magister |
 | (d) Pack handlers (user and pack code, model-written code run by checks) | Python, in the engine's process, trusted | **Define a language-neutral process boundary** (decision 2); Python stays the default language for handlers | This is where untrusted code runs. The problem is the process, not the language |
-| (e) Live LLM adapters and spend ledger | Python, in the engine's process; keys in the engine | **Stay Python, in the engine's process** | Plain HTTP; the engine meters every call; keeping keys in the one process that is not running untrusted code is the point of decision 2 |
+| (e) Live LLM adapters and spend ledger | Python, in the engine's process; keys in the engine | **Stay Python, in the engine's process** | Plain HTTP; the engine meters every call. Keys stay in the engine; that process still runs in-process handlers and the Control Room, so this protects keys only from handlers that have been moved out |
 | (f) Control Room server | Python (FastAPI) calling the engine in-process; browser code is plain JavaScript | **Stay Python** | It is a thin layer over the engine; a separate service in another language needs a stable engine API first |
 | (g) CLI and Python SDK | Python | **Stay Python** | The SDK is the in-process handler API. Other languages get a small worker library for the handler protocol, not a second SDK |
 | (h) Simulation and demos | Python | **Stay Python** | Tied to the engine and the packs; no reason to move |
@@ -164,8 +170,9 @@ the Python verifier stays, and the two must agree on every vector.
   teams cannot ship Python workers.
 - A **certification or procurement requirement** for a memory-safe implementation, a single
   binary, or an implementation independent of the writer, from a real adopter.
-- The **engine API stabilises** (no engine change for several releases), which lowers the cost of
-  a second implementation.
+- The **engine API stabilises** (no record or API change across N tagged releases; there are no
+  tags yet, and N is for the Architect to set), which lowers the cost of a second
+  implementation.
 - Python's own limits bite in production: for example packaging the engine for a target where
   installing Python is not acceptable.
 
@@ -283,9 +290,12 @@ specific obligation is for legal review, not for this ADR.
 - **Full rewrite in Go or Rust.** Gives static binaries, stronger types and, for Rust, memory
   safety without a GC. Rejected for now: it does not fix the trust problems above (handlers in
   the same process are trusted in any language), it would stop feature work while the engine
-  still changes weekly, it would have to re-establish every security regression test, and it
-  would push pack authors away from the language most of them use. Kept as a trigger-based
-  option.
+  still changes on every day of its two-day history (ADRs 0008 to 0010 change engine behaviour
+  or records and are still Proposed), and it would have to re-establish every security
+  regression test. The real cost is re-review: every guarantee that a second model attacked in
+  Python would have to be attacked again in the new code. Pack language is not an argument
+  either way: a language-neutral protocol (decision 2) decouples it from the engine's language.
+  Kept as a trigger-based option.
 - **Stay Python forever, all in one process.** Cheapest. Rejected because it leaves untrusted and
   model-written code able to read the engine's keys and files, which already blocks live models
   in the SDLC pack, and leaves the audit format defined only by code.
@@ -301,10 +311,12 @@ specific obligation is for legal review, not for this ADR.
   seccomp (or similar system-call filters) applied to a child process reduces what it can call
   but does not by itself hide the user's files or the engine's environment, is Linux-only and is
   easy to get wrong; it is useful as one layer inside a worker, not as the boundary.
-- **Move the LLM adapters to a separate "model gateway" process.** Would isolate keys from the
-  engine as well. Not needed for this decision: once untrusted code leaves the engine's process,
-  the engine is the only process holding keys. Can be revisited if the engine itself must run
-  with fewer rights.
+- **Move the LLM adapters to a separate "model gateway" process.** Would isolate provider keys
+  from the engine as well. Not chosen now: once a handler is moved out, that handler's process
+  holds no provider key, which is what decision 2 needs. The engine still holds the provider
+  keys, the audit HMAC key and the spend ledger, and still runs in-process handlers and the
+  Control Room web server; a gateway would separate provider keys from those, but not the audit
+  key or the ledger. Can be revisited if the engine itself must run with fewer rights.
 
 ## Appendix: outline of the handler protocol (non-binding)
 This outline is a starting point for the protocol specification. It is **not** part of the
