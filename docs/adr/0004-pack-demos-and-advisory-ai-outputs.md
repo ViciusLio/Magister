@@ -1,6 +1,8 @@
 # ADR 0004 — Pack demos and advisory AI outputs
 
-- Status: **Proposed** (2026-12-03), awaiting Architect approval
+- Status: **Accepted** (2026-12-04) by the Architect, with the wording changes the
+  [evaluation of 2026-12-04](EVALUATION-2026-12-04.md) asked for (applied below, 2026-12-04).
+  Proposed 2026-12-03.
 - Date: 2026-12-03
 - Depends on: ADR 0002, ADR 0003
 
@@ -22,19 +24,28 @@ consequence of its data-flow rules that pack authors need to know.
 - The engine refuses a line where AI output could reach a `write`/`external` station without
   an earlier gate reviewing it, transitively; and no station can read an artifact still waiting
   at a gate. Together these mean an AI station cannot feed another AI station whose output
-  then drives a tool, unless a gate sits between them.
+  then drives a `write` or `external` station, unless a gate sits between them. A `read` tool
+  may consume unreviewed AI output (it is `released`, and only side-effect stations are
+  protected).
 - Packs therefore either put a gate after an AI output that another agent must read (the
   data pack's `gate_profile` approves the profile before `propose_rules` reads it), or treat
   the output as **advisory**: generated tests and inspector verdicts inform the humans at the
-  gates and the inspector, but tools consume only tool output and human-approved artifacts.
+  gates and the inspector. In the data pack, tools consume only tool output and human-approved
+  artifacts; that is a **convention of the data pack**, not an engine rule (the engine allows a
+  `read` tool to consume released AI output).
 - Since 2026-12-03 the line validator also refuses, at load time, a station that reads a
   reviewed station before its gate (it used to load and always fail at run time).
-- A possible relaxation is described in ADR 0005 (Proposed); it is not implemented.
+- A possible relaxation was described in ADR 0005; it is **Deferred** and not implemented.
+- `side_effect` is **declared by the line author**, and handlers are trusted code. A tool
+  declared `read` that fetches a URL taken from unreviewed AI output is an exfiltration channel
+  this rule does not see. Line authors must declare honestly, and a reviewer of a line must check
+  what each `read` tool really does (see `docs/security/threat-model.md`).
 - A deterministic tool that guards a write step must not reuse an AI-proposed artifact as its
   reference (an approved mapping can still be wrong). The data pack's `reconcile` reads the raw
   exports with schemas fixed in the pack and is only as strong as those schemas.
 
 ## Consequences
+- Decisions 1 and 2 are unrelated; later ADRs keep one decision per record.
 - New packs ship demos without touching the core.
 - If a future line needs an AI-to-AI chain that drives a tool, it adds a gate in between, or
   a new ADR revisits the rule. The rule is not relaxed silently.

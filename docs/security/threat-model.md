@@ -4,8 +4,11 @@ Status: living document. Findings come from the independent review of 2026-12-03
 tried to break gates, audit and Andon; every item was reproduced and is covered by `tests/test_security.py`).
 
 ## What Magister enforces today
-- Gates are data-flow rules: stations only read approved or released artifacts; AI stations cannot have
-  side effects; the line is frozen, re-validated at start and fingerprinted while a run is live.
+- Gates are data-flow rules: stations only read approved or released artifacts; output of a station a
+  gate reviews stays unreadable until approved; no `write`/`external` station may depend on AI output no
+  earlier gate reviewed (unreviewed AI output can still feed read-only stations, where it is advisory);
+  AI stations cannot have side effects; the line is frozen, re-validated at start and fingerprinted
+  while a run is live.
 - Artifacts live as canonical JSON and are hash-checked when a gate opens, when it is decided and when read.
   A decision can be bound to the exact hashes the human saw (`seen_sha256`).
 - Humans decide: agents and system principals are refused; the starter cannot approve; the editor cannot
@@ -38,9 +41,15 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    providers report and is per process: set the provider's own spend limit. Model output stays
    untrusted data, parsed and validated, never executed. Subscription logins are not supported.
    Adapters were tested against a local fake server only.
-8. **Control Room (v0)**: every authenticated principal can read everything; the server must sit behind a
+8. **Control Room (v0)**: every authenticated principal, **agent tokens included**, can read every run, gate
+   content and audit timeline; the server must sit behind a
    TLS proxy to leave the machine, which must overwrite `X-Forwarded-For` and time out slow request
    bodies; sessions and rate-limit counters are in memory. See ADR 0006.
+
+9. **`side_effect` is self-declared.** The line author declares whether a tool is `read`, `write` or
+   `external`, and handlers are trusted code. A tool declared `read` that fetches a URL taken from
+   unreviewed AI output is an exfiltration channel the side-effect rule does not see (it lets read-only
+   stations consume released AI output). Review what every `read` tool really does (ADR 0004).
 
 ## Live adapters review (2026-12-04)
 A second model probed the live adapters (key leaks, budgets under concurrency, hostile usage

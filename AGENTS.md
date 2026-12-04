@@ -36,7 +36,8 @@ Tagline: *Agents run the line. Humans hold the cord.*
 ```
 src/magister/        core engine (domain-agnostic)
 packs/               domain packs: data, commercial, hr (each pip-installable)
-control_room/        web dashboard for approvals, monitoring, cost, quality
+src/magister/server/ Control Room: web service and dashboard for approvals,
+                     monitoring, cost (extra `magister[server]`, ADR 0006)
 docs/                architecture, ADRs, AI Act mapping, guides
 docs/adr/            architecture decision records
 tests/               unit, integration, e2e
