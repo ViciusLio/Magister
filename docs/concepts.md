@@ -22,13 +22,17 @@ gate before a tool can use it.
 
 ## Artifact
 What a station produces: canonical JSON with a content hash, who or what made it, from which
-inputs, and its status (`proposed`, `approved`, `released`…). Stations only read approved or
-released artifacts, so unreviewed AI output does not flow downstream.
+inputs, and its status (`proposed`, `approved`, `released`…). A station only reads approved or
+released artifacts. Output of a gated station stays `proposed` until a human approves it, and a line is refused at load time if unreviewed AI output could reach a station that writes or sends.
 
 ## Gate
 A point where a person approves, rejects (with a note) or edits. A rejection can send the run
-back to an earlier station with the note attached, up to a retry limit. Decisions are bound to
-the hash of what the person saw (`seen_sha256`): you cannot approve one thing and publish another.
+back to an earlier station with the note attached, up to a retry limit. A decision can be bound
+to the hash of what the person saw (`seen_sha256`, required by the Control Room, optional in the
+Python API): content cannot change between being shown and being approved. What a person
+approves is what the gate reviews; in the Control Room the gate page also shows, and binds, what
+the writing or sending steps after the gate will read
+([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md)).
 
 ## The three human roles
 - **Architect** designs the line, its gates and budget.

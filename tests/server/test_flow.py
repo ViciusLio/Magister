@@ -346,8 +346,9 @@ def test_run_detail_has_costs_and_timeline(server: Server) -> None:
     detail = server.client.get(f"/api/v1/runs/{run['id']}", headers=bearer("marco")).json()
     assert detail["costs"][0]["station"] == "draft" and detail["costs"][0]["calls"] == 1
     assert detail["costs"][0]["model"] == "sim-1"
-    assert detail["timeline"][0]["type"] == "run.started" and detail["simulated"] is True
-    assert all(r["simulated"] for r in detail["timeline"])
+    assert detail["timeline"][0]["type"] == "run.started" and detail["simulated"] is False
+    assert detail["model_simulated"] is True and detail["people_simulated"] is False
+    assert not any(r["simulated"] for r in detail["timeline"])  # real people decide here
     lines = server.client.get("/api/v1/lines", headers=bearer("anna")).json()
     assert {line["name"] for line in lines} == {"toy", "hostile", "bidi", "pricey"}
     toy = next(line for line in lines if line["name"] == "toy")

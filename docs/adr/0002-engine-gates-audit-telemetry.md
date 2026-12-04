@@ -22,6 +22,12 @@ designed before any code is written.
 
 ### 1. Gates are enforced by the engine, not by convention
 - Stations downstream of a gate can only read artifacts with status `approved`. This is a data-flow rule in the engine, so no agent or tool can route around it.
+  *Amended 2026-12-04 (see [ADR 0004](0004-pack-demos-and-advisory-ai-outputs.md)):* stations read
+  artifacts that are `approved` **or `released`**. `released` is the status of output from a station
+  that no gate reviews; it can be AI output. Output of a station a gate reviews stays `proposed`, and
+  nothing reads it, until a human approves it. The load-time rule is that no `write` or `external`
+  station may depend, directly or transitively, on AI output that no earlier gate reviewed; unreviewed
+  AI output can still feed read-only stations, where it is advisory.
 - Gate decisions: `approve`, `reject` (with mandatory note, routes back or ends the run), `edit` (human-modified artifact is stored as a new artifact, linked to the original).
 - Only principals of kind `human` with role `validator` (or higher) may decide. Agents and system principals are rejected at the API boundary.
 - **Separation of duties**: the principal who triggered or edited an artifact cannot be its approver unless the line explicitly allows it.

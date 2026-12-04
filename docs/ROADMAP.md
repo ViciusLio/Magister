@@ -2,10 +2,21 @@
 
 Status legend: [ ] todo · [~] in progress · [x] done
 
-## Design (pending Architect approval)
-- [x] ADR 0002 engine, gates, audit, telemetry
+## Design
+- [x] ADR 0002 engine, gates, audit, telemetry (amended 2026-12-04: `approved` or `released`)
 - [x] ADR 0003 simulator and reference use case
-- [~] ADR 0007 live LLM adapters, models config, worst-case budget checks (Proposed)
+- [x] ADR 0004 pack demos and advisory AI outputs (Accepted 2026-12-04, wording fixed)
+- [x] ADR 0005 ancestor check relaxation: **Deferred** 2026-12-04 (not implemented; see the
+  evaluation for the trigger and the safer direction)
+- [x] ADR 0006 Control Room v0 (Accepted 2026-12-04 with the evaluation's changes)
+- [x] ADR 0007 live LLM adapters, models config, worst-case budget checks (Accepted 2026-12-04
+  with the evaluation's changes)
+- [x] Independent evaluation of ADRs 0004-0007 (`docs/adr/EVALUATION-2026-12-04.md`)
+- [~] ADR 0008 run provenance: `model_simulated` and `people_simulated` (Proposed; implemented
+  on `feat/provenance-and-adr-fixes`, needs Architect approval and a second-model review)
+- [~] ADR 0009 gates show and bind what side-effect steps act on (Proposed; implemented on the
+  same branch; same review)
+- [x] ADR 0007 amendment: a real model with no bound on spend is refused at start (same branch)
 
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
@@ -27,7 +38,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
   only against a local fake server: real providers still to be exercised by a human with
   `magister models check`
   - [ ] persist provider spend across processes; Control Room hosting of live lines (explicit
-    opt-in, who may start a paid run); streaming and tool calling
+    opt-in, who may start a paid run: ADR 0006 open question 1; the server refuses live models
+    until then); streaming and tool calling
 - [ ] MCP tool support
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
@@ -37,8 +49,12 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
   malformed output covered by tests via script override; `--live` done (ADR 0007); tool-timeout injection and dry-run / what-if still to do (ADR 0003)
 - [x] Reference use case: retail sales Data Factory, `magister demo data` (ADR 0004 for the demo entry point)
+  - [ ] retail line v2: `gate_publish` reviews a tool-made summary of the dataset and
+    `catalogue` checks its hash (pack requirement, docs/packs.md); new line version, new
+    fingerprint
   - review fixes: deterministic `reconcile` before publication, `gate_profile`, note-dependent
-    revision via `SimulatedLLM` `When` entries, stricter line validation; ADR 0005 drafted (Proposed)
+    revision via `SimulatedLLM` `When` entries, stricter line validation; ADR 0005 drafted, then
+    Deferred (2026-12-04)
 - [~] HTML run report done (data pack); OTel docker-compose demo still to do
 
 ## Phase 2 — More packs
@@ -47,13 +63,15 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] `docs/ai-act/` mapping per pack, flagged for legal review
 
 ## Phase 3 — Control Room and hardening
-- [~] Control Room v0 (ADR 0006, Proposed; needs Architect approval and a second-model security
-  review): `magister serve` behind `magister[server]`, token-digest identities, sessions with
+- [x] Control Room v0 (ADR 0006, Accepted 2026-12-04; second-model security review done
+  2026-12-04, findings M1-M4 and L1-L8 fixed with regression tests): `magister serve` behind `magister[server]`, token-digest identities, sessions with
   CSRF, approval queue bound to `seen_sha256` computed by the page, run detail with server-side
   audit verification, Andon (one/all, budget release), read-only lines, EN/IT, light/dark;
   lines discovered via `magister.lines` (data pack: `retail_sales`). Engine: per-run
   handlers/model/simulated flag, audited Andon refusals. See docs/control-room.md
   - [ ] persist run state (today in memory: a restart loses live runs), quality metrics,
-    incidents view, notifications, OIDC/SSO, per-role read permissions
+    incidents view, notifications, OIDC/SSO (or an OIDC-fronting proxy), per-role read
+    permissions (today agent tokens read everything)
+  - [ ] ADR 0005 stays Deferred; if a real line needs it, first an ADR for veto-only inputs
 - [~] OpenAPI service (`/api/v1`, OpenAPI JSON) and authentication (tokens); multi-tenant considerations still to do
 - [ ] Helm chart, release automation, PyPI publishing

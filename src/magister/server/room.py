@@ -16,12 +16,19 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ..artifacts import Artifact, ArtifactStatus
-from ..audit import SEALING_TYPES, AuditRecord, AuditStore, canonical_json, verify_records
-from ..engine import TERMINAL, AndonState, Decision, Engine, Run
+from ..artifacts import CONSUMABLE, Artifact, ArtifactStatus
+from ..audit import (
+    SEALING_TYPES,
+    AuditRecord,
+    AuditStore,
+    canonical_json,
+    run_provenance,
+    verify_records,
+)
+from ..engine import TERMINAL, AndonState, Decision, Engine, Run, declares_simulated
 from ..errors import AuditIntegrityError, MagisterError
 from ..hosting import LineSpec
-from ..line import AI_KINDS, StationKind
+from ..line import AI_KINDS, SideEffect, StationKind
 from ..principals import Principal
 from .models import (
     AndonOut,
@@ -30,10 +37,12 @@ from .models import (
     GateDetail,
     GateQueueItem,
     GateSummary,
+    InitialOut,
     LineOut,
     RecordOut,
     RunDetail,
     RunSummary,
+    SideEffectOut,
     StationOut,
     VerifyOut,
     VerifyPage,
@@ -113,6 +122,13 @@ class ControlRoom:
         self._starting: dict[str, int] = {}
         self._history_cache: dict[str, tuple[int, str, RunSummary]] = {}
         self.lines = dict(lines)
+        for key, spec in self.lines.items():
+            if spec.simulated is not True:
+                log.warning(
+                    "line %s is registered with a real model (LineSpec.simulated is not True); "
+                    "the Control Room hosts simulated models only and will refuse to start it",
+                    key,
+                )
         self.store = store
         self._key = audit_key
         self.workspace_dir = workspace_dir
@@ -178,7 +194,21 @@ class ControlRoom:
         workspace = self.workspace_dir / run_id
         workspace.mkdir(parents=True, exist_ok=False)
         try:
+            # ADR 0007 section 8 and ADR 0008: hosted lines stay simulated-only until who may
+            # start a paid run is decided (ADR 0006, open question 1).
+            if spec.simulated is not True:
+                raise MagisterError(
+                    f"line '{line_key}' is registered with a real model (LineSpec.simulated is "
+                    "not True); the Control Room hosts simulated models only"
+                )
             bundle = spec.build(workspace)
+            adapter = self.engine.effective_llm(bundle.llm)
+            if adapter is not None and not declares_simulated(adapter):
+                raise MagisterError(
+                    f"line '{line_key}' is registered as simulated but its model adapter is not "
+                    "(it does not declare simulated = True); the Control Room hosts simulated "
+                    "models only"
+                )
             run = self.engine.start(  # the engine decides who may start
                 spec.line,
                 triggered_by=principal,
@@ -186,7 +216,7 @@ class ControlRoom:
                 run_id=run_id,
                 handlers=bundle.handlers,
                 llm=bundle.llm,
-                simulated=spec.simulated,
+                people_simulated=False,  # real people decide here (ADR 0008)
             )
         except Exception:
             if not self.store.records(run_id):  # refused before anything was recorded
@@ -209,6 +239,8 @@ class ControlRoom:
         note: str,
         seen_sha256: Mapping[str, str],
         replacements: Mapping[str, str] | None,
+        seen_context_sha256: Mapping[str, str] | None = None,
+        unseen_context: list[str] | None = None,
     ) -> Run:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
@@ -222,6 +254,8 @@ class ControlRoom:
             note=note,
             replacements=parsed,
             seen_sha256=dict(seen_sha256),
+            seen_context_sha256=dict(seen_context_sha256) if seen_context_sha256 else None,
+            unseen_context=list(unseen_context) if unseen_context else None,
         )
 
     def pull_andon(self, run_id: str, principal: Principal, reason: str) -> Run:
@@ -260,7 +294,9 @@ class ControlRoom:
             name=spec.name,
             title=spec.title,
             description=spec.description,
-            simulated=spec.simulated,
+            simulated=False,  # the people are real
+            model_simulated=spec.simulated,
+            people_simulated=False,
             line_name=line.name,
             version=str(line.version),
             fingerprint=line.fingerprint(),
@@ -278,7 +314,10 @@ class ControlRoom:
             line_title=spec.title if spec else run.line.name,
             live=True,
             status=run.status.value,
-            simulated=spec.simulated if spec else False,
+            simulated=run.model_simulated and run.people_simulated,
+            model_simulated=run.model_simulated,
+            people_simulated=run.people_simulated,
+            provenance_declared=True,
             triggered_by=run.triggered_by.id,
             started_at=self._started_at.get(run.id) or None,
             cost_usd=run.cost_usd,
@@ -300,7 +339,10 @@ class ControlRoom:
             line_title="?",
             live=False,
             status="unreadable",
-            simulated=False,
+            simulated=False,  # nothing is claimed about an unverified chain
+            model_simulated=False,
+            people_simulated=False,
+            provenance_declared=False,
             triggered_by="?",
             started_at=None,
             cost_usd=0.0,
@@ -335,6 +377,7 @@ class ControlRoom:
     def _history_fields(run_id: str, records: list[AuditRecord]) -> RunSummary:
         first, last = records[0], records[-1]
         sealed = last.type in SEALING_TYPES
+        provenance = run_provenance(records)
         cost = (
             _num(last.data.get("cost_usd"))
             if sealed
@@ -346,7 +389,12 @@ class ControlRoom:
             line_title=_str(first.data.get("line"), "?"),
             live=False,
             status=_str(last.data.get("status"), "ended") if sealed else "interrupted",
-            simulated=first.simulated,
+            # A chain that does not state its provenance (written before ADR 0008, or a demo
+            # rehearsal) is never shown as a rehearsal here: its people may have been real.
+            simulated=provenance.rehearsal and provenance.declared,
+            model_simulated=provenance.model_simulated,
+            people_simulated=provenance.people_simulated and provenance.declared,
+            provenance_declared=provenance.declared,
             triggered_by=first.actor,
             started_at=first.ts,
             cost_usd=round(cost, 8),
@@ -439,12 +487,18 @@ class ControlRoom:
             timeline_next=following if following < len(selected) else None,
         )
 
-    def _artifact_out(self, run: Run, a: Artifact, *, full: bool) -> ArtifactOut:
+    def _artifact_out(
+        self, run: Run, a: Artifact, *, full: bool, any_kind: bool = False
+    ) -> ArtifactOut:
+        """`full`: always with content (under review). Otherwise content up to 64 KiB for AI
+        output, and with `any_kind` also for tool output (what side effects will act on)."""
         station = run.line.station(a.station_id)
         ai = station.kind in AI_KINDS and a.edited_by is None
         text = canonical_json(a.payload).decode("utf-8")
-        intact = hashlib.sha256(text.encode("utf-8")).hexdigest() == a.content_hash
-        show = full or (ai and len(text) <= MAX_CONTEXT_CONTENT)
+        raw = text.encode("utf-8")
+        intact = hashlib.sha256(raw).hexdigest() == a.content_hash
+        show = full or ((ai or any_kind) and len(raw) <= MAX_CONTEXT_CONTENT)  # bytes
+        bindable = a.status in CONSUMABLE and a in run.artifacts.current(a.station_id)
         return ArtifactOut(
             id=a.id,
             station_id=a.station_id,
@@ -462,7 +516,52 @@ class ControlRoom:
             derived_from=list(a.derived_from),
             content_sha256=a.content_hash,
             intact=intact,
+            bindable=bindable,
             content=text if show else None,
+        )
+
+    @staticmethod
+    def _side_effects(run: Run, gate_id: str) -> list[SideEffectOut]:
+        """The write/external stations after this gate and before the next one, with what they
+        will read as it exists now (ADR 0009). Inputs from stations placed after the gate run
+        after the approval, so they are listed as pending, and what *they* read is followed
+        transitively: a station between the gate and the side effect cannot carry data past
+        the page unseen."""
+        line = run.line
+        at = line.index_of(gate_id)
+        out: list[SideEffectOut] = []
+        for st in line.stations[at + 1 :]:
+            if st.kind is StationKind.GATE:
+                break
+            if st.side_effect is SideEffect.READ:
+                continue
+            reads: list[str] = []
+            pending: list[str] = []
+            todo = list(st.inputs)
+            visited: set[str] = set()
+            while todo:
+                sid = todo.pop(0)
+                if sid in visited:
+                    continue
+                visited.add(sid)
+                if line.index_of(sid) > at:
+                    pending.append(sid)
+                    todo.extend(line.station(sid).inputs)
+                else:
+                    reads.extend(a.id for a in run.artifacts.current(sid) if a.id not in reads)
+            out.append(
+                SideEffectOut(
+                    station_id=st.id, side_effect=st.side_effect.value, reads=reads, pending=pending
+                )
+            )
+        return out
+
+    @staticmethod
+    def _initial_out(run: Run) -> InitialOut:
+        raw = canonical_json(run.initial)
+        return InitialOut(
+            sha256=hashlib.sha256(raw).hexdigest(),
+            content=raw.decode("utf-8") if len(raw) <= MAX_CONTEXT_CONTENT else None,
         )
 
     def gate_detail(self, run_id: str) -> GateDetail:
@@ -481,6 +580,13 @@ class ControlRoom:
                         context_ids.append(parent)
             gate = run.line.station(request.gate_id)
             spec = self._spec_for(run)
+            effects = self._side_effects(run, gate.id)
+            acts_on: list[str] = []
+            for effect in effects:
+                for aid in effect.reads:
+                    if aid not in acts_on and aid not in request.artifact_ids:
+                        acts_on.append(aid)
+            context_ids = [aid for aid in context_ids if aid not in acts_on]
             return GateDetail(
                 run_id=run.id,
                 line=spec.name if spec else run.line.name,
@@ -494,6 +600,12 @@ class ControlRoom:
                 context=[
                     self._artifact_out(run, run.artifacts.get(aid), full=False)
                     for aid in context_ids
+                ],
+                side_effects=effects,
+                initial=self._initial_out(run),
+                acts_on=[
+                    self._artifact_out(run, run.artifacts.get(aid), full=False, any_kind=True)
+                    for aid in acts_on
                 ],
             )
         finally:
@@ -516,6 +628,8 @@ class ControlRoom:
                     gate_id=request.gate_id,
                     artifacts=len(request.artifact_ids),
                     simulated=summary.simulated,
+                    model_simulated=summary.model_simulated,
+                    people_simulated=summary.people_simulated,
                 )
             )
         return items

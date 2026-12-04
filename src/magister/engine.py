@@ -7,7 +7,7 @@ import dataclasses
 import math
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -15,7 +15,14 @@ from typing import Any, Protocol
 
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus, ArtifactStore
-from .audit import AuditLog, AuditStore, MemoryAuditStore, canonical_json, sha256_hex
+from .audit import (
+    SIMULATED_PROVIDER,
+    AuditLog,
+    AuditStore,
+    MemoryAuditStore,
+    canonical_json,
+    sha256_hex,
+)
 from .errors import (
     ArtifactIntegrityError,
     AuditIntegrityError,
@@ -26,13 +33,15 @@ from .errors import (
     ModelBudgetExceeded,
     ModelCallError,
     PermissionDenied,
+    UnboundedSpendError,
 )
-from .line import LineDef, StationDef, StationKind
+from .line import AI_KINDS, LineDef, StationDef, StationKind
 from .llm import BudgetAware, LLMAdapter, LLMResponse
 from .principals import Permission, Principal, PrincipalKind
 
 SYSTEM = Principal.system("magister")
 CONTROL_LINE = "magister.control"  # `line` of the engine's own chain (see Engine.control_log)
+INITIAL_KEY = "@initial"  # seen_context_sha256 key for the run's initial data (ADR 0009)
 
 
 class RunStatus(str, Enum):
@@ -120,11 +129,49 @@ class Run:
     line_fingerprint: str = ""
     handlers: dict[str, Handler] | None = field(default=None, repr=False)  # per-run override
     llm: LLMAdapter | None = field(default=None, repr=False)  # per-run override
+    # Provenance (ADR 0008), fixed at start: the model follows the adapter, the people are
+    # declared by the caller. The record flag `simulated` is true only when both are.
+    model_simulated: bool = False
+    people_simulated: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def declares_simulated(adapter: object) -> bool:
+    """An adapter that costs nothing real says so with `simulated = True` (the simulator)."""
+    return getattr(adapter, "simulated", False) is True
+
+
+# Largest provider cap or worst case the engine accepts as a real bound (1 billion USD).
+MAX_BOUND_USD = 1e9
+
+
+def _usd(value: object) -> float | None:
+    """A finite, non-negative amount up to MAX_BOUND_USD, or None if it is anything else
+    (bool, NaN, infinity, a string, a negative or absurd number)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < 0 or number > MAX_BOUND_USD:
+        return None
+    return number
+
+
+def _flag(name: str, value: object) -> bool | None:
+    if value is not None and not isinstance(value, bool):
+        raise TypeError(f"{name} must be True or False, not {type(value).__name__}")
+    return value
+
+
+def _people(simulated: object, people_simulated: object) -> bool | None:
+    """Resolve the people fact from the old keyword and the new one (ADR 0008)."""
+    old, new = _flag("simulated", simulated), _flag("people_simulated", people_simulated)
+    if old is not None and new is not None and old != new:
+        raise ValueError("simulated and people_simulated disagree; pass only people_simulated")
+    return new if new is not None else old
 
 
 class _NoLLM:
@@ -149,9 +196,14 @@ class _MeteredLLM:
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
+        if run.model_simulated and not declares_simulated(adapter):
+            # the run was recorded with a simulated model: a real one may not be swapped in
+            raise MagisterError(
+                "this run was started with a simulated model; its adapter is no longer one"
+            )
         bounded = isinstance(adapter, BudgetAware)
-        if not bounded and run.budget_usd is not None and not getattr(adapter, "simulated", False):
-            # fail closed: a real adapter that cannot bound its cost cannot run under a budget
+        if not bounded and not declares_simulated(adapter):
+            # fail closed (also refused at start): a real adapter must bound its cost
             raise MagisterError(
                 f"model adapter '{getattr(adapter, 'provider', '?')}' cannot bound the cost of a "
                 "call: implement BudgetAware (or declare simulated = True for a free simulator)"
@@ -182,6 +234,16 @@ class _MeteredLLM:
                     )
                     raise LineStopped("the provider's budget cap would be exceeded") from None
                 raise
+            if (response.provider == SIMULATED_PROVIDER) != declares_simulated(adapter):
+                # The record must not disagree with the run's provenance: a real adapter may not
+                # answer as `simulated`, and a "simulated" adapter must answer as `simulated`.
+                disguised = ModelCallError(
+                    "the model adapter's answer contradicts whether it is simulated (provider "
+                    f"{_clean(response.provider, 60)!r})",
+                    charged_usd=response.cost_usd if _usd(response.cost_usd) is not None else 0.0,
+                )
+                self._record_failed_call(adapter, disguised)
+                raise disguised
             response = _clean_response(response)
             span.set_attribute("gen_ai.system", response.provider)
             span.set_attribute("gen_ai.request.model", response.model)
@@ -221,8 +283,18 @@ class _MeteredLLM:
         estimate = 0.0
         provider_left: float | None = None
         if isinstance(adapter, BudgetAware):
-            estimate = max(0.0, float(adapter.estimate_max_cost_usd(system=system, prompt=prompt)))
-            provider_left = adapter.remaining_budget_usd()
+            raw_estimate = adapter.estimate_max_cost_usd(system=system, prompt=prompt)
+            checked = _usd(raw_estimate)
+            if checked is None:
+                raise MagisterError("the model adapter gave no valid worst-case cost for the call")
+            estimate = checked
+            raw_left = adapter.remaining_budget_usd()
+            if raw_left is not None:
+                if _spent_cap(raw_left):
+                    raw_left = 0.0  # a spent cap
+                provider_left = _usd(raw_left)
+                if provider_left is None:
+                    raise MagisterError("the model adapter reported an invalid provider cap")
         if run.budget_usd is not None and (
             run.cost_usd >= run.budget_usd
             or (estimate > 0 and run.cost_usd + estimate > run.budget_usd)
@@ -253,7 +325,7 @@ class _MeteredLLM:
             "llm.call_failed",
             f"agent:{st.id}",
             station=st.id,
-            provider=_clean(str(getattr(adapter, "provider", "unknown")), 60),
+            provider=_recorded_provider(adapter),
             error_type=type(exc).__name__,
             error=_clean(str(exc), 300),
             charged_usd=charged,
@@ -274,6 +346,14 @@ class _MeteredLLM:
         if purpose is not None:
             extra["purpose"] = _clean(str(purpose), 40)
         return extra
+
+
+def _recorded_provider(adapter: object) -> str:
+    """The adapter's provider name for the audit; never `simulated` for a real adapter."""
+    name = _clean(str(getattr(adapter, "provider", "unknown")), 60)
+    if name == SIMULATED_PROVIDER and not declares_simulated(adapter):
+        return "unknown"
+    return name
 
 
 def _clean(text: str, limit: int) -> str:
@@ -313,6 +393,47 @@ def _clean_response(response: LLMResponse) -> LLMResponse:
     )
 
 
+def _require_spend_bound(adapter: LLMAdapter | None, line: LineDef) -> None:
+    """Fail closed at start: a real model must have a bound on what a run can spend."""
+    name = _clean(str(getattr(adapter, "provider", "unknown")), 60)
+    if name == SIMULATED_PROVIDER:
+        raise UnboundedSpendError(
+            "refused: a model adapter that is not simulated may not call itself 'simulated'"
+        )
+    if not isinstance(adapter, BudgetAware):
+        raise UnboundedSpendError(
+            f"refused: model adapter '{name}' is not simulated and cannot bound the cost of a "
+            "call (it does not implement BudgetAware), so no budget could stop it in time"
+        )
+    try:
+        raw = adapter.remaining_budget_usd()
+    except Exception as exc:
+        raise UnboundedSpendError(
+            f"refused: model adapter '{name}' could not report its provider cap"
+        ) from exc
+    if raw is not None and _usd(raw) is None and not _spent_cap(raw):
+        raise UnboundedSpendError(
+            f"refused: model adapter '{name}' reported an invalid provider cap (it must be a "
+            f"finite number of USD up to {MAX_BOUND_USD:.0e})"
+        )
+    if line.budget_usd is None and raw is None:
+        raise UnboundedSpendError(
+            f"refused: a run with the real model '{name}' needs a bound on spend, and there is "
+            f"none: set budget_usd on line '{line.name}' or a budget_usd cap for the provider in "
+            "the models config"
+        )
+
+
+def _spent_cap(value: object) -> bool:
+    """A finite negative cap: the provider budget is already spent (a valid, stopping bound)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value < 0
+    )
+
+
 class Engine:
     def __init__(
         self,
@@ -321,15 +442,20 @@ class Engine:
         llm: LLMAdapter | None = None,
         audit_store: AuditStore | None = None,
         clock: Callable[[], datetime] = _utc_now,
-        simulated: bool = False,
+        simulated: bool | None = None,
         directory: Mapping[str, Principal] | None = None,
         audit_key: bytes | None = None,
         denial_window_seconds: float = 60.0,
+        people_simulated: bool | None = None,
     ) -> None:
         """`denial_window_seconds`: refusals of the same kind by the same principal on the same
         chain are written once per window; the next record carries how many were not written,
         and a run's closing record is preceded by the count still pending (no refusal is lost,
-        but nobody can flood a chain)."""
+        but nobody can flood a chain).
+
+        `people_simulated`: the people deciding at gates and acting on the Andon are scripted
+        personas (ADR 0008). `simulated` is its older name and is used when it is not given.
+        Whether the model is simulated is never declared: it follows the adapter."""
         self._directory = (
             {k.strip().casefold(): v for k, v in directory.items()} if directory else None
         )
@@ -338,7 +464,7 @@ class Engine:
         self._llm = llm
         self._store: AuditStore = audit_store if audit_store is not None else MemoryAuditStore()
         self._clock = clock
-        self._simulated = simulated
+        self._people_simulated = bool(_people(simulated, people_simulated))
         self._runs: list[Run] = []
         self._global_andon: AndonState | None = None
         self._denial_window = timedelta(seconds=denial_window_seconds)
@@ -381,7 +507,7 @@ class Engine:
                     f"control-{uuid.uuid4().hex[:12]}",
                     self._store,
                     clock=self._clock,
-                    simulated=self._simulated,
+                    simulated=self._people_simulated,  # no model in this chain (ADR 0008)
                     key=self._audit_key,
                 )
                 log.append("run.started", SYSTEM.id, line=CONTROL_LINE, control=True)
@@ -391,6 +517,10 @@ class Engine:
     @property
     def control_chain_id(self) -> str | None:
         return self._control.run_id if self._control is not None else None
+
+    def effective_llm(self, llm: LLMAdapter | None) -> LLMAdapter | None:
+        """The adapter a run started with `llm` would use (the engine's own if None)."""
+        return llm if llm is not None else self._llm
 
     def check_can_start(self, principal: Principal) -> None:
         """The checks `start` makes on who starts a run, so a host can make them before it
@@ -417,11 +547,15 @@ class Engine:
         handlers: Mapping[str, Handler] | None = None,
         llm: LLMAdapter | None = None,
         simulated: bool | None = None,
+        people_simulated: bool | None = None,
     ) -> Run:
-        """Start a run. `handlers`, `llm` and `simulated` replace the engine's own for this run
-        only, so one engine (one directory, one global Andon, one audit store) can host runs
-        that each need their own workspace or stateful model adapter, and the audit chain of
-        a simulated run is flagged as such even when the engine also hosts real ones."""
+        """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
+        replace the engine's own for this run only, so one engine (one directory, one global
+        Andon, one audit store) can host runs that each need their own workspace or stateful
+        model adapter, and each chain says truthfully what was simulated (ADR 0008).
+
+        Refused with `UnboundedSpendError`, before anything is recorded, when the line has AI
+        stations and a real model with no bound on spend (ADR 0007, amended)."""
         self.check_can_start(triggered_by)
         line = LineDef.from_dict(
             line.model_dump()
@@ -433,15 +567,22 @@ class Engine:
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
+        adapter = llm if llm is not None else self._llm
+        model_simulated = adapter is None or declares_simulated(adapter)
+        if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
+            _require_spend_bound(adapter, line)
+        resolved = _people(simulated, people_simulated)
+        people_simulated = self._people_simulated if resolved is None else resolved
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
         if self._store.records(rid):
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
+        rehearsal = model_simulated and people_simulated
         audit = AuditLog(
             rid,
             self._store,
             clock=self._clock,
-            simulated=self._simulated if simulated is None else simulated,
+            simulated=rehearsal,
             key=self._audit_key,
         )
         run = Run(
@@ -454,6 +595,14 @@ class Engine:
             line_fingerprint=line.fingerprint(),
             handlers=run_handlers,
             llm=llm,
+            model_simulated=model_simulated,
+            people_simulated=people_simulated,
+        )
+        # Written only when the flag is false, so full rehearsals keep their exact bytes.
+        provenance = (
+            {}
+            if rehearsal
+            else {"model_simulated": model_simulated, "people_simulated": people_simulated}
         )
         audit.append(
             "run.started",
@@ -464,6 +613,7 @@ class Engine:
             separation_of_duties=line.separation_of_duties,
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
+            **provenance,
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)
@@ -663,10 +813,18 @@ class Engine:
         note: str = "",
         replacements: Mapping[str, Any] | None = None,
         seen_sha256: Mapping[str, str] | None = None,
+        seen_context_sha256: Mapping[str, str] | None = None,
+        unseen_context: Sequence[str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
         `seen_sha256` lets a UI bind the decision to the exact content the human looked at.
+        `seen_context_sha256` (ADR 0009) adds other artifacts of the run the human had on
+        screen, for example what the side-effect steps after the gate will read; each must be
+        current, approved or released, not under review, intact and match, or the decision is
+        refused. The key `@initial` binds the run's initial data. `unseen_context` lists
+        artifacts the page listed without showing them (too large); they must exist in the
+        run. Both are recorded in `gate.decided` only when given.
         An edit does not approve: the edited artifact returns to the gate for a second person.
         """
         try:
@@ -719,6 +877,8 @@ class Engine:
                     raise ArtifactIntegrityError(f"{aid} was altered while under review")
             if seen_sha256 is not None and dict(seen_sha256) != request.content_sha256:
                 raise MagisterError("the content changed since the human looked at it")
+            context = self._check_seen_context(run, request, seen_context_sha256)
+            unseen = self._check_unseen(run, unseen_context)
 
             # Plan the outcome without changing anything, write the audit records, and only
             # then apply it: if the chain cannot be written, the run is left as it was.
@@ -763,6 +923,8 @@ class Engine:
                 content_sha256=request.content_sha256,
                 resulting=resulting,
                 note=note,
+                **({"seen_context_sha256": context} if context else {}),
+                **({"unseen_context": unseen} if unseen else {}),
             )
             for aid in request.artifact_ids:
                 artifact = run.artifacts.get(aid)
@@ -786,6 +948,56 @@ class Engine:
                 run.cursor += 1
             # EDIT: the cursor stays on the gate, which reopens for the edited artifacts.
             return self.advance(run)
+
+    @staticmethod
+    def _check_seen_context(
+        run: Run, request: GateRequest, given: Mapping[str, str] | None
+    ) -> dict[str, str]:
+        """Context hashes must name artifacts a person could have been shown as they are now
+        (or `@initial`, the run's initial data). Returns the checked map."""
+        if given is None:
+            return {}
+        if not isinstance(given, Mapping):
+            raise MagisterError("seen context must map artifact ids to SHA-256 hex digests")
+        context: dict[str, str] = {}
+        for aid, digest in given.items():
+            if not isinstance(aid, str) or not isinstance(digest, str):
+                raise MagisterError("seen context must map artifact ids to SHA-256 hex digests")
+            context[aid] = digest
+        for aid, digest in context.items():
+            if aid == INITIAL_KEY:
+                if digest != sha256_hex(run.initial):
+                    raise MagisterError("seen context: the initial data changed since shown")
+                continue
+            try:
+                artifact = run.artifacts.get(aid)
+            except KeyError:
+                raise MagisterError(f"seen context: no artifact '{_clean(aid, 80)}'") from None
+            if aid in request.artifact_ids:
+                raise MagisterError(f"seen context: {aid} is under review (use seen_sha256)")
+            if artifact.status not in CONSUMABLE or artifact not in run.artifacts.current(
+                artifact.station_id
+            ):
+                raise MagisterError(f"seen context: {aid} is not a current, readable artifact")
+            if not artifact.intact():
+                raise ArtifactIntegrityError(f"{aid} no longer matches its recorded hash")
+            if digest != artifact.content_hash:
+                raise MagisterError(f"seen context: {aid} changed since the human looked at it")
+        return context
+
+    @staticmethod
+    def _check_unseen(run: Run, given: Sequence[str] | None) -> list[str]:
+        if given is None:
+            return []
+        if isinstance(given, (str, bytes)) or not all(isinstance(a, str) for a in given):
+            raise MagisterError("unseen context must be a list of artifact ids")
+        unseen = list(dict.fromkeys(given))
+        for aid in unseen:
+            try:
+                run.artifacts.get(aid)
+            except KeyError:
+                raise MagisterError(f"unseen context: no artifact '{_clean(aid, 80)}'") from None
+        return unseen
 
     # ------------------------------------------------------------------ Andon
     @property

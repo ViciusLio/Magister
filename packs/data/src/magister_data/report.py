@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
+from magister import Run
 from magister import __version__ as magister_version
 
 from .console import describe
@@ -66,6 +67,23 @@ def _table(caption: str, headers: list[str], rows: list[list[str]]) -> str:
         f"<table><caption>{_e(caption)}</caption>"
         f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
     )
+
+
+def _provenance_text(run: Run) -> str:
+    """What was simulated, as the audit chain records it (ADR 0008)."""
+    if run.model_simulated and run.people_simulated:
+        return "Simulated run (no real model, no real people, synthetic data)."
+    model = (
+        "simulated model"
+        if run.model_simulated
+        else "live model (real calls, billed by the provider)"
+    )
+    people = (
+        "simulated people (scripted personas decide at the gates)"
+        if run.people_simulated
+        else "real people"
+    )
+    return f"Run with a {model} and {people}, on synthetic data."
 
 
 def build_report(result: ScenarioResult) -> str:
@@ -203,7 +221,7 @@ def build_report(result: ScenarioResult) -> str:
 <main>
 <header>
 <h1>Retail sales consolidation: run report</h1>
-<p class="muted">Simulated run (no real model, no real people, synthetic data).
+<p class="muted">{_e(_provenance_text(run))}
 Run <code>{_e(run.id)}</code>, Magister {_e(magister_version)}.</p>
 <p class="lead"><span class="badge {status_cls}">{_e(f["status"].replace("_", " "))}</span>
 {_e(describe_outcome(result))}</p>

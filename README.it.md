@@ -21,7 +21,7 @@ ingest ─ profile ─ [ GATE ] ─ regole ─ [ GATE ] ─ transform ─ reconc
  tool     agente    umano     agente    umano      tool        tool                umano    tool
 ```
 
-- **I gate sono strutturali.** Nulla a valle legge un artefatto che nessun umano ha approvato.
+- **I gate sono strutturali.** L'output di una stazione rivista da un gate non è leggibile a valle finché una persona non lo approva, e nessun output AI non rivisto può raggiungere una stazione che scrive o invia.
 - **Separazione dei compiti.** Chi avvia non approva; chi modifica non approva la propria modifica.
 - **Andon.** Ferma una run o tutte, a mano o in automatico quando il budget verrebbe superato.
 - **Registro a prova di manomissione.** Catena di hash di ogni passaggio, chiamata al modello e decisione, verificabile con un comando.

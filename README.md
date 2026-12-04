@@ -21,7 +21,7 @@ ingest ─ profile ─ [ GATE ] ─ propose rules ─ [ GATE ] ─ transform ─
   tool    agent      human       agent          human       tool       tool                human    tool
 ```
 
-- **Gates are structural.** Nothing downstream reads an artifact no human approved.
+- **Gates are structural.** A station whose output a gate reviews cannot be read downstream until a human approves it, and no unreviewed AI output can reach a station that writes or sends.
 - **Separation of duties.** The starter cannot approve; an editor cannot approve their own edit.
 - **Andon.** Stop one run or all, by hand or automatically when the budget would be exceeded.
 - **Tamper-evident audit.** A hash-chained record of every step, model call and decision, verifiable with a command.
