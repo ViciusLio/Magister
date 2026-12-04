@@ -22,8 +22,8 @@ gate before a tool can use it.
 
 ## Artifact
 What a station produces: canonical JSON with a content hash, who or what made it, from which
-inputs, and its status (`proposed`, `approved`, `released`…). Stations only read approved or
-released artifacts, so unreviewed AI output does not flow downstream.
+inputs, and its status (`proposed`, `approved`, `released`…). A station only reads approved or
+released artifacts. Output of a gated station stays `proposed` until a human approves it, and a line is refused at load time if unreviewed AI output could reach a station that writes or sends.
 
 ## Gate
 A point where a person approves, rejects (with a note) or edits. A rejection can send the run

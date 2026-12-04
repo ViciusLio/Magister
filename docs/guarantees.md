@@ -7,7 +7,8 @@ what it does **not** do, matters as much: read both before production.
 
 | Guarantee | How |
 |---|---|
-| No unapproved AI output flows downstream | Stations read only approved or released artifacts; a gate also stops the line by position |
+| No unreviewed AI output reaches a station that writes or sends | The line is refused at load time if any write or external station depends, directly or transitively, on AI output that no earlier gate reviewed. A gate also stops the line by position |
+| Gated output stays unreadable until approved | An artifact from a station that a gate reviews stays `proposed`; nothing can read it before a human approves it |
 | AI stations cannot act on the world | Agents and inspectors are read only; tools must declare their side effect |
 | The line cannot change under a run | Frozen definition, re-validated at start, fingerprint checked while live |
 | A human saw what they approved | Decisions bound to `seen_sha256`; artifacts hash-checked on open, decide and read |
@@ -18,6 +19,10 @@ what it does **not** do, matters as much: read both before production.
 
 Each guarantee has regression tests, many written from a second model's attempts to break the
 engine (`tests/test_security.py`, `tests/server/`).
+
+## What this does not mean
+
+AI output from a station that no gate reviews is `released` and **can feed read-only stations** (for example an AI inspector). Such output is *advisory*: it can inform people at a gate but never drives a write or a send. A validator approving a downstream artifact has not necessarily seen every AI step behind it, and at a gate they approve what is shown to them. Packs should show, and bind the approval to, what will actually be published.
 
 ## Not enforced today
 
