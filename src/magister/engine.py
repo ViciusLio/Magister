@@ -26,8 +26,9 @@ from .errors import (
     ModelBudgetExceeded,
     ModelCallError,
     PermissionDenied,
+    UnboundedSpendError,
 )
-from .line import LineDef, StationDef, StationKind
+from .line import AI_KINDS, LineDef, StationDef, StationKind
 from .llm import BudgetAware, LLMAdapter, LLMResponse
 from .principals import Permission, Principal, PrincipalKind
 
@@ -159,8 +160,8 @@ class _MeteredLLM:
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
         bounded = isinstance(adapter, BudgetAware)
-        if not bounded and run.budget_usd is not None and not declares_simulated(adapter):
-            # fail closed: a real adapter that cannot bound its cost cannot run under a budget
+        if not bounded and not declares_simulated(adapter):
+            # fail closed (also refused at start): a real adapter must bound its cost
             raise MagisterError(
                 f"model adapter '{getattr(adapter, 'provider', '?')}' cannot bound the cost of a "
                 "call: implement BudgetAware (or declare simulated = True for a free simulator)"
@@ -322,6 +323,22 @@ def _clean_response(response: LLMResponse) -> LLMResponse:
     )
 
 
+def _require_spend_bound(adapter: LLMAdapter | None, line: LineDef) -> None:
+    """Fail closed at start: a real model must have a bound on what a run can spend."""
+    name = _clean(str(getattr(adapter, "provider", "unknown")), 60)
+    if not isinstance(adapter, BudgetAware):
+        raise UnboundedSpendError(
+            f"refused: model adapter '{name}' is not simulated and cannot bound the cost of a "
+            "call (it does not implement BudgetAware), so no budget could stop it in time"
+        )
+    if line.budget_usd is None and adapter.remaining_budget_usd() is None:
+        raise UnboundedSpendError(
+            f"refused: a run with the real model '{name}' needs a bound on spend, and there is "
+            f"none: set budget_usd on line '{line.name}' or a budget_usd cap for the provider in "
+            "the models config"
+        )
+
+
 class Engine:
     def __init__(
         self,
@@ -436,7 +453,10 @@ class Engine:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
         replace the engine's own for this run only, so one engine (one directory, one global
         Andon, one audit store) can host runs that each need their own workspace or stateful
-        model adapter, and each chain says truthfully what was simulated (ADR 0008)."""
+        model adapter, and each chain says truthfully what was simulated (ADR 0008).
+
+        Refused with `UnboundedSpendError`, before anything is recorded, when the line has AI
+        stations and a real model with no bound on spend (ADR 0007, amended)."""
         self.check_can_start(triggered_by)
         line = LineDef.from_dict(
             line.model_dump()
@@ -450,6 +470,8 @@ class Engine:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
         adapter = llm if llm is not None else self._llm
         model_simulated = adapter is None or declares_simulated(adapter)
+        if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
+            _require_spend_bound(adapter, line)
         if people_simulated is None:
             people_simulated = simulated if simulated is not None else self._people_simulated
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"

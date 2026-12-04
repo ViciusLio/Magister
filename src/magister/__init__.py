@@ -13,6 +13,7 @@ from .errors import (
     LineStopped,
     MagisterError,
     PermissionDenied,
+    UnboundedSpendError,
 )
 from .line import LineDef, StationDef, StationKind, load_line
 from .principals import Permission, Principal, Role
@@ -45,6 +46,7 @@ __all__ = [
     "StationContext",
     "StationDef",
     "StationKind",
+    "UnboundedSpendError",
     "When",
     "__version__",
     "compose_prompt",

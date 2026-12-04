@@ -45,3 +45,9 @@ class ModelCallError(MagisterError):
 
 class ModelBudgetExceeded(ModelCallError):
     """The adapter's own budget cap (for example a provider's `budget_usd`) refused the call."""
+
+
+class UnboundedSpendError(MagisterError):
+    """A run with a real (not simulated) model was refused at start because nothing bounds what
+    it could spend: the adapter cannot bound the cost of a call, or there is neither a run budget
+    nor a provider cap (ADR 0007, amended 2026-12-04)."""
