@@ -19,6 +19,11 @@ from magister import (
     StationContext,
 )
 
+try:  # the live adapter tests need the `live` extra (httpx); the core must pass without it
+    import httpx  # noqa: F401
+except ImportError:
+    collect_ignore_glob = ["live/*"]
+
 _exporter = InMemorySpanExporter()
 _provider = TracerProvider()
 _provider.add_span_processor(SimpleSpanProcessor(_exporter))

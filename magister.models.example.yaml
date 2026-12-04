@@ -1,0 +1,133 @@
+# Magister models config: real model providers with YOUR OWN API keys (docs/models.md).
+#
+#  cp magister.models.example.yaml magister.models.yaml   # git-ignored
+#  chmod 600 magister.models.yaml                          # required if you put a key inline
+#  magister models list && magister models check
+#
+# Only provider API keys are supported. Subscription logins ("log in with Claude / ChatGPT",
+# consumer OAuth tokens, session cookies) are NOT supported: using them to drive software is
+# against the providers' terms (ADR 0007).
+#
+# Uncomment the providers you use. Every field is optional except where noted; a provider whose
+# name matches a preset (below) gets the preset's base_url, api_key_env and default model.
+# Prices are USD per 1 million tokens (input / output) and are YOURS to keep current: Magister
+# ships none of its own. A model without a price is charged `assume_price` if set, otherwise
+# `max_call_cost_usd` per call, so the budget Andon still works. Free tiers are priced at 0:
+# only do that if your account really is on the free tier.
+#
+# Common fields (defaults shown):
+#  model: <preset default>       max_tokens: 1024        timeout_s: 60
+#  max_retries: 2                max_retry_wait_s: 30    max_response_bytes: 2000000
+#  budget_usd: <none>            hard cap for this provider in one process
+#  (the stricter of budget_usd and the line's own budget wins)
+#  max_call_cost_usd: 0.05       assume_price: {input: X, output: Y}
+#  api_key_env: <preset>         api_key: <inline key; file must be chmod 600>
+version: 1
+providers:
+# --- OpenAI (API key from platform.openai.com; a ChatGPT plan is not an API key) -------------
+# https://developers.openai.com/api/docs/models/gpt-6-luna
+#   openai:
+#     api_key_env: OPENAI_API_KEY
+#     model: gpt-6-luna
+#     budget_usd: 1.00
+#     prices:
+#       gpt-6-luna: {input: 0.10, output: 0.50}
+#
+# --- Anthropic (Developer API key from platform.claude.com; never a Claude.ai login) ----------
+# https://platform.claude.com/docs/en/about-claude/models/overview
+# claude-haiku-5-5 is listed "from $0.10 / $0.50": set its price yourself, else the cap applies.
+#   anthropic:
+#     api_key_env: ANTHROPIC_API_KEY
+#     model: claude-haiku-5-5
+#     budget_usd: 1.00
+#     prices:
+#       claude-sonnet-5-5: {input: 2.00, output: 10.00}
+#
+# --- Google Gemini, OpenAI-compatible endpoint (free tier with an AI Studio key) -------------
+# https://ai.google.dev/gemini-api/docs/openai
+#   gemini:
+#     api_key_env: GEMINI_API_KEY
+#     model: gemini-3.8-flash
+#     prices:
+#       gemini-3.8-flash: {input: 0, output: 0}
+#
+# --- Groq (free tier with rate limits) ---------------------------------------------------------
+# https://console.groq.com/docs/openai
+#   groq:
+#     api_key_env: GROQ_API_KEY
+#     model: llama-3.3-70b-versatile
+#     prices:
+#       llama-3.3-70b-versatile: {input: 0, output: 0}
+#
+# --- OpenRouter ("openrouter/free" picks a free model; "<model>:free" pins one) --------------
+# https://openrouter.ai/docs/guides/routing/routers/free-router
+#   openrouter:
+#     api_key_env: OPENROUTER_API_KEY
+#     model: openrouter/free
+#     prices:
+#       openrouter/free: {input: 0, output: 0}
+#
+# --- Mistral ---------------------------------------------------------------------------------
+# https://docs.mistral.ai/api/endpoint/chat
+#   mistral:
+#     api_key_env: MISTRAL_API_KEY
+#     model: mistral-small-latest
+#     budget_usd: 1.00
+#
+# --- Cloudflare Workers AI (also export CLOUDFLARE_ACCOUNT_ID) -------------------------------
+# https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility
+#   cloudflare:
+#     api_key_env: CLOUDFLARE_API_KEY
+#     model: "@cf/meta/llama-3.1-8b-instruct"
+#     prices:
+#       "@cf/meta/llama-3.1-8b-instruct": {input: 0, output: 0}
+#
+# --- NVIDIA API catalogue (build.nvidia.com developer credits) ------------------------------
+# https://docs.api.nvidia.com/nim/reference/llm-apis
+#   nvidia:
+#     api_key_env: NVIDIA_API_KEY
+#     model: meta/llama-3.1-8b-instruct
+#     prices:
+#       meta/llama-3.1-8b-instruct: {input: 0, output: 0}
+#
+# --- Cohere Compatibility API (trial keys are free) -----------------------------------------
+# https://docs.cohere.com/docs/compatibility-api
+#   cohere:
+#     api_key_env: CO_API_KEY
+#     model: command-a-plus-05-2026
+#     prices:
+#       command-a-plus-05-2026: {input: 0, output: 0}
+#
+# --- SambaNova Cloud ---------------------------------------------------------------------------
+# https://docs.sambanova.ai/docs/en/get-started/api-keys-urls
+#   sambanova:
+#     api_key_env: SAMBANOVA_API_KEY
+#     model: MiniMax-M3.1-Flash
+#     prices:
+#       MiniMax-M3.1-Flash: {input: 0, output: 0}
+#
+# --- Ollama, local (no key, no cost) -----------------------------------------------------------
+# https://docs.ollama.com/api/openai-compatibility
+#   ollama:
+#     model: gpt-oss:20b
+#     timeout_s: 300
+#     prices:
+#       gpt-oss:20b: {input: 0, output: 0}
+#
+# --- LM Studio, local (no key, no cost; set the model identifier LM Studio shows) -------------
+# https://lmstudio.ai/docs/developer/openai-compat
+#   lmstudio:
+#     model: your-loaded-model
+#     timeout_s: 300
+#     prices:
+#       your-loaded-model: {input: 0, output: 0}
+#
+# --- Any other OpenAI-compatible server -------------------------------------------------------
+# A provider whose name is not a preset needs kind and base_url (HTTPS, or HTTP to loopback):
+#   my-gateway:
+#     kind: openai
+#     base_url: https://llm.example.internal/v1
+#     api_key_env: MY_GATEWAY_KEY
+#     model: some-model
+#     assume_price: {input: 5, output: 15}
+#     # api_key: "only inline if you must, and chmod 600 this file"

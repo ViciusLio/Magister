@@ -30,6 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 server = ["fastapi>=0.110", "uvicorn>=0.29"]
+live = ["httpx>=0.27"]  # real model providers (ADR 0007)
 
 [project.scripts]
 magister = "magister.cli:main"
