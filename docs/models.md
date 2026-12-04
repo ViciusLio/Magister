@@ -166,7 +166,9 @@ base64-encoded); other secrets in model output are not redacted.
   automatically and open reservations keep counting against the cap. If the ledger cannot be
   written after an attempt was sent (database locked longer than 30 s), the call fails and is
   charged its worst case in the run (`llm.call_failed`). Amounts keep full precision. The ledger
-  can over-count, never under-count. It is cumulative, with no time window: raise `budget_usd`
+  can over-count; it can also under-count when a recovered attempt settles later (the settle is
+  ignored, so its overrun is not recorded) or when an unreliable `flock` or a removed lock file
+  makes a running process look gone. It is cumulative, with no time window: raise `budget_usd`
   to allow more. Spend is kept per provider **name**: renaming a provider in the models config
   starts it from zero (a warning names every provider with recorded spend that is no longer
   configured). `magister models --ledger PATH list` shows what each provider has spent. **Also set a spend limit in the provider's console**; it is the only cap that holds

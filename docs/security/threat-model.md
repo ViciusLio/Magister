@@ -116,8 +116,10 @@ New assets: the right to spend real money and the provider ledger. Considered:
   handler that calls a provider directly is invisible, as before.)
 - **A script starting a billed run by mistake**: `confirm_live: true` is required.
 - **Restarts and crashes forgetting spend**: the ledger persists; open reservations are charged as
-  worst case on recovery. Over-counting is possible (a second process on the same file), under-counting
-  is not.
+  worst case on recovery. Over-counting is possible (a second process on the same file). Under-counting
+  is possible too: a recovered reservation is deleted and its late settle ignored, so an overrun of that
+  attempt is not recorded, and an unreliable `flock` or a removed lock file in `<db>.owners/` can make a
+  live owner look gone.
 - **Key exposure through the new surfaces**: `/models` returns names, models and a boolean; tests read
   the database file, every API response of a live run (with a provider that echoes the key in an
   error) and the captured logs.

@@ -86,8 +86,9 @@ simulated models only, exactly as before.
   missing. Reservations of live owners are never touched, and a **read-only** store
   (`magister models list --ledger`) recovers nothing and cannot reserve. Without `flock`
   (not POSIX) nothing is recovered automatically: open reservations keep counting against the
-  cap. Rows a recovery marked `recovered` (allowed a late settle that adds only the overrun) are
-  purged after two days.
+  cap. Recovered reservations are charged and deleted; a settle that arrives later is ignored,
+  so an overrun of such an attempt is not recorded. The `recovered` state remains only for rows
+  written by an earlier version (purged after two days).
 - *Amended after the review (R7):* a settle matches the reservation by id **and** provider; one
   that is not there (settled already, or another provider's) charges nothing, so settling twice
   never charges twice. Amounts are kept at full float precision (no rounding to 1e-8), and both
@@ -216,9 +217,11 @@ key (to keep legitimate output intact).
 - The ledger tables are not HMAC-protected: someone who can write the database can rewrite
   spend (deleting a row resets a provider's spend). What each run was charged stays verifiable
   in its chain.
-- Recovery needs POSIX `flock` on a local filesystem; on other platforms, or on network
-  filesystems where `flock` is unreliable, open reservations of dead processes keep counting
-  until removed by hand.
+- Recovery needs POSIX `flock` on a local filesystem. Without `flock` (other platforms), open
+  reservations of dead processes keep counting until removed by hand. Where `flock` is
+  unreliable (some network filesystems), or if someone removes a lock file in `<db>.owners/`,
+  a live owner can be taken for gone and its reservations charged early; its later settles are
+  then ignored, so an overrun of those attempts is not recorded (under-counting is possible).
 - Read permissions are unchanged except `/models`: everyone authenticated can read live runs.
 
 ## Open decisions (for the Architect)
@@ -234,8 +237,8 @@ key (to keep legitimate output intact).
    system cannot; each refusal is one `run.start_denied` in the control chain, coalesced; a
    simulated run is still startable by a validator and no control chain is created.
 2. Ledger: atomic reservations (threads), persistence across reopen, crash recovery charges
-   the worst case, a late settle of a recovered reservation adds only the overrun, release of a
-   recovered reservation refunds nothing, the tables are separate from `audit`.
+   the worst case, release of a recovered reservation refunds nothing, the tables are separate
+   from `audit`.
 3. Server: a live variant is hidden without opt-in and refused with the old message when given
    directly; config errors fail closed; a manager starts a live run against a local fake
    provider (records `model_simulated: false`, `people_simulated: false`, `simulated: false`);
