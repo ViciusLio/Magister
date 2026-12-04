@@ -27,7 +27,7 @@ modified.
   absolute paths, no symlinks, no compiled Python. The patch may touch only files the ticket
   allows and the approved spec names; it is re-validated by every step that acts on it, also
   after a person edits it at a gate.
-- **Checks that cannot be faked from inside.** Check files are chosen by the architect
+- **A check cannot pass by exiting early or faking equality.** Check files are chosen by the architect
   (`Workspace.checks`); a ticket can only pick one, and the patch cannot touch it. A check file is
   data (`CHECK = {"module", "function", "argument", "cases"}`) read without executing it. The
   code under test runs in a separate process (`python -I -S -B`: standard library plus the
