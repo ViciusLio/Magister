@@ -31,6 +31,9 @@ class DecisionIn(_In):
     note: str = Field(default="", max_length=4000)
     # The hashes the page computed over the exact artifact text it displayed.
     seen_sha256: dict[str, str] = Field(min_length=1, max_length=100)
+    # ADR 0009: hashes of other artifacts the page displayed in full (what the side-effect
+    # steps after the gate will read, and context). Optional; checked and recorded if given.
+    seen_context_sha256: dict[str, str] | None = Field(default=None, max_length=200)
     # Edits: the replacement of each artifact as JSON text, parsed by the server.
     replacements: dict[str, str] | None = Field(default=None, max_length=100)
 
@@ -172,6 +175,15 @@ class ArtifactOut(BaseModel):
     content: str | None
 
 
+class SideEffectOut(BaseModel):
+    """A `write`/`external` station after the gate, before the next one (ADR 0009)."""
+
+    station_id: str
+    side_effect: str
+    reads: list[str]  # artifact ids it will read, as they exist now
+    pending: list[str]  # input stations that run after the approval: nobody has seen them
+
+
 class GateDetail(BaseModel):
     run_id: str
     line: str
@@ -183,6 +195,8 @@ class GateDetail(BaseModel):
     on_reject: str | None
     artifacts: list[ArtifactOut]
     context: list[ArtifactOut]
+    side_effects: list[SideEffectOut]
+    acts_on: list[ArtifactOut]  # read by side_effects, not under review; full content if small
 
 
 class GateQueueItem(BaseModel):

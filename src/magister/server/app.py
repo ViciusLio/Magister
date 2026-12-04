@@ -319,7 +319,8 @@ def _api_router() -> APIRouter:
     def decide(
         run_id: RunId, request_id: RequestId, body: DecisionIn, ctx: Auth, request: Request
     ) -> RunSummary:
-        """Decide at a gate. `seen_sha256` must equal the hashes of the content shown."""
+        """Decide at a gate. `seen_sha256` must equal the hashes of the content shown;
+        `seen_context_sha256`, if given, binds other artifacts shown in full (ADR 0009)."""
         room = _state(request).room
         run = room.decide(
             run_id,
@@ -329,6 +330,7 @@ def _api_router() -> APIRouter:
             note=body.note,
             seen_sha256=body.seen_sha256,
             replacements=body.replacements,
+            seen_context_sha256=body.seen_context_sha256,
         )
         return room.summary(run)
 

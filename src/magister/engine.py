@@ -714,10 +714,15 @@ class Engine:
         note: str = "",
         replacements: Mapping[str, Any] | None = None,
         seen_sha256: Mapping[str, str] | None = None,
+        seen_context_sha256: Mapping[str, str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
         `seen_sha256` lets a UI bind the decision to the exact content the human looked at.
+        `seen_context_sha256` (ADR 0009) adds other artifacts of the run the human had on
+        screen, for example what the side-effect steps after the gate will read; each must be
+        current, approved or released, not under review, intact and match, or the decision is
+        refused. It is recorded in `gate.decided` only when given.
         An edit does not approve: the edited artifact returns to the gate for a second person.
         """
         try:
@@ -770,6 +775,8 @@ class Engine:
                     raise ArtifactIntegrityError(f"{aid} was altered while under review")
             if seen_sha256 is not None and dict(seen_sha256) != request.content_sha256:
                 raise MagisterError("the content changed since the human looked at it")
+            context = dict(seen_context_sha256 or {})
+            self._check_seen_context(run, request, context)
 
             # Plan the outcome without changing anything, write the audit records, and only
             # then apply it: if the chain cannot be written, the run is left as it was.
@@ -814,6 +821,7 @@ class Engine:
                 content_sha256=request.content_sha256,
                 resulting=resulting,
                 note=note,
+                **({"seen_context_sha256": context} if context else {}),
             )
             for aid in request.artifact_ids:
                 artifact = run.artifacts.get(aid)
@@ -837,6 +845,25 @@ class Engine:
                 run.cursor += 1
             # EDIT: the cursor stays on the gate, which reopens for the edited artifacts.
             return self.advance(run)
+
+    @staticmethod
+    def _check_seen_context(run: Run, request: GateRequest, context: Mapping[str, str]) -> None:
+        """Context hashes must name artifacts a person could have been shown as they are now."""
+        for aid, digest in context.items():
+            try:
+                artifact = run.artifacts.get(aid)
+            except KeyError:
+                raise MagisterError(f"seen context: no artifact '{_clean(aid, 80)}'") from None
+            if aid in request.artifact_ids:
+                raise MagisterError(f"seen context: {aid} is under review (use seen_sha256)")
+            if artifact.status not in CONSUMABLE or artifact not in run.artifacts.current(
+                artifact.station_id
+            ):
+                raise MagisterError(f"seen context: {aid} is not a current, readable artifact")
+            if not artifact.intact():
+                raise ArtifactIntegrityError(f"{aid} no longer matches its recorded hash")
+            if digest != artifact.content_hash:
+                raise MagisterError(f"seen context: {aid} changed since the human looked at it")
 
     # ------------------------------------------------------------------ Andon
     @property

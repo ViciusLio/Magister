@@ -80,8 +80,7 @@ def _free_port() -> int:
         return port
 
 
-@pytest.fixture
-def live_server(tmp_path: Path) -> Iterator[str]:
+def _serve(tmp_path: Path, lines: dict[str, Any]) -> Iterator[str]:
     uvicorn = pytest.importorskip("uvicorn")
     store = SqliteAuditStore(tmp_path / "audit.db")
     workspace = tmp_path / "work"
@@ -90,7 +89,7 @@ def live_server(tmp_path: Path) -> Iterator[str]:
         ServerConfig.model_validate(config_data()),
         audit_key=AUDIT_KEY,
         store=store,
-        lines=toy_lines(),
+        lines=lines,
         workspace_dir=workspace,
     )
     port = _free_port()
@@ -105,6 +104,11 @@ def live_server(tmp_path: Path) -> Iterator[str]:
     server.should_exit = True
     thread.join(timeout=5)
     store.close()
+
+
+@pytest.fixture
+def live_server(tmp_path: Path) -> Iterator[str]:
+    yield from _serve(tmp_path, toy_lines())
 
 
 def _browser() -> Any:
@@ -214,3 +218,65 @@ def test_invisible_and_bidi_characters_are_shown_as_codes(live_server: str) -> N
     finally:
         browser.close()
         pw.stop()
+
+
+def test_the_publication_gate_shows_and_binds_what_catalogue_reads(tmp_path: Path) -> None:
+    """ADR 0009 in a real browser: at gate_publish of the retail line the page shows what the
+    write step will read, hashes it as displayed and sends it as seen_context_sha256."""
+    import httpx
+
+    pytest.importorskip("magister_data")
+    from magister.hosting import discover_lines
+
+    lines, _ = discover_lines()
+    served = _serve(tmp_path, {"retail_sales": lines["retail_sales"]})
+    live = next(served)
+    try:
+        marco = {"Authorization": f"Bearer {TOKENS['marco']}"}
+        vera = {"Authorization": f"Bearer {TOKENS['vera']}"}
+        rid = httpx.post(f"{live}/api/v1/runs", json={"line": "retail_sales"}, headers=marco)
+        rid = rid.json()["id"]
+        for _ in range(2):  # approve gate_profile and gate_rules through the API
+            gate = httpx.get(f"{live}/api/v1/runs/{rid}/gate", headers=vera).json()
+            seen = {a["id"]: a["content_sha256"] for a in gate["artifacts"]}
+            res = httpx.post(
+                f"{live}/api/v1/runs/{rid}/gates/{gate['request_id']}/decision",
+                json={"decision": "approve", "note": "", "seen_sha256": seen},
+                headers=vera,
+            )
+            assert res.status_code == 200, res.text
+        gate = httpx.get(f"{live}/api/v1/runs/{rid}/gate", headers=vera).json()
+        assert gate["gate_id"] == "gate_publish"
+        shown = [a for a in gate["acts_on"] + gate["context"] if a["content"] is not None]
+        pw, browser = _browser()
+        try:
+            page = browser.new_page(viewport={"width": 380, "height": 800})
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(live + "/")
+            page.fill("#token", TOKENS["hugo"])
+            page.click("button[type=submit]")
+            page.wait_for_selector("#tabs:not([hidden])")
+            page.goto(f"{live}/#/gates/{rid}")
+            page.wait_for_selector(".decision")
+            text = page.inner_text("main")
+            assert "After approval, these steps act on the world" in text
+            assert "sales_clean.csv" in text  # the staged dataset is on screen
+            assert page.locator(".chip-ok").count() == len(gate["artifacts"]) + len(shown)
+            page.click(".decision-actions button.primary >> nth=0")
+            page.wait_for_selector(".timeline")
+            assert errors == []
+        finally:
+            browser.close()
+            pw.stop()
+        detail = httpx.get(f"{live}/api/v1/runs/{rid}", headers=marco).json()
+        # The rules were approved unread here, so reconcile then blocks catalogue: the run
+        # fails at the write step, as designed. What matters is what the decision bound.
+        assert detail["status"] == "failed"
+        decided = [r for r in detail["timeline"] if r["type"] == "gate.decided"][-1]
+        assert decided["data"]["gate"] == "gate_publish" and decided["actor"] == "hugo"
+        assert decided["data"]["seen_context_sha256"] == {
+            a["id"]: a["content_sha256"] for a in shown
+        }
+    finally:
+        next(served, None)

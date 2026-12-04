@@ -28,7 +28,7 @@ from ..audit import (
 from ..engine import TERMINAL, AndonState, Decision, Engine, Run, declares_simulated
 from ..errors import AuditIntegrityError, MagisterError
 from ..hosting import LineSpec
-from ..line import AI_KINDS, StationKind
+from ..line import AI_KINDS, SideEffect, StationKind
 from ..principals import Principal
 from .models import (
     AndonOut,
@@ -41,6 +41,7 @@ from .models import (
     RecordOut,
     RunDetail,
     RunSummary,
+    SideEffectOut,
     StationOut,
     VerifyOut,
     VerifyPage,
@@ -223,6 +224,7 @@ class ControlRoom:
         note: str,
         seen_sha256: Mapping[str, str],
         replacements: Mapping[str, str] | None,
+        seen_context_sha256: Mapping[str, str] | None = None,
     ) -> Run:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
@@ -236,6 +238,7 @@ class ControlRoom:
             note=note,
             replacements=parsed,
             seen_sha256=dict(seen_sha256),
+            seen_context_sha256=dict(seen_context_sha256) if seen_context_sha256 else None,
         )
 
     def pull_andon(self, run_id: str, principal: Principal, reason: str) -> Run:
@@ -465,12 +468,16 @@ class ControlRoom:
             timeline_next=following if following < len(selected) else None,
         )
 
-    def _artifact_out(self, run: Run, a: Artifact, *, full: bool) -> ArtifactOut:
+    def _artifact_out(
+        self, run: Run, a: Artifact, *, full: bool, any_kind: bool = False
+    ) -> ArtifactOut:
+        """`full`: always with content (under review). Otherwise content up to 64 KiB for AI
+        output, and with `any_kind` also for tool output (what side effects will act on)."""
         station = run.line.station(a.station_id)
         ai = station.kind in AI_KINDS and a.edited_by is None
         text = canonical_json(a.payload).decode("utf-8")
         intact = hashlib.sha256(text.encode("utf-8")).hexdigest() == a.content_hash
-        show = full or (ai and len(text) <= MAX_CONTEXT_CONTENT)
+        show = full or ((ai or any_kind) and len(text) <= MAX_CONTEXT_CONTENT)
         return ArtifactOut(
             id=a.id,
             station_id=a.station_id,
@@ -491,6 +498,33 @@ class ControlRoom:
             content=text if show else None,
         )
 
+    @staticmethod
+    def _side_effects(run: Run, gate_id: str) -> list[SideEffectOut]:
+        """The write/external stations after this gate and before the next one, with what they
+        will read as it exists now (ADR 0009). Inputs from stations placed after the gate run
+        after the approval, so they are listed as pending."""
+        line = run.line
+        at = line.index_of(gate_id)
+        out: list[SideEffectOut] = []
+        for st in line.stations[at + 1 :]:
+            if st.kind is StationKind.GATE:
+                break
+            if st.side_effect is SideEffect.READ:
+                continue
+            reads: list[str] = []
+            pending: list[str] = []
+            for sid in st.inputs:
+                if line.index_of(sid) > at:
+                    pending.append(sid)
+                else:
+                    reads.extend(a.id for a in run.artifacts.current(sid))
+            out.append(
+                SideEffectOut(
+                    station_id=st.id, side_effect=st.side_effect.value, reads=reads, pending=pending
+                )
+            )
+        return out
+
     def gate_detail(self, run_id: str) -> GateDetail:
         run = self.run(run_id)
         if not run.lock.acquire(timeout=2.0):
@@ -507,6 +541,13 @@ class ControlRoom:
                         context_ids.append(parent)
             gate = run.line.station(request.gate_id)
             spec = self._spec_for(run)
+            effects = self._side_effects(run, gate.id)
+            acts_on: list[str] = []
+            for effect in effects:
+                for aid in effect.reads:
+                    if aid not in acts_on and aid not in request.artifact_ids:
+                        acts_on.append(aid)
+            context_ids = [aid for aid in context_ids if aid not in acts_on]
             return GateDetail(
                 run_id=run.id,
                 line=spec.name if spec else run.line.name,
@@ -520,6 +561,11 @@ class ControlRoom:
                 context=[
                     self._artifact_out(run, run.artifacts.get(aid), full=False)
                     for aid in context_ids
+                ],
+                side_effects=effects,
+                acts_on=[
+                    self._artifact_out(run, run.artifacts.get(aid), full=False, any_kind=True)
+                    for aid in acts_on
                 ],
             )
         finally:
