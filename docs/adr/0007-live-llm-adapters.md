@@ -103,8 +103,9 @@ and **untrusted, unreliable output** (real models do not always answer valid JSO
 - `LLMClient.complete` (what handlers see) gains an optional keyword `purpose`.
 - JSON extraction (`extract_json_object`) takes a fenced ```json block, else the first
   balanced object that decodes, on input capped at 1 MB.
-- The data pack uses it with `repairs=0` for the simulator (scripts are deterministic) and
-  `repairs=1` for live runs.
+- The data pack uses it with `repairs=0` for the simulator (scripts are deterministic, prompts
+  unchanged) and `repairs=1` for live runs, where each agent also sends the JSON Schema of its
+  answer in the system message.
 
 ### 6. Configuration file
 - `magister.models.yaml`, path from `--models`, else `MAGISTER_MODELS`, else
@@ -121,7 +122,9 @@ and **untrusted, unreliable output** (real models do not always answer valid JSO
 - `magister demo data --live --provider X [--model M] [--models PATH] [--budget-usd B]`: the
   data pack with the same personas and a real adapter. The run's audit chain stays flagged
   `simulated=true` because the people are personas; its `llm.call` records name the real
-  provider and model. `--chaos` is refused with `--live`.
+  provider and model. `--chaos` is refused with `--live`, the default run budget is 0.25 USD, and
+  the simulated manager **never grants extra budget on a live run** (that would be a bot
+  spending real money): a budget stop stays stopped.
 
 ### 8. Control Room
 Hosting a live line in the Control Room needs a server-config switch, per-line provider choice

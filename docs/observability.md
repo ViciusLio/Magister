@@ -10,7 +10,7 @@ is exported and nothing breaks.
 |---|---|
 | `magister.run.advance` | one stretch of execution of a run (`magister.run_id`, `magister.line`) |
 | `magister.station <id>` | one station execution (`magister.station`, `magister.station.kind`) |
-| `magister.llm.call` | one model call, with GenAI attributes: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` |
+| `magister.llm.call` | one model call, with GenAI attributes: `gen_ai.system` (the provider name for real models), `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`. No prompt or answer text, and never a key |
 
 ## Metrics
 

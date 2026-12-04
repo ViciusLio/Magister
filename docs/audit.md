@@ -1,7 +1,8 @@
 # Audit trail
 
 Every run writes an append-only record of what happened: who started it, each station, each model
-call (with tokens and cost), each gate request and decision, every Andon event and refusal, and
+call (with tokens and cost; for real models also `cost_basis`/`cost_known` when the price was
+not known, and `purpose: json_repair` on a repair call, see [Real models](models.md)), each gate request and decision, every Andon event and refusal, and
 how the run ended.
 
 ## How it is built

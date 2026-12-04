@@ -38,6 +38,7 @@ magister demo data --persona rubberstamp   # a careless validator approves every
 ```
 
 No API keys, no cost: a simulated model and synthetic retail data. More in [Getting started](docs/getting-started.md).
+To use a real model with your own API key (OpenAI, Anthropic, Gemini, Groq, OpenRouter, local Ollama and more), see [Real models](docs/models.md).
 
 ## Documentation map
 
@@ -51,6 +52,7 @@ No API keys, no cost: a simulated model and synthetic retail data. More in [Gett
 | [AI Act](docs/ai-act.md) | mapping to articles, dates, GDPR Art. 22 |
 | [Packs](docs/packs.md) | the data pack and how to write one |
 | [Control Room](docs/control-room.md) | web page for validators and managers |
+| [Real models](docs/models.md) | providers, API keys, prices, budgets, `magister models check` |
 | [FAQ and objections](docs/faq.md) | hard questions, honest answers |
 | [Roadmap](docs/ROADMAP.md) · [ADRs](docs/adr/) · [Threat model](docs/security/threat-model.md) | where it goes and why |
 

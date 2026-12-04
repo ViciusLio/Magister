@@ -24,6 +24,7 @@ magister demo data --persona hasty        # the inspector flags it, publication 
 magister demo data --persona absent       # nobody decides: the run waits at the gate
 magister demo data --persona rubberstamp  # approves everything: a deterministic check still blocks it
 magister demo data --chaos                # cost spike: automatic Andon, manager releases it
+magister demo data --live --provider groq # a real model with your own key: see docs/models.md
 ```
 
 Each run prints a timeline and writes a self-contained `report.html` and an `audit.db`.

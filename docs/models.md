@@ -1,0 +1,163 @@
+# Real models
+
+By default every Magister line runs on the deterministic simulator: no keys, no cost. This page
+shows how to run a line against a real model with **your own API key**, how cost and budgets
+work, and what is deliberately not supported. Design and trade-offs: [ADR 0007](adr/0007-live-llm-adapters.md).
+
+> Status: the adapters are tested only against a local fake HTTP server. No real provider was
+> called while building them. Use `magister models check` to verify a provider with your key.
+
+## In five minutes
+
+```bash
+pip install -e '.[live]' -e packs/data           # httpx, only needed for real calls
+cp magister.models.example.yaml magister.models.yaml   # git-ignored
+# uncomment one provider, e.g. groq, then:
+export GROQ_API_KEY=...                            # your key, from the provider's console
+magister models list                               # key present? (never prints the key)
+magister models check --provider groq              # one tiny real call: ok/fail, latency, cost
+magister demo data --live --provider groq          # the data line, same personas, real model
+```
+
+The config path is `--models PATH`, else `$MAGISTER_MODELS`, else `./magister.models.yaml`.
+
+## Providers
+
+One OpenAI-compatible adapter covers most providers; Anthropic has a native adapter. Each preset
+was checked against the provider's documentation on 2026-12-04 (the URL is in
+`src/magister/live/presets.py`). Model catalogues change quickly: override `model` in your config
+if a default disappears.
+
+| Preset | Kind | Base URL | Key env var | Default model | Free option |
+|---|---|---|---|---|---|
+| `openai` | openai | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `gpt-6-luna` | no |
+| `anthropic` | anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | no |
+| `gemini` | openai | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | `gemini-3.8-flash` | free tier (AI Studio key) |
+| `groq` | openai | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | free tier |
+| `openrouter` | openai | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `openrouter/free` | `:free` models, `openrouter/free` router |
+| `mistral` | openai | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | `mistral-small-latest` | check Mistral's plans |
+| `cloudflare` | openai | `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1` | `CLOUDFLARE_API_KEY` | `@cf/meta/llama-3.1-8b-instruct` | daily free allocation |
+| `nvidia` | openai | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` | `meta/llama-3.1-8b-instruct` | developer credits |
+| `cohere` | openai | `https://api.cohere.ai/compatibility/v1` | `CO_API_KEY` | `command-a-plus-05-2026` | trial key |
+| `sambanova` | openai | `https://api.sambanova.ai/v1` | `SAMBANOVA_API_KEY` | `MiniMax-M3.1-Flash` | check SambaNova's plans |
+| `ollama` | openai | `http://localhost:11434/v1` | none | `gpt-oss:20b` | local |
+| `lmstudio` | openai | `http://localhost:1234/v1` | none | none: set `model` | local |
+
+Where the official page did not name the env var (Mistral, NVIDIA, SambaNova), the preset uses
+the common convention; set `api_key_env` to whatever you prefer. Any other OpenAI-compatible
+server works with `kind: openai` and a `base_url` (HTTPS, or HTTP to a loopback host).
+
+### Getting a free key
+
+- **Groq**: create a key in the GroqCloud console; the free tier is rate-limited.
+- **Gemini**: create a key in Google AI Studio. Read the free tier's terms on how your data
+  may be used before sending anything real.
+- **OpenRouter**: create a key, then use `openrouter/free` or a model with the `:free` suffix.
+- **Cloudflare Workers AI**: an API token with Workers AI permission plus your account id.
+- **NVIDIA**: sign in on build.nvidia.com and generate an API key (developer credits).
+- **Cohere**: a trial key from the dashboard.
+- **Ollama / LM Studio**: nothing: install, load a model, run locally.
+
+Free tiers change: check each provider's own page before relying on one.
+
+## The config file
+
+```yaml
+version: 1
+providers:
+  groq:                         # a preset name: base_url, key env and model come from it
+    budget_usd: 2.00            # hard cap for this provider in one process
+    prices:                     # USD per 1M tokens; free tier = 0
+      llama-3.3-70b-versatile: {input: 0, output: 0}
+  anthropic:
+    model: claude-sonnet-5-5
+    max_tokens: 1024
+    prices:
+      claude-sonnet-5-5: {input: 2.00, output: 10.00}
+```
+
+`magister.models.example.yaml` lists every provider and field. The fields:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `preset` | the entry's name | which preset to start from |
+| `kind`, `base_url` | from the preset | needed for a provider that is not a preset |
+| `api_key_env` | from the preset | env var holding the key |
+| `api_key` | none | inline key: allowed only if the file is `chmod 600` |
+| `model` | preset default | the model id |
+| `max_tokens` | 1024 | output cap per call; also the worst case the budget check assumes |
+| `max_tokens_field` | preset | `max_tokens` or `max_completion_tokens` (OpenAI) |
+| `temperature` | provider default | 0 to 2 |
+| `timeout_s`, `max_retries`, `max_retry_wait_s` | 60, 2, 30 | transport limits |
+| `max_response_bytes` | 2 000 000 | larger responses are refused |
+| `prices` | none | per model, USD per 1M input/output tokens |
+| `assume_price` | none | price used for a model with no `prices` entry |
+| `max_call_cost_usd` | 0.05 | charged per call when there is no price at all |
+| `budget_usd` | none | hard cap for this provider |
+| `requires_key` | preset (local: false) | whether a missing key is an error |
+| `anthropic_version` | `2023-06-01` | the `anthropic-version` header |
+
+### Keys
+
+Prefer `api_key_env`. If you put an `api_key` inline, Magister refuses to read the file while it
+is readable by group or others (`chmod 600 magister.models.yaml`): it fails closed instead of
+warning. Keys are never printed, logged, written to the audit trail, put in exceptions, reports,
+telemetry attributes or `repr`, and never sent in a URL. Error texts from providers are redacted.
+
+## Cost and budgets
+
+- **Your prices.** Magister ships no price table: prices change and depend on your account. Put
+  the prices of the models you use in `prices`, with free tiers at 0.
+- **Unknown price is never free.** A model without a price is charged `assume_price` if set,
+  otherwise `max_call_cost_usd` per call. The `llm.call` audit record then says
+  `cost_basis: assumed` or `cap` and `cost_known: false`.
+- **Worst case before every call.** The engine stops the line (automatic Andon) *before* a call
+  when what has been spent plus the worst case of the next call would exceed the run's budget.
+  Worst case = estimated input tokens (UTF-8 bytes / 3 + 16) × input price + `max_tokens` ×
+  output price, or the per-call cap. A large `max_tokens` on an expensive model therefore needs a
+  matching budget.
+- **Two budgets, the stricter wins.** The line's `budget_usd` (per run) and the provider's
+  `budget_usd` (per process, shared by every run using that provider). Hitting the provider cap
+  pulls the Andon with reason `provider_budget_exceeded`; raise the cap in the config and restart.
+- **Ambiguous failures count.** A timed-out or dropped request may still be billed, so it is
+  charged to the provider ledger at its worst case.
+- **Repairs cost money.** When an agent's JSON answer is invalid, a live run asks once more;
+  that call is budget-checked and audited as an extra `llm.call` with `purpose: json_repair`.
+- `magister demo data --live` uses a 0.25 USD run budget by default (`--budget-usd`), and its
+  simulated manager never grants extra budget on a live run.
+- The provider ledger lives in memory: a new process starts from zero. **Also set a spend limit
+  in the provider's console**; it is the only cap that holds across processes and machines.
+
+## What a live run records
+
+Same audit chain as a simulated run. Each `llm.call` names the provider, model and the model
+version the provider reported, token counts, cost (and its basis), latency and hashes of prompt
+and answer. Prompts and answers are not put in telemetry. A provider failure (HTTP error,
+timeout, malformed body, oversized answer) becomes an audited `station.failed` and a failed run,
+never a crash. `magister demo data --live` keeps the chain flagged `simulated=true` because the
+validators are personas.
+
+## Not supported, on purpose
+
+- **Subscription logins.** "Log in with Claude", "log in with ChatGPT", consumer OAuth tokens or
+  session cookies are not supported and will not be: using a consumer subscription to drive
+  automated software is against the providers' terms, and those credentials are not meant for
+  third-party tools. Use an API key from the provider's developer console.
+- **Streaming, tool calling, images**: not needed by the current packs.
+- **The Control Room hosting live lines**: follow-up work (ADR 0007, roadmap). It stays
+  simulated-only today.
+- **Persisted provider spend** across processes: follow-up work; use the provider's spend limit.
+
+## Troubleshooting
+
+| Message | Meaning |
+|---|---|
+| `environment variable X is not set` | export the key, or check `api_key_env` |
+| `readable by group or others` | `chmod 600` the config, or move the key to an env var |
+| `plain http is only allowed to a loopback host` | use `https://` |
+| `HTTP 401` / `HTTP 403` | wrong key or no access to that model |
+| `HTTP 404` | wrong `base_url` or `model` |
+| `HTTP 429 ... after 3 attempts` | rate limit; wait or use a paid tier |
+| `Retry-After exceeds max_retry_wait_s` | the provider asked to wait longer than allowed |
+| `budget cap reached` | the provider's `budget_usd` is spent for this process |
+| `needs: pip install 'magister[live]'` | install the extra |
