@@ -58,6 +58,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] HTML run report done (data pack); OTel docker-compose demo still to do
 
 ## Phase 2 — More packs
+- [~] SDLC pack: change request → spec → patch → checks → PR (ADR 0010, Proposed; `packs/sdlc`,
+  `magister demo sdlc`). Next: MCP tools for Jira/Bitbucket/Jenkins, out-of-process sandbox
 - [ ] Commercial pack: request → quote → margin check → contract draft
 - [ ] HR pack: job brief → screening → shortlist → interview kit (propose-only, human decides)
 - [ ] `docs/ai-act/` mapping per pack, flagged for legal review

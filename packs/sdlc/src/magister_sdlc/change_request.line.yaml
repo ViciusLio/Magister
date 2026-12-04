@@ -1,0 +1,62 @@
+# SDLC reference line: "Change request to pull request" (ADR 0010).
+#
+# Engine rules this line relies on:
+# - spec and patch are AI output; each is reviewed by a gate before anything reads it.
+# - sandbox_test runs the approved patch on a throw-away copy of the repository (side effect
+#   `read`: nothing outside the temporary folder changes). It is a subprocess with a timeout and
+#   a stripped environment, NOT an isolation boundary: see ADR 0010 and docs/guarantees.md.
+# - review is an AI inspector: advisory only, it informs gate_release and feeds no tool.
+# - change_summary is a deterministic tool: what the PR will contain (files, patch hash, check
+#   results). gate_release reviews that summary, not an AI verdict (ADR 0009 requirement).
+# - open_pr refuses unless the checks passed and the patch hash matches the approved summary,
+#   even if every gate was approved (defence in depth that does not depend on people).
+name: change_request_to_pr
+version: 1
+budget_usd: 0.05
+separation_of_duties: true
+stations:
+  - id: ticket
+    kind: tool
+    handler: sdlc.ticket
+    side_effect: read
+  - id: spec
+    kind: agent
+    handler: sdlc.spec
+    inputs: [ticket]
+  - id: gate_spec
+    kind: gate
+    reviews: [spec]
+    on_reject: spec
+    max_retries: 2
+  - id: patch
+    kind: agent
+    handler: sdlc.patch
+    inputs: [ticket, spec]
+  - id: gate_code
+    kind: gate
+    reviews: [patch]
+    on_reject: patch
+    max_retries: 2
+  - id: sandbox_test
+    kind: tool
+    handler: sdlc.sandbox_test
+    inputs: [patch]
+    side_effect: read
+  - id: review
+    kind: inspector
+    handler: sdlc.review
+    inputs: [spec, patch, sandbox_test]
+  - id: change_summary
+    kind: tool
+    handler: sdlc.change_summary
+    inputs: [ticket, patch, sandbox_test]
+    side_effect: read
+  - id: gate_release
+    kind: gate
+    reviews: [change_summary]
+    on_reject: end
+  - id: open_pr
+    kind: tool
+    handler: sdlc.open_pr
+    inputs: [ticket, patch, sandbox_test, change_summary]
+    side_effect: external

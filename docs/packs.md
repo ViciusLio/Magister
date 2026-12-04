@@ -9,6 +9,7 @@ installing one is `pip install` and nothing else.
 | Pack | Status | What it does |
 |---|---|---|
 | `magister-data` | available | Retail sales consolidation: ingest, profile, propose rules, transform, reconcile, test, inspect, catalogue, with human gates |
+| `magister-sdlc` | proposed (ADR 0010) | Change request to pull request: spec, patch, checks on a throw-away copy, deterministic release summary, PR refused unless checks pass |
 | Commercial | planned | Request, quote, margin check, contract draft; a person approves discounts and terms before anything is sent |
 | HR | planned | Job brief, screening, shortlist, interview kit; propose-only, a person decides. High risk under the AI Act, so its mapping ships with it |
 

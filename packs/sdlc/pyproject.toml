@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magister-sdlc"
+version = "0.0.1"
+description = "Magister SDLC pack: the 'Change request to pull request' reference line and its offline demo."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Magister contributors" }]
+dependencies = ["magister>=0.0.1", "pydantic>=2.6"]
+
+[project.entry-points."magister.demos"]
+sdlc = "magister_sdlc.demo:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magister_sdlc"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
