@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from ..errors import MagisterError, ModelBudgetExceeded, ModelCallError
+from ..errors import MagisterError
 from ..llm import LLMResponse
 from .config import (
     ModelsConfigError,
@@ -41,6 +41,18 @@ from .config import (
     expanded_base_url,
     is_loopback,
 )
+from .ledger import BudgetExceededError, Ledger, ProviderError, SpendLedger
+
+__all__ = [
+    "AnthropicAdapter",
+    "BudgetExceededError",
+    "LiveExtraMissing",
+    "OpenAICompatibleAdapter",
+    "ProviderError",
+    "SpendLedger",
+    "build_adapter",
+    "redact",
+]
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 MAX_REPORTED_TOKENS = 10**8  # larger usage figures are refused as implausible
@@ -52,14 +64,6 @@ _KEY_SHAPES = re.compile(
 )
 # whitespace, controls, zero-width and bidi characters a hostile echo may insert in a key
 _GAP = "[\\s\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u200b-\\u200f\\u2028-\\u202f\\u2060-\\u206f\\ufeff]*"
-
-
-class ProviderError(ModelCallError):
-    """A provider call failed. The message is redacted and short; it never holds the key."""
-
-
-class BudgetExceededError(ProviderError, ModelBudgetExceeded):
-    """The provider's own budget cap (`budget_usd` in the models config) would be exceeded."""
 
 
 class LiveExtraMissing(MagisterError):
@@ -113,55 +117,6 @@ def _httpx() -> Any:
     return httpx
 
 
-class SpendLedger:
-    """What one provider has spent (and has reserved for calls in flight) in this process,
-    against its optional cap. Reservations are atomic: concurrent calls cannot overshoot."""
-
-    def __init__(self, cap_usd: float | None) -> None:
-        self.cap_usd = cap_usd
-        self._spent = 0.0
-        self._reserved = 0.0
-        self._lock = threading.Lock()
-
-    @property
-    def spent_usd(self) -> float:
-        with self._lock:
-            return self._spent
-
-    def reserve(self, usd: float) -> float:
-        """Reserve `usd` or raise BudgetExceededError. Returns the amount reserved."""
-        usd = max(float(usd), 0.0)
-        with self._lock:
-            if self.cap_usd is not None and self._spent + self._reserved + usd > self.cap_usd:
-                left = max(self.cap_usd - self._spent - self._reserved, 0.0)
-                raise BudgetExceededError(
-                    f"budget cap reached (next attempt up to ${usd:.6f}, ${left:.6f} left of "
-                    f"${self.cap_usd:.4f})"
-                )
-            self._reserved += usd
-        return usd
-
-    def settle(self, reserved: float, actual: float) -> None:
-        """The attempt is over: drop its reservation and charge what it cost (never less than
-        that, even beyond the cap: an overrun then blocks every later reservation)."""
-        with self._lock:
-            self._reserved = max(self._reserved - reserved, 0.0)
-            self._spent = round(self._spent + max(actual, 0.0), 8)
-
-    def release(self, reserved: float) -> None:
-        """Nothing was sent (or nothing processed): drop the reservation, charge nothing."""
-        self.settle(reserved, 0.0)
-
-    def charge(self, usd: float) -> None:
-        self.settle(0.0, usd)
-
-    def remaining(self) -> float | None:
-        if self.cap_usd is None:
-            return None
-        with self._lock:
-            return round(self.cap_usd - self._spent - self._reserved, 8)
-
-
 @dataclass(frozen=True)
 class _Reply:
     text: str
@@ -210,7 +165,7 @@ class _HTTPAdapter:
         provider: ResolvedProvider,
         *,
         env: Mapping[str, str],
-        ledger: SpendLedger | None = None,
+        ledger: Ledger | None = None,
         model: str | None = None,
         max_tokens: int | None = None,
         transport: Any = None,
@@ -245,7 +200,7 @@ class _HTTPAdapter:
         self._max_tokens = max_tokens or self._cfg.max_tokens
         self._tokens_field = provider.max_tokens_field
         self._price: Price | None = provider.price(self.model)
-        self._ledger = ledger if ledger is not None else SpendLedger(self._cfg.budget_usd)
+        self._ledger: Ledger = ledger if ledger is not None else SpendLedger(self._cfg.budget_usd)
         self._sleep = sleep
         self._transport = transport
 
@@ -305,7 +260,7 @@ class _HTTPAdapter:
             if max_cost_usd is not None and charged + worst > max_cost_usd + 1e-12:
                 raise self._fail("the run's budget does not cover another attempt", charged)
             try:
-                reserved = self._ledger.reserve(worst)
+                reserved = self._ledger.reserve_attempt(worst)
             except BudgetExceededError as exc:
                 raise BudgetExceededError(f"{self.provider}: {exc}", charged_usd=charged) from None
             outcome = self._attempt(payload, deadline)
@@ -317,15 +272,15 @@ class _HTTPAdapter:
                 except _Unusable as exc:
                     unusable = str(exc)
                 if unusable:  # raised outside the handler: no chained exception
-                    self._ledger.settle(reserved, worst)  # sent and answered: may be billed
+                    self._ledger.settle_attempt(reserved, worst)  # sent and answered: may be billed
                     raise self._fail(unusable, charged + worst)
-                self._ledger.settle(reserved, response.cost_usd)
+                self._ledger.settle_attempt(reserved, response.cost_usd)
                 return response
             if outcome.billable:
-                self._ledger.settle(reserved, worst)
+                self._ledger.settle_attempt(reserved, worst)
                 charged = round(charged + worst, 8)
             else:
-                self._ledger.release(reserved)
+                self._ledger.release_attempt(reserved)
             problem = outcome.problem or f"HTTP {outcome.status}{self._error_detail(outcome.data)}"
             if not outcome.retryable or attempt == attempts - 1:
                 suffix = f" after {attempt + 1} attempts" if outcome.retryable else ""
@@ -657,7 +612,7 @@ def build_adapter(
     provider: ResolvedProvider,
     *,
     env: Mapping[str, str],
-    ledger: SpendLedger | None = None,
+    ledger: Ledger | None = None,
     model: str | None = None,
     max_tokens: int | None = None,
     transport: Any = None,

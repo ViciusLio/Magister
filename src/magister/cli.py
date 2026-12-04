@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import secrets
+import sqlite3
 import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import entry_points
@@ -51,6 +52,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     models.add_argument(
         "--models",
         help="models config (default: $MAGISTER_MODELS or ./magister.models.yaml)",
+    )
+    models.add_argument(
+        "--ledger",
+        help="SQLite file where provider spend persists across runs (default: in memory, "
+        "this process only); the Control Room uses its --db",
     )
     models_sub = models.add_subparsers(dest="models_command", required=True)
     models_sub.add_parser("list", help="configured providers and whether a key is present")
@@ -118,18 +124,24 @@ def _models(args: argparse.Namespace) -> int:
     from .live.config import ModelsConfigError
 
     try:
-        registry = ModelRegistry.from_file(args.models)
+        registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
     except ModelsConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.models_command == "list":
-        return list_models(registry, sys.stdout)
-    try:
-        importlib.import_module("httpx")
-    except ImportError:
-        print("error: real models need: pip install 'magister[live]'", file=sys.stderr)
+    except sqlite3.Error as exc:
+        print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
         return 2
-    return check_models(registry, sys.stdout, provider=args.provider, model=args.model)
+    try:
+        if args.models_command == "list":
+            return list_models(registry, sys.stdout)
+        try:
+            importlib.import_module("httpx")
+        except ImportError:
+            print("error: real models need: pip install 'magister[live]'", file=sys.stderr)
+            return 2
+        return check_models(registry, sys.stdout, provider=args.provider, model=args.model)
+    finally:
+        registry.close()
 
 
 def _hash_token() -> int:

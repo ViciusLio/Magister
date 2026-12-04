@@ -41,6 +41,8 @@ def list_models(registry: ModelRegistry, out: TextIO) -> int:
         extra = []
         if r.budget_usd is not None:
             extra.append(f"cap ${r.budget_usd:g}")
+        if registry.ledger_store is not None:
+            extra.append(f"spent ${registry.ledger(r.name).spent_usd:.6f}")
         if not r.priced:
             extra.append("price unknown")
         print(

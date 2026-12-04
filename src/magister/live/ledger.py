@@ -1,0 +1,359 @@
+"""Per-provider spend ledgers (ADR 0007 section 4, ADR 0010 section 2). No httpx needed.
+
+Every attempt of a model call **reserves** its worst case before it is sent and **settles** it
+afterwards (what it cost) or **releases** it (nothing was sent or processed). A reservation
+that would take spent + reserved above the provider's cap is refused.
+
+- `SpendLedger`: in memory, per process (the default for the CLI and the demo).
+- `SqliteLedgerStore` / `SqliteSpendLedger`: persistent, in an SQLite file (the Control Room's
+  database, or `--ledger PATH`). Two tables of their own, never the audit tables. Every
+  operation is one `BEGIN IMMEDIATE` transaction, so reservations are atomic across threads and
+  processes. When a store is opened, reservations left open by another store instance (a
+  process that crashed, or one still running on the same file) are charged as their worst case:
+  the ledger may over-count, never under-count.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import math
+import sqlite3
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Protocol
+
+from ..errors import ModelBudgetExceeded, ModelCallError
+
+log = logging.getLogger("magister.live")
+
+
+class ProviderError(ModelCallError):
+    """A provider call failed. The message is redacted and short; it never holds the key."""
+
+
+class BudgetExceededError(ProviderError, ModelBudgetExceeded):
+    """The provider's own budget cap (`budget_usd` in the models config) would be exceeded."""
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """One attempt's reserved worst case. `id` is empty for the in-memory ledger."""
+
+    amount_usd: float
+    id: str = ""
+
+
+class Ledger(Protocol):
+    """What an adapter needs from a ledger."""
+
+    cap_usd: float | None
+
+    @property
+    def spent_usd(self) -> float: ...
+
+    def reserve_attempt(self, usd: float) -> Reservation: ...
+
+    def settle_attempt(self, reservation: Reservation, actual_usd: float) -> None: ...
+
+    def release_attempt(self, reservation: Reservation) -> None: ...
+
+    def remaining(self) -> float | None: ...
+
+
+def _amount(usd: float) -> float:
+    value = float(usd)
+    if not math.isfinite(value):
+        raise ValueError("a ledger amount must be a finite number")
+    return max(value, 0.0)
+
+
+def _refused(usd: float, left: float, cap: float) -> BudgetExceededError:
+    return BudgetExceededError(
+        f"budget cap reached (next attempt up to ${usd:.6f}, ${max(left, 0.0):.6f} left of "
+        f"${cap:.4f})"
+    )
+
+
+class SpendLedger:
+    """What one provider has spent (and has reserved for calls in flight) in this process,
+    against its optional cap. Reservations are atomic: concurrent calls cannot overshoot."""
+
+    def __init__(self, cap_usd: float | None) -> None:
+        self.cap_usd = cap_usd
+        self._spent = 0.0
+        self._reserved = 0.0
+        self._lock = threading.Lock()
+
+    @property
+    def spent_usd(self) -> float:
+        with self._lock:
+            return self._spent
+
+    def reserve(self, usd: float) -> float:
+        """Reserve `usd` or raise BudgetExceededError. Returns the amount reserved."""
+        usd = max(float(usd), 0.0)
+        with self._lock:
+            if self.cap_usd is not None and self._spent + self._reserved + usd > self.cap_usd:
+                raise _refused(usd, self.cap_usd - self._spent - self._reserved, self.cap_usd)
+            self._reserved += usd
+        return usd
+
+    def settle(self, reserved: float, actual: float) -> None:
+        """The attempt is over: drop its reservation and charge what it cost (never less than
+        that, even beyond the cap: an overrun then blocks every later reservation)."""
+        with self._lock:
+            self._reserved = max(self._reserved - reserved, 0.0)
+            self._spent = round(self._spent + max(actual, 0.0), 8)
+
+    def release(self, reserved: float) -> None:
+        """Nothing was sent (or nothing processed): drop the reservation, charge nothing."""
+        self.settle(reserved, 0.0)
+
+    def charge(self, usd: float) -> None:
+        self.settle(0.0, usd)
+
+    def remaining(self) -> float | None:
+        if self.cap_usd is None:
+            return None
+        with self._lock:
+            return round(self.cap_usd - self._spent - self._reserved, 8)
+
+    # the attempt-level interface shared with the persistent ledger
+    def reserve_attempt(self, usd: float) -> Reservation:
+        return Reservation(self.reserve(_amount(usd)))
+
+    def settle_attempt(self, reservation: Reservation, actual_usd: float) -> None:
+        self.settle(reservation.amount_usd, _amount(actual_usd))
+
+    def release_attempt(self, reservation: Reservation) -> None:
+        self.release(reservation.amount_usd)
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS spend_ledger (
+    provider TEXT PRIMARY KEY,
+    spent_usd REAL NOT NULL CHECK (spent_usd >= 0)
+);
+CREATE TABLE IF NOT EXISTS spend_reservations (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    amount_usd REAL NOT NULL CHECK (amount_usd >= 0),
+    owner TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'recovered')),
+    created_at TEXT NOT NULL
+);
+"""
+
+
+@dataclass(frozen=True)
+class Recovered:
+    """Reservations of one provider charged as worst case when a store was opened."""
+
+    provider: str
+    count: int
+    amount_usd: float
+
+
+class SqliteLedgerStore:
+    """Persistent ledgers of every provider in one SQLite file. Opening a store recovers the
+    reservations left open by other store instances (see the module docstring)."""
+
+    def __init__(self, path: str | Path, *, timeout_s: float = 30.0) -> None:
+        self.path = Path(path)
+        self.owner = uuid.uuid4().hex
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(
+            str(self.path), timeout=timeout_s, isolation_level=None, check_same_thread=False
+        )
+        with self._lock:
+            self._conn.executescript(_SCHEMA)
+        self.recovered = self._recover()
+        for item in self.recovered:
+            log.warning(
+                "spend ledger: %d reservation(s) of provider %s were still open (a process "
+                "stopped mid-call); charged as worst case: $%.6f",
+                item.count,
+                item.provider,
+                item.amount_usd,
+            )
+
+    # ------------------------------------------------------------------ helpers
+    def _begin(self) -> sqlite3.Cursor:
+        cur = self._conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        return cur
+
+    def _tx(self) -> _Tx:
+        return _Tx(self)
+
+    @staticmethod
+    def _spent(cur: sqlite3.Cursor, provider: str) -> float:
+        row = cur.execute(
+            "SELECT spent_usd FROM spend_ledger WHERE provider = ?", (provider,)
+        ).fetchone()
+        return float(row[0]) if row else 0.0
+
+    @staticmethod
+    def _add(cur: sqlite3.Cursor, provider: str, usd: float) -> None:
+        if usd <= 0:
+            return
+        cur.execute(
+            "INSERT INTO spend_ledger (provider, spent_usd) VALUES (?, ROUND(?, 8)) "
+            "ON CONFLICT(provider) DO UPDATE SET spent_usd = ROUND(spent_usd + ?, 8)",
+            (provider, usd, usd),
+        )
+
+    @staticmethod
+    def _open_reserved(cur: sqlite3.Cursor, provider: str) -> float:
+        row = cur.execute(
+            "SELECT COALESCE(SUM(amount_usd), 0) FROM spend_reservations "
+            "WHERE provider = ? AND state = 'open'",
+            (provider,),
+        ).fetchone()
+        return float(row[0])
+
+    def _recover(self) -> list[Recovered]:
+        with self._tx() as cur:
+            rows = cur.execute(
+                "SELECT provider, COUNT(*), SUM(amount_usd) FROM spend_reservations "
+                "WHERE state = 'open' AND owner != ? GROUP BY provider ORDER BY provider",
+                (self.owner,),
+            ).fetchall()
+            for provider, _, amount in rows:
+                self._add(cur, provider, float(amount))
+            cur.execute(
+                "UPDATE spend_reservations SET state = 'recovered' "
+                "WHERE state = 'open' AND owner != ?",
+                (self.owner,),
+            )
+        return [Recovered(p, int(n), round(float(a), 8)) for p, n, a in rows]
+
+    # --------------------------------------------------------------- operations
+    def ledger(self, provider: str, cap_usd: float | None) -> SqliteSpendLedger:
+        return SqliteSpendLedger(self, provider, cap_usd)
+
+    def spent(self, provider: str) -> float:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT spent_usd FROM spend_ledger WHERE provider = ?", (provider,)
+            ).fetchone()
+        return float(row[0]) if row else 0.0
+
+    def reserved(self, provider: str) -> float:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COALESCE(SUM(amount_usd), 0) FROM spend_reservations "
+                "WHERE provider = ? AND state = 'open'",
+                (provider,),
+            ).fetchone()
+        return float(row[0])
+
+    def committed(self, provider: str) -> float:
+        """Spent plus open reservations, read in one statement."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COALESCE((SELECT spent_usd FROM spend_ledger WHERE provider = ?), 0) + "
+                "(SELECT COALESCE(SUM(amount_usd), 0) FROM spend_reservations "
+                "WHERE provider = ? AND state = 'open')",
+                (provider, provider),
+            ).fetchone()
+        return float(row[0])
+
+    def reserve(self, provider: str, cap: float | None, usd: float) -> Reservation:
+        usd = _amount(usd)
+        rid = uuid.uuid4().hex
+        with self._tx() as cur:
+            if cap is not None:
+                spent = self._spent(cur, provider)
+                reserved = self._open_reserved(cur, provider)
+                if spent + reserved + usd > cap:
+                    raise _refused(usd, cap - spent - reserved, cap)
+            cur.execute(
+                "INSERT INTO spend_reservations "
+                "(id, provider, amount_usd, owner, state, created_at) "
+                "VALUES (?, ?, ?, ?, 'open', ?)",
+                (rid, provider, usd, self.owner, datetime.now(timezone.utc).isoformat()),
+            )
+        return Reservation(usd, rid)
+
+    def settle(self, provider: str, reservation: Reservation, actual: float) -> None:
+        """Drop the reservation and charge `actual`. A reservation already charged by a
+        recovery adds only what exceeds its amount; a missing one charges `actual` in full."""
+        actual = _amount(actual)
+        with self._tx() as cur:
+            row = cur.execute(
+                "SELECT state, amount_usd FROM spend_reservations WHERE id = ? AND provider = ?",
+                (reservation.id, provider),
+            ).fetchone()
+            if row is not None and row[0] == "recovered":
+                charge = max(actual - float(row[1]), 0.0)
+            else:
+                charge = actual
+            cur.execute("DELETE FROM spend_reservations WHERE id = ?", (reservation.id,))
+            self._add(cur, provider, charge)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
+class _Tx:
+    """`with store._tx() as cur`: BEGIN IMMEDIATE ... COMMIT, or ROLLBACK on any error."""
+
+    def __init__(self, store: SqliteLedgerStore) -> None:
+        self._store = store
+
+    def __enter__(self) -> sqlite3.Cursor:
+        self._store._lock.acquire()
+        try:
+            self._cur = self._store._begin()
+        except BaseException:
+            self._store._lock.release()
+            raise
+        return self._cur
+
+    def __exit__(self, kind: object, value: object, tb: object) -> None:
+        try:
+            if kind is None:
+                try:
+                    self._cur.execute("COMMIT")
+                except BaseException:
+                    with contextlib.suppress(sqlite3.Error):
+                        self._cur.execute("ROLLBACK")
+                    raise
+            else:
+                with contextlib.suppress(sqlite3.Error):
+                    self._cur.execute("ROLLBACK")
+        finally:
+            self._store._lock.release()
+
+
+class SqliteSpendLedger:
+    """One provider's ledger in a `SqliteLedgerStore`."""
+
+    def __init__(self, store: SqliteLedgerStore, provider: str, cap_usd: float | None) -> None:
+        self._store = store
+        self.provider = provider
+        self.cap_usd = cap_usd
+
+    @property
+    def spent_usd(self) -> float:
+        return self._store.spent(self.provider)
+
+    def reserve_attempt(self, usd: float) -> Reservation:
+        return self._store.reserve(self.provider, self.cap_usd, usd)
+
+    def settle_attempt(self, reservation: Reservation, actual_usd: float) -> None:
+        self._store.settle(self.provider, reservation, actual_usd)
+
+    def release_attempt(self, reservation: Reservation) -> None:
+        self._store.settle(self.provider, reservation, 0.0)
+
+    def remaining(self) -> float | None:
+        if self.cap_usd is None:
+            return None
+        return round(self.cap_usd - self._store.committed(self.provider), 8)
