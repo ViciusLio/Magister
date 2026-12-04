@@ -6,6 +6,7 @@ Start here. Each page stands on its own; read in this order if you are new.
 |---|---|
 | Understand what Magister is and the words it uses | [Concepts](concepts.md) |
 | Install it and see a factory run in a minute | [Getting started](getting-started.md) |
+| See how it is built and how a run flows | [Architecture](architecture.md) |
 | Know exactly what the engine enforces (and what it does not) | [Guarantees](guarantees.md) |
 | Check or understand the audit trail | [Audit trail](audit.md) |
 | Send traces and metrics to my monitoring | [Observability](observability.md) |
