@@ -230,8 +230,9 @@ attributes. The engine's own spans nest inside.
 5. The `simulated` flag ambiguity is resolved by ADR 0008 (Proposed).
 
 ## Open questions for the Architect
-1. Should starting a run need a permission (today any registered human or system can start)?
-   Must be answered before any live (paid) hosted line.
+1. *Answered 2026-12-04 for paid runs*: starting a run with a real model needs role architect or
+   manager (ADR 0007 amendment, implemented by [ADR 0010](0010-control-room-live-lines.md));
+   simulated runs can still be started by any registered human or system.
 2. Should reading be restricted per role or per line in a later version?
 3. *Resolved 2026-12-04*: `magister.server`, not a separate `control_room/` package (see
    "Amendments").
