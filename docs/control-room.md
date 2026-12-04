@@ -137,8 +137,12 @@ initial data). The data pack registers:
 retail_sales = "magister_data.hosted:retail_sales"
 ```
 
-`retail_sales` uses the simulated model and synthetic data, so its runs are flagged
-`simulated`. There are no scripted personas: you decide. The first rules proposal hides an
+`retail_sales` uses the simulated model and synthetic data. There are no scripted personas: you
+decide, so its runs are **not** flagged as a rehearsal: their records say `simulated: false`, and
+`run.started` says `model_simulated: true, people_simulated: false`
+([ADR 0008](adr/0008-run-provenance-model-and-people.md), Proposed). The page shows a "simulated
+model" chip. The server refuses to start a run whose model adapter is not simulated: live lines
+are not hosted yet (ADR 0007, section 8). The first rules proposal hides an
 error (rule R5 drops negative amounts, which are refunds). The simulated agent revises the
 rules only if your rejection note at `gate_rules` says the negative rows **are refunds**;
 any other note makes the station fail, exactly as in `magister demo data`.
@@ -166,6 +170,14 @@ a secure context (`https://` or `http://127.0.0.1`); elsewhere the buttons stay 
 Invisible and direction-changing characters (bidi overrides, zero-width spaces, control
 characters) are shown as visible `\u{XXXX}` codes, with a warning above the content.
 
+Below the artifacts under review, the page lists the steps after the gate that write or send
+("After approval, these steps act on the world"), with what each will read **as it exists now**,
+shown in full, and the inputs that will only be produced after the approval (nobody can have seen
+those). It hashes every artifact it shows in full, these and the context artifacts alike, and
+sends them as `seen_context_sha256`; the engine refuses the decision if any of them changed or
+is not current. Content over 64 KiB is listed without content and not bound
+([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed).
+
 An **edit** is sent as JSON text and parsed by the server. It becomes a new artifact that
 returns to the same gate: the engine refuses an approval by the person who edited it, so a
 second validator decides.
@@ -180,7 +192,7 @@ B=http://127.0.0.1:8000/api/v1
 H="Authorization: Bearer $TOKEN"
 curl -s -H "$H" -X POST -H 'Content-Type: application/json' -d '{"line":"retail_sales"}' $B/runs
 curl -s -H "$H" $B/gates
-curl -s -H "$H" $B/runs/RUN_ID/gate          # content + content_sha256 per artifact
+curl -s -H "$H" $B/runs/RUN_ID/gate          # content + content_sha256; side_effects, acts_on
 curl -s -H "$H" -X POST -H 'Content-Type: application/json' \
   -d '{"decision":"approve","note":"ok","seen_sha256":{"profile.report.v1":"<sha256 of content>"}}' \
   $B/runs/RUN_ID/gates/REQUEST_ID/decision

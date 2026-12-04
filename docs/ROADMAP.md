@@ -12,9 +12,11 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [x] ADR 0007 live LLM adapters, models config, worst-case budget checks (Accepted 2026-12-04
   with the evaluation's changes)
 - [x] Independent evaluation of ADRs 0004-0007 (`docs/adr/EVALUATION-2026-12-04.md`)
-- [~] ADR 0008 run provenance: `model_simulated` and `people_simulated` (Proposed; needs
-  Architect approval and a second-model review)
-- [~] ADR 0009 gates show and bind what side-effect steps act on (Proposed; same)
+- [~] ADR 0008 run provenance: `model_simulated` and `people_simulated` (Proposed; implemented
+  on `feat/provenance-and-adr-fixes`, needs Architect approval and a second-model review)
+- [~] ADR 0009 gates show and bind what side-effect steps act on (Proposed; implemented on the
+  same branch; same review)
+- [x] ADR 0007 amendment: a real model with no bound on spend is refused at start (same branch)
 
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
@@ -36,7 +38,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
   only against a local fake server: real providers still to be exercised by a human with
   `magister models check`
   - [ ] persist provider spend across processes; Control Room hosting of live lines (explicit
-    opt-in, who may start a paid run); streaming and tool calling
+    opt-in, who may start a paid run: ADR 0006 open question 1; the server refuses live models
+    until then); streaming and tool calling
 - [ ] MCP tool support
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
@@ -46,6 +49,9 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
   malformed output covered by tests via script override; `--live` done (ADR 0007); tool-timeout injection and dry-run / what-if still to do (ADR 0003)
 - [x] Reference use case: retail sales Data Factory, `magister demo data` (ADR 0004 for the demo entry point)
+  - [ ] retail line v2: `gate_publish` reviews a tool-made summary of the dataset and
+    `catalogue` checks its hash (pack requirement, docs/packs.md); new line version, new
+    fingerprint
   - review fixes: deterministic `reconcile` before publication, `gate_profile`, note-dependent
     revision via `SimulatedLLM` `When` entries, stricter line validation; ADR 0005 drafted, then
     Deferred (2026-12-04)
@@ -64,6 +70,8 @@ Status legend: [ ] todo · [~] in progress · [x] done
   lines discovered via `magister.lines` (data pack: `retail_sales`). Engine: per-run
   handlers/model/simulated flag, audited Andon refusals. See docs/control-room.md
   - [ ] persist run state (today in memory: a restart loses live runs), quality metrics,
-    incidents view, notifications, OIDC/SSO, per-role read permissions
+    incidents view, notifications, OIDC/SSO (or an OIDC-fronting proxy), per-role read
+    permissions (today agent tokens read everything)
+  - [ ] ADR 0005 stays Deferred; if a real line needs it, first an ADR for veto-only inputs
 - [~] OpenAPI service (`/api/v1`, OpenAPI JSON) and authentication (tokens); multi-tenant considerations still to do
 - [ ] Helm chart, release automation, PyPI publishing

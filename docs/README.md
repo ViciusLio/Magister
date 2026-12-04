@@ -18,7 +18,8 @@ Start here. Each page stands on its own; read in this order if you are new.
 
 For contributors and reviewers:
 
-- [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0007).
+- [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0009; 0008 and
+  0009 are Proposed, 0005 is Deferred), and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md).
 - [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
 

@@ -45,6 +45,33 @@ retail_sales = "magister_data.hosted:retail_sales"   # appears in the Control Ro
 
 4. Test with `SimulatedLLM` (scripted answers, `When(...)` conditions, simulated clock) so tests
    run offline and deterministically.
+5. A hosted line (`magister.lines`) must use a simulated model: the Control Room refuses to start
+   a run whose adapter does not declare `simulated = True`, until it is decided who may start a
+   paid run. Set `LineSpec.simulated` to match; it is what the lines page shows. A demo with personas starts its runs with
+   `people_simulated=True`, so its records say so ([ADR 0008](adr/0008-run-provenance-model-and-people.md)).
+
+## Gates that release a side effect
+
+A gate placed before a `write` or `external` station is, in practice, the approval of that side
+effect. Pack requirement ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed):
+
+- the gate should **review a deterministic, tool-made summary** of what the side effect will do
+  (what, where, a content hash, counts), not only an AI verdict about it;
+- the write tool should **refuse unless what it writes matches** the hash in the approved summary;
+- keep a deterministic check that does not depend on the person (like the data pack's
+  `reconcile`).
+
+The engine helps without any pack change: the Control Room shows, at every gate, what the
+`write`/`external` stations after it will read (as it exists now, full content up to 64 KiB),
+lists the inputs that will only be produced after the approval, and binds what it showed with
+`seen_context_sha256`.
+
+The data pack's `retail_sales` line v1 meets the requirement only partly: `gate_publish` reviews
+the inspector verdict; the dataset `catalogue` publishes is shown and bound through the Control
+Room as above, `catalogue` refuses a file whose hash differs from the one `transform` staged,
+and `reconcile` blocks data that disagrees with the sources. The demo personas do not send
+`seen_context_sha256`. A line v2 with a reviewed summary station is planned; it changes the line
+fingerprint, so it will be a new line version rather than a silent edit.
 
 Handlers run in the engine's process and are trusted code (see [Guarantees](guarantees.md)).
 Contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md).

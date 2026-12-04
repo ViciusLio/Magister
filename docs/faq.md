@@ -31,12 +31,15 @@ Not in the way that matters. Output of a station a gate reviews stays unreadable
 Agents and system accounts cannot decide at all.
 
 ## "What stops runaway cost?"
-A per-line budget checked before each model call, an automatic Andon, and a manual one. A budget
-stop is released only by adding budget.
+A per-line budget and per-provider caps checked before each model call against the worst case of
+the next attempt, an automatic Andon, and a manual one. A run with a real model is refused at
+start if nothing bounds its spend. A budget stop is released only by adding budget. See
+[Real models](models.md).
 
 ## "Can I run it without sending data to anyone?"
 The engine is a library and the Control Room runs where you put it. Model calls go wherever your
-adapter sends them. Today only the simulated model ships; real model adapters are planned.
+adapter sends them: the simulator sends nothing, a local model (Ollama, LM Studio) stays on your
+machine, and a hosted provider receives the prompts ([Real models](models.md)).
 
 ## "Is it production ready?"
 Not yet. It is pre-alpha (0.0.x). Run state is in memory, handlers are trusted in-process code and

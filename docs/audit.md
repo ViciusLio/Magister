@@ -7,6 +7,11 @@ case, `purpose: json_repair` on a repair call, and `llm.call_failed` with `charg
 failed call the provider may have billed, see [Real models](models.md)), each gate request and decision, every Andon event and refusal, and
 how the run ended.
 
+A `gate.decided` record carries `seen_context_sha256` when the person also had other artifacts on
+screen, for example what the writing or sending steps after the gate will read
+([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed). The engine checks those
+hashes against the current artifacts before it accepts the decision.
+
 ## How it is built
 
 - Records are chained: each one carries the SHA-256 of the previous one, per run. Changing or
@@ -20,6 +25,33 @@ how the run ended.
   with a repeat count so they cannot be used to flood the log.
 - Global Andon events go to an engine-wide "control" chain.
 
+## Provenance: simulated model and people
+
+Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)
+(Proposed) it means a **full rehearsal**: the model *and* the people were simulated, so no real
+money was spent and no real person decided. Whenever it is false, `run.started` also says which
+was simulated:
+
+| Run | `simulated` | `run.started` adds |
+|---|---|---|
+| `magister demo data` (any persona, `--chaos`) | `true` | nothing (byte-identical to older chains) |
+| `magister demo data --live` | `false` | `model_simulated: false, people_simulated: true` |
+| Control Room | `false` | `model_simulated: true, people_simulated: false` |
+| Python API with a real model and real people | `false` | `model_simulated: false, people_simulated: false` |
+
+The model fact follows the adapter (`simulated = True` on the simulator); the people fact is
+declared by whoever starts the run (`Engine(..., people_simulated=...)`; the older keyword
+`simulated=` still works and means the same). `magister audit verify` prints the provenance of
+each run, and `magister.audit.run_provenance(records)` reads it in Python.
+
+**Older chains** need no migration and verify as before: nothing in the record format, hashing
+or signing changed. Chains written before ADR 0008 have no provenance fields, and the Control Room
+and `--live` flagged them `simulated: true`. `run_provenance` then reports the model as live if
+any `llm.call` names a provider other than `simulated`, and marks the result `(legacy flag)`. It
+cannot tell real people from personas in those chains: treat Control Room runs from before ADR
+0008 as decided by real people. Real spend is always in `llm.call.cost_usd` and
+`llm.call_failed.charged_usd`, whatever the flag says.
+
 ## Verify it
 
 ```bash
@@ -28,6 +60,9 @@ magister audit verify --db audit.db --run <id>            # one run
 magister audit verify --db audit.db --key-file key.txt    # also check HMAC signatures
 magister audit verify --db audit.db --run <id> --expect-head <hash> --require-sealed
 ```
+
+Each `OK` line ends with the run's provenance, for example `rehearsal (simulated model and
+people)` or `model simulated, people real`.
 
 From Python: `magister.verify_records(records, key, expect_head, require_sealed)`.
 The Control Room runs the same check server-side and shows the result on each run.

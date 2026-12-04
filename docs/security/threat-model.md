@@ -10,7 +10,12 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
   AI stations cannot have side effects; the line is frozen, re-validated at start and fingerprinted
   while a run is live.
 - Artifacts live as canonical JSON and are hash-checked when a gate opens, when it is decided and when read.
-  A decision can be bound to the exact hashes the human saw (`seen_sha256`).
+  A decision can be bound to the exact hashes the human saw (`seen_sha256`), and in the Control Room also
+  to what the `write`/`external` steps after the gate will read (`seen_context_sha256`, ADR 0009).
+- Provenance (ADR 0008): the record flag `simulated` is true only for a full rehearsal; runs with a real
+  model or real people say so in `run.started`. The model fact follows the adapter.
+- Spend: a run with a real model is refused at start when nothing bounds what it can spend (ADR 0007,
+  amended); the Control Room refuses real models altogether for now.
 - Humans decide: agents and system principals are refused; the starter cannot approve; the editor cannot
   approve their own edit (it returns to the gate for a second person). Identities are case-normalised.
 - Audit: SHA-256 chain per run, sealed by a closing record, append-only SQLite triggers (including a sequence
@@ -50,6 +55,16 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    `external`, and handlers are trusted code. A tool declared `read` that fetches a URL taken from
    unreviewed AI output is an exfiltration channel the side-effect rule does not see (it lets read-only
    stations consume released AI output). Review what every `read` tool really does (ADR 0004).
+
+10. **Provenance is declared by trusted code** (ADR 0008): the host declares whether the people are
+    simulated, the adapter whether the model is. A host or adapter that lies is not detected. Chains
+    written before ADR 0008 by the Control Room or `--live` are flagged `simulated: true`; read them with
+    `run_provenance` and treat old Control Room runs as decided by real people.
+11. **What a publication gate binds** (ADR 0009): the engine does not force a write step to read exactly
+    what was shown at the gate (artifacts are immutable and hash-checked, and the audit lets anyone
+    compare `seen_context_sha256` with the step's `consumed`); inputs produced after the approval are
+    listed as pending and nobody has seen them; content over 64 KiB is not shown or bound; the Python
+    API and the demo personas do not send context hashes.
 
 ## Live adapters review (2026-12-04)
 A second model probed the live adapters (key leaks, budgets under concurrency, hostile usage

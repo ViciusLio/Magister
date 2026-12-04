@@ -25,8 +25,11 @@ The config path is `--models PATH`, else `$MAGISTER_MODELS`, else `./magister.mo
 
 One OpenAI-compatible adapter covers most providers; Anthropic has a native adapter. Each preset
 was checked against the provider's documentation on 2026-12-04 (the URL is in
-`src/magister/live/presets.py`). Model catalogues change quickly: override `model` in your config
-if a default disappears.
+`src/magister/live/presets.py`), **never against the real endpoint**: every row below is
+unverified until you run `magister models check --provider NAME` with your own key. Model
+catalogues change quickly: override `model` in your config if a default disappears.
+
+All presets: **unverified until `magister models check` passes for you.**
 
 | Preset | Kind | Base URL | Key env var | Default model | Free option |
 |---|---|---|---|---|---|
@@ -142,8 +145,13 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
   finite number), and its simulated manager never grants extra budget on a live run.
 - The provider ledger lives in memory: a new process starts from zero. **Also set a spend limit
   in the provider's console**; it is the only cap that holds across processes and machines.
-- **Custom adapters**: in a line with a budget, an adapter must implement `BudgetAware` (or be a
-  free simulator declaring `simulated = True`); otherwise the engine refuses the call.
+- **No run without a bound.** `Engine.start` refuses, before anything is recorded, a line with
+  AI stations whose model adapter is not a simulator (`simulated = True`) when the adapter
+  cannot bound its cost (it does not implement `BudgetAware`), whatever the budget, or when
+  there is neither a run budget (`budget_usd` on the line) nor a provider cap (`budget_usd` in
+  the models config). The error is `UnboundedSpendError` and says which bound is missing.
+- **Custom adapters** must therefore implement `BudgetAware` (or be a free simulator declaring
+  `simulated = True`). The call-time check stays as a second line of defence.
 
 ## What a live run records
 
@@ -151,18 +159,23 @@ Same audit chain as a simulated run. Each `llm.call` names the provider, model a
 version the provider reported, token counts, cost (and its basis), latency and hashes of prompt
 and answer. Prompts and answers are not put in telemetry. A provider failure (HTTP error,
 timeout, malformed body, oversized answer) becomes an audited `station.failed` and a failed run,
-never a crash. `magister demo data --live` keeps the chain flagged `simulated=true` because the
-validators are personas.
+never a crash. A run with a real model is **never** flagged as a simulation
+([ADR 0008](adr/0008-run-provenance-model-and-people.md), Proposed): the records of
+`magister demo data --live` say `simulated: false`, and `run.started` says
+`model_simulated: false, people_simulated: true` (the validators are personas). The HTML report
+and `magister audit verify` say the same. Chains written before ADR 0008 by `--live` were flagged
+`simulated: true`; see [Audit trail](audit.md#provenance-simulated-model-and-people).
 
 ## Not supported, on purpose
 
 - **Subscription logins.** "Log in with Claude", "log in with ChatGPT", consumer OAuth tokens or
-  session cookies are not supported and will not be: using a consumer subscription to drive
-  automated software is against the providers' terms, and those credentials are not meant for
-  third-party tools. Use an API key from the provider's developer console.
+  session cookies are not supported, by design: those credentials are issued for the providers'
+  own apps, not as API credentials for third-party software. Whether a given use of a
+  subscription is allowed is set by each provider's terms; read them yourself, Magister does not
+  interpret them. Use an API key from the provider's developer console.
 - **Streaming, tool calling, images**: not needed by the current packs.
 - **The Control Room hosting live lines**: follow-up work (ADR 0007, roadmap). It stays
-  simulated-only today.
+  simulated-only, and the server refuses to start a run whose model adapter is not simulated.
 - **Persisted provider spend** across processes: follow-up work; use the provider's spend limit.
 
 ## Troubleshooting

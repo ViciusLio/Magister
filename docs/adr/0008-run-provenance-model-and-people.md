@@ -83,9 +83,10 @@ longer drop real spend or real decisions. Consequences:
   `model ... people ...`), marked `(legacy flag)` when not declared.
 
 ### 6. Hosts stay simulated-only
-A `LineSpec.simulated` (the line's model) must be true, and the Control Room refuses to start
-a run whose adapter is not simulated (ADR 0007 section 8 said so; now the code enforces it)
-until ADR 0006 open question 1 (who may start a paid run) is answered.
+The Control Room refuses to start a run whose adapter does not declare `simulated = True`
+(ADR 0007 section 8 said so; now the code enforces it) until ADR 0006 open question 1 (who may
+start a paid run) is answered. `LineSpec.simulated` only describes the line's model for the lines
+page (`LineOut.model_simulated`); the run's own provenance always comes from its adapter.
 
 ## Migration
 - Databases: nothing to do. Old chains verify unchanged and keep their bytes.
