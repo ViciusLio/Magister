@@ -1,7 +1,7 @@
 # Magister SDLC pack
 
-Reference line **`change_request_to_pr`**: a ticket becomes a pull request, with a person
-approving the spec, the code and the release. Design and limits: [ADR 0011](../../docs/adr/0011-sdlc-pack-change-request-to-pr.md).
+Reference line **`change_request_to_pr`** (v2): a ticket becomes a pull request, with a person
+approving the spec, the code and the release. Design and limits: [ADR 0011](../../docs/adr/0011-sdlc-pack-change-request-to-pr.md) (Proposed).
 
 ```
 ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ review ─ change_summary ─ [gate_release] ─ open_pr
@@ -11,18 +11,40 @@ ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ r
 
 ```bash
 pip install -e . -e packs/sdlc
-magister demo sdlc --persona careful      # rejects a patch that drops rounding; the fix ships as a PR
-magister demo sdlc --persona rubberstamp  # approves everything; the failing patch is still refused
+magister demo sdlc --persona careful      # rejects a patch that drops rounding; the fix ships as a PR (exit 0)
+magister demo sdlc --persona rubberstamp  # approves everything; the failing patch is still refused (exit 1)
 ```
 
-The PR is written to `bitbucket_outbox/SHOP-142.pr.json` in the demo folder (a stand-in for
-Bitbucket). The original repository copy is never modified.
+The command exits 0 when the run completed and 1 when it did not (failed, rejected or
+stopped), so `rubberstamp` exits 1 by design. The PR is written to
+`bitbucket_outbox/SHOP-142.pr.json` in the demo folder (a stand-in for Bitbucket); a second run
+for the same ticket is refused instead of overwriting it. The original repository is never
+modified.
 
 ## Guarantees in this line
-- Agents may only touch files the ticket allows; unsafe paths are refused.
-- Checks run on a throw-away copy; `open_pr` refuses if checks failed or the patch differs from
-  the one tested and approved.
-- The release gate reviews a deterministic summary, not an AI verdict; the AI review is advisory.
+- **Scope.** A ticket is validated (key like `SHOP-142`, bounded text, at most 10 allowed paths,
+  no other fields). One path rule everywhere: no `..`, dot-prefixed or empty segments, no
+  absolute paths, no symlinks, no compiled Python. The patch may touch only files the ticket
+  allows and the approved spec names; it is re-validated by every step that acts on it, also
+  after a person edits it at a gate.
+- **Checks that cannot be faked from inside.** Check files are chosen by the architect
+  (`Workspace.checks`); a ticket can only pick one, and the patch cannot touch it. A check file is
+  data (`CHECK = {"module", "function", "argument", "cases"}`) read without executing it. The
+  code under test runs in a separate process (`python -I -S -B`: standard library plus the
+  repository) that receives only the inputs; the engine compares `str(result)` with the expected
+  text. Exiting early, overriding `__eq__` or printing "PASS" fails the check.
+- **Bound to the base.** The ticket records hashes of the allowed files and the check file; the
+  check and the PR are refused if the repository changed since.
+- **The PR is the one approved.** `gate_release` reviews the exact PR payload (sanitised title and
+  description, branches, files with diffs, patch, base and check hashes) and its hash; `open_pr`
+  rebuilds it and refuses any difference or a failed check.
+- The AI review is advisory.
 
-**Not a sandbox:** the check subprocess runs as your user (ADR 0011). Do not run untrusted
-repositories with live models until out-of-process handlers exist.
+## What is not guaranteed
+**The check is not a sandbox.** The approved code runs as your user with resource limits, a
+closed stdin, its own process group and a stripped environment, but it can still read your files,
+the engine's environment (`/proc/<ppid>/environ`, so API keys) and the network. A passing check
+shows only that the listed inputs produced the expected text; a malicious patch can cheat from
+outside the process (read the expected values from the repository, write a fake PR file) and is
+stopped only by the person at `gate_code`. The pack therefore **refuses live models** until an
+out-of-process sandbox exists. Run it only where running the approved code is acceptable.

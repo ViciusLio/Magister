@@ -202,5 +202,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         failed = [r.data for r in res.run.audit.records() if r.type == "station.failed"]
         for f in failed:
             print(f"  station {f.get('station')} refused: {f.get('error')}")
+    if args.persona == "rubberstamp":
+        print(
+            "  What stopped it: the checks ran in a separate process and were judged by the\n"
+            "  engine, and open_pr refuses failed checks whatever the gates said. What would not:\n"
+            "  the check is not a sandbox, so a malicious patch could cheat from outside the\n"
+            "  process; only a person reading the code at gate_code stops that (ADR 0011)."
+        )
     print("audit chain verified")
     return 0 if res.run.status is RunStatus.COMPLETED else 1
