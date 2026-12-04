@@ -17,8 +17,9 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [x] ADR 0009 gates show and bind what side-effect steps act on (Accepted 2026-12-04, same)
 - [x] ADR 0007 amendment (2026-12-04): Architect decisions on who may spend (architect, manager),
   a persistent provider ledger, and the unknown-price cap
-- [~] ADR 0010 Control Room live lines (Proposed; implemented on `feat/live-control-room`, needs
-  a second-model review: who can spend, cost accounting, audit)
+- [~] ADR 0010 Control Room live lines (Proposed; implemented on `feat/live-control-room`;
+  second-model review done 2026-12-04, R1-R7 and I8 fixed with regression tests; awaiting the
+  Architect's approval)
 - [x] ADR 0007 amendment: a real model with no bound on spend is refused at start (same branch)
 
 ## Phase 0 — Foundations
@@ -43,7 +44,7 @@ Status legend: [ ] todo · [~] in progress · [x] done
   - [x] persist provider spend across processes (SQLite ledger, crash recovery; `--ledger` for
     the CLI and the demo) and Control Room hosting of live lines (explicit `live_lines` opt-in,
     managers and architects only, `confirm_live`, `/api/v1/models`, `retail_sales_live`):
-    ADR 0010 (Proposed), branch `feat/live-control-room`, pending second-model review
+    ADR 0010 (Proposed), branch `feat/live-control-room`, reviewed, awaiting approval
   - [ ] streaming and tool calling; per-period provider budgets and a ledger reset command;
     background execution of live stations (today in the request thread)
 - [ ] MCP tool support

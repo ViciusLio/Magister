@@ -180,8 +180,9 @@ live_lines:
   (permission `start_live_run`). Validators, system tokens and agent tokens are refused (403); the
   refusal is written to the engine's control chain as `run.start_denied`, coalesced like other
   refusals. Simulated lines are unchanged: anyone registered except agents can start them.
-- **Confirmation.** `POST /api/v1/runs` for a live line needs `"confirm_live": true`; the page
-  shows provider, model and budget and asks for a second click.
+- **Confirmation.** `POST /api/v1/runs` for a live line needs `"confirm_live": true` (exactly
+  the JSON value `true`); the page shows provider, model and budget and asks for a second click.
+  Request bodies that repeat a JSON key are refused.
 - **Truthful labels.** Live runs record `model_simulated: false, people_simulated: false` (so
   `simulated: false`); the API returns `model_provider` and `model_name`; the page shows a "live
   model: real spend" chip with the provider and model, and the run's cost against its budget.
@@ -190,7 +191,10 @@ live_lines:
   the Andon (automatic `budget_exceeded` or `provider_budget_exceeded`, or pulled by a manager).
   The provider ledger is stored in the server's database (`--db`), in its own tables, so a
   restart remembers what each provider has spent; a call in flight when the server stopped is
-  charged its worst case when it starts again.
+  charged its worst case when it starts again. A database locked by another process cannot make
+  a billed call disappear: the call is charged in the run, and the closing audit record is
+  retried for 30 seconds. Refusals still pending in the coalescing window are written to the
+  audit chain when the server shuts down.
 - **Secrets.** No key, key variable or provider URL appears in the API, the page, the audit chain,
   the ledger tables or the logs. `GET /api/v1/models` (managers and architects only) returns, per
   configured provider, its name, model and whether a key is present (`key_present`), nothing else.

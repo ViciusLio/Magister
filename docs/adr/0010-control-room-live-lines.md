@@ -1,6 +1,7 @@
 # ADR 0010 — The Control Room hosts live lines: who may spend, a persistent ledger, explicit opt-in
 
-- Status: **Proposed** (2026-12-04), awaiting a second-model review (it changes who can spend,
+- Status: **Proposed** (2026-12-04). Second-model review done 2026-12-04 (see "Review"; R1-R7 and
+  I8 fixed with regression tests); awaiting the Architect's approval (it changes who can spend,
   cost accounting and audit records: AGENTS.md). It implements decisions the Architect took on
   2026-12-04, recorded as an amendment to [ADR 0007](0007-live-llm-adapters.md).
 - Date: 2026-12-04
@@ -69,12 +70,23 @@ simulated models only, exactly as before.
 - Every operation is one `BEGIN IMMEDIATE` transaction, so reservations are atomic across
   threads **and processes** sharing the file. `reserve_attempt` refuses when
   `spent + open reservations of the provider + worst case > cap` (as in memory).
-- **Recovery** (when a store is opened): every `open` reservation not owned by this store
-  instance is marked `recovered` and its amount is **added to spent** (the provider may have
-  billed the attempt that was in flight when the process died). Settling a recovered reservation
-  later (its process was alive after all, for example a second process on the same file) only
-  adds what exceeds the amount already charged; releasing it refunds nothing. The ledger can
-  therefore over-count (fail closed) but never under-count what Magister charged.
+- **Recovery** (when a store is opened for writing): every `open` reservation whose owner is
+  **proven gone** is added to spent (the provider may have billed the attempt that was in flight
+  when its process died) and then deleted. *Amended after the review (R2):* each writing store
+  holds an exclusive advisory lock (`flock`) on `<db>.owners/<owner>.lock` while it is open; the
+  kernel drops it when the process dies, so "gone" means the lock can be taken or the file is
+  missing. Reservations of live owners are never touched, and a **read-only** store
+  (`magister models list --ledger`) recovers nothing and cannot reserve. Without `flock`
+  (not POSIX) nothing is recovered automatically: open reservations keep counting against the
+  cap. Rows a recovery marked `recovered` (allowed a late settle that adds only the overrun) are
+  purged after two days.
+- *Amended after the review (R7):* a settle matches the reservation by id **and** provider; one
+  that is not there (settled already, or another provider's) charges nothing, so settling twice
+  never charges twice. Amounts are kept at full float precision (no rounding to 1e-8), and both
+  ledgers refuse caps and amounts that are not finite, non-negative numbers (NaN, infinity,
+  strings, booleans). Spend is recorded per provider **name**: a provider renamed in the models
+  config starts from zero under its new name; the registry logs a warning for every name with
+  recorded spend that is no longer configured.
 - Spend is cumulative and has no period: raising `budget_usd` in the models config is how a
   manager allows more. The provider's own spend limit stays the only cap that also covers
   other software and machines.
@@ -137,9 +149,45 @@ the line's budget unless the server overrides it. It is invisible unless `live_l
 
 ### 7. Secrets
 Keys stay inside the adapter (`Secret`, ADR 0007). Nothing added here puts a key, a key env var
-value or a base URL in the API, the page, the audit chain, the ledger tables or the logs. Tests
-read the whole database file, every API response of a live run and the captured logs, and look
-for the key.
+value or a base URL in the API, the page, the audit chain or the ledger tables. Tests read the
+whole database file, every API response of a live run and the captured logs, and look for the
+key.
+
+*Corrected after the review (R5, R6):* the first version also claimed "or the logs", which was
+not true: httpx logs every request URL at INFO and httpcore every response header at DEBUG, so a
+provider echoing the key in a header put it in a DEBUG log. Building an adapter now sets the
+`httpx` and `httpcore` loggers to WARNING, and the adapter writes its own INFO line per attempt
+(provider, attempt number, HTTP status or problem: no URL, header or body). Model **answers**
+are untrusted output and are stored as artifacts: the configured key of the provider that
+answered is now replaced by `***` in the answer text (exact, case-insensitive, split by blanks or
+invisible characters, base64-encoded) and in the model version. Not redacted in answers: other
+providers' keys, other environment values, and key-shaped strings that are not the configured
+key (to keep legitimate output intact).
+
+### 8. Robustness of accounting and audit (review R1, R3, R4, R8)
+- **A billed call never vanishes.** If the ledger cannot be written after an attempt was sent
+  (for example the database is locked longer than its 30 s timeout), the adapter raises a
+  `ProviderError` charging what the provider may have billed (`charged + worst case`), so the
+  engine writes `llm.call_failed` and the run's cost includes it; the reservation stays open and
+  counts against the cap until a recovery. A reservation that cannot be made sends nothing and
+  charges nothing. If the audit record of a successful call (`llm.call`) cannot be written, the
+  station fails with `charged_usd` in `station.failed`.
+- **The closing record is always attempted.** `SqliteAuditStore` retries a locked or busy
+  append for up to 30 s; a failure record that still cannot be written does not prevent the
+  attempt to write `run.ended`; if even that fails, the run ends FAILED in memory with a reason
+  saying the chain has no closing record (verification then reports it unsealed).
+- **Refusals cannot flood.** A real-model start by an identity not in the directory is refused
+  **before** anything is recorded, whatever its kind; actors are capped at 64 characters and the
+  line name is recorded only if it is a plain name (else `?`); refusals are coalesced per
+  principal and reason (not per line name); expired windows are evicted, their pending counts
+  written first; the server writes all pending counts at shutdown (`Engine.flush_denials`). The
+  "start refused" log line is coalesced per principal, line and kind per minute.
+- **Opt-in mistakes.** `LineSpec.live_variant` requires a callable `build_live` (otherwise the
+  server refuses to start); a pack that fails to build a run is answered `500 line_error`, not as
+  a malformed request. `confirm_live` must be the JSON value `true` (not `1` or `"true"`),
+  `budget_usd` in `live_lines` a number (not a string or boolean), and request bodies with a
+  repeated JSON key are refused (`400`).
+- History: an interrupted or failed live run also shows its provider from `llm.call_failed`.
 
 ## What this does not solve
 - Run state is still in memory (ADR 0006): a restart loses live runs. Their spend is kept: what
@@ -151,7 +199,14 @@ for the key.
   several processes on one file (transactions), the rest of the server is not.
 - The cap covers what Magister can bound and what providers report (ADR 0007): set the
   provider's own spend limit too.
-- The ledger has no time window and no reset command; it is cumulative per provider name.
+- The ledger has no time window and no reset command; it is cumulative per provider name
+  (renames are warned about, not migrated).
+- The ledger tables are not HMAC-protected: someone who can write the database can rewrite
+  spend (deleting a row resets a provider's spend). What each run was charged stays verifiable
+  in its chain.
+- Recovery needs POSIX `flock` on a local filesystem; on other platforms, or on network
+  filesystems where `flock` is unreliable, open reservations of dead processes keep counting
+  until removed by hand.
 - Read permissions are unchanged except `/models`: everyone authenticated can read live runs.
 
 ## Tests that must exist
@@ -172,3 +227,27 @@ for the key.
    confirms and starts one.
 5. Data pack: `retail_sales_live` runs through the Control Room against a fake provider.
 6. Golden demo chains unchanged (ADR 0008 test 1).
+
+## Review (2026-12-04)
+A second model (probes `/tmp/probes4`, not committed) confirmed that the permission held over
+HTTP and in the engine, the provider cap held under concurrency (40 concurrent starts, 8
+processes), the opt-in failed closed, `/models` and the database held no secrets and the
+provenance labels were right. It found, and the branch fixes with a regression test each
+(`tests/test_review_adr_0010.py`, `tests/live/test_review_adr_0010.py`,
+`tests/server/test_review_adr_0010.py`, the `r2`/`r7` tests in `tests/test_spend_ledger.py`):
+- **R1 (M)** a billed call vanished from the chain when the ledger settle failed on a locked
+  database, and an audit lock could leave a chain with no closing record: section 8.
+- **R2 (M/L)** opening the ledger (even for `models list`) recovered and charged the open
+  reservations of a live server: recovery only of owners proven gone, never on read paths
+  (section 2).
+- **R3 (L/M)** unregistered agent and system identities were recorded, actor and line name were
+  unbounded, coalescing was keyed on a caller-chosen line name, windows were never evicted and
+  pending counts were lost at shutdown: section 8.
+- **R4 (L)** a non-callable `build_live` passed startup and was answered as "not JSON".
+- **R5 (L)** httpx/httpcore logs held the base URL and echoed headers; the ADR's claim was wrong
+  (section 7, corrected).
+- **R6 (L)** a provider echoing the key put it in an artifact (section 7).
+- **R7 (L)** ledger hygiene: settle by id only, double settle, unpurged recovered rows, sub-1e-8
+  charges rounded away, NaN/infinite caps, silent reset on provider rename (section 2).
+- **I8** lax `confirm_live` (`1`, `1.0`), lax `budget_usd` (`"1"`, `true`), duplicate JSON keys,
+  one log line per refused start, no provider for failed history runs.

@@ -57,7 +57,9 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    providers report and is per ledger (in memory per process, or per SQLite file with `--ledger` and
    in the Control Room): set the provider's own spend limit. Anyone who can write the database file
    can rewrite the ledger tables (they are not HMAC-protected like the audit chain); what each run
-   was charged stays verifiable in its chain. Model output stays
+   was charged stays verifiable in its chain. Crash recovery relies on POSIX `flock` on a local
+   filesystem. The configured key is removed from model answers; other secrets a malicious server
+   puts in an answer are not. Model output stays
    untrusted data, parsed and validated, never executed. Subscription logins are not supported.
    Adapters were tested against a local fake server only.
 8. **Control Room (v0)**: every authenticated principal, **agent tokens included**, can read every run (live
@@ -121,3 +123,23 @@ New assets: the right to spend real money and the provider ledger. Considered:
   error) and the captured logs.
 Not addressed: per-period budgets, ledger integrity against someone with write access to the database,
 multi-process servers, approval of each paid start by a second person.
+
+Second-model review of ADR 0010 (2026-12-04), fixed with regression tests
+(`tests/test_review_adr_0010.py`, `tests/live/test_review_adr_0010.py`,
+`tests/server/test_review_adr_0010.py`, `tests/test_spend_ledger.py`):
+- **Locked database**: a billed call whose ledger settle failed disappeared from the chain, and an audit
+  lock could leave a chain without its closing record. Now the adapter charges the call in a
+  `ProviderError` (recorded as `llm.call_failed`), the audit store retries a locked append for 30 s, and
+  `run.ended` is attempted even when the failure record could not be written.
+- **Recovery against live owners**: opening the ledger (even read-only) charged a running server's
+  in-flight reservations. Recovery now needs proof that the owner is gone (a per-owner `flock` the kernel
+  releases at process death) and never runs on read paths.
+- **Refusal flooding**: unregistered identities of any kind are refused before any record; actors and line
+  names are capped; coalescing is per principal; windows are evicted with their counts written; pending
+  counts are written at shutdown.
+- **Leaks**: httpx/httpcore logged the provider URL and echoed response headers (with the key, at DEBUG);
+  both loggers are now held at WARNING. The configured key is removed from model answers before they
+  become artifacts (other secrets in answers are not: model output is untrusted data).
+- **Ledger hygiene and input strictness**: settle by id and provider, at most once; full-precision
+  amounts; invalid caps refused by the ledgers themselves; renamed providers warned about; strict
+  `confirm_live` and `budget_usd`; duplicate JSON keys refused; `build_live` must be callable.

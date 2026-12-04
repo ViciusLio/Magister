@@ -110,6 +110,11 @@ sits in a folder others cannot write to: it fails closed instead of warning. A k
 4096 printable ASCII characters; a pasted smart quote, zero-width space or line break makes
 `magister models list` show it as `invalid` (the key itself is never shown). Keys are never printed, logged, written to the audit trail, put in exceptions, reports,
 telemetry attributes or `repr`, and never sent in a URL. Error texts from providers are redacted.
+Building an adapter sets the `httpx` and `httpcore` loggers to WARNING (they would log request
+URLs and response headers); Magister logs one line per attempt with the provider and the outcome
+only. If a provider echoes your key in an **answer**, it is replaced by `***` before the answer
+is recorded or stored (the configured key of that provider, also case-changed, split or
+base64-encoded); other secrets in model output are not redacted.
 
 ## Cost and budgets
 
@@ -152,12 +157,19 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
   then persists across restarts and processes sharing the file
   ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed). Two tables of their own
   (`spend_ledger`, `spend_reservations`), never the audit table. Every reservation is one
-  `BEGIN IMMEDIATE` transaction. **Crash-safe**: an attempt still reserved when a process died is
-  charged its worst case the next time the file is opened (the provider may have billed it); if
-  that process was in fact still running, its later settle adds only what exceeds the worst
-  case. The ledger can over-count, never under-count. It is cumulative, with no time window:
-  raise `budget_usd` to allow more. `magister models --ledger PATH list` shows what each provider
-  has spent. **Also set a spend limit in the provider's console**; it is the only cap that holds
+  `BEGIN IMMEDIATE` transaction. **Crash-safe**: an attempt still reserved when its process died
+  is charged its worst case the next time the file is opened for writing (the provider may have
+  billed it). Each writing process holds an advisory lock on `<file>.owners/<id>.lock` (POSIX
+  `flock`, released by the kernel when the process dies), so the reservations of a process that
+  is still running are never charged twice; `magister models --ledger PATH list` only reads and
+  never recovers. Without `flock` (Windows, some network filesystems) nothing is recovered
+  automatically and open reservations keep counting against the cap. If the ledger cannot be
+  written after an attempt was sent (database locked longer than 30 s), the call fails and is
+  charged its worst case in the run (`llm.call_failed`). Amounts keep full precision. The ledger
+  can over-count, never under-count. It is cumulative, with no time window: raise `budget_usd`
+  to allow more. Spend is kept per provider **name**: renaming a provider in the models config
+  starts it from zero (a warning names every provider with recorded spend that is no longer
+  configured). `magister models --ledger PATH list` shows what each provider has spent. **Also set a spend limit in the provider's console**; it is the only cap that holds
   for other software and other machines.
 - **No run without a bound.** `Engine.start` refuses, before anything is recorded, a line with
   AI stations whose model adapter is not a simulator (`simulated = True`) when the adapter
