@@ -4,8 +4,12 @@ Offline: simulated model, simulated people, a local copy of a toy repository, an
 outbox standing in for Bitbucket. Personas:
 - careful: rejects the first patch at gate_code (it drops the rounding); the revised patch
   passes the checks and a PR is written to the outbox.
-- rubberstamp: approves everything; the broken patch fails the sandbox checks and open_pr
-  refuses, so no PR is opened even though every gate was approved.
+- rubberstamp: approves everything; the broken patch fails the checks (run out of the engine's
+  process, compared in the engine), and open_pr refuses, so no PR is opened even though every
+  gate was approved. The command exits 1 because the run failed.
+
+Every decision is bound to what the person was shown: `seen_sha256` for the content under review
+and `seen_context_sha256` (ADR 0009) for what the side-effect steps after the gate will read.
 """
 
 from __future__ import annotations
@@ -32,6 +36,10 @@ from magister import (
     When,
     load_line,
 )
+from magister.artifacts import CONSUMABLE
+from magister.audit import sha256_hex
+from magister.engine import INITIAL_KEY
+from magister.line import SideEffect
 
 from .handlers import Workspace, make_handlers
 
@@ -72,6 +80,14 @@ def _patch(content: str, why: str) -> str:
     )
 
 
+_REVIEW_CONCERNS = (
+    '```json\n{"verdict": "concerns", "notes": ["Rounding to the cent was removed."]}\n```'
+)
+_REVIEW_GOOD = (
+    '```json\n{"verdict": "looks_good", "notes": ["Minimal change, rounding kept."]}\n```'
+)
+
+
 def script() -> SimulatedLLM:
     return SimulatedLLM(
         {
@@ -86,10 +102,7 @@ def script() -> SimulatedLLM:
                     section="feedback",
                 ),
             ],
-            "review": [
-                '```json\n{"verdict": "concerns", "notes": ["Rounding to the cent was removed."]}\n```',
-                '```json\n{"verdict": "looks_good", "notes": ["Minimal change, rounding kept."]}\n```',
-            ],
+            "review": [_REVIEW_CONCERNS, _REVIEW_GOOD],
         }
     )
 
@@ -103,6 +116,22 @@ class Result:
     @property
     def pr_opened(self) -> bool:
         return (self.outbox / f"{TICKET['key']}.pr.json").exists()
+
+
+def shown_context(run: Run, gate_id: str) -> dict[str, str]:
+    """What a gate page shows besides the content under review (ADR 0009): the current
+    artifacts that the write/external steps after the gate will read, and the initial data."""
+    line = run.line
+    under_review = set(run.pending_gate.artifact_ids) if run.pending_gate else set()
+    context = {INITIAL_KEY: sha256_hex(run.initial)}
+    for st in line.stations[line.index_of(gate_id) + 1 :]:
+        if st.side_effect is SideEffect.READ:
+            continue
+        for source in st.inputs:
+            for artifact in run.artifacts.current(source):
+                if artifact.id not in under_review and artifact.status in CONSUMABLE:
+                    context[artifact.id] = artifact.content_hash
+    return context
 
 
 def run_demo(persona: str, root: Path) -> Result:
@@ -125,17 +154,31 @@ def run_demo(persona: str, root: Path) -> Result:
     rejected_code = False
     while run.status is RunStatus.AWAITING_GATE and run.pending_gate is not None:
         gate = run.pending_gate.gate_id
+        seen = dict(run.pending_gate.content_sha256)
+        context = shown_context(run, gate)
         if persona == "careful" and gate == "gate_code" and not rejected_code:
             rejected_code = True
             note = "The patch removes rounding to the cent; keep the quantize."
             res.log.append(f"{VALIDATOR.id} rejects at {gate}: {note}")
             engine.decide(
-                run, run.pending_gate.id, principal=VALIDATOR, decision=Decision.REJECT, note=note
+                run,
+                run.pending_gate.id,
+                principal=VALIDATOR,
+                decision=Decision.REJECT,
+                note=note,
+                seen_sha256=seen,
+                seen_context_sha256=context,
             )
             continue
         res.log.append(f"{VALIDATOR.id} approves at {gate}")
         engine.decide(
-            run, run.pending_gate.id, principal=VALIDATOR, decision=Decision.APPROVE, note="ok"
+            run,
+            run.pending_gate.id,
+            principal=VALIDATOR,
+            decision=Decision.APPROVE,
+            note="ok",
+            seen_sha256=seen,
+            seen_context_sha256=context,
         )
     run.audit.verify()
     return res
@@ -155,5 +198,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if res.pr_opened:
         pr = json.loads((res.outbox / f"{TICKET['key']}.pr.json").read_text())
         print(f"  {pr['title']}  ({pr['source_branch']} -> {pr['destination_branch']})")
+    if res.run.status is RunStatus.FAILED:
+        failed = [r.data for r in res.run.audit.records() if r.type == "station.failed"]
+        for f in failed:
+            print(f"  station {f.get('station')} refused: {f.get('error')}")
     print("audit chain verified")
-    return 0
+    return 0 if res.run.status is RunStatus.COMPLETED else 1
