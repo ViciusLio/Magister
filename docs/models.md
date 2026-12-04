@@ -66,7 +66,7 @@ Free tiers change: check each provider's own page before relying on one.
 version: 1
 providers:
   groq:                         # a preset name: base_url, key env and model come from it
-    budget_usd: 2.00            # hard cap for this provider in one process
+    budget_usd: 2.00            # cap for this provider in one process (see Cost and budgets)
     prices:                     # USD per 1M tokens; free tier = 0
       llama-3.3-70b-versatile: {input: 0, output: 0}
   anthropic:
@@ -88,20 +88,24 @@ providers:
 | `max_tokens` | 1024 | output cap per call; also the worst case the budget check assumes |
 | `max_tokens_field` | preset | `max_tokens` or `max_completion_tokens` (OpenAI) |
 | `temperature` | provider default | 0 to 2 |
-| `timeout_s`, `max_retries`, `max_retry_wait_s` | 60, 2, 30 | transport limits |
+| `timeout_s` | 60 | limit for one whole attempt (connect, headers and body together) |
+| `deadline_s` | 180 | limit for the whole call, retries and their waits included |
+| `max_retries`, `max_retry_wait_s` | 2, 30 | retries on 429/5xx and the longest `Retry-After` honoured |
 | `max_response_bytes` | 2 000 000 | larger responses are refused |
 | `prices` | none | per model, USD per 1M input/output tokens |
 | `assume_price` | none | price used for a model with no `prices` entry |
-| `max_call_cost_usd` | 0.05 | charged per call when there is no price at all |
-| `budget_usd` | none | hard cap for this provider |
+| `max_call_cost_usd` | 0.05 | charged per call, per started 1024 tokens of `max_tokens`, when there is no price at all |
+| `budget_usd` | none | cap for this provider (per process) |
 | `requires_key` | preset (local: false) | whether a missing key is an error |
 | `anthropic_version` | `2023-06-01` | the `anthropic-version` header |
 
 ### Keys
 
-Prefer `api_key_env`. If you put an `api_key` inline, Magister refuses to read the file while it
-is readable by group or others (`chmod 600 magister.models.yaml`): it fails closed instead of
-warning. Keys are never printed, logged, written to the audit trail, put in exceptions, reports,
+Prefer `api_key_env`. If you put an `api_key` inline, Magister refuses to read the file unless
+it belongs to you, is not accessible by group or others (`chmod 600 magister.models.yaml`) and
+sits in a folder others cannot write to: it fails closed instead of warning. A key must be 8 to
+4096 printable ASCII characters; a pasted smart quote, zero-width space or line break makes
+`magister models list` show it as `invalid` (the key itself is never shown). Keys are never printed, logged, written to the audit trail, put in exceptions, reports,
 telemetry attributes or `repr`, and never sent in a URL. Error texts from providers are redacted.
 
 ## Cost and budgets
@@ -109,24 +113,37 @@ telemetry attributes or `repr`, and never sent in a URL. Error texts from provid
 - **Your prices.** Magister ships no price table: prices change and depend on your account. Put
   the prices of the models you use in `prices`, with free tiers at 0.
 - **Unknown price is never free.** A model without a price is charged `assume_price` if set,
-  otherwise `max_call_cost_usd` per call. The `llm.call` audit record then says
-  `cost_basis: assumed` or `cap` and `cost_known: false`.
-- **Worst case before every call.** The engine stops the line (automatic Andon) *before* a call
-  when what has been spent plus the worst case of the next call would exceed the run's budget.
-  Worst case = estimated input tokens (UTF-8 bytes / 3 + 16) × input price + `max_tokens` ×
-  output price, or the per-call cap. A large `max_tokens` on an expensive model therefore needs a
-  matching budget.
+  otherwise `max_call_cost_usd` per call for each started 1024 tokens of `max_tokens`. The
+  `llm.call` audit record then says `cost_basis: assumed` or `cap` and `cost_known: false`.
+- **Worst case before every attempt.** Worst case = (UTF-8 bytes of system and prompt + 64) ×
+  input price + `max_tokens` × output price (input doubled for Anthropic, where a cache write
+  costs up to twice the input price). One token per byte is an upper bound for real tokenizers.
+  The engine stops the line (automatic Andon) *before* a call when what has been spent plus
+  this worst case would exceed the run's budget, and no retry starts whose worst case would.
+  A large `max_tokens` on an expensive model therefore needs a matching budget.
+- **What is charged.** A clean answer: the usage the provider reports, never less. If that is
+  more than the worst case, it is still charged in full and the record says
+  `estimate_exceeded: true`. Missing or implausible usage (0 input tokens, or 0 output tokens
+  with text) is charged at the worst case (`usage_reported: false`); counts above 10^8 are
+  refused. **Every attempt that was sent and did not come back clean** (an unusable 200, 5xx,
+  timeouts, dropped connections, oversized bodies) is charged its worst case, because the
+  provider may have billed it; 429, other 4xx and redirects are not. Such charges are added to
+  the run's cost and recorded as `llm.call_failed` and in `station.failed` (`charged_usd`).
 - **Two budgets, the stricter wins.** The line's `budget_usd` (per run) and the provider's
-  `budget_usd` (per process, shared by every run using that provider). Hitting the provider cap
-  pulls the Andon with reason `provider_budget_exceeded`; raise the cap in the config and restart.
-- **Ambiguous failures count.** A timed-out or dropped request may still be billed, so it is
-  charged to the provider ledger at its worst case.
+  `budget_usd` (per process, shared by every run using that provider). Each attempt reserves its
+  worst case atomically before it is sent, so concurrent runs cannot overshoot the cap together.
+  Hitting it pulls the Andon with reason `provider_budget_exceeded`; raise the cap and restart.
+- **A cap, not an invoice guarantee.** No attempt starts unless its worst case fits, but a
+  provider that reports more usage than the bound is charged as reported (and the overrun then
+  blocks every later call). Magister's accounting is only as good as what the provider reports.
 - **Repairs cost money.** When an agent's JSON answer is invalid, a live run asks once more;
   that call is budget-checked and audited as an extra `llm.call` with `purpose: json_repair`.
-- `magister demo data --live` uses a 0.25 USD run budget by default (`--budget-usd`), and its
-  simulated manager never grants extra budget on a live run.
+- `magister demo data --live` uses a 0.25 USD run budget by default (`--budget-usd`, a positive
+  finite number), and its simulated manager never grants extra budget on a live run.
 - The provider ledger lives in memory: a new process starts from zero. **Also set a spend limit
   in the provider's console**; it is the only cap that holds across processes and machines.
+- **Custom adapters**: in a line with a budget, an adapter must implement `BudgetAware` (or be a
+  free simulator declaring `simulated = True`); otherwise the engine refuses the call.
 
 ## What a live run records
 
@@ -159,5 +176,9 @@ validators are personas.
 | `HTTP 404` | wrong `base_url` or `model` |
 | `HTTP 429 ... after 3 attempts` | rate limit; wait or use a paid tier |
 | `Retry-After exceeds max_retry_wait_s` | the provider asked to wait longer than allowed |
-| `budget cap reached` | the provider's `budget_usd` is spent for this process |
+| `budget cap reached` | the provider's `budget_usd` is spent (or reserved) for this process |
+| `timed out (the provider may still bill it)` | an attempt took longer than `timeout_s`; it was charged its worst case |
+| `no time left before deadline_s` | retries would pass `deadline_s` |
+| `only ${..._ACCOUNT_ID} placeholders are allowed` | base URL placeholders are only for account ids, in the path |
+| `the key must be 8 to 4096 printable ASCII characters` | re-copy the key without quotes or spaces |
 | `needs: pip install 'magister[live]'` | install the extra |

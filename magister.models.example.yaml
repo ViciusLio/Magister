@@ -12,13 +12,15 @@
 # name matches a preset (below) gets the preset's base_url, api_key_env and default model.
 # Prices are USD per 1 million tokens (input / output) and are YOURS to keep current: Magister
 # ships none of its own. A model without a price is charged `assume_price` if set, otherwise
-# `max_call_cost_usd` per call, so the budget Andon still works. Free tiers are priced at 0:
+# `max_call_cost_usd` per call (per started 1024 tokens of max_tokens), so the budget Andon
+# still works. Free tiers are priced at 0:
 # only do that if your account really is on the free tier.
 #
 # Common fields (defaults shown):
-#  model: <preset default>       max_tokens: 1024        timeout_s: 60
+#  model: <preset default>       max_tokens: 1024        timeout_s: 60 (one attempt)
+#  deadline_s: 180 (whole call, retries included)
 #  max_retries: 2                max_retry_wait_s: 30    max_response_bytes: 2000000
-#  budget_usd: <none>            hard cap for this provider in one process
+#  budget_usd: <none>            cap for this provider in one process
 #  (the stricter of budget_usd and the line's own budget wins)
 #  max_call_cost_usd: 0.05       assume_price: {input: X, output: Y}
 #  api_key_env: <preset>         api_key: <inline key; file must be chmod 600>

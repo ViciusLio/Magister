@@ -22,8 +22,10 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] LLM adapters (ADR 0007, Proposed): OpenAI-compatible adapter with presets (OpenAI, Gemini,
   Groq, OpenRouter, Mistral, Cloudflare, NVIDIA, Cohere, SambaNova, Ollama, LM Studio) and native
   Anthropic, behind `magister[live]`; `magister.models.yaml`, `magister models list|check`,
-  worst-case pre-call budget check, per-provider caps, audited JSON repair. Verified only against
-  a local fake server: real providers still to be exercised by a human with `magister models check`
+  worst-case pre-call budget check, per-provider caps, audited JSON repair. Second-model review
+  (2026-12-04): H1-H3, M1-M3, L1-L3 fixed with regression tests (ADR 0007, "Review"). Verified
+  only against a local fake server: real providers still to be exercised by a human with
+  `magister models check`
   - [ ] persist provider spend across processes; Control Room hosting of live lines (explicit
     opt-in, who may start a paid run); streaming and tool calling
 - [ ] MCP tool support

@@ -30,14 +30,26 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    Control Room shows the persisted chains of lost runs as "interrupted", verified without an anchor.
 5. **Gate timeouts, waivers and error-rate Andon triggers** (ADR 0002) are not implemented yet.
 6. Magister helps operators meet AI Act duties; it does not make a deployment compliant by itself.
-7. **Real models (ADR 0007)**: keys come from env vars (or a `chmod 600` file) and are kept out of
-   logs, records, errors, telemetry and `repr`; anyone who can read the process environment or
-   the config file has them. The provider spend ledger is per process: set the provider's own spend
-   limit. Model output stays untrusted data, parsed and validated, never executed. Subscription
-   logins are not supported. Adapters were tested against a local fake server only.
+7. **Real models (ADR 0007)**: keys come from env vars (or an owned `chmod 600` file in a folder
+   others cannot write) and are kept out of logs, records, errors, telemetry and `repr`, also when a
+   hostile server echoes them truncated, case-changed, split or base64-encoded; anyone who can read
+   the process environment or the config file has them, and a malicious server can put anything in
+   the *answer text*, which is model output and not redacted. Spend accounting relies on the usage
+   providers report and is per process: set the provider's own spend limit. Model output stays
+   untrusted data, parsed and validated, never executed. Subscription logins are not supported.
+   Adapters were tested against a local fake server only.
 8. **Control Room (v0)**: every authenticated principal can read everything; the server must sit behind a
    TLS proxy to leave the machine, which must overwrite `X-Forwarded-For` and time out slow request
    bodies; sessions and rate-limit counters are in memory. See ADR 0006.
+
+## Live adapters review (2026-12-04)
+A second model probed the live adapters (key leaks, budgets under concurrency, hostile usage
+figures and bodies, slow responses, config tricks). Fixed, each with a regression test
+(`tests/live/test_review_fixes.py`): atomic per-attempt reservations against provider caps; a true
+input-token bound; charging of sent attempts that did not end clean; redaction before truncation;
+records for every billed call; whole-attempt and whole-call time limits; boundary errors, printable
+error texts, no echo of misplaced keys, stricter config ownership and placeholder rules; the engine
+refuses adapters that cannot bound their cost under a budget. See ADR 0007, "Review".
 
 ## Control Room review (2026-12-04)
 A second model probed the Control Room (audit floods, lockout, remote mode, sessions, forged history,
