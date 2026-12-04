@@ -33,7 +33,12 @@ class RunBundle:
 
 @dataclass(frozen=True)
 class LineSpec:
-    """A runnable line. `build(workspace)` is called once per run with a new, empty folder."""
+    """A runnable line. `build(workspace)` is called once per run with a new, empty folder.
+
+    A **live variant** (ADR 0010) has `simulated=False` and a `build_live(workspace, adapter)`
+    that binds the run to the real model adapter the host built for it (the host, not the
+    pack, chooses provider, model, key and spend ledger). Hosts expose a live variant only when
+    their configuration opts it in explicitly."""
 
     name: str
     title: str
@@ -41,6 +46,11 @@ class LineSpec:
     line: LineDef
     simulated: bool
     build: Callable[[Path], RunBundle]
+    build_live: Callable[[Path, LLMAdapter], RunBundle] | None = None
+
+    @property
+    def live_variant(self) -> bool:
+        return self.simulated is not True and self.build_live is not None
 
 
 def _printable(text: str) -> str:

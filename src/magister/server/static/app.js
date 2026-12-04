@@ -126,7 +126,9 @@
       return [chip(t("prov_flag_only"), "warn"), o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn")];
     }
     if (o.simulated) return [chip(t("simulated"), "sim")];
+    const live = !o.model_simulated && o.model_provider ? chip(o.model_provider + " / " + (o.model_name || "?"), "warn") : null;
     return [
+      live,
       o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn"),
       o.people_simulated ? chip(t("people_sim"), "sim") : null,
     ];
@@ -449,9 +451,53 @@
     if (!state.lines) state.lines = await api("GET", "/lines");
     if (!state.me || state.me.principal.kind === "agent") return null;
     if (!state.lines.length) return h("section", { class: "card" }, h("h2", null, t("start_title")), h("p", { class: "muted" }, t("no_lines")));
-    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : ""))));
+    const label = (l) => l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : " (" + t("model_live") + ")");
+    const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, label(l))));
     const error = h("p", { class: "error", role: "alert", hidden: true });
-    const button = h("button", { type: "submit", class: "primary" }, t("start"));
+    const button = h("button", { type: "submit", class: "primary", id: "start-run" }, t("start"));
+    // Live lines (ADR 0010): what is billed, who may start, and an explicit confirmation step.
+    const liveInfo = h("p", { class: "note", id: "live-info", hidden: true });
+    const denied = h("p", { class: "note", id: "live-denied", hidden: true }, t("live_start_denied"));
+    const confirmButton = h("button", { type: "button", class: "danger", id: "confirm-live" }, t("live_confirm_start"));
+    const cancelButton = h("button", { type: "button", id: "cancel-live" }, t("cancel"));
+    const confirmBox = h("div", { class: "note", id: "live-confirm", hidden: true },
+      h("p", null, t("live_confirm_text")), h("div", { class: "row" }, confirmButton, cancelButton));
+    const selected = () => state.lines.find((l) => l.name === select.value);
+    function refresh() {
+      const line = selected();
+      const live = !!line && !line.model_simulated;
+      confirmBox.hidden = true;
+      error.hidden = true;
+      liveInfo.hidden = !live;
+      denied.hidden = !live || can("start_live_run");
+      button.disabled = live && !can("start_live_run");
+      if (live) {
+        liveInfo.textContent = "";
+        liveInfo.append(t("live_line_info"), " ", h("strong", null, (line.model_provider || "?") + " / " + (line.model_name || "?")), " · ",
+          line.budget_usd ? money(line.budget_usd) + " " + t("budget") : t("live_no_cap"));
+      }
+    }
+    async function start(body) {
+      button.disabled = true;
+      confirmButton.disabled = true;
+      state.busy = true;
+      try {
+        const run = await api("POST", "/runs", body);
+        toast(t("started") + ": " + run.id, "ok");
+        location.hash = "#/runs/" + enc(run.id);
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      } finally {
+        button.disabled = false;
+        confirmButton.disabled = false;
+        state.busy = false;
+      }
+    }
+    select.addEventListener("change", refresh);
+    confirmButton.addEventListener("click", () => start({ line: select.value, confirm_live: true }));
+    cancelButton.addEventListener("click", () => { confirmBox.hidden = true; });
+    refresh();
     return h(
       "form",
       {
@@ -459,25 +505,21 @@
         on: {
           submit: async (ev) => {
             ev.preventDefault();
-            button.disabled = true;
-            state.busy = true;
-            try {
-              const run = await api("POST", "/runs", { line: select.value });
-              toast(t("started") + ": " + run.id, "ok");
-              location.hash = "#/runs/" + enc(run.id);
-            } catch (err) {
-              error.textContent = err.message;
-              error.hidden = false;
-            } finally {
-              button.disabled = false;
-              state.busy = false;
+            const line = selected();
+            if (line && !line.model_simulated) {
+              confirmBox.hidden = false; // the billed start needs a second, explicit click
+              return;
             }
+            await start({ line: select.value });
           },
         },
       },
       h("h2", null, t("start_title")),
       h("label", { for: "start-line" }, t("line")),
       h("div", { class: "row" }, select, button),
+      liveInfo,
+      denied,
+      confirmBox,
       error
     );
   }

@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import re
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -63,6 +64,22 @@ class PrincipalConfig(BaseModel):
         return Principal(self.id, PrincipalKind(self.kind), self.role)
 
 
+LINE_KEY = r"^[a-z][a-z0-9_]{0,40}$"
+PROVIDER_NAME = r"^[a-z][a-z0-9_-]{0,31}$"
+
+
+class LiveLineConfig(BaseModel):
+    """Explicit opt-in of one line to a real model (ADR 0010). The provider is a name from
+    the models config (`magister.models.yaml`); its key, prices and cap stay there."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    provider: str = Field(pattern=PROVIDER_NAME)
+    model: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[!-~]+$")
+    # Replaces the line's own run budget for runs started here (positive, finite).
+    budget_usd: float | None = Field(default=None, gt=0, le=1_000_000)
+
+
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -80,6 +97,11 @@ class ServerConfig(BaseModel):
     lines: tuple[str, ...] | None = None  # allow-list of line names; default: every installed
     max_active_runs: int = Field(default=50, ge=1, le=10_000)
     max_active_runs_per_principal: int = Field(default=10, ge=1, le=10_000)
+    # Live lines (ADR 0010): off unless listed here. Line key -> provider (and model, budget).
+    live_lines: dict[str, LiveLineConfig] | None = None
+    # The models config those providers come from (default: $MAGISTER_MODELS or
+    # ./magister.models.yaml); read only when live_lines is set.
+    models_config: Path | None = None
 
     @field_validator("public_origin")
     @classmethod
@@ -101,6 +123,9 @@ class ServerConfig(BaseModel):
         digests = [p.token_sha256 for p in self.principals]
         if len(set(digests)) != len(digests):
             raise ValueError("two principals share the same token digest")
+        for key in self.live_lines or {}:
+            if not re.fullmatch(LINE_KEY, key):
+                raise ValueError("live_lines: line names are 1 to 41 of a-z, 0-9 and _")
         if self.remote:  # served to other machines through a proxy: HTTPS only
             if not (self.public_origin or "").startswith("https://"):
                 raise ValueError("a public_origin that is not loopback must use https://")
@@ -139,9 +164,11 @@ def load_config(path: str | Path) -> ServerConfig:
             for err in exc.errors()
         )
         raise ConfigError(f"invalid config {path}: {problems}") from exc
+    base = Path(path).resolve().parent
     if config.audit_key_file is not None and not config.audit_key_file.is_absolute():
-        base = Path(path).resolve().parent
         config = config.model_copy(update={"audit_key_file": base / config.audit_key_file})
+    if config.models_config is not None and not config.models_config.is_absolute():
+        config = config.model_copy(update={"models_config": base / config.models_config})
     return config
 
 
