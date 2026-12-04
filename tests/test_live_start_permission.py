@@ -153,7 +153,7 @@ def test_check_can_start_is_what_a_host_asks_first() -> None:
     with pytest.raises(PermissionDenied):
         engine.check_can_start(VALIDATOR, real_model=True, line="paid‮")
     (denial,) = _denials(store)
-    assert denial.data["line"] == "paid?"  # printable only
+    assert denial.data["line"] == "?"  # only a plain line name is recorded
 
 
 def test_simulated_runs_are_unchanged_for_every_human() -> None:
