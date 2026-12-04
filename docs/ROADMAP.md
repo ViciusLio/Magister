@@ -17,6 +17,18 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] ADR 0009 gates show and bind what side-effect steps act on (Proposed; implemented on the
   same branch; same review)
 - [x] ADR 0007 amendment: a real model with no bound on spend is refused at start (same branch)
+- [ ] ADR 0012 implementation language and process boundaries (Proposed, awaiting the
+  Architect): engine stays Python; language-neutral, versioned protocol for out-of-process pack
+  handlers; optional independent audit verifier later. Follow-ups if accepted, in order:
+  - [ ] isolated runner for the SDLC check only: `sandbox_test` stays in-process and keeps the
+    comparison; only the code under test runs in the sandbox (no new protocol)
+  - [ ] handler protocol ADR from what that taught; evaluate MCP (stdio, sampling) first
+  - [ ] worker runner behind a flag, off by default; worker-only handlers fail closed
+  - [ ] other untrusted handlers, as packs choose
+  - [ ] chain format draft with conformance vectors (documents format v1, changes no record);
+    public follow-up ADR only after ADRs 0008 to 0010 are accepted
+  - [ ] optional, after Ed25519 head signing: independent audit verifier (Go or Rust), same
+    conformance vectors
 
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
@@ -43,7 +55,7 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] MCP tool support
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
-- [ ] Out-of-process handlers (sandbox), authenticated identities, external head anchoring, persistent Andon state
+- [ ] Out-of-process handlers (sandbox; design proposed in ADR 0012), authenticated identities, external head anchoring, persistent Andon state
 - [ ] Gate timeouts and error-rate Andon triggers
 - [x] Data pack: ingest, profile, transform, test, catalogue (`packs/data`, `magister-data`)
 - [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
