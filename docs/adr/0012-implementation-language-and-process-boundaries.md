@@ -135,33 +135,49 @@ trigger below fires, not on a schedule.
     against the budget and the Andon, records and answers. **The worker never holds a provider
     key**; only the engine's adapter does;
   - worker to engine: outputs as JSON, which the engine canonicalises, hashes, size-checks and
-    stores. A worker's output is untrusted data, like model output;
+    stores. The engine validates form (size, canonical JSON, the protocol's message schema),
+    not truth. Gate rules do not change: output of a `tool` station is still not AI output for
+    the load-time rule (`line.py`, `AI_KINDS`). A deployment that runs a tool it does not trust
+    must put a gate, or a trusted in-process tool that re-derives the result, between it and
+    any `write`/`external` station. Marking such stations in the line is a separate ADR;
   - engine to worker: cancellation (Andon, deadline), followed by a kill after a short grace
     period. Outputs of a stopped station are discarded, as today.
 - **No secrets by default.** The worker's environment is empty apart from the protocol's own
   settings. Credentials for a tool (for example a future MCP tool for a Git host) are an
   explicit, per-station grant in deployment configuration, recorded in the audit by name, never
   by value.
-- **Side effects shape the sandbox.** The station's declared `side_effect` (from the line, not
-  from the worker) selects the default isolation profile: `read` gets no network and read-only
-  mounts; `write` gets only the mounts the deployment names; `external` gets only the egress the
-  deployment names. The worker cannot widen its profile.
+- **Profiles are deny-by-default** and set by the deployment per station: no network, no
+  mounts, no credentials unless granted. `side_effect` only limits what may be granted (a `read`
+  station never gets a writable mount outside scratch). Network for a `read` or `write` tool is
+  an explicit grant, recorded by name. The worker cannot widen its profile. (Details and limits,
+  such as egress for a Jira-read tool, in the Appendix.)
+- **Isolation can be required, and fails closed.** A handler registration may declare that it
+  must run out of process; the engine refuses to run it in-process, whatever the deployment
+  flag says. A worker-only handler is told by the engine, not by its own environment, which
+  profile it runs under. Turning the runner off makes such stations fail, not fall back.
 - **The in-process handler API stays** as the default and as the compatibility layer. Existing
-  packs, demos and tests keep working unchanged. A pack can ship a handler both ways.
+  packs, demos and tests keep working unchanged. A pack can ship a handler both ways, unless it
+  declares it worker-only.
 - **Fingerprints do not change.** Which handlers run out of process, and with which image, is
   deployment configuration, not part of the line YAML (adding a field with a default to the
-  line model would change every line's fingerprint, because the fingerprint hashes the dumped
-  model including defaults). For out-of-process stations only, `station.started` records the
-  worker identity (image digest, protocol version); in-process runs keep writing exactly the
-  records they write today, as ADR 0008 required for its fields.
+  line model would change every line's fingerprint, because the fingerprint hashes
+  `model_dump(mode="json")`, defaults included; see Alternatives). For out-of-process stations
+  only, `station.started` records what the engine launched (image digest as pinned in
+  deployment configuration, profile name, protocol version, grant names). A worker's
+  self-description is never recorded as fact. In-process runs keep writing exactly the records
+  they write today, as ADR 0008 required for its fields.
 
 ### 3. Later: an independent audit verifier in Go or Rust
 Only after the chain format is specified (see "What must be specified first"), consider a small
 verifier written independently of the Python writer: a static binary that needs no Python,
-reads the audit database or an export, and checks hashes, sequence, sealing, HMAC, the expected
-head and provenance consistency. It must pass the same published conformance vectors as
+reads the audit database or an export, and checks hashes, sequence, sealing, the expected head,
+provenance consistency and, once implemented, Ed25519 head signatures
+([ADR 0002](0002-engine-gates-audit-telemetry.md) decision 3; not implemented today). HMAC
+verification needs the secret key and is for the operator only; an auditor without the key
+relies on head signatures. It must pass the same conformance vectors as
 `magister audit verify`. It is a way to build trust with auditors and operators, not a rewrite:
-the Python verifier stays, and the two must agree on every vector.
+the Python verifier stays, and the two must agree on every vector. It comes after Ed25519 head
+signing.
 
 ### 4. Triggers that reopen this decision
 - A **measurement** (the list under "Performance") shows the engine, not the model or the
@@ -177,17 +193,25 @@ the Python verifier stays, and the two must agree on every vector.
   installing Python is not acceptable.
 
 ## What must be specified first
-In this order, each as its own document with test vectors:
+Each as its own document with test vectors, before the step that depends on it (see Migration
+for the order): the handler protocol before the general worker runner, the chain format before
+the independent verifier.
 
 1. **Chain format specification**: record fields, the canonical JSON rule exactly as the code
    applies it today, the hash and HMAC inputs, `GENESIS_HASH`, sealing record types, the
-   control chain, and how provenance fields are read. Proposed as a **follow-up ADR** (next free
-   number) that makes this format a public, versioned specification. The golden demo chains of
-   ADR 0008 become its first conformance vectors.
-2. **Artifact canonicalisation**: the same rule applied to artifact content and the line
-   fingerprint, including what is refused (NaN, infinity).
+   control chain, and how provenance fields are read. An **internal draft with conformance
+   vectors** until ADRs 0008 to 0010, which change records, are accepted; only then a
+   **follow-up ADR** (next free number) makes it a public, versioned specification. The golden
+   demo chains of ADR 0008 become its first conformance vectors.
+2. **Artifact canonicalisation**: the same rule applied to the line fingerprint and to artifact
+   content (hashed as first serialised, without the round trip records get: payloads with
+   non-string keys or floats need explicit rules), including what is refused (NaN, infinity).
+   Hashes are identical across the process boundary only for payloads that are JSON-round-trip
+   stable; for example `{10: "a", 9: "b"}` from an in-process handler hashes with keys in
+   integer order, the same object received as JSON in string order. The wire form (string keys
+   only, number rules) belongs to the protocol specification.
 3. **Handler protocol**: messages, versioning, errors, limits, cancellation, isolation profiles.
-   Starts from the Appendix.
+   Starts from the Appendix, and from what the first runner step taught (see Migration).
 
 ## Impact on the audit format and fingerprints
 - This ADR changes no record, hash, HMAC or fingerprint. Existing chains verify as before.
@@ -198,23 +222,30 @@ In this order, each as its own document with test vectors:
   difference with test vectors, not assume there is none. Moving to another canonical form
   would be a new format version with an explicit marker and a verifier that reads both; it is
   not proposed here.
-- Records of out-of-process stations gain worker identity fields (decision 2). These are data
-  fields inside the hashed body; no new record type and no change to verification.
+- `station.started` of out-of-process stations gains fields for what the engine launched
+  (decision 2). These are data fields inside the hashed body; no new record type and no change
+  to verification. The record is appended before the handler runs (`engine.py`, `_execute`), so
+  it can only hold what the engine chose, never what the worker reports.
 
 ## Migration, in small reversible steps
-1. Write the chain format specification and conformance vectors; test the Python verifier
-   against them (follow-up ADR).
-2. Write the handler protocol specification (follow-up ADR, starting from the Appendix).
-3. Add a worker runner to the engine behind a flag, off by default, with one isolation profile
-   (container, no network, no secrets, read-only inputs). In-process remains the default.
-4. Move the SDLC pack's `sandbox_test` to a worker first: it is the clearest case (ADR 0011
-   next steps), and it is what lets that pack accept live models later.
-5. Move other untrusted or third-party handlers as packs choose to; the data pack can stay
+1. **Isolated runner for the SDLC check only.** The trusted in-process `sandbox_test` handler
+   keeps the check file and the comparison and launches the model-written code in the sandbox
+   instead of a local subprocess ([ADR 0011](0011-sdlc-pack-change-request-to-pr.md) decision
+   4 unchanged, no new protocol). This is what lets that pack accept live models later.
+2. Record what that taught, and only then write the handler protocol ADR, evaluating MCP
+   (stdio transport, with sampling for model calls) first.
+3. Worker runner in the engine behind a flag, off by default, with the fail-closed rule of
+   decision 2 and one deny-by-default profile. In-process remains the default.
+4. Move other untrusted or third-party handlers as packs choose to; the data pack can stay
    in-process.
-6. Only then, if the Architect wants it, the independent verifier (decision 3).
+5. Chain format draft and conformance vectors; test the Python verifier against them. Public
+   (follow-up ADR) only after ADRs 0008 to 0010 are accepted.
+6. Only then, if the Architect wants it and after Ed25519 head signing, the independent
+   verifier (decision 3).
 
-Each step can be reverted by turning the flag off or not taking the next step; none changes the
-in-process path.
+Each step can be reverted by turning the flag off or not taking the next step, and none
+changes the in-process path. Reverting a step never moves a worker-only handler back
+in-process: its stations fail instead.
 
 ## What stays unchanged
 - The engine's gate, Andon, budget, separation-of-duties and audit rules, and where they are
@@ -263,10 +294,13 @@ specific obligation is for legal review, not for this ADR.
 - **ROADMAP**: add Proposed items for this ADR, the chain format specification, the handler
   protocol specification, the worker runner, and the optional independent verifier. The existing
   item "Out-of-process handlers (sandbox)" in Phase 1 is the same work and points here.
-- **ADR 0011**: its next step "out-of-process sandbox (container or VM per check, no network, no
-  access to the engine's environment)" becomes step 4 of the migration above. Running the
-  handler out of process is the real sandbox; the subprocess runner with rlimits stays as a
-  defence-in-depth layer inside the worker, not as the boundary.
+- **ADR 0011**: its next step "out-of-process sandbox first (container or VM per check, no
+  network, no access to the engine's environment)" becomes step 1 of the migration above. For
+  this case the boundary is the runner, not the handler: moving the whole `sandbox_test`
+  handler into a worker would put the judge and the expected values next to hostile code, which
+  ADR 0011 decision 4 exists to prevent. The rlimits stay as a defence-in-depth layer inside the
+  sandbox, not as the boundary. The comparison with expected values stays in the engine's
+  process; only the code under test runs in the sandbox.
 - **Contributors**: Python remains the language to learn for the engine and for packs. A
   worker library in another language is welcome only once the protocol is specified.
 - **Cost**: specifications and a worker runner are new work and new surface to review; the
