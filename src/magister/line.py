@@ -71,7 +71,7 @@ class LineDef(BaseModel):
     name: str
     version: str | int = 1
     separation_of_duties: bool = True
-    budget_usd: float | None = Field(default=None, gt=0)
+    budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     stations: tuple[StationDef, ...] = Field(min_length=1)
 
     # ------------------------------------------------------------------ lookup

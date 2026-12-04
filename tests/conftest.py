@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Iterator
 from typing import Any
 
@@ -18,6 +19,9 @@ from magister import (
     SimulatedLLM,
     StationContext,
 )
+
+# The live adapter tests need the `live` extra (httpx); the core must pass without it.
+collect_ignore_glob = [] if importlib.util.find_spec("httpx") else ["live/*"]
 
 _exporter = InMemorySpanExporter()
 _provider = TracerProvider()

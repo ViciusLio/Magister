@@ -22,7 +22,7 @@ def test_fenced_and_bare_json_are_accepted() -> None:
     [
         ("I think you should drop the refunds.", "no JSON object"),
         ('{"comment": "unterminated}', "invalid JSON"),
-        ('{"comment": "x", "extra": 1}', "extra"),
+        ('{"comment": "x", "extra": 1}', "<unexpected field>: Extra inputs"),  # key not echoed
         ('{"tests": [{"id": "T1", "kind": "exec_python", "why": "x"}], "rationale": "r"}', "kind"),
     ],
 )

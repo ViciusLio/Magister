@@ -1,4 +1,4 @@
-"""Command line: `magister version`, `audit verify`, `demo` and `serve`.
+"""Command line: `magister version`, `audit verify`, `demo`, `serve` and `models`.
 
 Demos are not part of the core: installed packs register them in the entry point group
 `magister.demos`. Each entry point names a callable `main(argv: list[str]) -> int`.
@@ -45,6 +45,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="print the SHA-256 digest of a token read from standard input "
         "(or of a new random token) for the config, and exit",
     )
+    models = sub.add_parser(
+        "models", help="real model providers from your models config (see docs/models.md)"
+    )
+    models.add_argument(
+        "--models",
+        help="models config (default: $MAGISTER_MODELS or ./magister.models.yaml)",
+    )
+    models_sub = models.add_subparsers(dest="models_command", required=True)
+    models_sub.add_parser("list", help="configured providers and whether a key is present")
+    check = models_sub.add_parser(
+        "check", help="one tiny real call per provider (costs a few tokens; needs magister[live])"
+    )
+    check.add_argument("--provider", help="check only this provider")
+    check.add_argument("--model", help="override the provider's model")
     audit = sub.add_parser("audit", help="audit trail tools").add_subparsers(
         dest="audit_command", required=True
     )
@@ -65,6 +79,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _demo(args.name, list(args.args))
     if args.command == "serve":
         return _serve(args)
+    if args.command == "models":
+        return _models(args)
 
     if args.expect_head and not args.run:
         parser.error("--expect-head needs --run")
@@ -90,6 +106,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             status = 2
     store.close()
     return status
+
+
+def _models(args: argparse.Namespace) -> int:
+    from .live import ModelRegistry
+    from .live.cli import check_models, list_models
+    from .live.config import ModelsConfigError
+
+    try:
+        registry = ModelRegistry.from_file(args.models)
+    except ModelsConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.models_command == "list":
+        return list_models(registry, sys.stdout)
+    try:
+        importlib.import_module("httpx")
+    except ImportError:
+        print("error: real models need: pip install 'magister[live]'", file=sys.stderr)
+        return 2
+    return check_models(registry, sys.stdout, provider=args.provider, model=args.model)
 
 
 def _hash_token() -> int:

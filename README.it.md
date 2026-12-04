@@ -38,6 +38,7 @@ magister demo data --persona rubberstamp   # un validatore distratto approva tut
 ```
 
 Nessuna chiave API, nessun costo: modello simulato e dati di vendita sintetici. Altro in [Getting started](docs/getting-started.md).
+Per usare un modello reale con la tua chiave API (OpenAI, Anthropic, Gemini, Groq, OpenRouter, Ollama locale e altri) vedi [Real models](docs/models.md) (in inglese).
 
 ## Mappa della documentazione
 
@@ -53,6 +54,7 @@ La documentazione è in inglese.
 | [AI Act](docs/ai-act.md) | mappatura agli articoli, date, GDPR art. 22 |
 | [Packs](docs/packs.md) | il pack dati e come scriverne uno |
 | [Control Room](docs/control-room.md) | pagina web per validatori e gestori |
+| [Real models](docs/models.md) | provider, chiavi API, prezzi, budget, `magister models check` |
 | [FAQ](docs/faq.md) | domande difficili, risposte oneste |
 | [Roadmap](docs/ROADMAP.md) · [ADR](docs/adr/) · [Modello di minaccia](docs/security/threat-model.md) | dove va e perché |
 

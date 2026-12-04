@@ -13,7 +13,7 @@ what it does **not** do, matters as much: read both before production.
 | A human saw what they approved | Decisions bound to `seen_sha256`; artifacts hash-checked on open, decide and read |
 | Separation of duties | Agents and system accounts cannot decide; the starter cannot approve; an editor cannot approve their own edit |
 | A tamper-evident record | SHA-256 chain per run, sealed on close, append-only SQLite triggers, optional HMAC per record |
-| Spend cannot silently overrun | Budget checked before each model call; a budget stop is released only with extra budget |
+| Spend cannot silently overrun | Budget checked before each model call, against past spend plus the worst case of the next attempt (real models must bound it, or the engine refuses them under a budget; [ADR 0007](adr/0007-live-llm-adapters.md)); per-provider caps with atomic reservations; failed attempts the provider may have billed are charged; unknown prices charged conservatively; a budget stop is released only with a finite extra budget. Accounting relies on the usage providers report: an overrun is recorded, not prevented |
 | People can stop the line | Andon for one run or all runs, without waiting for a running station |
 
 Each guarantee has regression tests, many written from a second model's attempts to break the

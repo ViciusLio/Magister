@@ -5,6 +5,7 @@ Status legend: [ ] todo · [~] in progress · [x] done
 ## Design (pending Architect approval)
 - [x] ADR 0002 engine, gates, audit, telemetry
 - [x] ADR 0003 simulator and reference use case
+- [~] ADR 0007 live LLM adapters, models config, worst-case budget checks (Proposed)
 
 ## Phase 0 — Foundations
 - [x] Repo governance: AGENTS.md, CLAUDE.md, ADR 0001
@@ -18,14 +19,23 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [x] Human gates (approve / reject with notes / edit) with Architect, Validator, Manager roles
 - [x] Audit log (append-only, tamper-evident) and provenance per artifact
 - [x] OpenTelemetry traces, metrics, logs
-- [ ] LLM adapters: Claude, OpenAI, local; MCP tool support (protocol and simulator done)
+- [~] LLM adapters (ADR 0007, Proposed): OpenAI-compatible adapter with presets (OpenAI, Gemini,
+  Groq, OpenRouter, Mistral, Cloudflare, NVIDIA, Cohere, SambaNova, Ollama, LM Studio) and native
+  Anthropic, behind `magister[live]`; `magister.models.yaml`, `magister models list|check`,
+  worst-case pre-call budget check, per-provider caps, audited JSON repair. Second-model review
+  (2026-12-04): H1-H3, M1-M3, L1-L3 fixed with regression tests (ADR 0007, "Review"). Verified
+  only against a local fake server: real providers still to be exercised by a human with
+  `magister models check`
+  - [ ] persist provider spend across processes; Control Room hosting of live lines (explicit
+    opt-in, who may start a paid run); streaming and tool calling
+- [ ] MCP tool support
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
 - [ ] Out-of-process handlers (sandbox), authenticated identities, external head anchoring, persistent Andon state
 - [ ] Gate timeouts and error-rate Andon triggers
 - [x] Data pack: ingest, profile, transform, test, catalogue (`packs/data`, `magister-data`)
 - [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
-  malformed output covered by tests via script override; tool-timeout injection, dry-run / what-if and `--live` still to do (ADR 0003)
+  malformed output covered by tests via script override; `--live` done (ADR 0007); tool-timeout injection and dry-run / what-if still to do (ADR 0003)
 - [x] Reference use case: retail sales Data Factory, `magister demo data` (ADR 0004 for the demo entry point)
   - review fixes: deterministic `reconcile` before publication, `gate_profile`, note-dependent
     revision via `SimulatedLLM` `When` entries, stricter line validation; ADR 0005 drafted (Proposed)

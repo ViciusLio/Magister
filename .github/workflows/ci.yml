@@ -32,6 +32,11 @@ jobs:
         run: |
           python -c "import magister, magister.cli, magister.hosting, magister.server.config"
           ! python -c "import fastapi"
+          ! python -c "import httpx"
+          python -c "import magister.live, magister.live.config, magister.structured"
+          magister models --models magister.models.example.yaml list
+          printf 'providers:\n  ollama: {}\n' > "$RUNNER_TEMP/m.yaml"
+          (magister models --models "$RUNNER_TEMP/m.yaml" check 2>&1 || true) | grep -q "magister\[live\]"
           printf 'principals:\n  - {id: x, role: manager, token_sha256: "%s"}\n' "$(printf 'a%.0s' $(seq 64))" > "$RUNNER_TEMP/s.yaml"
           (magister serve --config "$RUNNER_TEMP/s.yaml" 2>&1 || true) | grep -q "magister\[server\]"
       - name: Data pack type check
@@ -52,6 +57,36 @@ jobs:
           # a run waiting at a gate is still open: verify the chain without requiring a seal
           magister demo data --persona absent --out "$RUNNER_TEMP/demo-absent"
           magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
+
+  live:
+    # Real-model adapters (ADR 0007), tested against a local fake HTTP server only: no network
+    # to any provider and no keys in CI.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install with the live extra
+        run: python -m pip install -e ".[live]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+      - name: Type check (core and tests, with httpx)
+        run: mypy --exclude 'src/magister/server/' --exclude 'tests/server/'
+      - name: Test (core and live adapters against the fake server)
+        run: pytest
+      - name: Data pack tests (including --live against a fake server)
+        working-directory: packs/data
+        run: pytest
+      - name: No key is ever printed
+        env:
+          GROQ_API_KEY: ci-only-fake-key-0123456789
+        run: |
+          printf 'providers:\n  groq: {}\n' > "$RUNNER_TEMP/m.yaml"
+          magister models --models "$RUNNER_TEMP/m.yaml" list | tee "$RUNNER_TEMP/list.txt"
+          ! grep -q "$GROQ_API_KEY" "$RUNNER_TEMP/list.txt"
 
   server:
     runs-on: ubuntu-latest

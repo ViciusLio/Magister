@@ -137,6 +137,7 @@ class SimulatedLLM:
     """
 
     provider = "simulated"
+    simulated = True  # costs nothing real: exempt from the BudgetAware requirement
 
     def __init__(
         self,

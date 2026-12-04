@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
+import math
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -21,10 +23,12 @@ from .errors import (
     LineDefinitionError,
     LineStopped,
     MagisterError,
+    ModelBudgetExceeded,
+    ModelCallError,
     PermissionDenied,
 )
 from .line import LineDef, StationDef, StationKind
-from .llm import LLMAdapter, LLMResponse
+from .llm import BudgetAware, LLMAdapter, LLMResponse
 from .principals import Permission, Principal, PrincipalKind
 
 SYSTEM = Principal.system("magister")
@@ -71,7 +75,9 @@ class _DenialWindow:
 
 
 class LLMClient(Protocol):
-    def complete(self, *, system: str, prompt: str) -> LLMResponse: ...
+    """What a handler sees. `purpose` labels an extra call in the audit (e.g. "json_repair")."""
+
+    def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse: ...
 
 
 @dataclass
@@ -124,7 +130,7 @@ def _utc_now() -> datetime:
 class _NoLLM:
     """Tools are deterministic code: they never get a model."""
 
-    def complete(self, *, system: str, prompt: str) -> LLMResponse:
+    def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse:
         raise MagisterError("tool stations cannot call a model; use an agent station")
 
 
@@ -136,22 +142,47 @@ class _MeteredLLM:
         self._run = run
         self._station = station
 
-    def complete(self, *, system: str, prompt: str) -> LLMResponse:
+    def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse:
         engine, run, st = self._engine, self._run, self._station
         if engine._stopped(run):
             raise LineStopped("the Andon is pulled")
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
-        if run.budget_usd is not None and run.cost_usd >= run.budget_usd:
-            engine._auto_andon(
-                run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
+        bounded = isinstance(adapter, BudgetAware)
+        if not bounded and run.budget_usd is not None and not getattr(adapter, "simulated", False):
+            # fail closed: a real adapter that cannot bound its cost cannot run under a budget
+            raise MagisterError(
+                f"model adapter '{getattr(adapter, 'provider', '?')}' cannot bound the cost of a "
+                "call: implement BudgetAware (or declare simulated = True for a free simulator)"
             )
-            raise LineStopped("budget exhausted before the call")
+        self._check_budget(adapter, system, prompt)
+        left = None if run.budget_usd is None else max(run.budget_usd - run.cost_usd, 0.0)
         with telemetry.tracer.start_as_current_span(
-            "magister.llm.call", attributes={"magister.station": st.id}
+            "magister.llm.call",
+            attributes={"magister.station": st.id},
+            record_exception=False,  # exception texts may quote model output: never in spans
+            set_status_on_exception=False,
         ) as span:
-            response = adapter.complete(system=system, prompt=prompt, station_id=st.id)
+            try:
+                if isinstance(adapter, BudgetAware):
+                    response = adapter.complete_bounded(
+                        system=system, prompt=prompt, station_id=st.id, max_cost_usd=left
+                    )
+                else:
+                    response = adapter.complete(system=system, prompt=prompt, station_id=st.id)
+            except ModelCallError as exc:
+                span.set_attribute("error.type", type(exc).__name__)
+                self._record_failed_call(adapter, exc)
+                if isinstance(exc, ModelBudgetExceeded):
+                    engine._auto_andon(
+                        run,
+                        "provider_budget_exceeded",
+                        provider=_clean(str(getattr(adapter, "provider", "unknown")), 60),
+                    )
+                    raise LineStopped("the provider's budget cap would be exceeded") from None
+                raise
+            response = _clean_response(response)
             span.set_attribute("gen_ai.system", response.provider)
             span.set_attribute("gen_ai.request.model", response.model)
             span.set_attribute("gen_ai.usage.input_tokens", response.tokens_in)
@@ -164,12 +195,13 @@ class _MeteredLLM:
             provider=response.provider,
             model=response.model,
             model_version=response.model_version,
-            prompt_sha256=sha256_hex({"system": system, "prompt": prompt}),
+            prompt_sha256=sha256_hex({"system": _utf8(system), "prompt": _utf8(prompt)}),
             response_sha256=sha256_hex(response.text),
             tokens_in=response.tokens_in,
             tokens_out=response.tokens_out,
             cost_usd=response.cost_usd,
             latency_ms=response.latency_ms,
+            **self._optional_fields(response, purpose),
         )
         attrs = {"station": st.id, "model": response.model}
         telemetry.llm_cost.add(response.cost_usd, attrs)
@@ -181,6 +213,104 @@ class _MeteredLLM:
             )
             raise LineStopped("budget exceeded")
         return response
+
+    def _check_budget(self, adapter: LLMAdapter, system: str, prompt: str) -> None:
+        """Stop before the call if past spend, or past spend plus the adapter's worst case,
+        would exceed the run's budget or the provider's own cap (ADR 0007)."""
+        engine, run = self._engine, self._run
+        estimate = 0.0
+        provider_left: float | None = None
+        if isinstance(adapter, BudgetAware):
+            estimate = max(0.0, float(adapter.estimate_max_cost_usd(system=system, prompt=prompt)))
+            provider_left = adapter.remaining_budget_usd()
+        if run.budget_usd is not None and (
+            run.cost_usd >= run.budget_usd
+            or (estimate > 0 and run.cost_usd + estimate > run.budget_usd)
+        ):
+            details: dict[str, Any] = {"spent_usd": run.cost_usd, "budget_usd": run.budget_usd}
+            if estimate > 0:
+                details["next_call_max_usd"] = round(estimate, 8)
+            engine._auto_andon(run, "budget_exceeded", **details)
+            raise LineStopped("budget exhausted before the call")
+        if provider_left is not None and (provider_left <= 0 or estimate > provider_left):
+            engine._auto_andon(
+                run,
+                "provider_budget_exceeded",
+                provider=str(getattr(adapter, "provider", "unknown")),
+                provider_remaining_usd=round(max(provider_left, 0.0), 8),
+                next_call_max_usd=round(estimate, 8),
+            )
+            raise LineStopped("the provider's budget cap would be exceeded")
+
+    def _record_failed_call(self, adapter: LLMAdapter, exc: ModelCallError) -> None:
+        """A failed call the provider may have billed: charge the run and record it."""
+        run, st = self._run, self._station
+        charged = exc.charged_usd if math.isfinite(exc.charged_usd) else 0.0
+        if charged <= 0:
+            return
+        run.cost_usd = round(run.cost_usd + charged, 8)
+        run.audit.append(
+            "llm.call_failed",
+            f"agent:{st.id}",
+            station=st.id,
+            provider=_clean(str(getattr(adapter, "provider", "unknown")), 60),
+            error_type=type(exc).__name__,
+            error=_clean(str(exc), 300),
+            charged_usd=charged,
+        )
+        telemetry.llm_cost.add(charged, {"station": st.id, "model": "unknown"})
+
+    @staticmethod
+    def _optional_fields(response: LLMResponse, purpose: str | None) -> dict[str, Any]:
+        """Fields written only when they carry information, so simulated chains are unchanged."""
+        extra: dict[str, Any] = {}
+        if response.cost_basis != "priced":
+            extra["cost_basis"] = response.cost_basis
+            extra["cost_known"] = False
+        if not response.usage_reported:
+            extra["usage_reported"] = False
+        if response.estimate_exceeded:
+            extra["estimate_exceeded"] = True
+        if purpose is not None:
+            extra["purpose"] = _clean(str(purpose), 40)
+        return extra
+
+
+def _clean(text: str, limit: int) -> str:
+    """Printable text only (no control, bidi or lone surrogate characters), shortened.
+    Printable text is returned unchanged, so existing records keep their exact bytes."""
+    out = "".join(
+        ch if ch.isprintable() and not 0xD800 <= ord(ch) <= 0xDFFF else "?" for ch in text
+    )
+    return out[:limit]
+
+
+def _utf8(text: str) -> str:
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:  # lone surrogates from a hostile answer
+        return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _clean_response(response: LLMResponse) -> LLMResponse:
+    """Make an adapter's strings safe to hash and record, so a billed call always leaves its
+    `llm.call` record. Already-clean responses are returned unchanged."""
+    fields = {
+        "text": _utf8(response.text),
+        "provider": _clean(response.provider, 120),
+        "model": _clean(response.model, 200),
+        "model_version": _clean(response.model_version, 200),
+    }
+    if all(getattr(response, k) == v for k, v in fields.items()):
+        return response
+    return dataclasses.replace(
+        response,
+        text=fields["text"],
+        provider=fields["provider"],
+        model=fields["model"],
+        model_version=fields["model_version"],
+    )
 
 
 class Engine:
@@ -378,12 +508,19 @@ class Engine:
                     self._finish(run, RunStatus.FAILED, f"gate violation at '{station.id}'")
                     break
                 except Exception as exc:
+                    charged = getattr(exc, "charged_usd", 0.0)
+                    extra = (
+                        {"charged_usd": charged}
+                        if isinstance(charged, float) and math.isfinite(charged) and charged > 0
+                        else {}
+                    )
                     run.audit.append(
                         "station.failed",
                         f"agent:{station.id}",
                         station=station.id,
                         error_type=type(exc).__name__,
-                        error=str(exc)[:300],
+                        error=_clean(str(exc), 300),
+                        **extra,
                     )
                     self._finish(run, RunStatus.FAILED, f"station '{station.id}' failed")
                     break
@@ -396,6 +533,8 @@ class Engine:
         run.executions[st.id] = attempt
         with telemetry.tracer.start_as_current_span(
             f"magister.station {st.id}",
+            record_exception=False,  # exception texts may quote model output: never in spans
+            set_status_on_exception=False,
             attributes={
                 "magister.run_id": run.id,
                 "magister.station": st.id,
@@ -726,8 +865,8 @@ class Engine:
                 raise MagisterError("a budget stop can only be released with extra_budget_usd")
             budget = run.budget_usd
             if extra_budget_usd is not None:
-                if extra_budget_usd <= 0:
-                    raise MagisterError("extra budget must be positive")
+                if not math.isfinite(extra_budget_usd) or extra_budget_usd <= 0:
+                    raise MagisterError("extra budget must be a positive, finite amount")
                 budget = max(run.budget_usd or 0.0, run.cost_usd) + extra_budget_usd
             run.audit.append(  # first the record; nothing changes if it cannot be written
                 "andon.released",

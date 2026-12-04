@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Literal, TypeVar
 
+from magister.structured import describe_validation_error
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 CANONICAL_COLUMNS = ("date", "receipt_id", "sku", "product", "qty", "amount")
@@ -166,9 +167,12 @@ def parse_model_json(text: str, model: type[M]) -> M:
         data = json.loads(candidate)
     except json.JSONDecodeError as exc:
         raise MalformedModelOutput(f"{model.__name__}: invalid JSON ({exc.msg})") from exc
+    except (ValueError, RecursionError) as exc:  # too-long integers, nesting too deep
+        raise MalformedModelOutput(f"{model.__name__}: unusable JSON") from exc
     try:
         return model.model_validate(data)
     except ValidationError as exc:
-        first = exc.errors()[0]
-        where = ".".join(str(p) for p in first["loc"])
-        raise MalformedModelOutput(f"{model.__name__}: {where or 'root'}: {first['msg']}") from exc
+        # never echoes the (untrusted) key of an unexpected field; printable text only
+        raise MalformedModelOutput(f"{model.__name__}: {describe_validation_error(exc)}") from exc
+    except RecursionError as exc:
+        raise MalformedModelOutput(f"{model.__name__}: nested too deeply") from exc

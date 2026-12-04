@@ -12,12 +12,13 @@ Start here. Each page stands on its own; read in this order if you are new.
 | See how it maps to the EU AI Act | [AI Act](ai-act.md) |
 | Use or write a domain pack | [Packs](packs.md) |
 | Give validators and managers a web page | [Control Room](control-room.md) |
+| Run a line on a real model with my own API key | [Real models](models.md) |
 | Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
 | Know where the project is going | [Roadmap](ROADMAP.md) |
 
 For contributors and reviewers:
 
-- [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0006).
+- [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0007).
 - [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
 
