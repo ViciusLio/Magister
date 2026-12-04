@@ -1,0 +1,38 @@
+# Guarantees
+
+What the engine enforces, as code and tests rather than prompts. The other half of this page,
+what it does **not** do, matters as much: read both before production.
+
+## Enforced today
+
+| Guarantee | How |
+|---|---|
+| No unapproved AI output flows downstream | Stations read only approved or released artifacts; a gate also stops the line by position |
+| AI stations cannot act on the world | Agents and inspectors are read only; tools must declare their side effect |
+| The line cannot change under a run | Frozen definition, re-validated at start, fingerprint checked while live |
+| A human saw what they approved | Decisions bound to `seen_sha256`; artifacts hash-checked on open, decide and read |
+| Separation of duties | Agents and system accounts cannot decide; the starter cannot approve; an editor cannot approve their own edit |
+| A tamper-evident record | SHA-256 chain per run, sealed on close, append-only SQLite triggers, optional HMAC per record |
+| Spend cannot silently overrun | Budget checked before each model call; a budget stop is released only with extra budget |
+| People can stop the line | Andon for one run or all runs, without waiting for a running station |
+
+Each guarantee has regression tests, many written from a second model's attempts to break the
+engine (`tests/test_security.py`, `tests/server/`).
+
+## Not enforced today
+
+1. **Handlers are trusted code** that run in the engine's process. Untrusted tools must run out of process (planned).
+2. **Identity is supplied by the caller** unless you configure a directory of principals. The Control Room authenticates with tokens; OIDC/SSO is not there yet.
+3. **Truncation or rewrite of the audit database** needs an external anchor (store run heads elsewhere). Planned.
+4. **Run state and the global Andon are in memory**: a restart loses live runs (their audit chains stay).
+5. **Waivers, gate timeouts and error-rate Andon** are designed but not implemented.
+6. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
+
+The complete list, with reproduced attacks and fixes, is in the [threat model](security/threat-model.md).
+
+## A human can still be careless
+
+A validator can approve without reading. The design answer is defence in depth: bind the
+decision to what was shown, keep deterministic checks that do not depend on the person (the data
+pack's `reconcile` blocks wrong data even when every gate is approved), and record everything.
+`magister demo data --persona rubberstamp` shows this live.

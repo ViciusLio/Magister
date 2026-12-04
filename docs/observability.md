@@ -1,0 +1,46 @@
+# Observability
+
+Magister uses the OpenTelemetry **API** only. It emits spans and metrics; you choose the SDK and
+the backend (Grafana, Datadog, Jaeger, any OTLP collector). Without an SDK configured nothing
+is exported and nothing breaks.
+
+## Spans
+
+| Span | Meaning |
+|---|---|
+| `magister.run.advance` | one stretch of execution of a run (`magister.run_id`, `magister.line`) |
+| `magister.station <id>` | one station execution (`magister.station`, `magister.station.kind`) |
+| `magister.llm.call` | one model call, with GenAI attributes: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` |
+
+## Metrics
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `magister.runs.started` | counter | runs started |
+| `magister.runs.ended` | counter | runs ended, by status |
+| `magister.gate.decisions` | counter | human decisions, by decision |
+| `magister.andon.pulled` | counter | Andon pulls |
+| `magister.llm.cost` | counter (USD) | model spend |
+| `magister.llm.tokens` | counter | tokens, by direction |
+
+## Minimal setup
+
+```bash
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+```
+
+Configure the provider once at start-up, before runs begin. A ready-made docker-compose demo with a collector and
+dashboard is on the [roadmap](ROADMAP.md).
+
+Telemetry is a monitoring aid, not evidence: the [audit trail](audit.md) is the record.

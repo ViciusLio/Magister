@@ -1,0 +1,25 @@
+# Magister documentation
+
+Start here. Each page stands on its own; read in this order if you are new.
+
+| I want to… | Read |
+|---|---|
+| Understand what Magister is and the words it uses | [Concepts](concepts.md) |
+| Install it and see a factory run in a minute | [Getting started](getting-started.md) |
+| Know exactly what the engine enforces (and what it does not) | [Guarantees](guarantees.md) |
+| Check or understand the audit trail | [Audit trail](audit.md) |
+| Send traces and metrics to my monitoring | [Observability](observability.md) |
+| See how it maps to the EU AI Act | [AI Act](ai-act.md) |
+| Use or write a domain pack | [Packs](packs.md) |
+| Give validators and managers a web page | [Control Room](control-room.md) |
+| Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
+| Know where the project is going | [Roadmap](ROADMAP.md) |
+
+For contributors and reviewers:
+
+- [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0006).
+- [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
+- [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
+
+> Status: pre-alpha (0.0.x). Docs describe what exists today; planned work is marked as such and
+> lives in the [roadmap](ROADMAP.md).

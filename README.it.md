@@ -2,73 +2,72 @@
 
 > **Gli agenti fanno girare la linea. Gli umani tengono la corda.**
 
-Magister è un framework open source per gestire **fabbriche di agenti AI sotto controllo umano**.
-Gli agenti producono; le persone restano al comando come **Architetto** (disegna la linea e le regole),
-**Validatore** (approva ai gate) e **Gestore** (monitora, ferma e riavvia).
+Magister è un framework Python open source per gestire **fabbriche di agenti AI sotto controllo umano**.
+Gli agenti producono; le persone restano al comando come **Architetto** (disegna la linea), **Validatore**
+(approva ai gate) e **Gestore** (controlla i costi, ferma la linea).
 
 🇬🇧 [Read in English](README.md)
 
-> **Stato: pre-alpha (0.0.x).** Le fondamenta ci sono; il motore è in sviluppo attivo.
-> Vedi la [roadmap](docs/ROADMAP.md).
+> **Stato: pre-alpha (0.0.x).** Non ancora su PyPI; la [pagina delle garanzie](docs/guarantees.md) (in inglese)
+> elenca cosa è imposto oggi e cosa no.
 
-## Perché Magister
+## Che cos'è, in 30 secondi
 
-- **I gate umani sono strutturali.** Un agente non può saltare un'approvazione.
-- **Motore indipendente dal dominio.** I domini (dati, commerciale, HR) sono *pack* installabili.
-- **Verificabile.** Ogni artefatto registra chi o cosa l'ha prodotto, con quali input e modello, e chi l'ha approvato.
-- **Osservabile.** Tracce, metriche e log OpenTelemetry di default.
-- **AI Act by design.** Supervisione umana, tracciabilità e trasparenza sono parte del motore.
-- **Standard aperti.** MCP per gli strumenti, OpenTelemetry per la telemetria, OpenAPI per l'API, adattatori LLM indipendenti dal modello.
+Descrivi una linea di produzione come dati: stazioni svolte da agenti AI o da strumenti deterministici, e **gate**
+dove decide una persona. Le regole le fa rispettare il motore; non sono prompt che il modello può ignorare.
 
-## Installazione
-
-```bash
-pip install magister
+```
+ingest ─ profile ─ [ GATE ] ─ regole ─ [ GATE ] ─ transform ─ reconcile ─ … ─ [ GATE ] ─ pubblica
+ tool     agente    umano     agente    umano      tool        tool                umano    tool
 ```
 
-## Demo
+- **I gate sono strutturali.** Nulla a valle legge un artefatto che nessun umano ha approvato.
+- **Separazione dei compiti.** Chi avvia non approva; chi modifica non approva la propria modifica.
+- **Andon.** Ferma una run o tutte, a mano o in automatico quando il budget verrebbe superato.
+- **Registro a prova di manomissione.** Catena di hash di ogni passaggio, chiamata al modello e decisione, verificabile con un comando.
+- **Osservabile.** Span e metriche OpenTelemetry.
+- **Orientato all'AI Act.** Le funzioni corrispondono a obblighi di supervisione, registrazione e trasparenza (una mappatura, non una certificazione).
+- **Modulare.** Un motore indipendente dal dominio più pack installabili (dati oggi; commerciale e HR in programma).
 
-Guarda una fabbrica al lavoro in un minuto, offline e senza chiavi API: un modello simulato,
-validatori simulati e dati di vendita sintetici con un errore piazzato apposta.
+## Provalo
 
 ```bash
+git clone https://github.com/ViciusLio/Magister && cd Magister
 pip install -e . -e packs/data
-magister demo data                       # validatore attento: il gate delle regole ferma l'errore
-magister demo data --persona hasty       # l'ispettore lo segnala, la pubblicazione è bloccata
-magister demo data --persona absent      # nessuno decide: la run resta in attesa al gate
-magister demo data --persona rubberstamp # approva tutto: un controllo deterministico la blocca comunque
-magister demo data --chaos               # picco di costo: Andon automatico, il gestore lo rilascia
+magister demo data --persona rubberstamp   # un validatore distratto approva tutto; i dati sbagliati vengono comunque bloccati
 ```
 
-Ogni run stampa una timeline in diretta, scrive un report HTML autonomo e un database di audit
-verificabile con `magister audit verify --db <cartella>/audit.db`. La storia è raccontata in
-[packs/data/README.md](packs/data/README.md) (in inglese).
+Nessuna chiave API, nessun costo: modello simulato e dati di vendita sintetici. Altro in [Getting started](docs/getting-started.md).
 
-## Control Room
+## Mappa della documentazione
 
-Una pagina web dove lavorano le persone, anche dal telefono: i validatori decidono ai gate
-(vedendo esattamente cosa approvano, con il suo hash), i manager seguono i costi e tirano o
-rilasciano l'Andon, gli architetti vedono le linee. In italiano e inglese, tema chiaro e scuro.
+La documentazione è in inglese.
 
-```bash
-pip install -e ".[server]" -e packs/data
-magister serve --hash-token            # stampa un nuovo token e il suo SHA-256 per la configurazione
-magister serve --config server.yaml    # http://127.0.0.1:8000
-```
+| | |
+|---|---|
+| [Concepts](docs/concepts.md) | linea, stazione, gate, artefatto, Andon, ruoli, pack |
+| [Getting started](docs/getting-started.md) | installazione, demo, verifica del registro, comandi |
+| [Guarantees](docs/guarantees.md) | cosa impone il motore e cosa no |
+| [Audit trail](docs/audit.md) | catena di hash, come verificarla, limiti |
+| [Observability](docs/observability.md) | span, metriche, configurazione OpenTelemetry |
+| [AI Act](docs/ai-act.md) | mappatura agli articoli, date, GDPR art. 22 |
+| [Packs](docs/packs.md) | il pack dati e come scriverne uno |
+| [Control Room](docs/control-room.md) | pagina web per validatori e gestori |
+| [FAQ](docs/faq.md) | domande difficili, risposte oneste |
+| [Roadmap](docs/ROADMAP.md) · [ADR](docs/adr/) · [Modello di minaccia](docs/security/threat-model.md) | dove va e perché |
 
-In questa versione lo stato delle run è tenuto in memoria (un riavvio perde le run in corso;
-la traccia di audit resta). Installazione, ruoli, schermate e modello di sicurezza:
-[docs/control-room.md](docs/control-room.md) (in inglese).
+Indice completo: [docs/README.md](docs/README.md).
 
 ## Sviluppo
 
 ```bash
-git clone https://github.com/ViciusLio/Magister && cd Magister
 python -m venv .venv && source .venv/bin/activate
-pip install -e . pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+pip install -e ".[server]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
 ruff check . && mypy && pytest
 ```
 
+Regole per chi contribuisce: [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md).
+
 ## Licenza
 
-Apache-2.0. Vedi [LICENSE](LICENSE). Core e pack di riferimento sono open source; i moduli enterprise sono distribuiti a parte.
+Apache-2.0. Vedi [LICENSE](LICENSE). Il core e i pack di riferimento sono open source; gli eventuali moduli enterprise sono distribuiti a parte.
