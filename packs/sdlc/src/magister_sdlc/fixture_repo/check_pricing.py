@@ -1,21 +1,28 @@
-"""Acceptance checks of SHOP-142, run by the sandbox tool. Exit code 0 means all pass."""
+"""Acceptance checks of SHOP-142.
 
-import sys
-from decimal import Decimal
+The SDLC pack reads `CHECK` as data (ast.literal_eval) and never executes this file. The code
+under test runs in a separate runner process that receives only the inputs; the engine compares
+`str(result)` with `expected`, so the text must match exactly (two decimals). Running this file
+yourself (`python check_pricing.py`) is a convenience for developers, not what the line does.
+"""
 
-from pricing import total_with_discount
+CHECK = {
+    "module": "pricing",
+    "function": "total_with_discount",
+    "argument": "decimal",
+    "cases": [
+        {"input": "99.99", "expected": "99.99"},
+        {"input": "100.00", "expected": "90.00"},  # the reported bug: the threshold is inclusive
+        {"input": "150.00", "expected": "135.00"},
+        {"input": "100.03", "expected": "90.03"},  # rounding to the cent must stay
+    ],
+}
 
-CASES = [
-    ("99.99", "99.99"),
-    ("100.00", "90.00"),  # the reported bug: the threshold is inclusive
-    ("150.00", "135.00"),
-    ("100.03", "90.03"),  # rounding to the cent must stay
-]
+if __name__ == "__main__":
+    from decimal import Decimal
 
-failed = 0
-for given, expected in CASES:
-    got = total_with_discount(Decimal(given))
-    ok = got == Decimal(expected)
-    failed += not ok
-    print(f"{'PASS' if ok else 'FAIL'} total_with_discount({given}) = {got}, expected {expected}")
-sys.exit(1 if failed else 0)
+    from pricing import total_with_discount
+
+    for case in CHECK["cases"]:
+        got = str(total_with_discount(Decimal(case["input"])))
+        print("PASS" if got == case["expected"] else "FAIL", case["input"], got, case["expected"])
