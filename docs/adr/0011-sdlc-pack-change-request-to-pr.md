@@ -1,4 +1,4 @@
-# ADR 0010 — SDLC pack: from change request to pull request under human control
+# ADR 0011 — SDLC pack: from change request to pull request under human control
 
 - Status: **Proposed** (2026-12-04), awaiting Architect approval and a second-model review
   (it runs model-written code in a subprocess and adds an `external` side effect: AGENTS.md).

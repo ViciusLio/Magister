@@ -53,7 +53,7 @@ _SPEC = """```json
 ```"""
 
 _HEAD = (
-    '# SHOP-142: the discount threshold is inclusive.\\n\\nfrom decimal import Decimal\\n\\n'
+    "# SHOP-142: the discount threshold is inclusive.\\n\\nfrom decimal import Decimal\\n\\n"
     'THRESHOLD = Decimal(\\"100.00\\")\\n'
     'RATE = Decimal(\\"0.10\\")\\n\\n\\ndef total_with_discount(amount: Decimal) -> Decimal:\\n'
     "    if amount >= THRESHOLD:\\n"
@@ -73,18 +73,25 @@ def _patch(content: str, why: str) -> str:
 
 
 def script() -> SimulatedLLM:
-    return SimulatedLLM({
-        "spec": [_SPEC],
-        "patch": [
-            _patch(_BROKEN, "Use >= so 100.00 is discounted."),
-            When(_patch(_FIXED, "Inclusive threshold; cent rounding kept as the reviewer asked."),
-                 ["rounding"], section="feedback"),
-        ],
-        "review": [
-            '```json\n{"verdict": "concerns", "notes": ["Rounding to the cent was removed."]}\n```',
-            '```json\n{"verdict": "looks_good", "notes": ["Minimal change, rounding kept."]}\n```',
-        ],
-    })
+    return SimulatedLLM(
+        {
+            "spec": [_SPEC],
+            "patch": [
+                _patch(_BROKEN, "Use >= so 100.00 is discounted."),
+                When(
+                    _patch(
+                        _FIXED, "Inclusive threshold; cent rounding kept as the reviewer asked."
+                    ),
+                    ["rounding"],
+                    section="feedback",
+                ),
+            ],
+            "review": [
+                '```json\n{"verdict": "concerns", "notes": ["Rounding to the cent was removed."]}\n```',
+                '```json\n{"verdict": "looks_good", "notes": ["Minimal change, rounding kept."]}\n```',
+            ],
+        }
+    )
 
 
 @dataclass
@@ -106,8 +113,13 @@ def run_demo(persona: str, root: Path) -> Result:
             shutil.copytree(p, repo, ignore=shutil.ignore_patterns("__pycache__"))
     ws = Workspace(repo=repo, outbox=root / "bitbucket_outbox")
     line = load_line(str(resources.files("magister_sdlc") / "change_request.line.yaml"))
-    engine = Engine(make_handlers(ws), llm=script(), audit_store=MemoryAuditStore(),
-                    clock=SimClock(), people_simulated=True)
+    engine = Engine(
+        make_handlers(ws),
+        llm=script(),
+        audit_store=MemoryAuditStore(),
+        clock=SimClock(),
+        people_simulated=True,
+    )
     run = engine.start(line, triggered_by=STARTER, initial={"ticket": TICKET})
     res = Result(run=run, outbox=ws.outbox)
     rejected_code = False
@@ -117,12 +129,14 @@ def run_demo(persona: str, root: Path) -> Result:
             rejected_code = True
             note = "The patch removes rounding to the cent; keep the quantize."
             res.log.append(f"{VALIDATOR.id} rejects at {gate}: {note}")
-            engine.decide(run, run.pending_gate.id, principal=VALIDATOR,
-                          decision=Decision.REJECT, note=note)
+            engine.decide(
+                run, run.pending_gate.id, principal=VALIDATOR, decision=Decision.REJECT, note=note
+            )
             continue
         res.log.append(f"{VALIDATOR.id} approves at {gate}")
-        engine.decide(run, run.pending_gate.id, principal=VALIDATOR,
-                      decision=Decision.APPROVE, note="ok")
+        engine.decide(
+            run, run.pending_gate.id, principal=VALIDATOR, decision=Decision.APPROVE, note="ok"
+        )
     run.audit.verify()
     return res
 

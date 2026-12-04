@@ -1,10 +1,10 @@
-# SDLC reference line: "Change request to pull request" (ADR 0010).
+# SDLC reference line: "Change request to pull request" (ADR 0011).
 #
 # Engine rules this line relies on:
 # - spec and patch are AI output; each is reviewed by a gate before anything reads it.
 # - sandbox_test runs the approved patch on a throw-away copy of the repository (side effect
 #   `read`: nothing outside the temporary folder changes). It is a subprocess with a timeout and
-#   a stripped environment, NOT an isolation boundary: see ADR 0010 and docs/guarantees.md.
+#   a stripped environment, NOT an isolation boundary: see ADR 0011 and docs/guarantees.md.
 # - review is an AI inspector: advisory only, it informs gate_release and feeds no tool.
 # - change_summary is a deterministic tool: what the PR will contain (files, patch hash, check
 #   results). gate_release reviews that summary, not an AI verdict (ADR 0009 requirement).

@@ -1,4 +1,4 @@
-"""Station handlers of the 'Change request to pull request' line (ADR 0010).
+"""Station handlers of the 'Change request to pull request' line (ADR 0011).
 
 Tools are deterministic Python. Agents ask the model for a structured JSON answer and validate
 it with pydantic before it becomes an artifact. Model output is data: the patch is only ever
@@ -130,19 +130,20 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             feedback="\n".join(ctx.feedback),
         )
         result, _ = complete_structured(
-            ctx.llm, system="You write minimal, correct patches.", prompt=prompt,
+            ctx.llm,
+            system="You write minimal, correct patches.",
+            prompt=prompt,
             parse=_parse(Patch),
         )
         changes = [c.model_dump() for c in result.changes]
         bad = {c["path"] for c in changes} - set(tk["allowed_paths"])
         if bad:
             raise ValueError(f"patch touches files outside the ticket scope: {sorted(bad)}")
-        return {"changes": changes, "rationale": result.rationale,
-                "sha256": patch_sha256(changes)}
+        return {"changes": changes, "rationale": result.rationale, "sha256": patch_sha256(changes)}
 
     def sandbox_test(ctx: StationContext) -> Mapping[str, Any]:
         # A throw-away copy, a stripped environment, a timeout, isolated Python (-I).
-        # This is NOT an isolation boundary (ADR 0010): the approved code runs as this user.
+        # This is NOT an isolation boundary (ADR 0011): the approved code runs as this user.
         p = ctx.inputs["patch"]
         with tempfile.TemporaryDirectory(prefix="magister-sdlc-") as tmp:
             work = Path(tmp) / "repo"
@@ -159,15 +160,17 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             try:
                 proc = subprocess.run(  # noqa: S603 - fixed interpreter, no shell
                     [sys.executable, "-S", script],
-                    cwd=work, capture_output=True, text=True, timeout=SANDBOX_TIMEOUT_S,
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    timeout=SANDBOX_TIMEOUT_S,
                     env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"},
                     check=False,
                 )
                 code, out = proc.returncode, (proc.stdout + proc.stderr)[-4000:]
             except subprocess.TimeoutExpired:
                 code, out = -1, f"timeout after {SANDBOX_TIMEOUT_S}s"
-        return {"passed": code == 0, "exit_code": code, "output": out,
-                "patch_sha256": p["sha256"]}
+        return {"passed": code == 0, "exit_code": code, "output": out, "patch_sha256": p["sha256"]}
 
     def review(ctx: StationContext) -> Mapping[str, Any]:
         prompt = compose_prompt(
@@ -177,7 +180,9 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             'Answer with ```json {"verdict": "looks_good"|"concerns", "notes": []}```'
         )
         result, _ = complete_structured(
-            ctx.llm, system="You review code changes. Advisory only.", prompt=prompt,
+            ctx.llm,
+            system="You review code changes. Advisory only.",
+            prompt=prompt,
             parse=_parse(ReviewNote),
         )
         return {"advisory": True, **result.model_dump()}
@@ -187,12 +192,14 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
         files = []
         for c in p["changes"]:
             before = tk["sources"].get(c["path"], "")
-            files.append({
-                "path": c["path"],
-                "lines_before": len(before.splitlines()),
-                "lines_after": len(c["content"].splitlines()),
-                "sha256": hashlib.sha256(c["content"].encode()).hexdigest(),
-            })
+            files.append(
+                {
+                    "path": c["path"],
+                    "lines_before": len(before.splitlines()),
+                    "lines_after": len(c["content"].splitlines()),
+                    "sha256": hashlib.sha256(c["content"].encode()).hexdigest(),
+                }
+            )
         return {
             "ticket": tk["key"],
             "target": f"bitbucket:pr from magister/{tk['key'].lower()} to main",
