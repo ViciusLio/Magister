@@ -522,12 +522,41 @@ class Engine:
         """The adapter a run started with `llm` would use (the engine's own if None)."""
         return llm if llm is not None else self._llm
 
-    def check_can_start(self, principal: Principal) -> None:
+    def check_can_start(
+        self, principal: Principal, *, real_model: bool = False, line: str | None = None
+    ) -> None:
         """The checks `start` makes on who starts a run, so a host can make them before it
-        prepares anything (raises PermissionDenied)."""
+        prepares anything (raises PermissionDenied).
+
+        `real_model`: the run's model adapter is not simulated, so the run can spend real money.
+        Only managers and architects may start such a run (`start_live_run`, ADR 0010); agents
+        and system principals never can. Those refusals are written, coalesced, to the engine's
+        control chain as `run.start_denied` (the run has no chain yet)."""
         if principal.kind is PrincipalKind.AGENT:
+            if real_model:
+                self._deny_start(principal, "agents cannot start runs", line)
             raise PermissionDenied("agents cannot start runs")
         self._authenticate(principal)
+        if real_model and not principal.has(Permission.START_LIVE_RUN):
+            reason = (
+                "only a manager or an architect can start a run with a real model"
+                if principal.kind is PrincipalKind.HUMAN
+                else "system principals cannot start a run with a real model"
+            )
+            self._deny_start(principal, reason, line)
+            raise PermissionDenied(reason)
+
+    def _deny_start(self, principal: Principal, reason: str, line: str | None) -> None:
+        shown = _clean(line, 80) if isinstance(line, str) else "?"
+        self._record_denial(
+            self.control_log(),
+            "run.start_denied",
+            principal.id,
+            f"{reason}|{shown}",
+            reason=reason,
+            line=shown,
+            real_model=True,
+        )
 
     def _authenticate(self, principal: Principal) -> None:
         """With a directory configured, only registered identities are accepted."""
@@ -555,8 +584,13 @@ class Engine:
         model adapter, and each chain says truthfully what was simulated (ADR 0008).
 
         Refused with `UnboundedSpendError`, before anything is recorded, when the line has AI
-        stations and a real model with no bound on spend (ADR 0007, amended)."""
-        self.check_can_start(triggered_by)
+        stations and a real model with no bound on spend (ADR 0007, amended). A run with a
+        real model needs a manager or an architect as `triggered_by` (ADR 0010)."""
+        adapter = llm if llm is not None else self._llm
+        model_simulated = adapter is None or declares_simulated(adapter)
+        self.check_can_start(
+            triggered_by, real_model=not model_simulated, line=str(getattr(line, "name", "?"))
+        )
         line = LineDef.from_dict(
             line.model_dump()
         )  # never trust an object that may have been altered
@@ -567,8 +601,6 @@ class Engine:
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
-        adapter = llm if llm is not None else self._llm
-        model_simulated = adapter is None or declares_simulated(adapter)
         if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
             _require_spend_bound(adapter, line)
         resolved = _people(simulated, people_simulated)
