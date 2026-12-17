@@ -340,6 +340,7 @@ jobs:
           $out = magister demo sdlc --persona careful 2>&1 | Out-String
           $out
           if ($out -notmatch "POSIX") { throw "expected the POSIX refusal" }
+          exit 0  # the demo itself exits 1 here, by design
 
   demo-codespace:
     # The runbook's Codespace path: the devcontainer's install, the collector and Jaeger from
