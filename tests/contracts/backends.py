@@ -17,6 +17,7 @@ schema as that role, then opens the store as a fresh role that may only SELECT a
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import secrets
 import sqlite3
@@ -93,6 +94,21 @@ def _sqlite(tmp_path: Path) -> Backend:
                 raw("INSERT OR REPLACE INTO audit (run_id, seq, record) VALUES (?, 0, '{}')"),
             ),
         ],
+    )
+
+
+def _anchored_sqlite(tmp_path: Path) -> Backend:
+    """`AnchoredAuditStore` (ADR 0022) is a store too: it must pass the same contract around a
+    durable backend, checkpointing every record to a file anchor."""
+    from magister.anchoring import AnchoredAuditStore, FileAnchorSink
+
+    inner = _sqlite(tmp_path)
+    sink = FileAnchorSink(tmp_path / "anchors.jsonl")
+    return dataclasses.replace(
+        inner,
+        name="anchored-sqlite",
+        _open=lambda: AnchoredAuditStore(inner._open(), sink, every=1),
+        _closers=[],
     )
 
 
@@ -219,6 +235,7 @@ class Entry(NamedTuple):
 REGISTRY: dict[str, Entry] = {
     "memory": Entry(durable=False, build=_memory),
     "sqlite": Entry(durable=True, build=_sqlite),
+    "anchored-sqlite": Entry(durable=True, build=_anchored_sqlite),
     "postgres": Entry(durable=True, build=_postgres),
 }
 ALL = tuple(REGISTRY)
