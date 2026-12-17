@@ -65,17 +65,28 @@ from magister_sdd.handlers import Workspace, make_handlers
 
 ws = Workspace(repo=Path("my-repo"), outbox=Path("releases"), checks=("check_feature.py",))
 engine = Engine(make_handlers(ws), llm=..., audit_store=...)
-run = engine.start(load_line(".../sdd_feature.line.yaml"), triggered_by=..., initial={
-    "request": {"key": "APP-12", "title": "...", "description": "...",
-                "allowed_paths": ["app/rules.py"], "checks": ["check_feature.py"]},
-})
+run = engine.start(
+    load_line(".../sdd_feature.line.yaml"),
+    triggered_by=...,
+    initial={
+        "request": {
+            "key": "APP-12",
+            "title": "...",
+            "description": "...",
+            "allowed_paths": ["app/rules.py"],
+            "checks": ["check_feature.py"],
+        },
+    },
+)
 ```
 
 A check file is data, never executed by the pack:
 
 ```python
 CHECK = {
-    "module": "shipping", "function": "shipping_fee", "argument": "decimal",
+    "module": "shipping",
+    "function": "shipping_fee",
+    "argument": "decimal",
     "cases": [
         {"input": "50.00", "expected": "0.00", "verifies": ["REQ-1.AC-2"]},
     ],
