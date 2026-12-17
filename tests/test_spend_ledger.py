@@ -9,11 +9,18 @@ from pathlib import Path
 import pytest
 
 from magister import AuditLog, SqliteAuditStore, verify_records
+import magister.live.ledger as ledger_module
 from magister.live.ledger import (
     BudgetExceededError,
     Reservation,
     SpendLedger,
     SqliteLedgerStore,
+)
+
+needs_fcntl = pytest.mark.skipif(
+    ledger_module.fcntl is None,
+    reason="crash recovery needs POSIX advisory locks (fcntl); on Windows open reservations "
+    "stay counted instead (see test_without_fcntl_*)",
 )
 
 
@@ -62,6 +69,7 @@ def test_spend_persists_across_restarts(db: Path) -> None:
     again.close()
 
 
+@needs_fcntl
 def test_a_reservation_open_at_a_crash_is_charged_as_worst_case(
     db: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -191,6 +199,7 @@ def _crash_in_a_child(db: Path) -> None:
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
 
 
+@needs_fcntl
 def test_r2_only_owners_that_are_gone_are_recovered(db: Path) -> None:
     alive = SqliteLedgerStore(db)
     held = alive.ledger("groq", 1.0).reserve_attempt(0.3)  # in flight in a live process
@@ -205,6 +214,7 @@ def test_r2_only_owners_that_are_gone_are_recovered(db: Path) -> None:
     alive.close()
 
 
+@needs_fcntl
 def test_r2_a_read_only_store_never_recovers_or_reserves(db: Path) -> None:
     _crash_in_a_child(db)
     viewer = SqliteLedgerStore(db, read_only=True)
@@ -233,6 +243,7 @@ def test_r7_settle_matches_id_and_provider_and_never_twice(db: Path) -> None:
     store.close()
 
 
+@needs_fcntl
 def test_r7_recovered_rows_are_purged(db: Path) -> None:
     for _ in range(5):
         _crash_in_a_child(db)
@@ -299,3 +310,41 @@ def test_r7_a_renamed_provider_is_reported(db: Path, caplog: pytest.LogCaptureFi
         registry = ModelRegistry(config, {}, ledger=db)
     assert "provider oldname has recorded spend but is not in the models config" in caplog.text
     registry.close()
+
+
+# ------------------------------------- hosts without fcntl (Windows): never under-count
+@pytest.fixture
+def no_fcntl(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ledger_module, "fcntl", None)
+
+
+def test_without_fcntl_a_reservation_left_open_stays_counted(db: Path, no_fcntl: None) -> None:
+    """No owner locks, so nothing can prove an owner is gone: nothing is recovered, and the
+    open reservation keeps counting against the cap (over-counting, never under-counting)."""
+    crashed = SqliteLedgerStore(db)
+    crashed.ledger("groq", 1.0).reserve_attempt(0.25)  # the process dies mid-call
+    crashed.close()
+    reopened = SqliteLedgerStore(db)
+    assert reopened.recovered == []
+    assert reopened.spent("groq") == 0
+    assert reopened.reserved("groq") == pytest.approx(0.25)  # still open, still counted
+    ledger = reopened.ledger("groq", 1.0)
+    assert ledger.remaining() == pytest.approx(0.75)  # spent + reserved is what the cap sees
+    ledger.reserve_attempt(0.7)  # 0.25 + 0.7 fits
+    with pytest.raises(BudgetExceededError):
+        ledger.reserve_attempt(0.1)  # 0.25 + 0.7 + 0.1 does not: the open one still counts
+    reopened.close()
+
+
+def test_without_fcntl_no_reservation_is_ever_dropped_by_a_later_writer(
+    db: Path, no_fcntl: None
+) -> None:
+    first = SqliteLedgerStore(db)
+    held = first.ledger("groq", 1.0).reserve_attempt(0.3)
+    second = SqliteLedgerStore(db)  # a second writer must not treat the first as gone
+    assert second.recovered == []
+    assert second.reserved("groq") == pytest.approx(0.3)
+    first.ledger("groq", 1.0).settle_attempt(held, 0.1)  # the live owner settles normally
+    assert second.spent("groq") == pytest.approx(0.1) and second.reserved("groq") == 0
+    second.close()
+    first.close()

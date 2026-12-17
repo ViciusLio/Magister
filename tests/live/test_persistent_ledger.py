@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+import magister.live.ledger as ledger_module
 from magister.cli import main
 from magister.live import ModelRegistry
 from magister.live.adapters import BudgetExceededError
@@ -49,6 +50,11 @@ def test_spend_survives_a_restart_and_the_cap_still_holds(
     again.close()
 
 
+@pytest.mark.skipif(
+    ledger_module.fcntl is None,
+    reason="crash recovery needs POSIX advisory locks (fcntl); not available on Windows, where "
+    "the reservation stays counted instead (tests/test_spend_ledger.py::test_without_fcntl_*)",
+)
 def test_a_call_in_flight_at_a_crash_is_charged_on_recovery(
     tmp_path: Path, fake: FakeProvider, env: Any
 ) -> None:
@@ -61,6 +67,23 @@ def test_a_call_in_flight_at_a_crash_is_charged_on_recovery(
     recovered = SqliteLedgerStore(db)
     assert recovered.spent("fakeai") == pytest.approx(worst)
     recovered.close()
+
+
+def test_without_fcntl_a_call_in_flight_at_a_crash_stays_counted(
+    tmp_path: Path, fake: FakeProvider, env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Windows behaviour: no recovery, but the open reservation keeps counting (never
+    under-counts), so the cap still holds after the crash."""
+    monkeypatch.setattr(ledger_module, "fcntl", None)
+    db = tmp_path / "ledger.db"
+    reg = _registry(tmp_path, fake, env, db)
+    worst = reg.adapter("fakeai").estimate_max_cost_usd(system="s", prompt="p")
+    reg.ledger("fakeai").reserve_attempt(worst)
+    reg.close()  # the process dies before the attempt settles
+    reopened = SqliteLedgerStore(db)
+    assert reopened.recovered == []
+    assert reopened.spent("fakeai") + reopened.reserved("fakeai") == pytest.approx(worst)
+    reopened.close()
 
 
 def test_cli_models_check_and_list_take_a_ledger(

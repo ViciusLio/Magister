@@ -3,6 +3,29 @@
 Magister needs Python 3.10 or later. It is not yet published on PyPI, so install from the
 repository.
 
+## Supported platforms
+
+| Platform | Status |
+|---|---|
+| Linux, macOS | Supported: everything, including the SDLC pack and spend-ledger crash recovery. CI runs on Linux. |
+| Windows | For development of the core and the data pack only. The SDLC pack's acceptance checks and the spend ledger's crash recovery are **not available**. |
+
+On Windows, use WSL, Docker or a GitHub Codespace for anything beyond that. What is missing, and
+what happens instead:
+
+- **SDLC checks.** The checks run model-written code in a child process confined with process
+  groups and rlimits, which only POSIX has. On any other host the runner refuses with
+  `check runs need a POSIX host`; it never runs the code unconfined. So the SDLC line fails at
+  `sandbox_test` on Windows, by design.
+- **Ledger crash recovery.** Recovering the reservations of a crashed process needs POSIX
+  advisory locks (`fcntl`). Without them nothing is recovered, and a reservation left open by a
+  crash keeps counting against the provider's cap: the ledger may over-count, never under-count.
+- **Tests.** On Windows the test suites skip, with a stated reason, what needs POSIX (SDLC line
+  tests, ledger recovery, file permissions and ownership, FIFOs) and, in the data pack, the
+  tests that create symbolic links when the account lacks that privilege (Windows needs
+  Developer Mode or an elevated shell). Skips state their reason; no refusal, gate or
+  security check is relaxed on any platform.
+
 ## 1. Install
 
 ```bash

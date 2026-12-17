@@ -55,6 +55,13 @@ GOOD = ORIGINAL.replace("amount > THRESHOLD", "amount >= THRESHOLD")
 BROKEN = GOOD.replace('.quantize(Decimal("0.01"))', "")
 Hook = Callable[[Engine, Run, str], bool]
 
+# Acceptance checks run in a sandboxed child process (process groups, rlimits): POSIX only by
+# design, and `run_check` refuses any other host (see tests/test_platform_refusal.py).
+posix_only = pytest.mark.skipif(
+    os.name != "posix", reason="SDLC check runs need a POSIX host (Linux/macOS); use WSL or Docker"
+)
+
+
 
 def answer(changes: list[dict[str, str]], why: str = "r") -> str:
     return "```json\n" + json.dumps({"changes": changes, "rationale": why}) + "\n```"
@@ -190,6 +197,7 @@ def test_a_bad_allowed_path_refuses_the_whole_ticket_and_reads_nothing(tmp_path:
 
 
 @pytest.mark.parametrize("kind", ["file", "dir"])
+@posix_only
 def test_symlinks_in_allowed_paths_are_refused(tmp_path: Path, kind: str) -> None:
     repo = fresh(tmp_path)
     outside = tmp_path / "outside"
@@ -229,6 +237,7 @@ def test_check_file_cannot_be_among_the_allowed_paths(tmp_path: Path) -> None:
     assert station == "ticket" and "check file cannot be among" in error
 
 
+@posix_only
 def test_check_file_is_data_and_never_executed(tmp_path: Path) -> None:
     repo = fresh(tmp_path)
     marker = tmp_path / "CHECK_EXECUTED"
@@ -239,6 +248,7 @@ def test_check_file_is_data_and_never_executed(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
+@posix_only
 def test_check_file_is_not_copied_into_the_sandbox(tmp_path: Path) -> None:
     seen = tmp_path / "SEEN"
     code = GOOD + f"\nimport os\nopen({str(seen)!r}, 'w').write(repr(os.listdir('.')))\n"
@@ -259,6 +269,7 @@ def test_check_file_is_not_copied_into_the_sandbox(tmp_path: Path) -> None:
     ],
     ids=["sys-exit-0", "os-exit-0", "eq-always-true", "prints-pass", "no-code"],
 )
+@posix_only
 def test_checks_cannot_pass_without_running(tmp_path: Path, content: str) -> None:
     run, ws = go(tmp_path, content=content)
     assert art(run, "sandbox_test")["passed"] is False
@@ -266,6 +277,7 @@ def test_checks_cannot_pass_without_running(tmp_path: Path, content: str) -> Non
     assert not ws.outbox.exists()
 
 
+@posix_only
 def test_runner_never_receives_expected_values(tmp_path: Path) -> None:
     seen = tmp_path / "REQUEST"
     code = GOOD + (f"\nimport sys\nopen({str(seen)!r}, 'w').write(open(sys.argv[1]).read())\n")
@@ -295,6 +307,7 @@ def test_case_count_must_match(tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------ H6: stale bytecode, copy
+@posix_only
 def test_stale_unchecked_pyc_is_not_used(tmp_path: Path) -> None:
     repo = fresh(tmp_path)
     src = repo / "pricing.py"
@@ -311,6 +324,7 @@ def test_stale_unchecked_pyc_is_not_used(tmp_path: Path) -> None:
     assert not ws.outbox.exists()
 
 
+@posix_only
 def test_copy_skips_specials_keeps_links_and_has_limits(tmp_path: Path) -> None:
     repo = fresh(tmp_path)
     os.mkfifo(repo / "pipe")
@@ -345,6 +359,7 @@ def test_a_repository_over_the_copy_limit_is_refused(tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------ H7: process hygiene
+@posix_only
 def test_timeout_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(checks, "SANDBOX_TIMEOUT_S", 2)
     started = time.monotonic()
@@ -355,6 +370,7 @@ def test_timeout_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert failure(run)[0] == "open_pr" and not ws.outbox.exists()
 
 
+@posix_only
 def test_no_process_outlives_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A grandchild that leaves the process group (setsid) is killed after the check. As a
     normal user RLIMIT_NPROC refuses the fork itself; as root the marker reaper kills it."""
@@ -378,6 +394,7 @@ def test_no_process_outlives_the_check(tmp_path: Path, monkeypatch: pytest.Monke
     assert not ws.outbox.exists()
 
 
+@posix_only
 def test_stdin_is_closed_and_output_is_capped_and_not_kept(tmp_path: Path) -> None:
     code = GOOD + "\nimport sys\nprint('STDIN', repr(sys.stdin.read()))\n"
     run, _ = go(tmp_path / "a", content=code)
@@ -389,6 +406,7 @@ def test_stdin_is_closed_and_output_is_capped_and_not_kept(tmp_path: Path) -> No
     assert result["passed"] is False and result["output_bytes"] <= checks.OUTPUT_LIMIT_BYTES
 
 
+@posix_only
 def test_environment_is_stripped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_PROVIDER_API_KEY", "sk-test-not-a-real-key")
     seen = tmp_path / "ENV"
@@ -470,6 +488,7 @@ def test_ticket_must_be_a_mapping(tmp_path: Path) -> None:
     assert failure(run)[0] == "ticket"
 
 
+@posix_only
 def test_second_run_for_the_same_key_does_not_overwrite(tmp_path: Path) -> None:
     first, ws = go(tmp_path)
     written = (ws.outbox / "SHOP-1.pr.json").read_text()
@@ -506,6 +525,7 @@ def test_check_file_changed_before_the_check_is_refused(tmp_path: Path) -> None:
     )
 
 
+@posix_only
 def test_base_changed_before_release_is_refused(tmp_path: Path) -> None:
     def hook(engine: Engine, run: Run, gate: str) -> bool:
         if gate == "gate_release":
@@ -519,6 +539,7 @@ def test_base_changed_before_release_is_refused(tmp_path: Path) -> None:
     assert not ws.outbox.exists()
 
 
+@posix_only
 def test_base_and_check_identity_are_in_summary_and_pr(tmp_path: Path) -> None:
     run, ws = go(tmp_path)
     tk, summary = art(run, "ticket"), art(run, "change_summary")
@@ -546,6 +567,7 @@ def test_duplicate_paths_are_refused() -> None:
         )
 
 
+@posix_only
 def test_legitimate_human_edit_of_the_patch_ships(tmp_path: Path) -> None:
     edited = [{"path": "pricing.py", "content": GOOD + "# human tweak\n"}]
     run, ws = go(tmp_path, hook=edit("gate_code", "changes", edited))
@@ -590,6 +612,7 @@ def test_patch_must_stay_within_the_approved_spec(tmp_path: Path) -> None:
     assert station == "patch" and "outside the approved spec" in error
 
 
+@posix_only
 def test_repository_module_cannot_shadow_the_standard_library(tmp_path: Path) -> None:
     spec = SPEC.replace('["pricing.py"]', '["pricing.py", "decimal.py"]')
     changes = [
@@ -635,6 +658,7 @@ def test_model_answers_with_extra_fields_or_huge_strings_are_refused(tmp_path: P
 
 
 # ------------------------------------------------------------------ M5: the exact PR
+@posix_only
 def test_edited_pr_payload_at_release_is_refused(tmp_path: Path) -> None:
     first, _ = go(tmp_path / "a")
     tampered = dict(art(first, "change_summary")["pr"], destination_branch="production")
@@ -646,11 +670,13 @@ def test_edited_pr_payload_at_release_is_refused(tmp_path: Path) -> None:
     assert not ws.outbox.exists()
 
 
+@posix_only
 def test_checks_passed_edit_at_release_is_refused(tmp_path: Path) -> None:
     run, ws = go(tmp_path, content=BROKEN, hook=edit("gate_release", "checks_passed", True))
     assert failure(run)[0] == "open_pr" and not ws.outbox.exists()
 
 
+@posix_only
 def test_pr_text_is_sanitised(tmp_path: Path) -> None:
     why = "Fix @alice see [docs](https://evil.example) ![x](https://t.example/p.png) <img src=x> http://a.b/c"
     _, ws = go(tmp_path, ticket(title="Ping @here now"), [{"path": "pricing.py", "content": GOOD}])
@@ -662,6 +688,7 @@ def test_pr_text_is_sanitised(tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------ L4/L6: prompts
+@posix_only
 def test_prompts_delimit_untrusted_data_and_omit_check_output(tmp_path: Path) -> None:
     prompts: list[tuple[str, str]] = []
 
@@ -689,6 +716,7 @@ def test_prompts_delimit_untrusted_data_and_omit_check_output(tmp_path: Path) ->
 
 
 # ------------------------------------------------------------------ L5: demo exit code
+@posix_only
 def test_demo_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert demo.main(["--persona", "careful", "--workdir", str(tmp_path / "c")]) == 0
     assert demo.main(["--persona", "rubberstamp", "--workdir", str(tmp_path / "r")]) == 1
