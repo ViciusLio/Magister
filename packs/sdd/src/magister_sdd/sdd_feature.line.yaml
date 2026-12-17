@@ -1,0 +1,94 @@
+# Governed spec-driven development: "sdd_feature" (ADR 0016).
+#
+# request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [gate_design] ─ tasks ─
+#   [gate_tasks] ─ implement ─ [gate_code] ─ checks ─ traceability ─ [gate_release] ─ publish
+#
+# Engine rules this line relies on:
+# - requirements, design, tasks and implement are AI output; each is reviewed by its own gate
+#   before anything reads it, and no configuration can skip a gate (AGENTS.md, principle 1).
+# - Spec rework: a rejection returns the work to a fixed earlier station with the reviewer's
+#   note (`on_reject`). gate_design and gate_code send it back to the requirements (the spec
+#   was wrong or incomplete), gate_tasks back to the design. Every station after the target
+#   runs again and every gate after it decides again on the new versions. The note reaches the
+#   target agent as feedback; the pack carries it on as `rework_notes` so the later agents see
+#   it too. The engine picks one target per gate: letting the reviewer choose is proposed in
+#   ADR 0016, not implemented.
+# - steering reads the project's steering files (product, tech, structure) and hashes them;
+#   the artifact and its hash are in the audit chain, and agents get the text as data.
+# - checks runs the approved patch against the architect's check files on a throw-away copy,
+#   out of the engine's process; every check case names the acceptance criteria it verifies.
+#   It is declared `external`: it is not an isolation boundary (ADR 0011).
+# - traceability is deterministic: requirement -> criteria -> tasks -> files -> check cases,
+#   coverage, criteria with no check, tasks with no requirement, and the exact release.
+#   gate_release reviews that (ADR 0009).
+# - publish rebuilds the release, refuses any difference from what was approved, and refuses
+#   to publish while the matrix has a blocker (a criterion with no passing check, a failing
+#   check file, a check case or task that traces to nothing), whatever the gates said.
+name: sdd_feature
+version: 1
+budget_usd: 0.05
+separation_of_duties: true
+stations:
+  - id: request
+    kind: tool
+    handler: sdd.request
+    side_effect: read
+  - id: steering
+    kind: tool
+    handler: sdd.steering
+    side_effect: read
+  - id: requirements
+    kind: agent
+    handler: sdd.requirements
+    inputs: [request, steering]
+  - id: gate_requirements
+    kind: gate
+    reviews: [requirements]
+    on_reject: requirements
+    max_retries: 2
+  - id: design
+    kind: agent
+    handler: sdd.design
+    inputs: [request, steering, requirements]
+  - id: gate_design
+    kind: gate
+    reviews: [design]
+    on_reject: requirements
+    max_retries: 2
+  - id: tasks
+    kind: agent
+    handler: sdd.tasks
+    inputs: [request, requirements, design]
+  - id: gate_tasks
+    kind: gate
+    reviews: [tasks]
+    on_reject: design
+    max_retries: 2
+  - id: implement
+    kind: agent
+    handler: sdd.implement
+    inputs: [request, steering, requirements, design, tasks]
+  - id: gate_code
+    kind: gate
+    reviews: [implement]
+    on_reject: requirements
+    max_retries: 2
+  - id: checks
+    kind: tool
+    handler: sdd.checks
+    inputs: [request, requirements, design, tasks, implement]
+    side_effect: external
+  - id: traceability
+    kind: tool
+    handler: sdd.traceability
+    inputs: [request, requirements, design, tasks, implement, checks]
+    side_effect: read
+  - id: gate_release
+    kind: gate
+    reviews: [traceability]
+    on_reject: end
+  - id: publish
+    kind: tool
+    handler: sdd.publish
+    inputs: [request, requirements, design, tasks, implement, checks, traceability]
+    side_effect: external
