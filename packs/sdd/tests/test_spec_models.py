@@ -121,3 +121,22 @@ def test_check_cases_must_name_criterion_ids() -> None:
             parse_traced_check(bad)
     with pytest.raises(ValueError, match="literal"):
         parse_traced_check(b"CHECK = __import__('os').system('true')")
+
+
+def test_use_case_card_follows_the_guided_demo_format() -> None:
+    """docs/packs.md: EN and IT required, at most 600 characters per text, no control chars."""
+    from importlib import resources
+
+    import yaml
+
+    card = yaml.safe_load(
+        (resources.files("magister_sdd") / "magister_usecase.yaml").read_text("utf-8")
+    )
+    assert card["version"] == 1 and card["pack"] == "sdd" and card["lines"] == []
+    assert card["demo"] == "magister demo sdd"
+    for lang in ("en", "it"):
+        texts = card[lang]
+        assert set(texts) >= {"title", "problem", "agents", "humans", "simulated", "watch"}
+        for text in texts.values():
+            assert isinstance(text, str) and 0 < len(text) <= 600
+            assert all(c.isprintable() for c in text)
