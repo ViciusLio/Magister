@@ -145,6 +145,12 @@ Pronto da giudicare: gate, separazione dei compiti, Andon, budget, catena di aud
 verifica, controlli deterministici, Control Room con la demo guidata, i sei pack di riferimento,
 report dei costi (`magister costs report`).
 
+Tieni presente che su un server demo la separazione dei compiti è mostrata, non garantita: i
+token di tutte le persone della demo sono sulla pagina, quindi chi presenta può agire come
+chiunque, e le esecuzioni lì sono segnate come *DEMO run*, mai prova di nulla
+([Guarantees](guarantees.md), punto 10). Il motore fa decidere una persona simulata solo in
+un'esecuzione demo con modello simulato.
+
 Non pronto per lavoro vero: nessuna sandbox per gli handler, nessun single sign-on nativo, stato
 delle esecuzioni in memoria se non attivi la persistenza, archivio Postgres sperimentale,
 artefatti Kubernetes provati solo in CI, provider reali non ancora esercitati, nessuna revisione

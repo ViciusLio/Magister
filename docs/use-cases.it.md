@@ -9,10 +9,7 @@ Questa pagina disegna il perimetro: per ogni caso d'uso, la forma della linea, c
 oggi, cosa è pianificato e cosa è fuori ambito.
 
 "Oggi" vuol dire **su `main`** quando questa pagina è stata scritta (17-12-2026), verificato sul
-codice e su [Garanzie](guarantees.md). I pack ancora in una pull request aperta sono indicati
-con "arriva con la PR #N": la loro descrizione è il mandato da cui vengono costruiti, non
-un'affermazione su codice presente su `main`. Questa pagina viene aggiornata man mano che quelle
-pull request vengono integrate. Le parole meno note sono nel [Glossario](glossary.it.md).
+codice e su [Garanzie](guarantees.md). Le parole meno note sono nel [Glossario](glossary.it.md).
 
 Notazione: `[gate]` è una decisione umana; `(tool)` è codice deterministico; le altre stazioni
 sono agenti o ispettori AI, che possono solo leggere.

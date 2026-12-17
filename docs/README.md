@@ -1,7 +1,7 @@
 # Magister documentation
 
 > Status: beta (0.1.0b1), **not production-ready**. These pages describe what is on `main`
-> today. Work that waits for an open pull request is marked "coming in PR #N"; planned work is
+> today. Planned work is
 > marked as planned and listed in the [roadmap](ROADMAP.md). Pages with an Italian version link
 > to it at the top.
 

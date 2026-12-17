@@ -22,10 +22,8 @@ production is in the [production-readiness checklist](production-readiness.md).
 | PR | ADR | What it would add |
 |---|---|---|
 | [#45](https://github.com/ViciusLio/Magister/pull/45) | none | Line budgets that cover the worst case of a real run, in every pack (work in progress) |
-| [#47](https://github.com/ViciusLio/Magister/pull/47) | none | A test for the HR card in the guided demo |
-| [#49](https://github.com/ViciusLio/Magister/pull/49) | touches 0020 | A simulated person decides only in a demo run with a simulated model |
 
-Nothing in these is on `main` until it merges.
+Nothing in it is on `main` until it merges.
 
 ## Merged on 2026-12-17
 
@@ -62,6 +60,8 @@ Nothing in these is on `main` until it merges.
 | [#43](https://github.com/ViciusLio/Magister/pull/43) | Contract suites for `RunStateStore` and the spend ledger; ledgers settle a reservation once, by id |
 | [#44](https://github.com/ViciusLio/Magister/pull/44) | Per-station model selection (ADR 0023) |
 | [#46](https://github.com/ViciusLio/Magister/pull/46) | Presentation: guided-demo slide, merged PRs, FinOps format /2 numbers |
+| [#47](https://github.com/ViciusLio/Magister/pull/47) | A test that the guided demo finds the HR use-case card |
+| [#49](https://github.com/ViciusLio/Magister/pull/49) | A simulated person decides only in a demo run with a simulated model (engine check) |
 
 Earlier work (2026-12-03 and 2026-12-04, PRs #1 to #12): the engine, the data pack, the Control
 Room, real-model adapters, run provenance, gate binding, live lines and the SDLC pack. The

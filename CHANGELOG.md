@@ -44,11 +44,11 @@ pre-alpha).
   and external anchors (#37); FinOps format /2 (#38); alert on saved runs ended at restart
   (#39); cheaper CI (#40); data live budget from the line's worst case (#41); per-station model
   selection (#44); SDD pack (#21); HR pack (#25); RunStateStore and Ledger contract suites
-  (#43); presentation update with the guided demo (#46).
+  (#43); presentation update with the guided demo (#46); a test for the HR card in the guided
+  demo (#47); a simulated person decides only in a demo run with a simulated model (#49).
 
-Still open, and not part of this release until they merge: line budgets that cover the worst
-case of a real run (#45), a test for the HR card in the guided demo (#47), and a simulated
-person deciding only in a demo run with a simulated model (#49). See the [roadmap](docs/ROADMAP.md#still-open).
+Still open, and not part of this release until it merges: line budgets that cover the worst
+case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Added
 
@@ -194,6 +194,10 @@ person deciding only in a demo run with a simulated model (#49). See the [roadma
 
 ### Fixed
 
+- A simulated person can decide a gate only in a run started as a demo run with a simulated
+  model; the engine refuses it otherwise and records `gate.decision_denied` (before, only the
+  server checked demo mode, so a run restored on a server restarted with `--demo` could take a
+  simulated person). The Control Room console shows the engine's outcome texts in Italian too.
 - Spend ledgers settle a reservation once, by id, for the amount they recorded; an unknown
   reservation is charged what it cost (never silently nothing).
 

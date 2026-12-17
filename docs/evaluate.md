@@ -143,6 +143,11 @@ Ready to judge: gates, separation of duties, the Andon, budgets, the audit chain
 verification, the deterministic checks, the Control Room and its guided demo, the six reference
 packs, cost reports (`magister costs report`).
 
+Keep in mind that on a demo server separation of duties is shown, not provided: every demo
+person's token is on the page, so one presenter can act as anyone, and runs there are marked
+*DEMO run*, never evidence ([Guarantees](guarantees.md), item 10). The engine lets a simulated
+person decide only in a demo run with a simulated model.
+
 Not ready for real work: no sandbox for handlers, no native single sign-on, run state in memory
 unless you turn persistence on, an experimental Postgres store, Kubernetes artefacts tested in
 CI only, real providers not yet exercised, and no legal review of the AI Act mapping. The full

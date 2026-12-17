@@ -9,9 +9,7 @@ each use case, the shape of its line, what is real today, what is planned, and w
 scope.
 
 "Today" means **on `main`** when this page was written (2026-12-17), checked against the code
-and [Guarantees](guarantees.md). Packs still in an open pull request are marked "coming in PR
-#N": their description is the brief they are built from, not a claim about code on `main`. This
-page is updated as those pull requests merge. Words you may not know are in the
+and [Guarantees](guarantees.md). Words you may not know are in the
 [Glossary](glossary.md).
 
 Notation: `[gate]` is a human decision; `(tool)` is deterministic code; other stations are AI
