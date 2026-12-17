@@ -111,8 +111,11 @@ exporters:
       max_elapsed_time: 300s
   prometheus:
     endpoint: 0.0.0.0:8889
-    resource_to_telemetry_conversion:
-      enabled: true
+    translation_strategy: UnderscoreEscapingWithSuffixes
+    # service.name becomes the service_name label (the rules select on it); nothing else from
+    # the resource, so a per-pod attribute cannot multiply the series.
+    resource_constant_labels:
+      included: ["service.name"]
     enable_open_metrics: false
 
 service:
