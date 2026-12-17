@@ -43,8 +43,11 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    SHA-256 digests and passes its principals as the directory; OIDC/SSO is not there yet. Anyone who can
    edit the server config or the Python environment can mint identities.
 3. **Truncation and wholesale rewrite need an external anchor.** Anyone with full write access to the audit
-   database and no key can rebuild a consistent chain. Use `audit_key` and store run heads outside the
-   database (a separate system, WORM storage). External anchoring is planned.
+   database (and the HMAC key, if any) can rebuild a consistent chain. Signed checkpoints published to an
+   anchor the writer cannot rewrite detect both, up to the last checkpoint (ADR 0022, Accepted,
+   `docs/audit-anchoring.md`); records after it stay unanchored. The beta file anchor is only as immutable
+   as where it lives (beta only, not evidence); nothing is anchored by default; the object-storage adapter (S3 Object Lock, Azure immutable blob) and Control Room
+   wiring are not there yet.
 4. **Global Andon and run state are in memory by default.** A restart loses them, and the Control
    Room shows the persisted chains of lost runs as "interrupted", verified without an anchor. With
    `persist_runs` (ADR 0013, Accepted, off by default) they are saved in the database: see "Run-state persistence"
