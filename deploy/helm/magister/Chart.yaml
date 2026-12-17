@@ -1,0 +1,17 @@
+apiVersion: v2
+name: magister
+description: Magister Control Room - gates, audit and monitoring for factories of AI agents under human control
+type: application
+# The chart version moves with the chart; appVersion is the Magister version the default image tag follows.
+version: 0.1.0-beta.1
+appVersion: "0.1.0b1"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/ViciusLio/Magister
+sources:
+  - https://github.com/ViciusLio/Magister
+keywords: [ai-agents, human-in-the-loop, audit, opentelemetry]
+maintainers:
+  - name: Magister contributors
+    url: https://github.com/ViciusLio/Magister
+annotations:
+  category: Beta. SQLite on a volume, one replica. See docs/deploy-production.md for what is missing.
