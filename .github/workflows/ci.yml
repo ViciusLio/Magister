@@ -74,7 +74,7 @@ jobs:
           magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
 
   sdlc-isolation:
-    # The opt-in check boundary of the SDLC pack (ADR 0013): a separate unprivileged OS user
+    # The opt-in check boundary of the SDLC pack (ADR 0014): a separate unprivileged OS user
     # with no network. Sets the boundary up on the runner, then proves it and attacks it.
     # No provider is contacted and no key is used.
     runs-on: ubuntu-latest

@@ -53,7 +53,7 @@ line fingerprint.
 By default the pack refuses live models, because the check runs model-written code as your
 user. On a disposable Linux machine (a GitHub Codespace, a devcontainer, a CI runner) you can
 let checks run as a separate, unprivileged OS user with no network, and then use a real model
-([ADR 0013](../../docs/adr/0013-sdlc-check-isolation-separate-user.md), Proposed).
+([ADR 0014](../../docs/adr/0014-sdlc-check-isolation-separate-user.md), Proposed).
 
 **One-time setup** (as root; re-run after every restart, the firewall rule is not persistent):
 

@@ -11,7 +11,7 @@ so a file in the repository cannot shadow a standard module. Resource limits are
 before any repository code is imported (not with `preexec_fn`, which is unsafe in a threaded
 host such as the Control Room).
 
-Isolated mode (ADR 0013), started through the check boundary as another OS user:
+Isolated mode (ADR 0014), started through the check boundary as another OS user:
 - `_runner.py --isolated STAGE`: the request is read from stdin (then stdin is replaced by
   /dev/null), the report goes to the original stdout, and the code's own stdout and stderr go
   to stderr. A check request copies `STAGE/repo` into a new folder this user owns and runs
@@ -97,7 +97,7 @@ def main() -> None:
     os._exit(0)  # no atexit hooks of the code under test after the report is written
 
 
-# ------------------------------------------------------------------ isolated mode (ADR 0013)
+# ------------------------------------------------------------------ isolated mode (ADR 0014)
 def _denied(action: Callable[[], None]) -> str:
     """'denied: <error>' when the action raised OSError, 'allowed' when it succeeded."""
     try:

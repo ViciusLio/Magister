@@ -11,7 +11,7 @@ outbox standing in for Bitbucket. Personas:
 Every decision is bound to what the person was shown: `seen_sha256` for the content under review
 and `seen_context_sha256` (ADR 0009) for what the side-effect steps after the gate will read.
 
-Opt-in (ADR 0013): `--check-user magister-check` runs the checks as that unprivileged OS user
+Opt-in (ADR 0014): `--check-user magister-check` runs the checks as that unprivileged OS user
 after proving the boundary, and `--live --provider NAME` (which requires `--check-user`) uses
 a real model from `magister.models.yaml` with a low budget. The gates, the personas and the
 refusals are the same: rubberstamp still cannot open a PR for a failing patch.
@@ -234,7 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--check-user",
         metavar="USER",
         help="run checks as this unprivileged OS user after proving the boundary (Linux, "
-        "one-time setup: packs/sdlc/scripts/setup-check-user.sh; ADR 0013)",
+        "one-time setup: packs/sdlc/scripts/setup-check-user.sh; ADR 0014)",
     )
     ap.add_argument(
         "--allow-check-network",
@@ -339,7 +339,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "  What stopped it: the checks ran as a separate OS user and were judged by the\n"
             "  engine, and open_pr refuses failed checks whatever the gates said. The boundary\n"
             "  keeps the patch away from your keys and files; it does not stop a patch from\n"
-            "  hard-coding the cases: only a person reading the code at gate_code does (ADR 0013)."
+            "  hard-coding the cases: only a person reading the code at gate_code does (ADR 0014)."
         )
     elif args.persona == "rubberstamp":
         print(

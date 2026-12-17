@@ -97,7 +97,7 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     the expected text in a process that did not know them, nothing more; a malicious patch is
     stopped only by the person at `gate_code`.
 
-    **Opt-in separate-user boundary (ADR 0013, Proposed), Linux only.** With
+    **Opt-in separate-user boundary (ADR 0014, Proposed), Linux only.** With
     `Workspace.isolation = SeparateUser(...)` (`magister demo sdlc --check-user magister-check`)
     the runner runs as a dedicated unprivileged user through `sudo -n -u`, with an empty
     environment, on a copy it owns, with no IP network (a per-user `iptables`/`ip6tables` reject

@@ -9,7 +9,7 @@ this run's nonce with one result per case, every result equals the expected text
 runner exited 0. An exit code alone never counts.
 
 By default this is *not* an isolation boundary: the runner runs as the engine's user (see
-docs/guarantees.md, "SDLC pack"). With a `SeparateUser` boundary (opt-in, ADR 0013) the runner
+docs/guarantees.md, "SDLC pack"). With a `SeparateUser` boundary (opt-in, ADR 0014) the runner
 is launched as another unprivileged OS user through `isolation.launch`; the judging is the same.
 """
 
@@ -144,7 +144,7 @@ def _request(nonce: str, spec: CheckSpec) -> dict[str, Any]:
 
 def run_check(work: Path, spec: CheckSpec, boundary: SeparateUser | None = None) -> dict[str, Any]:
     """Run the cases against the code in `work` in a separate process and compare here.
-    With `boundary`, the process runs as the boundary's OS user (ADR 0013)."""
+    With `boundary`, the process runs as the boundary's OS user (ADR 0014)."""
     if os.name != "posix" or not hasattr(os, "killpg"):
         raise UnsafePathError("check runs need a POSIX host (process groups, rlimits)")
     if boundary is not None:

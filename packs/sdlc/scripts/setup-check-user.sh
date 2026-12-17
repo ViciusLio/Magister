@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup of the SDLC check boundary (ADR 0013), for a disposable Linux machine such as
+# One-time setup of the SDLC check boundary (ADR 0014), for a disposable Linux machine such as
 # a GitHub Codespace, a devcontainer or a CI runner. Run as root:
 #
 #   sudo bash packs/sdlc/scripts/setup-check-user.sh "$(id -un)"

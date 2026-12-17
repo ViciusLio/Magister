@@ -17,7 +17,7 @@ What a run binds, end to end:
 
 Live models are refused by default: the check runs model-written code as the engine's user,
 which is not an isolation boundary (docs/guarantees.md, "SDLC pack"). With the opt-in
-`Workspace.isolation` (ADR 0013) the check runs as a separate unprivileged OS user; `ticket`
+`Workspace.isolation` (ADR 0014) the check runs as a separate unprivileged OS user; `ticket`
 proves that boundary before any model call and `sandbox_test` proves it again before every
 check run. A live model is accepted only by stations that see a passing proof.
 """
@@ -177,7 +177,7 @@ def _require_model_allowed(reply: LLMResponse, proof: Any) -> None:
         raise _refuse(
             "this line runs model-written code on the host and accepts only the simulated "
             "model unless the checks run behind a proven isolation boundary (ADR 0011, "
-            "ADR 0013: Workspace.isolation, magister demo sdlc --check-user)"
+            "ADR 0014: Workspace.isolation, magister demo sdlc --check-user)"
         )
     if proof.get("passed") is not True or proof.get("boundary") != "separate_user":
         raise _refuse("the check isolation boundary was not proven; a live model is refused")
@@ -248,7 +248,7 @@ class Workspace:
     outbox: Path
     checks: tuple[str, ...] = DEFAULT_CHECKS
     copy_limits: CopyLimits = field(default_factory=CopyLimits)
-    # Opt-in check boundary (ADR 0013). None: checks run as the engine's user (ADR 0011) and
+    # Opt-in check boundary (ADR 0014). None: checks run as the engine's user (ADR 0011) and
     # live models are refused.
     isolation: SeparateUser | None = None
 
@@ -363,7 +363,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
     def sandbox_test(ctx: StationContext) -> Mapping[str, Any]:
         # Out of the engine's process, on a throw-away copy, with limits. By default NOT an
         # isolation boundary (ADR 0011, docs/guarantees.md): the approved code runs as this
-        # user. With ws.isolation it runs as the check user, after a fresh proof (ADR 0013).
+        # user. With ws.isolation it runs as the check user, after a fresh proof (ADR 0014).
         tk, sp, p = ctx.inputs["ticket"], ctx.inputs["spec"], ctx.inputs["patch"]
         if ws.isolation is not None and tk.get("isolation") is None:
             raise _refuse("the run started without the isolation proof")

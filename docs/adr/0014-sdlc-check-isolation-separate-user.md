@@ -1,4 +1,4 @@
-# ADR 0013 — SDLC checks behind a proven separate-user boundary on Linux
+# ADR 0014 — SDLC checks behind a proven separate-user boundary on Linux
 
 - Status: **Proposed** (2026-12-17), awaiting the Architect's decision. Security-related: it
   needs a second-model adversarial review before acceptance (AGENTS.md).
@@ -6,8 +6,8 @@
 - Depends on: ADR 0007 (live adapters, budget), ADR 0011 (SDLC pack, Proposed), ADR 0012
   (implementation language and process boundaries, Proposed, branch
   `docs/adr-0012-language`; its migration step 1 is "isolated runner for the SDLC check only")
-- Number: 0013 was the next free number on `main` and the open branches on 2026-12-17; other
-  sessions working in parallel may take it too, so this ADR may be renumbered at merge.
+- Number: written as 0013 and renumbered to 0014 on 2026-12-17, because ADR 0013 is the
+  persistent run state ADR (PR #18).
 
 ## Context
 ADR 0011 refuses live models in the SDLC pack because `sandbox_test` runs model-written code

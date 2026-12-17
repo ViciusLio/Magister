@@ -1,4 +1,4 @@
-"""The opt-in check boundary of the SDLC pack (ADR 0013).
+"""The opt-in check boundary of the SDLC pack (ADR 0014).
 
 Two groups:
 - tests that run on any Linux host and need no setup: the self-test detects a missing

@@ -1,4 +1,4 @@
-"""Check isolation boundary of the SDLC pack: a separate unprivileged OS user (ADR 0013).
+"""Check isolation boundary of the SDLC pack: a separate unprivileged OS user (ADR 0014).
 
 Opt-in. Without it, checks run as the engine's user exactly as ADR 0011 describes, and the
 pack refuses live models. With `SeparateUser("magister-check")` the check runner is started
@@ -17,7 +17,7 @@ accepts a live model only with a passing proof, taken at the start of the run (`
 again before every check run (`sandbox_test`); both are stored in the station's artifact.
 Fail closed: any doubt (no user, no sudo, a readable file, an open socket) fails the proof.
 
-Linux only. Residual risks are listed in ADR 0013.
+Linux only. Residual risks are listed in ADR 0014.
 """
 
 from __future__ import annotations
