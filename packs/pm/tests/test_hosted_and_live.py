@@ -62,7 +62,10 @@ class FakeModel:
         generate(tmp / "probe")
         script = build_script(tmp / "probe")
         self.answers: dict[str, list[str]] = {
-            station: [e.answer if isinstance(e, When) else str(e) for e in entries]
+            station: [
+                e.answer if isinstance(e, When) else e[0].answer if isinstance(e, tuple) else str(e)
+                for e in entries
+            ]
             for station, entries in script.items()
         }
         self.invalid_first = set(invalid_first)
@@ -167,7 +170,9 @@ def test_live_budget_stops_before_any_call(
     monkeypatch.setenv("FAKE_KEY", KEY)
     out = tmp_path / "run"
     argv = ["--live", "--provider", "fakeai", "--models", str(config(tmp_path, fake))]
-    assert demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"]) == 0
+    assert (
+        demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"]) == 3
+    )  # stopped by the Andon: not success
     assert fake.requests == []
 
 
@@ -210,3 +215,30 @@ def test_your_own_export_needs_a_live_model_and_is_validated(
     generate(mine)
     assert demo.main([*argv, "--inbox", str(mine), "--out", str(tmp_path / "ok")]) == 0
     assert "32 tickets read from" in capsys.readouterr().out
+
+
+def test_live_default_budget_is_the_lines_worst_case(
+    tmp_path: Path,
+    fake: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from magister_pm.budget import max_model_calls
+    from magister_pm.scenario import load_line
+
+    # 3 agents x up to 3 runs (gate retries) x 2 asks (grounding re-ask) x 2 (one JSON repair)
+    assert max_model_calls(load_line(), 1) == 36 and max_model_calls(load_line(), 0) == 18
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    unpriced = tmp_path / "m.yaml"  # no prices: every call is charged its cap, 0.05 USD
+    unpriced.write_text(
+        f"providers:\n  fakeai:\n    kind: openai\n    base_url: {fake.url}\n"
+        "    api_key_env: FAKE_KEY\n    model: fake-live\n",
+        encoding="utf-8",
+    )
+    argv = ["--live", "--provider", "fakeai", "--models", str(unpriced)]
+    assert demo.main([*argv, "--out", str(tmp_path / "run")]) == 0
+    out = capsys.readouterr().out
+    assert "worst case for this line: $1.8000 (36 model calls x $0.0500 each at most)" in out
+    assert "run budget $1.8001" in out
+    with pytest.raises(SystemExit):
+        demo.main(["--budget-usd", "1"])  # --budget-usd needs --live

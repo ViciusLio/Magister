@@ -61,3 +61,17 @@ class BudgetAware(Protocol):
     ) -> LLMResponse:
         """`complete`, starting no attempt whose worst case would exceed `max_cost_usd`."""
         ...
+
+
+@runtime_checkable
+class ModelRouting(Protocol):
+    """Optional: an adapter that hands out one adapter per model choice (ADR 0023).
+
+    The engine asks it for the adapter of each AI station that names a `model` or
+    `max_tokens` (its own or the line's default). The adapter returned is a full adapter in
+    its own right: the budget worst case, the provider cap and the `llm.call` record all come
+    from it, so they use that station's model price and max tokens. `model=None` means the
+    router's default model; `max_tokens=None` the provider's configured limit.
+    """
+
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter: ...

@@ -46,7 +46,7 @@ def test_live_demo_runs_the_line_with_a_real_adapter(
     # ADR 0008: real spend is never flagged as a simulation; the people are personas.
     assert not any(r["simulated"] for r in rows)
     assert rows[0]["data"]["model_simulated"] is False
-    assert rows[0]["data"]["budget_usd"] == demo.LIVE_BUDGET_USD
+    assert rows[0]["data"]["budget_usd"] > 0  # the computed worst case
     # a live model asks its own questions: the careful persona accepts every assumption
     edit = next(r for r in rows if r["type"] == "gate.decided" and r["data"]["decision"] == "edit")
     assert edit["data"]["note"].startswith("Accepted the assumptions of Q1")
@@ -60,7 +60,8 @@ def test_live_budget_stops_before_any_call(
 ) -> None:
     monkeypatch.setenv("FAKE_KEY", KEY)
     argv = ["--live", "--provider", "fakeai", "--models", str(models_config(tmp_path, fake))]
-    assert demo.main([*argv, "--workdir", str(tmp_path / "r"), "--budget-usd", "0.001"]) == 0
+    code = demo.main([*argv, "--workdir", str(tmp_path / "r"), "--budget-usd", "0.001"])
+    assert code == demo.EXIT_STOPPED  # stopped is not success
     assert fake.requests == []
     pulled = [r for r in _rows(tmp_path / "r" / "audit.db") if r["type"] == "andon.pulled"]
     assert pulled and pulled[0]["data"]["reason"] == "budget_exceeded"
@@ -190,3 +191,47 @@ def test_people_run_the_line_in_the_control_room(client: Any, line: str) -> None
     assert list(workspace.rglob("SHOP-311.spec.md"))
     verify = http.get(f"/api/v1/runs/{rid}/audit/verify", headers=bearer("marco")).json()
     assert verify["ok"] and verify["sealed"]
+
+
+# A provider without prices, as in docs/demo.md: every call is charged its cap (0.05 USD).
+UNPRICED = (
+    "providers:\n  fakeai:\n    kind: openai\n    base_url: {url}\n"
+    "    api_key_env: FAKE_KEY\n    model: fake-live\n    budget_usd: 1.00\n"
+)
+
+
+def test_worst_case_is_computed_from_the_line(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    from magister_spec.budget import max_model_calls
+
+    line = demo.line_definition()
+    # three agents, each re-run at most twice by its own gate, each run with one repair
+    assert max_model_calls(line, 0) == 9 and max_model_calls(line, 1) == 18
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    models = tmp_path / "m.yaml"
+    models.write_text(UNPRICED.format(url=fake.url), encoding="utf-8")
+    code = demo.main(["--live", "--provider", "fakeai", "--models", str(models),
+                      "--workdir", str(tmp_path / "w")])  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 0, out  # the default budget covers the whole run
+    assert "worst case for this line: $0.9000 (18 model calls x $0.0500 each at most)" in out
+    assert _rows(tmp_path / "w" / "audit.db")[0]["data"]["budget_usd"] == 0.9001
+
+
+def test_a_budget_below_the_worst_case_stops_with_exit_3(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The case from the demo runbook: 0.10 USD with 0.05 USD per call stops after 2 calls."""
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    models = tmp_path / "m.yaml"
+    models.write_text(UNPRICED.format(url=fake.url), encoding="utf-8")
+    code = demo.main(["--live", "--provider", "fakeai", "--models", str(models),
+                      "--budget-usd", "0.10", "--workdir", str(tmp_path / "w")])  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == demo.EXIT_STOPPED == 3
+    assert "below the worst case" in out and "budget_exceeded" in out
+    assert len(fake.requests) == 2  # clarify and its repair; spec would exceed the budget
+    assert not (tmp_path / "w" / "outbox").exists()

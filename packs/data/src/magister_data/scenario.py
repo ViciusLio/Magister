@@ -53,14 +53,27 @@ def load_line() -> LineDef:
 
 
 def _entry(raw: object) -> ScriptEntry:
+    """A script entry: text; `when_prompt_contains` (every fragment must be in the prompt);
+    or `when_prompt_contains_any` (any one fragment is enough: one alternative per fragment,
+    for example the same reviewer's note written in English or Italian)."""
     if isinstance(raw, str):
         return raw
-    if isinstance(raw, dict) and {"when_prompt_contains", "answer"} <= set(raw) <= {
+    keys = set(raw) if isinstance(raw, dict) else set()
+    if isinstance(raw, dict) and {"when_prompt_contains", "answer"} <= keys <= {
         "when_prompt_contains",
         "answer",
         "section",
     }:
         return When(raw["answer"], raw["when_prompt_contains"], section=raw.get("section"))
+    if isinstance(raw, dict) and {"when_prompt_contains_any", "answer"} <= keys <= {
+        "when_prompt_contains_any",
+        "answer",
+        "section",
+    }:
+        fragments = raw["when_prompt_contains_any"]
+        if not isinstance(fragments, list) or not fragments:
+            raise ValueError("when_prompt_contains_any needs a non-empty list of fragments")
+        return tuple(When(raw["answer"], [f], section=raw.get("section")) for f in fragments)
     raise ValueError(f"invalid script entry: {raw!r}")
 
 
@@ -83,14 +96,35 @@ class CostSpike:
         self.fired = False
 
     def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        return self._complete(self._inner, system, prompt, station_id)
+
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter:
+        """A station that names a model (ADR 0023) keeps the spike: same switch, same price."""
+        return _RoutedSpike(self, self._inner.routed(model=model, max_tokens=max_tokens))
+
+    def _complete(
+        self, target: LLMAdapter, system: str, prompt: str, station_id: str
+    ) -> LLMResponse:
         if self.fired or station_id != self._station:
-            return self._inner.complete(system=system, prompt=prompt, station_id=station_id)
+            return target.complete(system=system, prompt=prompt, station_id=station_id)
         self.fired = True
         self._inner.cost_multiplier = self._factor
         try:
-            return self._inner.complete(system=system, prompt=prompt, station_id=station_id)
+            return target.complete(system=system, prompt=prompt, station_id=station_id)
         finally:
             self._inner.cost_multiplier = 1.0
+
+
+class _RoutedSpike:
+    provider = "simulated"
+    simulated = True
+
+    def __init__(self, spike: CostSpike, target: LLMAdapter) -> None:
+        self._spike = spike
+        self._target = target
+
+    def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        return self._spike._complete(self._target, system, prompt, station_id)
 
 
 class ObservedAuditStore:
@@ -109,6 +143,9 @@ class ObservedAuditStore:
 
     def run_ids(self) -> list[str]:
         return self._inner.run_ids()
+
+
+EXIT_STOPPED = 3  # the Andon stopped the run (budget, provider cap or a person)
 
 
 @dataclass(frozen=True)
@@ -242,10 +279,16 @@ class ScenarioResult:
 
     @property
     def exit_code(self) -> int:
+        """0 as expected / published; 1 failed, rejected or the audit chain failed; 3 the Andon
+        stopped the run (budget, provider cap or a person). 2 (the live model could not be set
+        up) comes from the command, before any run. Simulated runs: 0 when the persona's story
+        ended as scripted, refusals included."""
         if not self.audit_ok:
-            return 2
-        if self.live:  # a real model need not follow the script: only a failed run is an error
-            return 1 if self.status is RunStatus.FAILED else 0
+            return 1
+        if self.status is RunStatus.STOPPED:
+            return EXIT_STOPPED
+        if self.live:  # a real model need not follow the script
+            return 0 if self.status in (RunStatus.COMPLETED, RunStatus.AWAITING_GATE) else 1
         return 0 if self.as_expected else 1
 
 

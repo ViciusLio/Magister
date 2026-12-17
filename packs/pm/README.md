@@ -53,12 +53,19 @@ Every run writes `audit.db`: `magister audit verify --db <folder>/audit.db`.
 ```bash
 pip install -e ".[live]" -e packs/pm
 magister models --models magister.models.example.yaml list      # see docs/models.md
-magister demo pm --live --provider anthropic --budget-usd 0.15
+magister demo pm --live --provider anthropic
 ```
 
 You bring your own key (an environment variable named in the models file; it never reaches the
-audit chain or the output). The run budget defaults to **$0.15**; the provider's own cap also
-applies, and the simulated manager never grants extra budget on a live run. Agents send the JSON
+audit chain or the output). The run budget defaults to **the line's worst case** with your
+model, printed at start (`worst case for this line: $X`): 3 agents x up to 3 runs (gate
+retries) x 2 asks (the grounding re-ask) x 2 (one JSON repair) = 36 calls, times the most one
+call can be charged ($1.80 for a provider without prices, charged $0.05 per call; with prices
+the per-call bound assumes prompts up to 200,000 characters, and the engine still stops a run
+before any call that would exceed the budget). A run stopped by the Andon exits 3. With an
+unpriced config, set the provider's cap (`budget_usd` in the models file) to at least $1.80,
+or add prices: a lower cap stops the run (exit 3) by design. The
+provider's own cap also applies, and the simulated manager never grants extra budget on a live run. Agents send the JSON
 Schema of the answer, may ask the model to repair invalid JSON once, and, if the preview found
 ungrounded statements, re-ask once with the findings. The people are still personas
 (`people_simulated: true`); a real model need not repeat the planted mistakes. A live run costs
@@ -163,8 +170,11 @@ conteggio sbagliato, un ticket inesistente, un numero senza fonte, voci RAID sen
 fondata. `rubberstamp` approva tutto senza leggere: `grounding_check` ferma comunque la linea e
 `outbox/` resta vuota.
 
-**Con un modello vero:** `magister demo pm --live --provider NOME --budget-usd 0.15`, con la tua
-chiave (variabile d'ambiente indicata nel file dei modelli) e un budget basso (default 0,15 $).
+**Con un modello vero:** `magister demo pm --live --provider NOME`, con la tua chiave (variabile
+d'ambiente indicata nel file dei modelli); il budget di default è il caso peggiore della linea,
+stampato all'avvio. Un run fermato dall'Andon esce con 3. Senza prezzi nel file dei modelli
+il tetto del provider (`budget_usd`) deve essere almeno 1,80 USD, oppure aggiungi i prezzi:
+un tetto più basso ferma il run (uscita 3), per progetto.
 Le persone restano simulate.
 
 **Il tuo export Jira:** una cartella con `project.json`, `issues.json` oppure `issues.csv`

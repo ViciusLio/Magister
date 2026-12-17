@@ -23,6 +23,7 @@ OBS = ROOT / "deploy" / "observability"
 APP = {
     "magister_runs_started_total",
     "magister_runs_ended_total",
+    "magister_runs_restored_total",
     "magister_gate_decisions_total",
     "magister_andon_pulled_total",
     "magister_llm_cost_USD_total",
