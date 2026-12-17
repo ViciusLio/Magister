@@ -83,8 +83,8 @@ jobs:
           F="otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz"
           B="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_VERSION}"
           curl -fsSLO "${B}/${F}"
-          curl -fsSLO "${B}/opentelemetry-collector-releases_otelcol-contrib_checksums.txt"
-          grep " ${F}\$" opentelemetry-collector-releases_otelcol-contrib_checksums.txt | sha256sum -c -
+          curl -fsSLO "${B}/${F}.sha256"
+          echo "$(cut -d' ' -f1 "${F}.sha256")  ${F}" | sha256sum -c -
           tar -xzf "${F}" otelcol-contrib
           cp otelcol-contrib "$RUNNER_TEMP/bin/"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
