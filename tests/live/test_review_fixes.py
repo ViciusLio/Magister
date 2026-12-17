@@ -367,7 +367,10 @@ def test_l1_models_check_continues_after_a_failure(
 
 def test_l1_models_path_is_a_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["models", "--models", str(tmp_path), "list"]) == 2
-    assert "not a regular file" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    # POSIX opens a directory and the fstat check refuses it; Windows refuses the open itself
+    # (PermissionError). Either way the path is refused, with exit code 2 and a clear message.
+    assert ("not a regular file" if os.name == "posix" else "cannot open models config") in err
 
 
 # ---------------------------------------------------------------- informational
