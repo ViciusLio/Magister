@@ -3,13 +3,37 @@ name: Spec pack
 # The magister-spec pack (packs/spec): lint, strict types, tests, the demo on Linux and Windows,
 # the live path and the Control Room against local fakes (no network to any provider, no keys).
 
+# Cost control (docs/ci-cost.md): runs only when the pack, the core or the build inputs change
+# (a documentation-only pull request skips it; none of these checks is a required status check,
+# so a workflow that does not start blocks nothing); a new push cancels the pull request's
+# earlier run; pull requests test the lowest and highest Python, main and the nightly run all.
+
 on:
   push:
     branches: [main]
+    paths:
+      - "packs/spec/**"
+      - "src/**"
+      - "pyproject.toml"
+      - ".github/workflows/spec-pack.yml"
+      - ".github/actions/setup-python-cached/**"
   pull_request:
+    paths:
+      - "packs/spec/**"
+      - "src/**"
+      - "pyproject.toml"
+      - ".github/workflows/spec-pack.yml"
+      - ".github/actions/setup-python-cached/**"
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: spec-pack-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The pack declares magister>=0.1.0b1,<0.2. Until the core in this repository carries that
 # version, the pack is installed with --no-deps against the checked-out core (its other
@@ -22,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.10", "3.13"]' || '["3.10", "3.11", "3.12", "3.13"]') }}
         include:
           - os: windows-latest
             python-version: "3.12"
@@ -31,7 +55,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install (core with the live extra, then the pack)
@@ -72,7 +96,7 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the server and live extras
@@ -90,7 +114,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: "3.12"
       - run: python -m pip install build twine
