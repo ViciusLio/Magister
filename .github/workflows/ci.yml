@@ -1,23 +1,70 @@
 name: CI
 
+# Cost control (see docs/ci-cost.md for the reasoning and the measurements):
+#   - a new push to a pull request cancels the run still going for it (main and tags never are);
+#   - a "changes" job classifies the files: a documentation-only pull request runs only that job
+#     (the Docs links workflow checks the links). Every other job is skipped with `if:`, not
+#     filtered out by `paths:`, so a skipped job still counts as passed if it is ever required;
+#   - pull requests test the lowest and the highest Python; main, the nightly run and a manual
+#     run test every version;
+#   - pip downloads and the Playwright browser are cached.
+
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+      readme: ${{ steps.scope.outputs.readme }}
+      images: ${{ steps.scope.outputs.images }}
+      python-versions: ${{ steps.scope.outputs.python-versions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the merge of the pull request into the current base: HEAD^1 is that base
+            git diff --name-only HEAD^1 HEAD | python .github/scripts/ci_scope.py >> "$GITHUB_OUTPUT"
+            echo 'python-versions=["3.10", "3.13"]' >> "$GITHUB_OUTPUT"
+          else
+            # main, nightly, manual: everything, every version
+            echo code=true >> "$GITHUB_OUTPUT"
+            echo readme=true >> "$GITHUB_OUTPUT"
+            echo images=true >> "$GITHUB_OUTPUT"
+            echo 'python-versions=["3.10", "3.11", "3.12", "3.13"]' >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ${{ fromJSON(needs.changes.outputs.python-versions) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
@@ -81,6 +128,8 @@ jobs:
           magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
 
   sdlc-isolation:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # The opt-in check boundary of the SDLC pack (ADR 0014): a separate unprivileged OS user
     # with no network. Sets the boundary up on the runner, then proves it and attacks it.
     # No provider is contacted and no key is used.
@@ -91,7 +140,7 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the live extra
@@ -137,6 +186,8 @@ jobs:
           ! grep -q "$GROQ_API_KEY" "$RUNNER_TEMP/live.txt"
 
   live:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # Real-model adapters (ADR 0007), tested against a local fake HTTP server only: no network
     # to any provider and no keys in CI.
     runs-on: ubuntu-latest
@@ -146,7 +197,7 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the live extra
@@ -167,6 +218,8 @@ jobs:
           ! grep -q "$GROQ_API_KEY" "$RUNNER_TEMP/list.txt"
 
   server:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -174,13 +227,29 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the server extra
         run: python -m pip install -e ".[server]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx playwright
+      - name: Playwright version (the cache key)
+        id: pw
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Chromium download
+        id: pwcache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - name: Headless Chromium for the browser test
-        run: python -m playwright install --with-deps chromium
+        # the browser comes from the cache when the version matches; the system libraries are
+        # installed every time (they are apt packages on a fresh runner)
+        run: |
+          if [ "${{ steps.pwcache.outputs.cache-hit }}" = true ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
       - name: Type check (core, server, tests)
         run: mypy
       - name: Test (core and server, including the browser XSS check)
@@ -201,10 +270,13 @@ jobs:
           kill %1
 
   build:
+    # also when only a README changed: twine check --strict reads it as the long description
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.readme == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: "3.12"
       - run: python -m pip install build twine packaging
@@ -219,6 +291,8 @@ jobs:
         run: bash .github/scripts/smoke-wheels.sh dist
 
   demo-stack:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     # The Docker Compose demo (docs/demo.md): build the image, run both use cases in it with
     # simulated models (no keys, no network to any provider), start the stack and check the
     # Control Room, the live-model opt-in and the trace pipeline.
@@ -322,6 +396,8 @@ jobs:
         run: docker compose down -v
 
   demo-windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # The runbook's Windows path (docs/demo.md), in Windows PowerShell 5.1 as presenters use it:
     # use case 1 simulated, audit verify, the Control Room from deploy/magister_demo.py, the
     # budget stop before any call (against a provider that cannot be reached: nothing is sent),
@@ -333,7 +409,7 @@ jobs:
         shell: powershell
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: "3.12"
       - name: 5-minute setup
@@ -426,6 +502,8 @@ jobs:
           exit 0  # the demo itself exits 1 here, by design
 
   demo-codespace:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     # The runbook's Codespace path: the devcontainer's install, the collector and Jaeger from
     # deploy/compose.yaml, the SDLC demo started with an empty environment, traces in Jaeger.
     runs-on: ubuntu-latest
@@ -434,7 +512,7 @@ jobs:
       COMPOSE_FILE: deploy/compose.yaml
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: "3.12"
       - name: Install as the devcontainer's postCreateCommand
@@ -471,6 +549,8 @@ jobs:
         run: docker compose down -v
 
   devcontainer:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     # Builds .devcontainer/devcontainer.json (what a Codespace starts from) and runs the SDLC
     # demo inside it.
     runs-on: ubuntu-latest

@@ -182,3 +182,30 @@ def test_audit_of_a_live_run_verifies(
 def test_live_demo_refuses_non_finite_budgets(budget: str) -> None:
     with pytest.raises(SystemExit):
         demo.main(["--live", "--provider", "x", "--budget-usd", budget])
+
+
+def test_live_default_budget_is_the_lines_worst_case(
+    tmp_path: Path,
+    fake: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from magister_data.budget import max_model_calls
+    from magister_data.scenario import load_line
+
+    # 4 agents; propose_rules and generate_tests can re-run twice (gate_rules retries); x 2 repair
+    assert max_model_calls(load_line(), 1) == 12 and max_model_calls(load_line(), 0) == 6
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    unpriced = tmp_path / "m.yaml"  # no prices: every call is charged its cap, 0.05 USD
+    unpriced.write_text(
+        f"providers:\n  fakeai:\n    kind: openai\n    base_url: {fake.url}\n"
+        "    api_key_env: FAKE_KEY\n    model: fake-live\n",
+        encoding="utf-8",
+    )
+    argv = ["--live", "--provider", "fakeai", "--models", str(unpriced)]
+    assert demo.main([*argv, "--out", str(tmp_path / "run")]) == 0
+    out = capsys.readouterr().out
+    assert "worst case for this line: $0.6000 (12 model calls x $0.0500 each at most)" in out
+    assert "run budget $0.6001" in out
+    with pytest.raises(SystemExit):
+        demo.main(["--budget-usd", "1"])  # --budget-usd needs --live

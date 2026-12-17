@@ -31,6 +31,7 @@ from pydantic import (
 )
 
 from ..principals import Principal, PrincipalKind, Role
+from .identity_config import IdentityConfig
 
 MIN_TOKEN_CHARS = 32
 MAX_TOKEN_CHARS = 512
@@ -117,6 +118,8 @@ class ServerConfig(BaseModel):
     # Save live run state in the database and restore it at start (ADR 0013). Needs an
     # explicit workspace_dir, so restored runs find their files.
     persist_runs: bool = False
+    # Who is making a request (ADR 0021). Default: bearer token digests, as above.
+    identity: IdentityConfig = Field(default_factory=IdentityConfig)
 
     @field_validator("public_origin")
     @classmethod
