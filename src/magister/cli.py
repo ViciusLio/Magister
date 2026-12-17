@@ -1,4 +1,4 @@
-"""Command line: `magister version`, `audit verify`, `demo`, `serve` and `models`.
+"""Command line: `magister version`, `audit verify`, `demo`, `serve`, `models` and `costs`.
 
 Demos are not part of the core: installed packs register them in the entry point group
 `magister.demos`. Each entry point names a callable `main(argv: list[str]) -> int`.
@@ -76,6 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify.add_argument(
         "--require-sealed", action="store_true", help="fail if a run has no closing record"
     )
+    _add_costs_parser(sub)
     args = parser.parse_args(argv)
 
     if args.command == "version":
@@ -87,6 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _serve(args)
     if args.command == "models":
         return _models(args)
+    if args.command == "costs":
+        return _costs(args)
 
     if args.expect_head and not args.run:
         parser.error("--expect-head needs --run")
@@ -213,6 +216,85 @@ def _serve(args: argparse.Namespace) -> int:
         log_level="info",
     )
     return 0
+
+
+# ---------------------------------------------------------------- costs (FinOps)
+
+
+def _add_costs_parser(sub: Any) -> None:
+    from .finops import DIMENSIONS, FORMATS, Thresholds
+
+    costs = sub.add_parser(
+        "costs", help="spend and accepted output from audit databases (see docs/finops.md)"
+    )
+    costs_sub = costs.add_subparsers(dest="costs_command", required=True)
+    defaults = Thresholds()
+    for name, text in (
+        ("report", "spend, usage and outcomes per run, line, station, provider or model"),
+        ("recommend", "rule-based, explained advice; nothing is applied"),
+    ):
+        p = costs_sub.add_parser(name, help=text)
+        p.add_argument(
+            "--db",
+            action="append",
+            default=None,
+            help="SQLite audit database (repeat for several; default ./magister.db)",
+        )
+        p.add_argument("--run", help="only this run id")
+        p.add_argument("--line", help="only runs of this line")
+        p.add_argument("--since", help="only runs started at or after this date (YYYY-MM-DD)")
+        p.add_argument("--key-file", help="file with the HMAC key, to also check signatures")
+        p.add_argument("--format", choices=FORMATS, default="table", help="output format")
+        if name == "report":
+            p.add_argument(
+                "--by", choices=DIMENSIONS, default="station", help="grouping (default station)"
+            )
+        else:
+            p.add_argument("--min-reviews", type=int, default=defaults.min_reviews)
+            p.add_argument("--min-runs", type=int, default=defaults.min_runs)
+            p.add_argument(
+                "--expensive-usd-per-mtok",
+                type=float,
+                default=defaults.expensive_usd_per_mtok,
+                help="observed blended price (USD per million tokens) that counts as expensive",
+            )
+
+
+def _costs(args: argparse.Namespace) -> int:
+    """Exit 0 when every run in scope verified, 2 when one did not (its numbers are left
+    out), 1 on bad input."""
+    from .finops import (
+        Thresholds,
+        load_report,
+        parse_since,
+        recommend,
+        render,
+        render_recommendations,
+    )
+
+    try:
+        since = parse_since(args.since) if args.since else None
+        key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+        report = load_report(
+            args.db or ["magister.db"], run=args.run, line=args.line, since=since, key=key
+        )
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if not report.runs:
+        print("no runs found", file=sys.stderr)
+        return 1
+    if args.costs_command == "report":
+        sys.stdout.write(render(report, args.by, args.format))
+    else:
+        thresholds = Thresholds(
+            min_reviews=args.min_reviews,
+            min_runs=args.min_runs,
+            expensive_usd_per_mtok=args.expensive_usd_per_mtok,
+        )
+        items = recommend(report, thresholds)
+        sys.stdout.write(render_recommendations(report, items, args.format))
+    return 2 if report.untrusted or report.unreconciled else 0
 
 
 DEMO_GROUP = "magister.demos"

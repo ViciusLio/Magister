@@ -1,0 +1,23 @@
+# Build context of deploy/Dockerfile: send only what the image needs (allow-list).
+# Never send local secrets, git-excluded folders, virtual environments or run output.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!NOTICE
+!src/
+!packs/data/
+!packs/sdlc/
+!deploy/magister_demo.py
+**/__pycache__
+**/*.py[cod]
+**/.env
+**/.env.*
+**/magister.models.yaml
+**/*.db
+**/*.key
+**/dist
+**/build
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache

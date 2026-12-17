@@ -37,6 +37,7 @@ AI output from a station that no gate reviews is `released` and **can feed read-
 6. **Provenance is declared by trusted code.** Whether the people are simulated is declared by the host (the Control Room says real people); whether the model is, by the adapter (`simulated = True`). Chains written before ADR 0008 by the Control Room or `--live` say `simulated: true` although real people decided or real money was spent ([Audit trail](audit.md#provenance-simulated-model-and-people)).
 7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
 8. **SDLC pack: running checks on model-written code is not sandboxed** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). See below.
+9. **Some guarantees depend on the platform.** Linux and macOS are supported. On Windows the SDLC pack's checks refuse to run (they need POSIX process groups and rlimits) and the spend ledger does not recover reservations after a crash (they stay counted, so it over-counts, never under-counts). See [Supported platforms](getting-started.md#supported-platforms).
 
 ## SDLC pack (`magister-sdlc`)
 

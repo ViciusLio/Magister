@@ -215,11 +215,13 @@ def test_probe_p4_payloads_are_published_neutralised(tmp_path: Path) -> None:
         assert text.startswith('"branch","date"')  # every cell quoted (csv.QUOTE_ALL)
 
 
-def test_symlinked_out_root_is_refused(tmp_path: Path) -> None:
+def test_symlinked_out_root_is_refused(
+    tmp_path: Path, make_dir_symlink: Callable[[Path, Path], None]
+) -> None:
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
+    make_dir_symlink(link, real)
     with pytest.raises(ValueError, match="symbolic link"):
         run_scenario(link, persona="careful", out=io.StringIO())
     assert list(real.iterdir()) == []
@@ -228,7 +230,7 @@ def test_symlinked_out_root_is_refused(tmp_path: Path) -> None:
     run_scenario(previous, persona="absent", out=io.StringIO())
     before = sorted(p.name for p in previous.iterdir())
     link2 = tmp_path / "link2"
-    link2.symlink_to(previous, target_is_directory=True)
+    make_dir_symlink(link2, previous)
     with pytest.raises(ValueError, match="symbolic link"):
         run_scenario(link2, persona="absent", out=io.StringIO())
     assert sorted(p.name for p in previous.iterdir()) == before

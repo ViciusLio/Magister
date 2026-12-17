@@ -41,8 +41,15 @@ provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
 trace.set_tracer_provider(provider)
 ```
 
-Configure the provider once at start-up, before runs begin. A ready-made docker-compose demo with a collector and
-dashboard is on the [roadmap](ROADMAP.md).
+Configure the provider once at start-up, before runs begin. Without writing code,
+`opentelemetry-instrument` (package `opentelemetry-distro`) configures the SDK from the
+standard `OTEL_*` environment variables.
+
+## Docker Compose demo
+
+`deploy/compose.yaml` runs the Control Room with the SDK configured that way, an OpenTelemetry
+Collector and Jaeger: traces at <http://127.0.0.1:16686>, metrics in Prometheus text format at
+<http://127.0.0.1:8889/metrics>. See the [demo runbook](demo.md).
 
 Pending: Control Room live lines ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed) add no span or metric yet. Refused real-model starts are in the control chain, ledger recoveries only in the logs; provider spend is visible through `magister.llm.cost`.
 

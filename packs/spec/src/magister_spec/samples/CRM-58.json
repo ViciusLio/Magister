@@ -1,0 +1,14 @@
+{
+  "issues": [
+    {
+      "key": "CRM-58",
+      "fields": {
+        "summary": "Promemoria automatico per le fatture scadute",
+        "description": "Come ufficio amministrazione vogliamo che il sistema invii un promemoria ai clienti quando una fattura risulta scaduta e non pagata, così da ridurre i solleciti telefonici.\n\nOggi i solleciti si fanno a mano ogni lunedì. Alcune fatture sono contestate dal cliente e non devono essere sollecitate. I clienti esteri vanno contattati in inglese.",
+        "issuetype": {"name": "Story"},
+        "priority": {"name": "Medium"},
+        "labels": ["amministrazione", "fatturazione"]
+      }
+    }
+  ]
+}
