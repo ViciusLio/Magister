@@ -28,7 +28,7 @@ with their notes, refusals) and writes to the work folder (a new temp folder unl
 | Path | What it is |
 |---|---|
 | `inbox/` | the request the line reads |
-| `outbox/KEY.spec.md`, `outbox/KEY.spec.json` | the approved spec, only when every check passed. The outbox stands in for a tracker or a wiki |
+| `outbox/KEY.spec.md`, `outbox/KEY.spec.json` | the approved spec, only when every check passed. The outbox stands in for a tracker or a wiki. The JSON starts with `"format": "magister-spec/spec@1"`, a versioned id that is part of the approved hash |
 | `audit.db` | the SQLite audit chain: `magister audit verify --db audit.db` |
 
 ## The line

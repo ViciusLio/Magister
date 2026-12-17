@@ -70,6 +70,7 @@ def test_careful_people_publish_a_complete_spec(tmp_path: Path, sample: str) -> 
     assert res.run.status is RunStatus.COMPLETED, res.run.end_reason
     assert res.audit_ok and res.published
     doc = json.loads((res.workspace.outbox / f"{sample}.spec.json").read_text("utf-8"))
+    assert doc["format"] == "magister-spec/spec@1"  # versioned: part of the approved hash
     assert all(r["acceptance_criteria"] for r in doc["requirements"])  # R4 was added
     assert all(q["resolution"] != "open" for q in doc["clarifications"])
     md = (res.workspace.outbox / f"{sample}.spec.md").read_text("utf-8")

@@ -14,6 +14,10 @@ from magister.audit import sha256_hex
 
 from .schemas import Acceptance, Clarifications, Request, Spec
 
+# Versioned id of the published JSON document. Part of the approved hash: change it (and the
+# version) whenever the document's shape changes, so consumers can tell formats apart.
+SPEC_FORMAT = "magister-spec/spec@1"
+
 # Words that mark something left open. Matched as whole words, case-insensitive, in every
 # requirement, criterion, summary and out-of-scope line (English and Italian).
 OPEN_MARKERS = ("TODO", "TBD", "FIXME", "DA DEFINIRE", "DA CHIARIRE")
@@ -128,6 +132,7 @@ def build_document(
             }
         )
     return {
+        "format": SPEC_FORMAT,
         "key": request.key,
         "request_title": request.title,
         "title": spec.title,
