@@ -52,6 +52,13 @@ def check_demo(host: str, *, allow_remote: bool, config: ServerConfig) -> None:
         raise ConfigError(f"--demo needs a loopback bind (127.0.0.1), not {host!r}")
     if allow_remote or config.remote:
         raise ConfigError("--demo cannot be used with --allow-remote or a public origin")
+    # The demo shows the demo people's tokens: it needs the token identity provider. With any
+    # other (ADR 0021's trusted_header, from PR #35) a person would be signed in by something the
+    # demo does not show or control. Read defensively: before #35 there is no `identity` section,
+    # which means tokens.
+    provider = getattr(getattr(config, "identity", None), "provider", "tokens")
+    if provider != "tokens":
+        raise ConfigError(f"--demo needs the token identity provider, not {provider!r}")
 
 
 def load_demo_tokens(path: Path, config: ServerConfig) -> dict[str, str]:

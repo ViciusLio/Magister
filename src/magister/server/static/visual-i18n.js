@@ -328,6 +328,9 @@ window.MAGISTER_VISUAL_I18N = {
     tip_station_inspector: "AI inspector {id}: an AI check that informs the person at the next gate; it decides nothing.",
     tip_station_gate: "Gate {id}: the line stops here until a person decides.",
     tip_people_real: "Real people decided at the gates: each decision is recorded with their name.",
+    sim_chip: "{n} simulated decision(s)",
+    sim_chip_t: "In demo mode a presenter let a demo person decide here. The engine checked that person as usual; the audit record says the person was simulated and who asked.",
+    sim_person_chip: "simulated person",
   },
   it: {
     skip: "Vai al contenuto",
@@ -654,5 +657,8 @@ window.MAGISTER_VISUAL_I18N = {
     tip_station_inspector: "Ispettore IA {id}: un controllo IA che informa la persona al gate successivo; non decide nulla.",
     tip_station_gate: "Gate {id}: la linea si ferma qui finché una persona decide.",
     tip_people_real: "Persone reali hanno deciso ai gate: ogni decisione è registrata con il loro nome.",
+    sim_chip: "{n} decisioni simulate",
+    sim_chip_t: "In modalità demo chi presenta ha fatto decidere qui una persona della demo. Il motore l'ha controllata come sempre; il record di audit dice che la persona era simulata e chi l'ha chiesto.",
+    sim_person_chip: "persona simulata",
   },
 };

@@ -1,0 +1,2 @@
+# Links that resolve only after an open pull request merges. Format: SOURCE TARGET  # reason
+# check_links.py reports them as warnings, and fails once one resolves so the entry is removed.

@@ -54,6 +54,7 @@ class GateRound(BaseModel):
     note: str | None  # None when the reader may not see free text
     decided_at: str | None
     refusals: list[str]  # principal ids refused at this round
+    simulated: bool = False  # decided by a simulated demo person (ADR 0020)
 
 
 class GateHistory(BaseModel):
@@ -268,6 +269,9 @@ class Scenario(BaseModel):
 class Scenarios(BaseModel):
     run_id: str | None
     items: list[Scenario]
+    # The scenario to open when the presenter has not picked one: in demo mode with one person
+    # signed in, "alone" (a simulated second person decides)
+    suggested: str | None = None
 
 
 class DemoStatus(BaseModel):

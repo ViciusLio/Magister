@@ -111,7 +111,38 @@ against decision 5. The Architect decided:
     be removed without breaking verification) and keeps it on the run's state; `RunSummary`,
     the gate queue, the visual views (story, overview, audit, costs, compare) and the HTML
     report show a "DEMO run" mark. A chain read back after a restart keeps it. Runs started
-    without `--demo` are unchanged, byte for byte.
+    without `--demo` are unchanged, byte for byte. A run restored after a restart
+    (ADR 0013) takes the mark from its `run.started` record, never from the saved document.
+15. **`--demo` needs the token identity provider.** It refuses to start, in code, with any
+    other provider, in particular ADR 0021's `trusted_header` (PR #35): the demo shows tokens,
+    and a person signed in by a proxy would not be one the demo shows or controls. Until #35
+    is merged the check reads the config field it introduces, `identity.provider`; no such
+    section means tokens.
+16. **A presenter who is alone may let a demo person decide (simulated).** On the owner's
+    request. In demo mode only (`--demo`, loopback, the token identity provider; refused
+    otherwise), on a gate the signed-in person cannot decide, the page offers "Let vera decide
+    (simulated)" with a behaviour: *careful* (approves only when no check report the reviewer
+    can read fails; otherwise rejects with a note made from the report), *rubber stamp*
+    (approves everything with "ok", to show the deterministic check still stopping it), or
+    *reject* with the presenter's note.
+    - The engine decides **as the demo person** (`Engine.decide` with that principal): the
+      role, separation of duties, the editor rule, the Andon and the hashes of what is
+      reviewed apply exactly as if they had clicked. Asking for the starter is refused by the
+      engine and recorded as `gate.decision_denied`, like any other attempt of theirs.
+    - `gate.decided` records `simulated_person: true`, the `behaviour` and `requested_by` (the
+      presenter). The run counts its simulated decisions (`simulated_decisions`), rebuilt from
+      the chain at restore; every view shows a "simulated person" mark, and the coach says what
+      happened ("vera (simulated person) rejected at `gate_spec`: The checks fail: 4 unanswered
+      questions…").
+    - `run.started` keeps `people_simulated: false`: it is written when the run starts, before
+      anyone decides, and the chain is append-only; a run with simulated decisions is a
+      demonstration twice over (it is also a DEMO run).
+    - The Guide adds the scenario *Alone at the keyboard*, suggested when demo mode is on and
+      at most one person is signed in, unless the presenter picked another.
+    - Server code: `server/demo_people.py` (`POST /api/v1/demo/runs/{id}/gates/{request}/simulate`
+      and a hint of who could decide); the CLI demos' persona scripts are per pack and drive
+      the engine in-process, so they are not reused directly; the careful behaviour reads check
+      reports by the same convention as the coach.
 
 ## Consequences
 - A demo can be run from one screen (presenter mode: large type, high contrast, the current

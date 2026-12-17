@@ -73,6 +73,7 @@ class SessionOut(BaseModel):
     permissions: list[str]
     auth: Literal["session", "bearer"]
     csrf_token: str | None = None
+    run_state_persisted: bool = False  # live runs survive a restart (ADR 0013)
 
 
 class StationOut(BaseModel):
@@ -140,6 +141,8 @@ class RunSummary(BaseModel):
     end_reason: str | None
     # Started on a server in demo mode: a demonstration, never evidence (ADR 0020)
     demo: bool = False
+    # Gate decisions a demo server took for a simulated person (ADR 0020)
+    simulated_decisions: int = 0
 
 
 class CostRow(BaseModel):

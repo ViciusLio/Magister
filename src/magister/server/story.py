@@ -55,6 +55,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "gate_requested": "Gate `{gate}` is waiting for a validator ({n} artifact(s) to review).",
         "gate_approve": "{actor} approved at gate `{gate}`{note}.",
         "gate_reject": "{actor} rejected at gate `{gate}`{note}; retry {k}/{max}.",
+        "simulated_actor": "{actor} (simulated person)",
         "gate_reject_end": "{actor} rejected at gate `{gate}`{note}; no retries left, "
         "the run ends.",
         "gate_edit": "{actor} edited the work at gate `{gate}`{note}; it returns to the gate.",
@@ -115,6 +116,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "gate_requested": "Il gate `{gate}` attende un validatore ({n} artefatto/i da rivedere).",
         "gate_approve": "{actor} ha approvato al gate `{gate}`{note}.",
         "gate_reject": "{actor} ha respinto al gate `{gate}`{note}; nuovo tentativo {k}/{max}.",
+        "simulated_actor": "{actor} (persona simulata)",
         "gate_reject_end": "{actor} ha respinto al gate `{gate}`{note}; tentativi esauriti, "
         "l'esecuzione termina.",
         "gate_edit": "{actor} ha modificato il lavoro al gate `{gate}`{note}; torna al gate.",
@@ -319,6 +321,8 @@ def narrate(
     elif kind == "gate.decided":
         gate = _s(data.get("gate"))
         station = gate
+        if data.get("simulated_person") is True:  # a demo server decided for a demo person
+            actor = tpl["simulated_actor"].format(actor=actor)
         decision = _s(data.get("decision"))
         note = free("note", "with_note")
         if decision == "reject":
@@ -591,6 +595,7 @@ def build_story(
                 rnd = decided.rounds[-1]
                 note = data.get("note")
                 rnd.decision, rnd.by, rnd.decided_at = decision, r.actor, r.ts
+                rnd.simulated = data.get("simulated_person") is True
                 rnd.note = _clip(note) if detail and isinstance(note, str) and note else None
             waiting_since = None
         elif r.type == "gate.decision_denied":

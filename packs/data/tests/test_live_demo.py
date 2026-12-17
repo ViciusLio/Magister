@@ -135,7 +135,7 @@ def test_live_demo_budget_stops_before_calls(
     out = tmp_path / "run"
     argv = ["--live", "--provider", "fakeai", "--models", str(config(tmp_path, fake))]
     code = demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"])
-    assert code == 0  # stopped by the Andon, waiting for a manager: not a failure
+    assert code == 3  # stopped by the Andon, waiting for a manager: nothing published, not success
     assert fake.requests == []
     conn = sqlite3.connect(out / "audit.db")
     rows = [json.loads(r[0]) for r in conn.execute("SELECT record FROM audit ORDER BY seq")]

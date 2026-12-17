@@ -1,0 +1,8 @@
+Magister Control Room {{ .Chart.AppVersion }} installed as {{ include "magister.fullname" . }}.
+
+Beta: one replica, run state in memory, audit in SQLite on {{ if .Values.persistence.enabled }}a PersistentVolumeClaim (kept on uninstall){{ else }}an emptyDir: THE AUDIT IS LOST ON RESCHEDULE{{ end }}.
+The server speaks HTTP inside the cluster; terminate TLS in front of it and keep `public_origin` in the server config equal to that address.
+
+Try it without an ingress:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "magister.fullname" . }} 8000:{{ .Values.service.port }}
+  then open http://127.0.0.1:8000 (the server accepts only its public origin or a loopback Host).

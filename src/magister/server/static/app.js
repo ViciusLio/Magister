@@ -147,6 +147,9 @@
       o.people_simulated ? tip(chip(t("people_sim"), "sim"), t("tip_people_sim")) : null,
     ];
   }
+  function simChip(o) {
+    return o && o.simulated_decisions ? tip(chip("🎭 " + tf("sim_chip", { n: o.simulated_decisions }), "demo"), t("sim_chip_t")) : null;
+  }
   function modelChip(o) {
     return o.model_simulated ? tip(chip(t("model_sim"), "sim"), t("tip_model_sim")) : tip(chip(t("model_live"), "warn"), t("tip_model_live"));
   }
@@ -234,15 +237,19 @@
     return run.end_reason ? h("p", { class: "muted small" }, run.end_reason) : null;
   }
   /** Demo mode only (magister serve --demo): the demo people, or null. Read once. */
-  async function demoPeople() {
-    if (state.demoPeople !== undefined) return state.demoPeople;
-    state.demoPeople = null;
-    try {
-      const res = await fetch("/api/v1/visual/demo", { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store", redirect: "error" });
-      const flag = res.ok ? await res.json() : null;
-      if (flag && flag.demo === true) state.demoPeople = (await api("GET", "/visual/demo/personas")).personas;
-    } catch (_) {
-      state.demoPeople = null;
+  function demoPeople() {
+    // One request shared by every caller (the strip and the gate page ask at the same time):
+    // caching a placeholder value instead made a concurrent caller see "not demo mode".
+    if (!state.demoPeople) {
+      state.demoPeople = (async () => {
+        try {
+          const res = await fetch("/api/v1/visual/demo", { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store", redirect: "error" });
+          const flag = res.ok ? await res.json() : null;
+          return flag && flag.demo === true ? (await api("GET", "/visual/demo/personas")).personas : null;
+        } catch (_) {
+          return null;
+        }
+      })();
     }
     return state.demoPeople;
   }
@@ -454,6 +461,12 @@
     }
     const linesTab = document.querySelector('[data-view="lines"]');
     if (linesTab) linesTab.hidden = !can("edit_line");
+    const note = $("memory-note");
+    if (note) {
+      // ADR 0013: with persist_runs the server restores live runs after a restart.
+      note.dataset.i18n = state.me && state.me.run_state_persisted ? "persisted_note" : "memory_note";
+      note.textContent = t(note.dataset.i18n);
+    }
     const help = $("help");
     if (help) help.hidden = !signedIn;
     if (!signedIn) {
@@ -636,7 +649,7 @@
       { class: "card run" + (run.andon ? " has-andon" : "") },
       h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
       costMeter(run)
     );
     if (run.andon) {
@@ -844,7 +857,7 @@
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
         run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, endReason(run, coach))] : null),
-      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
@@ -1020,7 +1033,63 @@
     }
     const deciders = blocked ? await demoDeciders(gate) : null;
     wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent && !blocked, { blocked, deciders }));
+    if (blocked || !can("decide_gate")) {
+      const sim = await simulateBox(gate);
+      if (sim) wrap.append(sim);
+    }
     return wrap;
+  }
+
+  /** Demo mode only: a presenter who is alone lets a demo person decide, with a scripted
+   * behaviour. The engine decides as that person, with every check (ADR 0020). */
+  async function simulateBox(gate) {
+    if (!(await demoPeople())) return null;
+    let people;
+    try {
+      people = (await api("GET", "/demo/runs/" + enc(gate.run_id) + "/gate/people")).people;
+    } catch (_) {
+      return null;
+    }
+    if (!people.length) return null;
+    const who = h("select", { id: "sim-person" }, people.map((p) => h("option", { value: p }, p)));
+    const how = h("select", { id: "sim-behaviour" },
+      ["careful", "rubber_stamp", "reject"].map((b) => h("option", { value: b }, t("sim_" + b))));
+    const note = h("textarea", { id: "sim-note", rows: 2, maxLength: 2000, placeholder: t("sim_note_ph") });
+    const noteRow = h("div", { hidden: true }, h("label", { for: "sim-note" }, t("note")), note);
+    const error = h("div", { "aria-live": "assertive" });
+    const button = h("button", { type: "button", class: "primary", id: "sim-go" });
+    const label = () => button.replaceChildren(tf("sim_go", { person: who.value }));
+    const hint = h("p", { class: "small muted", id: "sim-hint" });
+    const describe = () => {
+      hint.replaceChildren(t("sim_" + how.value + "_t"));
+      noteRow.hidden = how.value !== "reject";
+      label();
+    };
+    who.addEventListener("change", describe);
+    how.addEventListener("change", describe);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      error.replaceChildren();
+      try {
+        const out = await api("POST", "/demo/runs/" + enc(gate.run_id) + "/gates/" + enc(gate.request_id) + "/simulate",
+          { behaviour: how.value, note: note.value, person: who.value });
+        toast(tf("sim_done", { person: out.person, decision: t(out.decision === "approve" ? "sim_approved" : "sim_rejected"), note: out.note }), out.decision === "approve" ? "ok" : "");
+        location.hash = "#/runs/" + enc(gate.run_id);
+      } catch (err) {
+        error.append(refusalBox(err));
+        button.disabled = false;
+      }
+    });
+    describe();
+    return h("section", { class: "card simulate", id: "simulate" },
+      h("h2", null, "🎭 ", t("sim_title")),
+      h("p", null, t("sim_intro")),
+      h("div", { class: "row" },
+        h("label", { for: "sim-person" }, t("sim_person")), who,
+        h("label", { for: "sim-behaviour" }, t("sim_behaviour")), how),
+      hint, noteRow,
+      h("div", { class: "actions" }, button),
+      error);
   }
 
   function decisionForm(gate, seen, seenContext, unseen, consistent, why) {

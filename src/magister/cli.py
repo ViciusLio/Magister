@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import secrets
 import sqlite3
 import sys
@@ -224,6 +225,10 @@ def _serve(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    err = _port_unavailable(args.host, args.port)
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
     if demo is not None:
         from .server.demo import enable_demo
 
@@ -231,7 +236,10 @@ def _serve(args: argparse.Namespace) -> int:
         print("DEMO MODE, not for real use: the page lists the demo people", end="")
         print(" and their tokens." if demo.tokens_shown else ".")
     print(f"Magister Control Room on http://{args.host}:{args.port}  (audit database {db})")
-    print("Run state is held in memory: stopping the server loses live runs (not their audit).")
+    if config.persist_runs:
+        print("Live runs are saved in the database and restored at start (ADR 0013).")
+    else:
+        print("Run state is held in memory: stopping the server loses live runs (not their audit).")
     uvicorn.run(
         app,
         host=args.host,
@@ -244,6 +252,29 @@ def _serve(args: argparse.Namespace) -> int:
         log_level="info",
     )
     return 0
+
+
+def _port_unavailable(host: str, port: int) -> str | None:
+    """Bind once before announcing the address: a busy port must not look like a running server."""
+    import socket
+
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
+    except OSError as exc:
+        return f"cannot resolve host {host!r}: {exc}"
+    family, kind, proto, _, addr = infos[0]
+    probe = socket.socket(family, kind, proto)
+    try:
+        if os.name != "nt":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn does
+        probe.bind(addr)
+    except OSError as exc:
+        if port:
+            return f"port {port} is in use: try --port {port + 1}"
+        return f"cannot bind {host}:{port}: {exc}"
+    finally:
+        probe.close()
+    return None
 
 
 # ---------------------------------------------------------------- costs (FinOps)

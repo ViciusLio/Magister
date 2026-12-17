@@ -237,12 +237,20 @@ COACH: dict[str, dict[str, str]] = {
         "failed_other": "The run stopped: {why}.",
         "rejected": "A person rejected the work at `{gate}` and the run ended. Nothing was "
         "published.",
+        "sim_decided": "{person} (simulated person) {verb} at `{gate}`{note}. The engine "
+        "checked {person} as if they had clicked; the record says the person was simulated.",
+        "sim_someone": "a demo person",
+        "sim_approve": "approved",
+        "sim_reject": "rejected",
+        "sim_edit": "edited",
         "ended": "The run ended: {why}.",
         "interrupted": "The server stopped while this run was active, so it cannot continue. "
         "Start a new run.",
         "unreadable": "This run's audit chain does not verify: a record was changed or "
         "removed. Nothing is shown from it.",
         "model_sim": "Model simulated: no key, no cost. The people deciding are real.",
+        "model_sim_mixed": "Model simulated: no key, no cost. Real people decided, except the "
+        "decisions marked as a simulated person.",
         "model_live": "Real model ({provider}): every call is billed and capped by the budget.",
         "rehearsal": "Full rehearsal: model and people are simulated.",
         "tip_andon": "The Andon stops every run at once. Sign in as a manager and try it "
@@ -313,6 +321,13 @@ COACH: dict[str, dict[str, str]] = {
         "failed_other": "L'esecuzione si è fermata: {why}.",
         "rejected": "Una persona ha rifiutato il lavoro a `{gate}` e l'esecuzione è finita. "
         "Non è stato pubblicato nulla.",
+        "sim_decided": "{person} (persona simulata) ha {verb} a `{gate}`{note}. Il motore ha "
+        "controllato {person} come se avesse cliccato; il record dice che la persona era "
+        "simulata.",
+        "sim_someone": "una persona della demo",
+        "sim_approve": "approvato",
+        "sim_reject": "respinto",
+        "sim_edit": "modificato",
         "ended": "L'esecuzione è finita: {why}.",
         "interrupted": "Il server si è fermato mentre l'esecuzione era attiva, quindi non può "
         "continuare. Avviane una nuova.",
@@ -320,6 +335,8 @@ COACH: dict[str, dict[str, str]] = {
         "stato cambiato o tolto. Non viene mostrato nulla.",
         "model_sim": "Modello simulato: nessuna chiave, nessun costo. Le persone che decidono "
         "sono reali.",
+        "model_sim_mixed": "Modello simulato: nessuna chiave, nessun costo. Hanno deciso persone "
+        "reali, tranne le decisioni segnate come persona simulata.",
         "model_live": "Modello reale ({provider}): ogni chiamata si paga ed è limitata dal budget.",
         "rehearsal": "Prova completa: modello e persone sono simulati.",
         "tip_andon": "L'Andon ferma tutte le esecuzioni insieme. Entra come "
@@ -602,6 +619,23 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
     elif status == "interrupted":
         add("warn", "interrupted")
 
+    # The latest decision, if a simulated demo person took it (ADR 0020): say who and what.
+    decided = [(r.decided_at or "", g.gate, r) for g in story.gates for r in g.rounds if r.decision]
+    if decided:
+        _, gate_id, last = max(decided, key=lambda x: x[0])
+        if last.simulated:
+            add(
+                "why",
+                "sim_decided",
+                "gate",
+                person=last.by if names_visible and last.by else _t(lang, "sim_someone"),
+                verb=_t(lang, f"sim_{last.decision}")
+                if last.decision in ("approve", "reject", "edit")
+                else last.decision,
+                gate=gate_id,
+                note=f": {last.note.rstrip('.')}" if last.note else "",
+            )
+
     if inp.use_case is not None and status not in ("unreadable",):
         hint = inp.use_case.hint(lang, story.current)
         if hint:
@@ -612,7 +646,8 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
         if run.model_simulated and run.people_simulated:
             add("why", "rehearsal", "provenance")
         elif run.model_simulated:
-            add("why", "model_sim", "provenance")
+            mixed = any(r.simulated for g in story.gates for r in g.rounds)
+            add("why", "model_sim_mixed" if mixed else "model_sim", "provenance")
         else:
             add("why", "model_live", "provenance", provider=run.model_provider or "?")
     return Coach(
@@ -740,6 +775,16 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "plan": "Who does what: start the run as {starters}; then open the Control Room in "
         "a private window and decide as {deciders}. The person who starts a run cannot "
         "approve it: if {someone} starts, {others} decides.",
+        "alone": "Alone at the keyboard: a simulated second person decides",
+        "alone_about": 'Demo mode only. Start a run yourself; at each gate press "Let vera '
+        'decide (simulated)" and pick how she decides: careful, rubber stamp, or reject with a '
+        "note. The engine decides as that person, with every check: you still cannot decide "
+        "your own run, and the record says the person was simulated.",
+        "alone_start": "Start a run of a line (Control Room, Runs).",
+        "alone_sim": "At a gate, let a demo person decide (simulated).",
+        "alone_other": "The simulated person is not the one who started the run (the engine "
+        "checks it).",
+        "alone_end": "The run ends, with each simulated decision marked in the audit chain.",
         "rubber": "The validator rubber-stamps: the check still stops it",
         "rubber_about": 'Approve every gate of the spec line with a note like "ok", without '
         "answering the questions: people approve, the deterministic check still refuses.",
@@ -788,6 +833,17 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "plan": "Chi fa cosa: avvia l'esecuzione come {starters}; poi apri il Control Room "
         "in una finestra privata e decidi come {deciders}. Chi avvia un'esecuzione non può "
         "approvarla: se avvia {someone}, decide {others}.",
+        "alone": "Da solo alla tastiera: decide una seconda persona simulata",
+        "alone_about": "Solo in modalità demo. Avvia tu un'esecuzione; a ogni gate premi \"Fai "
+        'decidere vera (persona simulata)" e scegli come decide: attenta, timbro, o respingi '
+        "con una nota. Il motore decide come quella persona, con ogni controllo: tu non puoi "
+        "comunque decidere la tua esecuzione, e il record dice che la persona era simulata.",
+        "alone_start": "Avvia un'esecuzione di una linea (Control Room, Esecuzioni).",
+        "alone_sim": "A un gate, fai decidere una persona della demo (simulata).",
+        "alone_other": "La persona simulata non è chi ha avviato l'esecuzione (lo controlla il "
+        "motore).",
+        "alone_end": "L'esecuzione finisce, con ogni decisione simulata segnata nella catena di "
+        "audit.",
         "rubber": "Il validatore mette il timbro: il controllo lo ferma lo stesso",
         "rubber_about": 'Approva ogni gate della linea spec con una nota come "ok", senza '
         "rispondere alle domande: le persone approvano, il controllo deterministico rifiuta "
@@ -834,7 +890,7 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "manual": "Spuntalo tu: succede fuori dal Control Room.",
     },
 }
-SCENARIOS = ("happy", "rework", "sod", "rubber", "andon", "tamper")
+SCENARIOS = ("alone", "happy", "rework", "sod", "rubber", "andon", "tamper")
 
 
 def _data(r: AuditRecord) -> Mapping[str, Any]:
@@ -991,6 +1047,17 @@ def scenario_progress(
             spec_line and stamped and refused_after is not None and status == "failed",
         ),
     ]
+    # alone at the keyboard: simulated people decide (demo mode)
+    simulated = [r for r in decided if _data(r).get("simulated_person") is True]
+    alone = [
+        step("alone_start", started is not None),
+        step("alone_sim", bool(simulated)),
+        step("alone_other", bool(simulated) and all(r.actor != starter for r in simulated)),
+        step(
+            "alone_end",
+            bool(simulated) and status in ("completed", "rejected", "failed"),
+        ),
+    ]
     tamper = [
         step(s, False, auto=False)
         for s in ("tamper_run", "tamper_copy", "tamper_ok", "tamper_fail")
@@ -998,6 +1065,7 @@ def scenario_progress(
     plan = _plan(directory, lang)
     out = []
     for sid, steps_ in (
+        ("alone", alone),
         ("happy", happy),
         ("rework", rework),
         ("sod", sod),

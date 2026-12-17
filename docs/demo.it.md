@@ -43,7 +43,7 @@ magister demo
 *Provato.* L'ultima riga stampa `installed demos: data, pm, sdlc, spec`. Se `Activate.ps1` è bloccato,
 esegui prima `Set-ExecutionPolicy -Scope Process RemoteSigned` (vale solo per questa finestra).
 
-Primo run, simulato (nessuna chiave, circa 2 secondi):
+Primo run, simulato (nessuna chiave; circa 10-20 secondi su un portatile, la prima volta di più):
 
 ```powershell
 magister demo data --out demo\careful
@@ -289,7 +289,13 @@ Scegli **una** delle due varianti; la riga di comando è più veloce e non dipen
 **Riga di comando** (*stop sul budget provato con un provider locale irraggiungibile; la
 chiamata reale non eseguita*):
 
+La variabile della chiave deve essere impostata anche per questo passo: il provider viene costruito,
+e rifiuta una chiave mancante, prima del controllo sul budget. Non parte nessuna chiamata, quindi
+basta un segnaposto (senza, il comando si ferma con `error: provider groq: environment variable
+GROQ_API_KEY is not set`, exit 2).
+
 ```powershell
+$env:GROQ_API_KEY = "segnaposto-non-una-chiave"   # solo per questo stop; per il run qui sotto usa la chiave vera
 magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
 ```
 
@@ -463,7 +469,7 @@ viene mai eseguito, quindi oggi gira su un modello reale anche su Windows.
 ```powershell
 magister demo spec --workdir demo\spec
 magister demo spec --persona rubberstamp --workdir demo\spec-rs
-magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # non eseguito
+magister demo spec --live --provider groq --workdir demo\spec-live   # non eseguito; budget = caso peggiore, qui 0,90 USD
 magister demo spec --sample CRM-58 --workdir demo\spec-it                              # la stessa storia in italiano
 ```
 
@@ -480,6 +486,18 @@ approvi, `publish` rifiuterà"*. Approva lo stesso: l'esecuzione finisce con *"N
 controllo `consistency` ha trovato 4 domande senza risposta, 1 requisito senza criterio e 2 TODO
 rimasti nel testo. Approvare senza correggerli non supera il controllo deterministico."* Il testo
 del motore resta sotto "Dettaglio tecnico".
+
+**Da solo?** Avvia tu l'esecuzione e, a ogni gate, premi **Fai decidere vera (persona
+simulata)** con *Timbro*: il motore decide come vera, il record dice che era simulata, e il
+controllo ferma comunque l'esecuzione. Con *Attenta* respinge a `gate_spec` con i problemi del
+report come nota. Lo scenario della Guida *Da solo alla tastiera* ti accompagna.
+
+**Codici di uscita** di `magister demo data`, `pm` e `spec`: 0 pubblicato, oppure (run simulati
+di data e pm) la storia della persona è finita come da copione; 1 fallito o respinto, oppure la
+catena di audit non si verifica; 2 il modello dal vivo non si è potuto configurare; 3 l'Andon ha
+fermato il run (budget, tetto del provider o una persona), niente pubblicato. Con `--live` e
+senza `--budget-usd` il budget è il caso peggiore della linea, stampato all'avvio
+(`worst case for this line: $X`).
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
 cosa si sta costruendo in questa beta, cosa è pianificato. Il PM pack (stato settimanale
@@ -509,7 +527,7 @@ costruzione:
 | Niente rete in sala | Tutto ciò che è simulato gira offline una volta installato. I segmenti con modello reale e Codespace richiedono la rete: passa alla storia simulata e mostra i `report.html` della prova (autosufficienti, si aprono offline). |
 | `Activate.ps1` non si carica | `Set-ExecutionPolicy -Scope Process RemoteSigned`, poi riattiva. |
 | `--demo` rifiutato | La modalità demo funziona solo su loopback: togli `--host` e `--allow-remote`, e rimuovi `public_origin` dalla configurazione. `no token in the demo tokens file matches` vuol dire che il file dei token non è quello da cui è stata scritta la configurazione: riesegui `python deploy\magister_demo.py config`, oppure ometti `--demo-tokens`. |
-| Porta 8000 occupata | `magister serve ... --port 8001`, e apri `http://127.0.0.1:8001`. |
+| Porta 8000 occupata | `magister serve` si ferma con `port 8000 is in use ...`: usa `magister serve ... --port 8001`, e apri `http://127.0.0.1:8001`. |
 | `400 unexpected Host header`, o pulsanti di approvazione disattivati | Apri la pagina come `http://127.0.0.1:PORTA` o `http://localhost:PORTA`: il server accetta solo nomi di loopback, e la pagina ha bisogno di un contesto sicuro per calcolare gli hash. |
 | Token rifiutato | Ristampali: `python deploy\magister_demo.py tokens` (stessa `MAGISTER_DEMO_DATA`). Se calcoli il digest di un token tuo in Windows PowerShell 5.1, non passarlo con una pipe a `magister serve --hash-token`: PowerShell aggiunge un byte-order mark e il digest viene sbagliato. Esegui `magister serve --hash-token` da solo (stampa un token nuovo e il suo digest). |
 | `--out` rifiutato | Deve essere nuova, vuota o una cartella di una demo precedente: scegli un altro nome. |

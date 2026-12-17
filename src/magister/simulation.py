@@ -164,6 +164,13 @@ class SimulatedLLM:
         self._latency = latency_ms
         self.cost_multiplier = 1.0  # chaos knob: raise it to simulate a cost spike
 
+    def fast_forward(self, used: Mapping[str, int]) -> None:
+        """Skip the answers a restored run already received (station -> calls recorded in
+        its audit chain), so it continues where it was (ADR 0013)."""
+        for station, n in used.items():
+            if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+                self._used[station] = max(self._used.get(station, 0), n)
+
     def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
         answers = self._script.get(station_id, [])
         n = self._used.get(station_id, 0)

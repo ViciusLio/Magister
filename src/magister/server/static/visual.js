@@ -182,6 +182,9 @@
   function demoChip(o) {
     return o && o.demo ? tip(chip("🎭 " + t("demo_run"), "demo"), t("demo_run_t")) : null;
   }
+  function simChip(o) {
+    return o && o.simulated_decisions ? tip(chip("🎭 " + tf("sim_chip", { n: o.simulated_decisions }), "demo"), t("sim_chip_t")) : null;
+  }
   function provenanceChips(o) {
     const demo = demoChip(o);
     if (demo) return [demo, provenanceChipsOnly(o)];
@@ -531,7 +534,8 @@
         const icon = { approve: "✔", reject: "✖", edit: "✎" }[r.decision] || "⏸";
         return h("li", { class: "round round-" + (r.decision || "waiting") },
           h("p", null, h("strong", null, icon + " " + tf("round_n", { n: i + 1 }) + ": " + word)),
-          h("p", { class: "small" }, r.by ? t("by") + " " + r.by : t("waiting_validator"), r.decided_at ? " · " + clock(r.decided_at) : ""),
+          h("p", { class: "small" }, r.by ? t("by") + " " + r.by : t("waiting_validator"), r.decided_at ? " · " + clock(r.decided_at) : "",
+            r.simulated ? [" ", tip(chip("🎭 " + t("sim_person_chip"), "demo"), t("sim_chip_t"))] : null),
           r.note ? h("p", { class: "small note-text" }, "“", r.note, "”") : null,
           r.refusals.length ? h("p", { class: "small warn-text" }, "⚠ " + tf("refused_here", { who: r.refusals.join(", ") })) : null);
       })))));
@@ -576,13 +580,14 @@
   async function renderStory(args, quiet) {
     const runId = args[0];
     if (!runId) return pickRunView("story", "story_title");
-    const chosen = chosenScenario();
+    const picked = chosenScenario();
     const [story, coachData, scen, cases] = await Promise.all([
       api("GET", "/visual/runs/" + enc(runId) + "/story?lang=" + state.lang),
       api("GET", "/visual/runs/" + enc(runId) + "/coach?lang=" + state.lang),
-      chosen ? scenariosFor(runId) : null,
+      picked || (state.demo && load("magister.scenario") === null) ? scenariosFor(runId) : null,
       useCases().catch(() => null),
     ]);
+    const chosen = chosenScenario(scen);
     const scenario = scen ? scen.items.find((x) => x.id === chosen) || null : null;
     const version = [story.version, coachData.version, scenario ? JSON.stringify(scenario.steps.map((x) => x.done)) : ""].join("|");
     if (quiet && version === state.lastVersion) return null; // nothing new: keep the page still
@@ -595,7 +600,7 @@
     const header = h("section", { class: "card" },
       h("div", { class: "row spread" }, h("h1", { class: "mono break" }, run.id), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, provenanceChips(run), run.live ? chip("● " + t("live"), "info") : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? chip("● " + t("live"), "info") : chip(t("history"), "warn")),
       costLine(run),
       h("p", { class: "links small" },
         link(["audit", run.id], t("open_audit")), " · ", link(["costs", run.id], t("open_costs")), " · ", link(["compare", run.id], t("compare_with")), " · ",
@@ -809,7 +814,7 @@
     const lane = (label, story) => h("section", { class: "card lane" },
       h("h2", null, label + " · ", link(["story", story.run.id], h("span", { class: "mono" }, story.run.id))),
       h("p", { class: "muted small" }, t("started_by"), " ", story.run.triggered_by, " · ", money(story.run.cost_usd)),
-      h("div", { class: "chips" }, provenanceChips(story.run)),
+      h("div", { class: "chips" }, provenanceChips(story.run), simChip(story.run)),
       lineDiagram(story, { compact: true, focusable: false }),
       h("h3", null, t("gate_history")), gateHistory(story),
       h("details", null, h("summary", null, t("narration_title")), narrationList(story.narration)));
@@ -898,8 +903,9 @@
   async function scenariosFor(runId) {
     return api("GET", "/visual/scenarios?lang=" + state.lang + (runId ? "&run=" + enc(runId) : ""));
   }
-  function chosenScenario() {
+  function chosenScenario(scen) {
     const id = load("magister.scenario");
+    if (id === null && scen && scen.suggested) return scen.suggested; // never picked: the suggestion
     return id && /^[a-z]+$/.test(id) ? id : "";
   }
 
@@ -907,7 +913,7 @@
     const runId = args[0] || "";
     const [cases, scen, runs] = await Promise.all([useCases(), scenariosFor(runId), runList()]);
     const demo = state.demo ? await api("GET", "/visual/demo/personas").catch(() => null) : null;
-    const chosen = chosenScenario();
+    const chosen = chosenScenario(scen);
     const version = JSON.stringify([scen, chosen, !!demo, demo && demo.personas.length, state.lang, runs.length]);
     if (quiet && version === state.lastVersion) return null;
     state.lastVersion = version;

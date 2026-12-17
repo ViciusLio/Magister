@@ -41,7 +41,7 @@ magister demo
 *Tested.* The last line prints `installed demos: data, pm, sdlc, spec`. If `Activate.ps1` is blocked,
 run `Set-ExecutionPolicy -Scope Process RemoteSigned` first (this window only).
 
-First run, simulated (no key, about 2 seconds):
+First run, simulated (no key; about 10-20 seconds on a laptop, the first time longer):
 
 ```powershell
 magister demo data --out demo\careful
@@ -277,7 +277,12 @@ server.
 **Command line** (*budget stop tested with an unreachable local provider; the real call not
 run*):
 
+The key variable must be set even for this step: the provider is built, and refuses a missing
+key, before the budget check runs. No call is made, so a placeholder is enough (without it the
+command stops with `error: provider groq: environment variable GROQ_API_KEY is not set`, exit 2).
+
 ```powershell
+$env:GROQ_API_KEY = "placeholder-not-a-real-key"   # only for this stop; use the real key for the run below
 magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
 ```
 
@@ -444,7 +449,7 @@ Windows today.
 ```powershell
 magister demo spec --workdir demo\spec
 magister demo spec --persona rubberstamp --workdir demo\spec-rs
-magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # not run
+magister demo spec --live --provider groq --workdir demo\spec-live   # not run; budget = worst case, 0.90 USD here
 ```
 
 *First two tested.* **Expect**: `final status   completed`, the spec published to
@@ -460,6 +465,18 @@ you approve, `publish` will refuse"*. Approve anyway: the run ends with *"Not pu
 `consistency` check found 4 unanswered questions, 1 requirement without a criterion and 2 TODOs
 left in the text. Approving without fixing them does not get past the deterministic check."*
 The engine's own text stays under "Technical detail".
+
+**Alone?** Start the run yourself and, at each gate, press **Let vera decide (simulated)** with
+*Rubber stamp*: the engine decides as vera, the record says she was simulated, and the check
+still stops the run. With *Careful* she rejects at `gate_spec` with the report's problems as the
+note. The Guide's *Alone at the keyboard* scenario follows along.
+
+**Exit codes** of `magister demo data`, `pm` and `spec`: 0 published, or (simulated data and
+pm runs) the persona's story ended as scripted; 1 failed or rejected, or the audit chain failed
+verification; 2 the live model could not be set up; 3 the Andon stopped the run (budget,
+provider cap or a person), nothing published. With `--live` and no `--budget-usd`, the budget
+is the line's worst case, printed at start (`worst case for this line: $X`).
+
 
 **Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
 built in this beta, what is planned. The PM pack (weekly status grounded in a Jira-like
@@ -487,7 +504,7 @@ export) is on `main`: `magister demo pm`. Slots for packs still in progress:
 | No network at the venue | Everything simulated runs offline once installed. The real-model and Codespace segments need the network: skip to the simulated story and show the rehearsal's `report.html` files (self-contained, open offline). |
 | `Activate.ps1` cannot be loaded | `Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again. |
 | `--demo` refused | Demo mode runs only on loopback: drop `--host` and `--allow-remote`, and remove `public_origin` from the config. `no token in the demo tokens file matches` means the tokens file is not the one the config was written from: run `python deploy\magister_demo.py config` again, or leave out `--demo-tokens`. |
-| Port 8000 busy | `magister serve ... --port 8001`, and open `http://127.0.0.1:8001`. |
+| Port 8000 busy | `magister serve` stops with `port 8000 is in use ...`: use `magister serve ... --port 8001`, and open `http://127.0.0.1:8001`. |
 | `400 unexpected Host header`, or approve buttons disabled | Open the page as `http://127.0.0.1:PORT` or `http://localhost:PORT`: the server accepts only loopback names, and the page needs a secure context to hash. |
 | Token refused | Print them again: `python deploy\magister_demo.py tokens` (same `MAGISTER_DEMO_DATA`). If you hash your own token in Windows PowerShell 5.1, do not pipe it into `magister serve --hash-token`: PowerShell adds a byte-order mark and the digest is wrong. Run `magister serve --hash-token` on its own (it prints a new token and its digest). |
 | `--out` refused | It must be new, empty or an earlier demo folder: pick a new name. |

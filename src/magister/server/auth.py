@@ -79,6 +79,19 @@ class SessionStore:
                 session.last_seen = now
             return session
 
+    def people_signed_in(self) -> int:
+        """How many different principals hold a live session (read only: expiry is applied
+        when a session is next used)."""
+        now = self._clock()
+        with self._lock:
+            return len(
+                {
+                    s.principal.id
+                    for s in self._sessions.values()
+                    if now - s.last_seen < self._idle and now - s.created < self._max_age
+                }
+            )
+
     def delete(self, session_id: str) -> None:
         with self._lock:
             self._sessions.pop(_key(session_id), None)

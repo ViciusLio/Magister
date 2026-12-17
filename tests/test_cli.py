@@ -103,3 +103,18 @@ def test_printed_names_are_sanitised(
     for text in (captured.out, captured.err):
         assert "\x1b" not in text and "\x07" not in text
     assert "x?[2J?]0;pwned?" in captured.out
+
+
+def test_a_busy_port_is_reported_before_any_listening_line() -> None:
+    import socket
+
+    from magister.cli import _port_unavailable
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(1)
+        port = busy.getsockname()[1]
+        message = _port_unavailable("127.0.0.1", port)
+    assert message is not None
+    assert f"port {port} is in use" in message and f"--port {port + 1}" in message
+    assert _port_unavailable("127.0.0.1", port) is None  # free again once the holder is gone

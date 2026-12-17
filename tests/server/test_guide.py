@@ -564,6 +564,23 @@ def test_demo_mode_is_accepted_on_loopback() -> None:
         check_demo(host, allow_remote=False, config=_config())
 
 
+def test_demo_mode_needs_the_token_identity_provider() -> None:
+    """The demo shows tokens: with another identity provider (ADR 0021's trusted_header, PR
+    #35) it refuses to start. Before #35 the config has no identity section, which is tokens."""
+    import types
+
+    def with_provider(provider: str) -> Any:
+        cfg = _config()
+        return types.SimpleNamespace(
+            remote=cfg.remote, identity=types.SimpleNamespace(provider=provider)
+        )
+
+    with pytest.raises(ConfigError, match="token identity provider"):
+        check_demo("127.0.0.1", allow_remote=False, config=with_provider("trusted_header"))
+    check_demo("127.0.0.1", allow_remote=False, config=with_provider("tokens"))
+    check_demo("127.0.0.1", allow_remote=False, config=_config())  # no identity section yet
+
+
 def test_demo_tokens_must_match_the_config(tmp_path: Path) -> None:
     path = tmp_path / "tokens.json"
     path.write_text(json.dumps({"vera": TOKENS["vera"], "anna": "a-different-token-00000000000",

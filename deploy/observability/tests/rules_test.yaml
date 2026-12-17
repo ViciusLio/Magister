@@ -1,0 +1,218 @@
+# promtool test rules deploy/observability/tests/rules_test.yaml   (run from deploy/observability)
+rule_files:
+  - ../rules/budget.yaml
+  - ../rules/recording.yaml
+  - ../rules/alerts.yaml
+evaluation_interval: 1m
+
+tests:
+  # --- the two pages ---------------------------------------------------------------------
+  - name: global Andon pages, and stops paging when released
+    interval: 1m
+    input_series:
+      - series: 'magister_global_andon{job="magister-control-room"}'
+        values: '0 0 0 1 1 1 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MagisterGlobalAndonPulled
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MagisterGlobalAndonPulled
+        exp_alerts:
+          - exp_labels: {severity: page, slo: andon}
+            exp_annotations:
+              summary: "The line-wide Andon is pulled: every run is stopped"
+              description: "A person pulled the global Andon. No run advances until a manager or architect releases it. The page asks someone to own the decision to release; it does not mean something is broken."
+              runbook: deploy/observability/runbooks/global-andon.md
+      - eval_time: 7m
+        alertname: MagisterGlobalAndonPulled
+        exp_alerts: []
+
+  - name: an audit chain that fails verification pages
+    interval: 1m
+    input_series:
+      - series: 'magister_audit_verification_failed_chains{instance="n1"}'
+        values: '0 0 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MagisterAuditVerificationFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MagisterAuditVerificationFailed
+        exp_alerts:
+          - exp_labels: {severity: page, slo: audit-integrity}
+            exp_annotations:
+              summary: "An audit chain failed verification"
+              description: "1 audit chain(s) failed `magister audit verify`. The record may have been altered or damaged. Treat as a security incident until shown otherwise."
+              runbook: deploy/observability/runbooks/audit-verification-failed.md
+
+  # --- the page cannot go silent without notice -------------------------------------------
+  - name: a missing /metrics series is noticed
+    interval: 1m
+    input_series:
+      - series: 'magister_runs_started_total{line="x"}'
+        values: '1+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MagisterControlRoomMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: monitoring}
+            exp_annotations:
+              summary: "No Control Room /metrics data: the global-Andon page cannot fire"
+              description: "Check the scrape job, its bearer token and the Control Room itself."
+
+  - name: a stale audit probe is noticed
+    interval: 1m
+    input_series:
+      - series: 'magister_audit_verification_last_run_timestamp_seconds{instance="n1"}'
+        values: '0+0x200'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: MagisterAuditVerificationStale
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: audit-integrity}
+            exp_annotations:
+              summary: "Audit verification has not run for 2 hours: the integrity page cannot fire"
+              description: "Check the probe's scheduler (cron, CronJob) and its output file."
+
+  # --- SLIs: values the recording rules must produce ---------------------------------------
+  - name: control room error ratio is 5xx over all server requests
+    interval: 1m
+    input_series:
+      - series: 'magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_UNSET"}'
+        values: '0+90x130'
+      - series: 'magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}'
+        values: '0+10x130'
+    promql_expr_test:
+      - expr: magister:http_error_ratio:rate1h
+        eval_time: 125m
+        exp_samples:
+          - labels: 'magister:http_error_ratio:rate1h'
+            value: 0.1
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: MagisterControlRoomAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: control-room-availability}
+            exp_annotations:
+              summary: "Control Room is spending its 30-day error budget 14x too fast"
+              description: "5xx ratio 10% (1h). At this pace the monthly budget is gone in about two days."
+
+  - name: 4xx never count against availability
+    interval: 1m
+    input_series:
+      - series: 'magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_UNSET"}'
+        values: '0+100x130'
+    promql_expr_test:
+      - expr: magister:http_error_ratio:rate1h
+        eval_time: 125m
+        exp_samples:
+          - labels: 'magister:http_error_ratio:rate1h'
+            value: 0
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: MagisterControlRoomAvailabilityFastBurn
+        exp_alerts: []
+
+  - name: read latency is the share of GETs above 500 ms
+    interval: 1m
+    input_series:
+      - series: 'magister_span_duration_milliseconds_bucket{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET",le="500"}'
+        values: '0+80x130'
+      - series: 'magister_span_duration_milliseconds_bucket{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET",le="+Inf"}'
+        values: '0+100x130'
+      - series: 'magister_span_duration_milliseconds_count{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET"}'
+        values: '0+100x130'
+    promql_expr_test:
+      - expr: round(magister:http_read_slow_ratio:rate1h, 0.01)
+        eval_time: 125m
+        exp_samples:
+          - labels: '{}'
+            value: 0.2
+
+  - name: model-call errors exclude the simulator
+    interval: 1m
+    input_series:
+      - series: 'magister_span_calls_total{span_name="magister.llm.call",gen_ai_system="anthropic",error_type=""}'
+        values: '0+95x130'
+      - series: 'magister_span_calls_total{span_name="magister.llm.call",error_type="ModelCallError"}'
+        values: '0+5x130'
+      - series: 'magister_span_calls_total{span_name="magister.llm.call",gen_ai_system="simulated",error_type=""}'
+        values: '0+1000x130'
+    promql_expr_test:
+      - expr: magister:llm_error_ratio:rate1h
+        eval_time: 125m
+        exp_samples:
+          - labels: 'magister:llm_error_ratio:rate1h'
+            value: 0.05
+
+  - name: run failure ratio ignores rejected and stopped runs
+    interval: 1m
+    input_series:
+      - series: 'magister_runs_ended_total{line="l",status="completed"}'
+        values: '0+1x400'
+      - series: 'magister_runs_ended_total{line="l",status="failed"}'
+        values: '0+1x400'
+      - series: 'magister_runs_ended_total{line="l",status="rejected"}'
+        values: '0+50x400'
+    promql_expr_test:
+      - expr: magister:run_failure_ratio:increase6h
+        eval_time: 390m
+        exp_samples:
+          - labels: 'magister:run_failure_ratio:increase6h'
+            value: 0.5
+
+  # --- control signals --------------------------------------------------------------------
+  - name: an automatic budget Andon notifies, a manual one does not
+    interval: 1m
+    input_series:
+      - series: 'magister_andon_pulled_total{automatic="true",reason="budget_exceeded"}'
+        values: '0 0 0 1 1 1'
+      - series: 'magister_andon_pulled_total{automatic="false",reason="manual"}'
+        values: '0 1 2 3 4 5'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MagisterAutomaticAndon
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: andon, reason: budget_exceeded}
+            exp_annotations:
+              summary: "The engine pulled an Andon by itself: budget_exceeded"
+              description: "An automatic Andon stops one run. Budget reasons are expected behaviour at the cap; any other reason means the engine found a fault."
+
+  - name: a gate pending the whole hour notifies
+    interval: 1m
+    input_series:
+      - series: 'magister_pending_gates{job="magister-control-room"}'
+        values: '1+0x100'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: MagisterGatePendingOverOneHour
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: gate-wait, job: magister-control-room}
+            exp_annotations:
+              summary: "A human gate has had a request waiting for more than an hour"
+              description: "1 request(s) pending continuously. Agents wait; nothing is wrong with the line."
+
+  - name: a gate that was decided inside the hour does not notify
+    interval: 1m
+    input_series:
+      - series: 'magister_pending_gates{job="magister-control-room"}'
+        values: '1x30 0x10 1x60'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: MagisterGatePendingOverOneHour
+        exp_alerts: []
+
+  # --- spend ------------------------------------------------------------------------------
+  - name: spend at twice the budget pace projects over budget
+    interval: 1h
+    input_series:
+      # 2000 USD projected per 30 days = 2.0 against the 1000 placeholder budget
+      - series: 'magister_llm_cost_USD_total{station="s",model="m"}'
+        values: '0+2.7777778x200'
+    promql_expr_test:
+      - expr: round(magister:budget_burn:projection_ratio, 0.1)
+        eval_time: 8d
+        exp_samples:
+          - labels: '{}'
+            value: 2

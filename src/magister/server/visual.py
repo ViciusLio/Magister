@@ -675,7 +675,10 @@ def visual_router() -> APIRouter:
         lang: Lang = "en",
     ) -> Scenarios:
         """The guided scenarios and their checklists, ticked from the run's audit chain."""
-        return scenarios_view(_state(request).room, run, lang=lang)
+        view = scenarios_view(_state(request).room, run, lang=lang)
+        if demo_mode(request) is not None and _state(request).sessions.people_signed_in() <= 1:
+            view.suggested = "alone"
+        return view
 
     @api.get("/demo")
     def get_demo(request: Request) -> DemoStatus:
@@ -708,6 +711,9 @@ def mount_visual(app: FastAPI) -> None:
         log.warning("%s", problem)
     app.state.magister_use_cases = cases
     app.include_router(visual_router())
+    from .demo_people import demo_people_router  # demo mode only; refused otherwise
+
+    app.include_router(demo_people_router())
 
     @app.get("/visual", include_in_schema=False)
     def visual_page() -> FileResponse:
