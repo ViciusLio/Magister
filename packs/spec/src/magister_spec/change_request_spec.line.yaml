@@ -1,0 +1,70 @@
+# Spec reference line: "Change request to approved specification".
+#
+# No model-written code is ever executed: agents write text (questions, requirements,
+# criteria), tools only parse, check and write files.
+#
+# Engine rules this line relies on (src/magister/line.py):
+# - Nothing reads an AI artifact before the gate that reviews it approves it, and no AI output
+#   reaches a `write` station without an earlier gate. So each agent has its own gate before
+#   the next step reads it: clarify -> gate_clarify, spec -> gate_requirements,
+#   acceptance -> gate_criteria. (One gate over spec and criteria together is impossible:
+#   acceptance must read the approved spec.)
+# - gate_clarify is where the product owner answers the questions or accepts the proposed
+#   assumptions, by editing the artifact. An edit does not approve: a second person must.
+# - consistency is a deterministic tool: it checks the approved clarifications, spec and
+#   criteria (every requirement has a criterion, ids unique, no orphan criterion, no TODO,
+#   no open question) and builds the exact document to publish with its hash. gate_spec
+#   reviews that report and document (ADR 0009 pattern), not an AI verdict.
+# - publish re-runs the checks and rebuilds the document; it refuses failed checks, any
+#   difference from the approved document, a changed source file or an existing output, even
+#   if every gate was approved (defence in depth that does not depend on people).
+name: change_request_to_spec
+version: 1
+budget_usd: 0.05
+separation_of_duties: true
+stations:
+  - id: request
+    kind: tool
+    handler: spec.request
+    side_effect: read
+  - id: clarify
+    kind: agent
+    handler: spec.clarify
+    inputs: [request]
+  - id: gate_clarify
+    kind: gate
+    reviews: [clarify]
+    on_reject: clarify
+    max_retries: 2
+  - id: spec
+    kind: agent
+    handler: spec.spec
+    inputs: [request, clarify]
+  - id: gate_requirements
+    kind: gate
+    reviews: [spec]
+    on_reject: spec
+    max_retries: 2
+  - id: acceptance
+    kind: agent
+    handler: spec.acceptance
+    inputs: [spec]
+  - id: gate_criteria
+    kind: gate
+    reviews: [acceptance]
+    on_reject: acceptance
+    max_retries: 2
+  - id: consistency
+    kind: tool
+    handler: spec.consistency
+    inputs: [request, clarify, spec, acceptance]
+    side_effect: read
+  - id: gate_spec
+    kind: gate
+    reviews: [consistency]
+    on_reject: end
+  - id: publish
+    kind: tool
+    handler: spec.publish
+    inputs: [request, clarify, spec, acceptance, consistency]
+    side_effect: write
