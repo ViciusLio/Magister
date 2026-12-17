@@ -274,3 +274,38 @@ def test_a_real_adapter_that_cannot_route_is_refused(
             line(TWO), triggered_by=BOB, run_id="r2"
         )
     assert store.records("r2") == [] and not fake.requests
+
+
+def test_run_started_says_what_each_tier_meant(
+    tmp_path: Path, fake: FakeProvider, env: Any
+) -> None:
+    fake.replies = [openai_ok("a", 1, 1), openai_ok("b", 1, 1)]
+    store = MemoryAuditStore()
+    run = Engine({"ask": ask}, llm=router(registry(tmp_path, fake, env)), audit_store=store).start(
+        line(TWO), triggered_by=BOB
+    )
+    routing = store.records(run.id)[0].data["model_routing"]
+    assert routing == {
+        "cheap": {
+            "model_ref": "small",
+            "max_tokens": 50,
+            "provider": "fakeai",
+            "model": "fake-small",
+        }
+    }
+    # the record is part of the sealed chain: the verified audit includes it
+    assert run.audit.verify()
+
+
+def test_the_routing_table_shows_a_fallback(tmp_path: Path, fake: FakeProvider, env: Any) -> None:
+    fake.replies = [openai_ok("a", 1, 1), openai_ok("b", 1, 1)]
+    store = MemoryAuditStore()
+    rt = router(registry(tmp_path, fake, env, tiers=""))
+    run = Engine({"ask": ask}, llm=rt, audit_store=store).start(line(TWO), triggered_by=BOB)
+    routing = store.records(run.id)[0].data["model_routing"]
+    assert routing["cheap"] == {
+        "model_ref": "small",
+        "max_tokens": 50,
+        "provider": "fakeai",
+        "model": "fake-model",  # no tiers section: the host's model, and the record says so
+    }

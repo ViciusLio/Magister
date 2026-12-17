@@ -3,7 +3,8 @@ to those written before ADR 0008. The heads in `BEFORE_ADR_0023` were produced b
 main at 837e26b; a head covers every byte of every record of the chain.
 
 ADR 0023 gave two stations of the line their own model tier (`small`, `max_tokens: 512`): that
-is another line (another fingerprint, `sim-1:small` in their `llm.call` records), so its chains
+is another line (another fingerprint, `sim-1:small` in their `llm.call` records, a
+`model_routing` table in `run.started`), so its chains
 have new heads (`GOLDEN`). The same line without those fields must still give the old bytes:
 the per-station model fields change nothing for a line that does not use them."""
 
@@ -32,14 +33,14 @@ BEFORE_ADR_0023 = {
 }
 
 GOLDEN = {
-    ("careful", False): (42, "6a841ae86cfdf0441e7fb5385295030595367964efaed84a0298bb9e70711f51"),
-    ("hasty", False): (33, "4769f6dc94d4f017bed4fe84ede6605f42642af9ec988432a2f3450a94b96998"),
-    ("absent", False): (9, "aeeda2987329bc6e9f6a1213248e73fc6fd91ead487bb30040ec9914f6abe995"),
-    ("careful", True): (47, "5e9daff8f7140cde93877b06ac134ae71ac3f70e7e92aee197f33400d9d53aad"),
-    ("hasty", True): (38, "f45fcee2685d35713c0cdb288ac397c0cc222f9c39696f86082ca20330cf9fb6"),
+    ("careful", False): (42, "a3b76ae4b34e9b39ddab282290f951ca36b9d2e7835bd6d92bfd4389cb328b76"),
+    ("hasty", False): (33, "a15fb26e2b9c6f6be068a453fdc7d9cce6d4b0df17600787819e6207e5f6c2ea"),
+    ("absent", False): (9, "a0806550f341c03c0eab9042778c782318538ef8e201898ce5ec6f06d1ea8701"),
+    ("careful", True): (47, "a800eac8d9a966767f53130320ecfc68bb7d8313fa2a7d22b9fbc00cb16d0f83"),
+    ("hasty", True): (38, "fbf249a583b7021d69e6e235e654c51806ab6161f7a4f8bc35d15c914934e25d"),
     ("rubberstamp", False): (
         35,
-        "7a52a6dc623902b4e88dc552ce24e517f2bb3d87872339ecb88a466d6b728bed",
+        "3d200c33939db6fedb51d2e86cb6d2a97bbef7a20cdf060807552ee23d459c25",
     ),
 }
 

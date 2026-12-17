@@ -191,7 +191,7 @@ base64-encoded); other secrets in model output are not redacted.
 ## A model per station
 
 A line can ask for a different model, and a different output limit, per AI station
-([ADR 0023](adr/0023-per-station-model-selection.md), Proposed). Both fields are optional; a
+([ADR 0023](adr/0023-per-station-model-selection.md), Accepted). Both fields are optional; a
 line without them runs exactly as before. *[Italiano](models.it.md)*
 
 ```yaml
@@ -234,7 +234,8 @@ tiers:
   on the host's model (one warning per tier in the log), with the station's `max_tokens`. Add a
   `tiers:` section to choose; from then on every tier a line names must be in it.
 - **What is recorded.** Each `llm.call` names the provider and model that the station actually
-  called. The line fingerprint (`line_sha256` in `run.started`) covers the fields, so choosing
+  called, and `run.started` records the routing table resolved at start (`model_routing`:
+  station → tier, max_tokens, provider, model). The line fingerprint (`line_sha256` in `run.started`) covers the fields, so choosing
   another tier makes another line; what a tier resolves to lives in your models file.
 - **In simulation** the simulator records a station that names `small` as `sim-1:small` at its
   usual price, and fails a scripted answer longer than the station's `max_tokens` (in words).

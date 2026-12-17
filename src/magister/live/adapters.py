@@ -234,6 +234,11 @@ class _HTTPAdapter:
     def __repr__(self) -> str:
         return f"{type(self).__name__}(provider={self.provider!r}, model={self.model!r})"
 
+    @property
+    def max_tokens(self) -> int:
+        """The output limit of every call of this adapter (its worst case uses it)."""
+        return self._max_tokens
+
     def close(self) -> None:  # clients are per attempt; nothing stays open
         pass
 

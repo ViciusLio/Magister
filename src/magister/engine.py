@@ -475,6 +475,31 @@ def station_adapter(adapter: LLMAdapter, line: LineDef, station_id: str) -> LLMA
     )
 
 
+def _routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, dict[str, Any]]:
+    """What each AI station that names a model or max_tokens resolved to at start (ADR 0023):
+    the line's choice and the provider, model and output limit that will serve it, so a chain
+    says what `small` meant that day without the models file. Empty (and not written) when no
+    station names one, so chains of lines without the fields keep their bytes."""
+    table: dict[str, dict[str, Any]] = {}
+    if adapter is None:
+        return table
+    for st in line.stations:
+        if st.kind not in AI_KINDS:
+            continue
+        ref, max_tokens = line.station_model(st.id)
+        if ref is None and max_tokens is None:
+            continue
+        routed = station_adapter(adapter, line, st.id)
+        limit = getattr(routed, "max_tokens", None)
+        table[st.id] = {
+            "model_ref": ref,
+            "max_tokens": limit if isinstance(limit, int) else max_tokens,
+            "provider": _recorded_provider(routed),
+            "model": _clean(str(getattr(routed, "model", "") or ""), 200) or None,
+        }
+    return table
+
+
 def _require_spend_bound(adapter: LLMAdapter | None, line: LineDef) -> None:
     """Fail closed at start: a real model must have a bound on what a run can spend."""
     name = _clean(str(getattr(adapter, "provider", "unknown")), 60)
@@ -755,6 +780,7 @@ class Engine:
                     routed = station_adapter(adapter, line, st.id)  # type: ignore[arg-type]
                     if routed is not adapter:
                         _require_spend_bound(routed, line)
+        routing = _routing_table(adapter, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
@@ -800,6 +826,7 @@ class Engine:
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
             **provenance,
+            **({"model_routing": routing} if routing else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)

@@ -235,5 +235,9 @@ class _RoutedSimulatedLLM:
         self.model = parent._model if model is None else f"{parent._model}:{model}"
         self._max_tokens = max_tokens
 
+    @property
+    def max_tokens(self) -> int | None:
+        return self._max_tokens
+
     def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
         return self._parent._answer(system, prompt, station_id, self.model, self._max_tokens)

@@ -158,3 +158,23 @@ def test_a_scripted_answer_longer_than_max_tokens_fails_the_station() -> None:
         .text
         == "one two three four"
     )
+
+
+def test_run_started_records_the_routing_table() -> None:
+    sim = SimulatedLLM({"draft": ["x"], "check": ["y"]})
+    result, store = run(make("model: small\n    max_tokens: 300"), sim)
+    started = store.records(result.id)[0].data
+    assert started["model_routing"] == {
+        "draft": {
+            "model_ref": "small",
+            "max_tokens": 300,
+            "provider": "simulated",
+            "model": "sim-1:small",
+        }
+    }
+
+
+def test_run_started_has_no_routing_table_without_the_fields() -> None:
+    sim = SimulatedLLM({"draft": ["x"], "check": ["y"]})
+    result, store = run(make(), sim)
+    assert "model_routing" not in store.records(result.id)[0].data

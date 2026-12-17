@@ -55,7 +55,7 @@ magister demo data --out demo\careful
   final status    completed (expected for 'careful': completed)
   published       yes
   model cost      $0.0110 over 5 calls
-  audit chain     verified, head 6a841ae86cfdf044 (42 records)
+  audit chain     verified, head a3b76ae4b34e9b39 (42 records)
 ```
 
 Un modello reale: copia la configurazione d'esempio, tieni un provider, metti la chiave

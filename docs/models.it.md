@@ -4,7 +4,7 @@
 
 Questa pagina copre solo la scelta del modello per stazione. Provider, chiavi, prezzi e budget
 sono descritti in [Real models](models.md) (in inglese). Decisione e compromessi:
-[ADR 0023](adr/0023-per-station-model-selection.md), **Proposed**.
+[ADR 0023](adr/0023-per-station-model-selection.md), **Accepted**.
 
 Una linea può chiedere un modello diverso, e un limite di output diverso, per ogni stazione AI.
 Entrambi i campi sono facoltativi: una linea che non li usa funziona esattamente come prima.
@@ -52,8 +52,9 @@ tiers:
   stazione. Aggiungendo `tiers:` si sceglie; da quel momento ogni tier indicato da una linea
   deve esserci.
 - **Che cosa si registra.** Ogni `llm.call` indica il provider e il modello che la stazione ha
-  davvero chiamato. L'impronta della linea (`line_sha256` in `run.started`) comprende i campi:
-  scegliere un altro tier fa un'altra linea. Che cosa vuol dire un tier sta nel proprio file
+  davvero chiamato, e `run.started` registra la tabella di instradamento risolta alla partenza
+  (`model_routing`: stazione → tier, max_tokens, provider, modello). L'impronta della linea
+  (`line_sha256` in `run.started`) comprende i campi: scegliere un altro tier fa un'altra linea. Che cosa vuol dire un tier sta nel proprio file
   dei modelli.
 - **In simulazione** il simulatore registra una stazione che indica `small` come `sim-1:small`
   al solito prezzo, e fa fallire una risposta scriptata più lunga del `max_tokens` della

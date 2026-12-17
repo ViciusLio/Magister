@@ -1,13 +1,13 @@
 # ADR 0023 — Per-station model selection
 
-- Status: **Proposed** (2026-12-17). The Architect decides; until then the line format below is
-  an additive proposal, implemented on its branch with tests.
+- Status: **Accepted** (2026-12-17) by the Architect, with the decisions recorded under
+  "Architect decisions" below. Proposed 2026-12-17.
 - Date: 2026-12-17
 - Depends on: ADR 0002 (adapters, budget Andon, audit), ADR 0007 (live adapters, worst-case
   budget checks, provider caps), ADR 0008 (provenance), ADR 0010 (live lines in the Control
   Room)
-- Needs: Architect's approval; a second-model review of the engine and router changes (they
-  touch the budget check, so AGENTS.md asks for one)
+- Needs: a second-model review of the engine and router changes before merge (they touch the
+  budget check, so AGENTS.md asks for one)
 
 ## Context
 `magister costs recommend` proposes `cheaper_model_candidate` per station: a station whose
@@ -113,8 +113,12 @@ deployment configuration, not the line, and is not in the fingerprint (see "Prov
 ### 6. Provenance
 `llm.call` already records `provider`, `model` (the model requested) and `model_version` (what
 the provider says answered) for every call (`engine.py`, `_append_call`). With routing these are
-the routed adapter's, so the chain shows the actual model of each call per station; no new
-field was needed and no record changed shape. The simulator honours the field: a station that
+the routed adapter's, so the chain shows the actual model of each call per station.
+`run.started` also records the **routing table** resolved at start (Architect decision 2):
+`model_routing: {station: {model_ref, max_tokens, provider, model}}` for each AI station that
+names a model or `max_tokens`, so a chain says what `small` meant that day (including a
+fallback to the host's model) without the models file. The field is written only when some
+station names one: chains of lines without the fields keep their bytes. The simulator honours the field: a station that
 names `small` is recorded as `sim-1:small`, at the simulator's usual price, and a scripted
 answer longer than the station's `max_tokens` (in words) fails the call, as a real model would
 have cut it, so a rehearsal shows a limit set too tight.
@@ -150,14 +154,13 @@ results the code computed) ask for `model: small` and `max_tokens: 512`. `profil
 - **Model names only, no tiers.** The line would name a vendor's model and become a deployment
   file; a pack could not ship a sensible choice. Tiers let the pack say "small" and the
   deployment decide what small is.
-- **Recording the tier in `llm.call`.** Possible (a `model_ref` field written only when set),
-  but it changes record shapes for a fact the line fingerprint plus the models file already
-  give. Left as an open question.
+- **Recording the tier in every `llm.call`.** Repeats per call what the routing table in
+  `run.started` says once. Rejected.
 
-## Open questions for the Architect
-1. Keep the fallback for models files without `tiers:` (section 3), or refuse unmapped tiers
-   always (stricter, but every existing live data deployment must add `tiers:` first)?
-2. Should `run.started` record the resolved routing table (tier → provider/model) so a chain
-   says what `small` meant on that day without the models file? Today each `llm.call` says
-   which model answered, which is the fact that matters for cost and audit.
-3. Should the Control Room's `live_lines` entry accept per-line tier overrides?
+## Architect decisions (2026-12-17)
+1. **Models files without `tiers:`**: keep the fallback of section 3 (tier names run on the
+   host's model, one warning per tier); when `tiers:` exists, unknown tiers are refused.
+2. **Routing table in `run.started`**: yes (section 6), with a test. Shown in the audit record;
+   the Control Room and the visual report show it as part of the record, no dedicated view.
+3. **Per-line tier overrides in the Control Room's `live_lines`**: a follow-up, not part of
+   this ADR.
