@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magister-sdd"
+dynamic = ["version"]
+description = "Magister SDD pack: governed spec-driven development (requirements, design, tasks, code) with a traceability matrix."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Magister contributors" }]
+keywords = ["ai-agents", "human-in-the-loop", "spec-driven-development", "sdd", "magister"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+dependencies = ["magister>=0.1.0b1,<0.2", "magister-sdlc>=0.1.0b1,<0.2", "pydantic>=2.6"]
+
+[project.entry-points."magister.demos"]
+sdd = "magister_sdd.demo:main"
+
+[project.urls]
+Homepage = "https://github.com/ViciusLio/Magister"
+
+[tool.hatch.version]
+path = "src/magister_sdd/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magister_sdd"]
+# The demo repository carries Kiro-style steering files under a dot folder.
+artifacts = ["src/magister_sdd/fixture_repo/.kiro/steering/*.md"]
+
+[tool.hatch.build.targets.sdist]
+# An explicit list: untracked files in the folder must never reach an sdist.
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+# The fixture repository is data for the demo line (a toy project under test), not pack code.
+exclude = ["src/magister_sdd/fixture_repo/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

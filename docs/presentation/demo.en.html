@@ -219,7 +219,7 @@ table.cmp td:first-child { white-space: normal; }
     </div>
     <p class="muted small" style="margin-top:1.2rem">Run on 17 December 2026 on a Windows 11 laptop, offline, with Magister 0.1.0b1 (main at commit 982e101) and Python 3.15. Every line in grey boxes is copied from the program's output; nothing was added.</p>
 <pre class="log">magister demo data --seed 42</pre>
-    <p class="hint">Go forward with <kbd>&rarr;</kbd>, back with <kbd>&larr;</kbd>, swipe on a phone, or use the buttons at the sides.</p>
+    <p class="hint">Go forward with <kbd>&rarr;</kbd>, back with <kbd>&larr;</kbd>, swipe on a phone, or use the buttons at the sides. To click through a run yourself, try the guided demo in the Control Room (<a href="https://github.com/ViciusLio/Magister/blob/main/docs/demo.md">runbook</a>).</p>
   </div>
 </section>
 
@@ -522,16 +522,16 @@ FAIL  retail-careful-seed42  record 15 (gate.decided) was altered</pre>
   <div class="wrap">
     <div class="kicker">What it all cost</div>
     <h2>The cost report reads the same records</h2>
-    <p class="lead"><code>magister costs report</code> verified the three retail runs, then counted. It found the planted spike and the work thrown away at the gates.</p>
+    <p class="lead"><code>magister costs report</code> verified the three retail runs, then counted. Since PR #38 it counts what was delivered, not what was approved at a gate. The numbers below are from the current report on the same three runs.</p>
     <div class="grid g4" style="margin-top:1rem">
       <div class="card stat"><div class="big">$0.077</div><div class="lab">spent in 3 runs, 15 model calls</div></div>
-      <div class="card stat"><div class="big">82%</div><div class="lab">of the AI attempts reviewed at a gate were approved at the first decision</div></div>
-      <div class="card stat"><div class="big">$0.0063</div><div class="lab">spent on rules that were rejected and redone</div></div>
-      <div class="card stat"><div class="big">$0.0476</div><div class="lab">spent on the attempt the Andon stopped: the price spike</div></div>
+      <div class="card stat"><div class="big">2 of 3</div><div class="lab">runs delivered: Rita's rubber-stamped run published nothing</div></div>
+      <div class="card stat"><div class="big">$0.0158</div><div class="lab">went into what was delivered; $0.0063 into rules rejected and redone</div></div>
+      <div class="card stat"><div class="big">$0.0549</div><div class="lab">bought nothing delivered: the attempt the Andon stopped ($0.0476) and Rita's run ($0.0073)</div></div>
     </div>
 <pre class="log" style="margin-top:1rem">Magister costs by station: 3 verified run(s)
 Note: simulated runs have simulated costs; they show the method, not prices.</pre>
-    <p class="muted small">Rounded from the report's TOTAL line: spend 0.07698, first-pass rate 0.8182, rework 0.00628, no-output 0.0476 (on generate_tests). Rita's blind approvals count as passes too: a high rate is not proof of quality. The report only advises; it changes nothing.</p>
+    <p class="muted small">Rounded from the TOTAL line of <code>magister costs report --by station</code> on main at fe3405c (the runs re-run there spent exactly the same): spend 0.07698, useful 0.0158, rework 0.00628, prevented 0, no-output 0.0549, waste share 0.7948, delivered runs 2 of 3, first-pass rate 0.8182. The older report counted gate approvals, so Rita's run looked cheap; now it counts as spend that delivered nothing. The report only advises; it changes nothing.</p>
   </div>
 </section>
 
@@ -542,7 +542,7 @@ Note: simulated runs have simulated costs; they show the method, not prices.</pr
     <div class="grid g2" style="margin-top:1rem">
       <div class="card"><h3><span class="pill ok">Shown</span> The engine keeps its rules</h3><p class="muted">AI output waited for people; a rejection went back with its note; plain-code checks stopped what careless approvals let through; the budget stopped the line; a changed record was caught.</p></div>
       <div class="card"><h3><span class="pill no">Not shown</span> Anything about a real AI model</h3><p class="muted">The model was scripted. A real model may make other mistakes, and no run so far has called a real AI provider.</p></div>
-      <div class="card"><h3><span class="pill warn">Not run here</span> The software and spec-driven lines</h3><p class="muted">Their checks refuse to run on Windows. The project-management and hiring packs are still in open pull requests.</p></div>
+      <div class="card"><h3><span class="pill warn">Not run here</span> The software and spec-driven lines</h3><p class="muted">Their checks refuse to run on Windows. The hiring pack is still in an open pull request.</p></div>
       <div class="card"><h3><span class="pill warn">Beta</span> Not production-ready</h3><p class="muted">Version 0.1.0b1. The production checklist lists what is missing.</p></div>
     </div>
     <h3 style="margin-top:1.4rem">Try it yourself</h3>
@@ -552,8 +552,10 @@ pip install -e . -e packs/data -e packs/spec
 magister demo data --seed 42
 magister demo data --persona rubberstamp --seed 42
 magister demo data --chaos --seed 42
-magister demo spec</pre>
-    <p class="muted small">The same seed and persona give the same chain fingerprint on any machine. <a href="magister.en.html">Back to the presentation</a>.</p>
+magister demo spec
+# the guided demo in the Control Room, after the runbook's 5-minute setup:
+magister serve --demo --config demo-data\config\server.yaml --db demo-data\magister.db</pre>
+    <p class="muted small">With the same version, the same seed and persona give the same chain fingerprint on any machine. The guided demo, step by step: <a href="https://github.com/ViciusLio/Magister/blob/main/docs/demo.md">the demo runbook</a>. <a href="magister.en.html">Back to the presentation</a>.</p>
     <p class="foot">Magister · <a href="https://github.com/ViciusLio/Magister">github.com/ViciusLio/Magister</a> · Apache 2.0 · Demonstration from the run of 17 December 2026.</p>
   </div>
 </section>

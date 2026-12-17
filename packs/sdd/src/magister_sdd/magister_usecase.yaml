@@ -1,0 +1,53 @@
+# Use-case card for the Control Room's guided demo (/visual), format of docs/packs.md. This
+# line is not hosted by the Control Room (its checks run model-written code, Linux only): the
+# card says how to run it on the command line.
+version: 1
+pack: sdd
+lines: []
+demo: magister demo sdd
+docs: docs/sdd.md
+en:
+  title: From a feature request to a verified spec and code
+  problem: >-
+    A feature has to be specified, designed, planned and coded with AI agents, and released only
+    when every acceptance criterion is proven by a check, not because the agent says it is done.
+  agents: >-
+    Agents write numbered requirements with testable acceptance criteria, a design, small tasks
+    and the code. Tools run the architect's checks, build a traceability matrix from each
+    requirement to its tasks, files and checks, and compare the agent's own "done" with the
+    check results.
+  humans: >-
+    People approve the requirements, the design, the tasks, the code and the release, each at its
+    own gate. A reviewer can send the work back to the requirements with a note, and every later
+    step is redone and approved again.
+  simulated: >-
+    The model and the people are simulated, and the repository is a small toy shop. The checks
+    really run the code, out of the engine's process, on Linux (for example in the Codespace).
+    The Control Room does not host this line.
+  watch: >-
+    Run it as a careful reviewer and as a rubber stamp. Watch the matrix at the release gate: the
+    agent claims its tasks are done while a check fails, and the release is refused whatever the
+    gates said.
+it:
+  title: Da una richiesta di funzionalità a specifica e codice verificati
+  problem: >-
+    Una funzionalità va specificata, progettata, pianificata e scritta con agenti IA, e rilasciata
+    solo quando ogni criterio di accettazione è provato da un controllo, non perché l'agente dice
+    di aver finito.
+  agents: >-
+    Gli agenti scrivono requisiti numerati con criteri di accettazione verificabili, un progetto,
+    piccoli compiti e il codice. Gli strumenti eseguono i controlli dell'architetto, costruiscono
+    una matrice di tracciabilità da ogni requisito ai compiti, file e controlli, e confrontano il
+    "fatto" dichiarato dall'agente con i risultati dei controlli.
+  humans: >-
+    Le persone approvano requisiti, progetto, compiti, codice e rilascio, ciascuno al suo gate. Un
+    revisore può rimandare il lavoro ai requisiti con una nota, e ogni passo successivo viene
+    rifatto e approvato di nuovo.
+  simulated: >-
+    Il modello e le persone sono simulati e il repository è un piccolo negozio di prova. I
+    controlli eseguono davvero il codice, fuori dal processo del motore, su Linux (per esempio nel
+    Codespace). Il Control Room non ospita questa linea.
+  watch: >-
+    Eseguila come revisore attento e come timbro automatico. Guarda la matrice al gate di
+    rilascio: l'agente dichiara finiti i suoi compiti mentre un controllo fallisce, e il rilascio
+    viene rifiutato qualunque cosa abbiano detto i gate.
