@@ -9,10 +9,10 @@ Questa pagina disegna il perimetro: per ogni caso d'uso, la forma della linea, c
 oggi, cosa è pianificato e cosa è fuori ambito.
 
 "Oggi" vuol dire **su `main`** quando questa pagina è stata scritta (17-12-2026), verificato sul
-codice e su [Garanzie](guarantees.md). I pack in costruzione per la beta stanno sui loro branch
-e sono indicati come tali: la loro descrizione è il mandato da cui vengono costruiti, non
-un'affermazione su codice funzionante. La sessione che coordina il lavoro aggiorna questa
-pagina man mano che i branch vengono integrati.
+codice e su [Garanzie](guarantees.md). I pack ancora in una pull request aperta sono indicati
+con "arriva con la PR #N": la loro descrizione è il mandato da cui vengono costruiti, non
+un'affermazione su codice presente su `main`. Questa pagina viene aggiornata man mano che quelle
+pull request vengono integrate. Le parole meno note sono nel [Glossario](glossary.it.md).
 
 Notazione: `[gate]` è una decisione umana; `(tool)` è codice deterministico; le altre stazioni
 sono agenti o ispettori AI, che possono solo leggere.
@@ -22,11 +22,11 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Caso d'uso | Pack | Stato | Modello reale | Gira su |
 |---|---|---|---|---|
 | Consolidamento vendite retail (Data Factory) | `magister-data` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | rifiutato su `main`; abilitabile dietro un confine minimo con utente separato nella PR #19 (ADR 0014) | Linux, macOS (check POSIX) |
+| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | rifiutato su `main`; abilitabile dietro un confine minimo con utente separato, in arrivo con la [PR #19](https://github.com/ViciusLio/Magister/pull/19) (ADR 0014) | Linux, macOS (check POSIX) |
 | Dalla richiesta di modifica alla specifica approvata | `magister-spec` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Sviluppo guidato dalle specifiche, governato | `packs/sdd` | in corso, branch `feat/sdd-pack` | da decidere | Linux, Codespace |
-| Selezione del personale, solo proposte | `packs/hr` | in corso, branch `feat/hr-pack` | da decidere | |
-| Stato settimanale e registro RAID | `packs/pm` | in corso, branch `feat/pm-pack` | da decidere | |
+| Stato settimanale e registro RAID | `magister-pm` | su `main`, ADR 0018 Proposed | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
+| Sviluppo guidato dalle specifiche, governato | `packs/sdd` | arriva con la [PR #21](https://github.com/ViciusLio/Magister/pull/21) (ADR 0015) | da decidere | Linux, Codespace |
+| Selezione del personale, solo proposte | `packs/hr` | arriva con la [PR #25](https://github.com/ViciusLio/Magister/pull/25) (ADR 0017) | da decidere | |
 | Costo per artefatto accettato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
 
@@ -73,13 +73,12 @@ fallito. La PR viene scritta in una cartella locale al posto di Bitbucket. `magi
 leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo
 il pack **rifiuta i modelli reali**. Solo POSIX.
 
-**In questa beta, PR #19** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md),
-Proposed, non ancora su `main`): un'abilitazione esplicita per Linux in cui i check girano come
+**In arrivo con la [PR #19](https://github.com/ViciusLio/Magister/pull/19)** (ADR 0014, Proposed, non ancora su `main`): un'abilitazione esplicita per Linux in cui i check girano come
 un utente del sistema operativo separato, senza privilegi e senza rete, e allora un modello reale
 è ammesso. È un **confine minimo**, non un container, un namespace o una VM: il codice sotto
 check può ancora leggere i file leggibili da qualunque utente, scrivere in `/tmp`, vedere
 l'elenco dei processi e raggiungere i socket Unix astratti
-([cosa non ferma](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not)).
+(l'ADR 0014 elenca cosa non ferma).
 Il confine viene dimostrato prima di caricare qualsiasi chiave e di nuovo subito prima di
 `open_pr`. Senza la regola del firewall i run dal vivo vengono sempre rifiutati: non c'è nessun
 override.
@@ -111,16 +110,16 @@ modello reale (`--live`, la tua chiave, budget del run) su Windows, macOS e Linu
 **Fuori ambito.** Una specifica completa ma sbagliata: tutti i controlli verdi e la regola di
 business sbagliata. La ferma solo una persona che la legge.
 
-## Sviluppo guidato dalle specifiche, governato (SDD pack, in corso)
+## Sviluppo guidato dalle specifiche, governato (SDD pack, arriva con la PR #21)
 
-Branch `feat/sdd-pack`, non ancora su `main`. Linea prevista: requisiti EARS → design → task →
+[PR #21](https://github.com/ViciusLio/Magister/pull/21), ADR 0015 Proposed, non ancora su `main`. Linea prevista: requisiti EARS → design → task →
 implementazione → check collegati ai criteri di accettazione → una matrice di tracciabilità
 revisionata al gate di rilascio, con un confronto con Kiro e Spec Kit in `docs/sdd.md`. Solo
 Linux o Codespace (esegue codice, come l'SDLC pack).
 
-## Selezione del personale (HR pack, in corso)
+## Selezione del personale (HR pack, arriva con la PR #25)
 
-Branch `feat/hr-pack`, non ancora su `main`. Previsto: un giro di selezione su dati sintetici,
+[PR #25](https://github.com/ViciusLio/Magister/pull/25), ADR 0017 Proposed, non ancora su `main`. Previsto: un giro di selezione su dati sintetici,
 solo proposte; gli agenti preparano il materiale, le persone decidono. **Niente classifiche e
 niente scarti automatici**, per scelta. Gli usi nel lavoro sono ad alto rischio secondo l'AI Act
 (Allegato III, punto 4(a)); la mappatura arriva con il pack ed è segnalata per una revisione
@@ -128,12 +127,25 @@ legale. Vedi [AI Act](ai-act.md).
 
 **Fuori ambito.** Qualsiasi decisione automatica su una persona.
 
-## Stato settimanale e registro RAID (PM pack, in corso)
+## Stato settimanale e registro RAID (PM pack)
 
-Branch `feat/pm-pack`, non ancora su `main`. Previsto: un rapporto di stato settimanale e un
-registro RAID (rischi, ipotesi, problemi, dipendenze) da un export di ticket, con un controllo
-deterministico che ogni affermazione sia fondata sull'export, e una persona che approva prima
-dell'invio.
+```
+tickets (tool) ─ metrics (tool) ─ status_draft ─ raid ─ [gate_report] ─ grounding_check (tool)
+  ─ stakeholder_report ─ [gate_send] ─ publish (tool, write)
+```
+
+**Oggi.** Un export in stile Jira (JSON o CSV) diventa un rapporto di stato settimanale e un
+registro RAID (rischi, ipotesi, problemi, dipendenze). `metrics` calcola throughput, ticket
+scaduti e bloccati, variazione di perimetro e una previsione senza alcun modello. Gli agenti
+devono citare le chiavi dei ticket e dichiarare ogni numero che riportano. `grounding_check`
+ricalcola ogni numero e ogni chiave di ticket dall'export e ferma la linea se qualcosa non è
+fondato, qualunque cosa abbia deciso il gate; `publish` ricontrolla prima di scrivere Markdown,
+HTML e JSON in una outbox locale. `magister demo pm` (personaggi careful, rubberstamp e absent,
+export JSON o CSV), e `--live` con la tua chiave
+([ADR 0018](adr/0018-pm-pack-weekly-status.md), Proposed). Dettagli:
+[il README del PM pack](../packs/pm/README.md) (in inglese, con una sezione in italiano).
+
+**Fuori ambito.** Inviare il rapporto: la outbox sostituisce l'e-mail o una wiki.
 
 ## Costo per artefatto accettato (FinOps)
 
