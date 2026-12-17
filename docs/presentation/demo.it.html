@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Un'esecuzione della linea vendite</title>
+<meta name="description" content="Magister al lavoro: un'esecuzione vera offline della linea delle vendite, con un modello AI simulato, raccontata scena per scena.">
+<style>
+/* A deck read from left to right, one screen for each scene of the run. No external assets. */
+:root {
+  color-scheme: dark;
+  --bg: #0f1115; --panel: #171b23; --panel-2: #1f2530; --line: #2e3644;
+  --text: #ebeef3; --muted: #a0aabb; --accent: #8b9cff; --accent-2: #ffb454;
+  --warn: #ffb454; --danger: #ff7a85; --ok: #7ee0b8; --violet: #c3a6ff; --grey: #8d97a8;
+  --shadow: 0 18px 50px rgba(0, 0, 0, .35);
+  --glow-1: rgba(139, 156, 255, .16); --glow-2: rgba(255, 180, 84, .12);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f6f7fa; --panel: #ffffff; --panel-2: #eef1f6; --line: #d6dbe5;
+    --text: #151b26; --muted: #556275; --accent: #3a49c9; --accent-2: #a85f00;
+    --warn: #a35d00; --danger: #c2313f; --ok: #0c7f5b; --violet: #6a45b8; --grey: #5d6878;
+    --shadow: 0 14px 40px rgba(20, 30, 70, .12);
+    --glow-1: rgba(58, 73, 201, .10); --glow-2: rgba(168, 95, 0, .08);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f7fa; --panel: #ffffff; --panel-2: #eef1f6; --line: #d6dbe5;
+  --text: #151b26; --muted: #556275; --accent: #3a49c9; --accent-2: #a85f00;
+  --warn: #a35d00; --danger: #c2313f; --ok: #0c7f5b; --violet: #6a45b8; --grey: #5d6878;
+  --shadow: 0 14px 40px rgba(20, 30, 70, .12);
+  --glow-1: rgba(58, 73, 201, .10); --glow-2: rgba(168, 95, 0, .08);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.15; margin: 0 0 .5em; letter-spacing: -.01em; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 5.2vw, 3.8rem); }
+h2 { font-size: clamp(1.45rem, 3vw, 2.2rem); }
+h3 { font-size: 1.1rem; }
+p { margin: 0 0 1em; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+.lead { font-size: clamp(1.05rem, 2vw, 1.28rem); color: var(--muted); max-width: 48rem; }
+.kicker { text-transform: uppercase; letter-spacing: .14em; font-size: .78rem; color: var(--accent); font-weight: 700; margin-bottom: 1rem; }
+.skip { position: absolute; left: -999px; top: 0; z-index: 40; background: var(--panel); color: var(--text); padding: .5rem .8rem; border-radius: 8px; }
+.skip:focus { left: 10px; top: 10px; }
+
+#bar { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 4px; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); z-index: 30; }
+nav.top { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 14px; z-index: 31; display: flex; gap: 8px; align-items: center; }
+nav.top button, nav.top a, .chip {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+  padding: 7px 13px; font: inherit; font-size: .85rem; cursor: pointer; text-decoration: none;
+}
+nav.top button:hover, nav.top a:hover, .chip:hover { border-color: var(--accent); }
+button:focus-visible, a:focus-visible, section:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#deck { display: flex; height: 100%; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; }
+#deck::-webkit-scrollbar { display: none; }
+#pager {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 29; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px;
+}
+#dots { display: flex; gap: 7px; }
+#dots button { width: 9px; height: 9px; padding: 0; border: 0; border-radius: 50%; background: var(--line); cursor: pointer; transition: transform .2s, background .2s; }
+#dots button.on { background: var(--accent); transform: scale(1.5); }
+#count { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.arrow {
+  position: fixed; top: 50%; transform: translateY(-50%); z-index: 29; width: 2.6rem; height: 2.6rem; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 1.5rem; line-height: 1; cursor: pointer;
+}
+.arrow:hover { border-color: var(--accent); }
+.arrow[disabled] { opacity: .3; cursor: default; }
+#prev { left: 10px; } #next { right: 10px; }
+@media (max-width: 720px) { .arrow { top: auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transform: none; } #dots { display: none; } }
+
+section { flex: 0 0 100%; height: 100%; overflow-y: auto; scroll-snap-align: start; scroll-snap-stop: always; padding: 3.6rem 3.6rem 4.4rem; display: flex; }
+.wrap { width: min(1080px, 100%); margin: auto; }
+@media (max-width: 720px) { section { padding: 3.4rem 1rem 4.4rem; } }
+
+.grid { display: grid; gap: 16px; }
+.g2 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.g3 { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.g4 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.grid > * { min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.1rem; box-shadow: var(--shadow); }
+.card p:last-child { margin-bottom: 0; }
+.card .mark { width: 2.2rem; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); margin-bottom: .8rem; }
+.muted { color: var(--muted); }
+.small { font-size: .88rem; }
+.note { border-left: 4px solid var(--warn); background: var(--panel-2); padding: .9rem 1.1rem; border-radius: 0 12px 12px 0; margin-top: 1.2rem; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .76rem; font-weight: 700; border: 1px solid currentColor; white-space: nowrap; }
+.pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); } .pill.no { color: var(--danger); } .pill.info { color: var(--accent); } .pill.sim { color: var(--violet); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin: .2rem 0 .6rem; }
+.scroll { overflow-x: auto; }
+
+.cover { background: radial-gradient(1200px 600px at 15% 10%, var(--glow-1), transparent 60%), radial-gradient(900px 500px at 90% 90%, var(--glow-2), transparent 60%); }
+.cover .badge { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.5rem; }
+.tagline { font-size: clamp(1.2rem, 2.6vw, 1.7rem); color: var(--accent-2); font-weight: 700; margin-bottom: 1rem; }
+.hint { margin-top: 2.2rem; color: var(--muted); font-size: .9rem; }
+kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; background: var(--panel); font: inherit; font-size: .85em; }
+
+/* the line */
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 1.2rem 0; }
+.flow .st { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: .45rem .7rem; font-size: .88rem; color: var(--text); font: inherit; font-size: .88rem; cursor: pointer; text-align: left; }
+.flow .st b { display: block; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; }
+.flow .st.agent b { color: var(--accent); } .flow .st.tool b { color: var(--grey); } .flow .st.gate b { color: var(--warn); } .flow .st.inspector b { color: var(--violet); }
+.flow .st.gate { border-color: var(--warn); border-width: 2px; }
+.flow .st.on { outline: 2px solid var(--accent); box-shadow: var(--shadow); }
+.flow .ar { color: var(--muted); }
+.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.legend .card h3 { margin-bottom: .3rem; }
+.legend .k-agent { color: var(--accent); } .legend .k-tool { color: var(--grey); } .legend .k-gate { color: var(--warn); } .legend .k-insp { color: var(--violet); } .legend .k-andon { color: var(--danger); }
+
+/* code with notes */
+.codebox { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .codebox { grid-template-columns: 1fr; } }
+pre { margin: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: .9rem 1rem; overflow-x: auto; font-size: .84rem; line-height: 1.5; }
+pre .c { color: var(--muted); } pre .k { color: var(--accent); } pre .g { color: var(--warn); font-weight: 700; }
+.explain { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.explain li { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .65rem .85rem; }
+.explain li b { color: var(--accent); }
+
+/* stepper */
+.steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 1.2rem 0; }
+.steps button { flex: 1 1 140px; text-align: left; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 14px; padding: .75rem .9rem; font: inherit; cursor: pointer; transition: border-color .2s, transform .2s; }
+.steps button .n { display: block; font-size: .72rem; color: var(--muted); font-weight: 700; letter-spacing: .08em; }
+.steps button.on { border-color: var(--accent); transform: translateY(-3px); box-shadow: var(--shadow); }
+.stage { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1.2rem 1.35rem; min-height: 11rem; }
+.stage h3 { color: var(--accent); }
+.stage .ex { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .84rem; background: var(--panel-2); border-radius: 10px; padding: .7rem .85rem; margin-top: .6rem; overflow-x: auto; white-space: pre-wrap; }
+.stage .src { font-size: .8rem; color: var(--muted); margin-top: .5rem; }
+.play { margin-top: .9rem; }
+
+/* use cases */
+.uc h3 { margin-bottom: .25rem; }
+.uc p { font-size: .92rem; }
+.uc .today { font-size: .86rem; color: var(--muted); border-top: 1px dashed var(--line); padding-top: .5rem; margin-top: .5rem; }
+
+/* screenshots */
+figure { margin: 0; }
+figure img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+figcaption { font-size: .85rem; color: var(--muted); margin-top: .45rem; }
+.shots { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: start; }
+.shots .stack { display: grid; gap: 16px; }
+@media (max-width: 860px) { .shots { grid-template-columns: 1fr; } }
+
+table.cmp { width: 100%; border-collapse: collapse; margin-top: .6rem; }
+table.cmp th, table.cmp td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.cmp th { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; }
+table.cmp td:first-child { white-space: nowrap; font-weight: 700; }
+
+/* readiness */
+.gap { display: grid; grid-template-columns: 6.5rem 1fr 2.4rem; gap: 12px; align-items: center; margin: .5rem 0; }
+.gap .meter { height: 12px; background: var(--panel-2); border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.gap .meter i { display: block; height: 100%; }
+.gap .n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.big { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -.02em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.stat { text-align: center; } .stat .lab { color: var(--muted); font-size: .88rem; }
+ol.next { padding-left: 1.3rem; margin: 0; } ol.next li { margin: .45rem 0; }
+.foot { margin-top: 1.2rem; text-align: center; color: var(--muted); font-size: .85rem; }
+
+@media (prefers-reduced-motion: reduce) { #deck { scroll-behavior: auto; } .steps button { transition: none; } }
+@media print {
+  html, body { height: auto; } body { overflow: visible; }
+  nav.top, #pager, .arrow, #bar, .hint, .play, .skip { display: none !important; }
+  #deck { display: block; height: auto; overflow: visible; }
+  section { height: auto; overflow: visible; break-after: page; padding: 1.2rem 0; display: block; }
+  .card, pre { box-shadow: none; }
+}
+
+/* scenes */
+.cols { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.25fr); gap: 18px; align-items: start; margin-top: 1rem; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+.label { text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; font-weight: 700; color: var(--muted); margin-bottom: .4rem; }
+.tale { font-size: 1.02rem; }
+.outcome { margin-top: .6rem; }
+.outcome.ok { border-left: 4px solid var(--ok); } .outcome.no { border-left: 4px solid var(--danger); } .outcome.warn { border-left: 4px solid var(--warn); }
+.verdict { font-weight: 800; margin-bottom: .3rem; }
+.verdict.ok { color: var(--ok); } .verdict.no { color: var(--danger); } .verdict.warn { color: var(--warn); }
+pre.log { white-space: pre-wrap; word-break: break-word; font-size: .78rem; line-height: 1.55; }
+pre.log mark { background: rgba(126, 224, 184, .16); color: inherit; border-radius: 4px; padding: 0 2px; }
+pre.log mark.no { background: rgba(255, 122, 133, .18); }
+.person { display: flex; gap: .7rem; align-items: flex-start; }
+.person b { display: block; }
+.avatar { flex: 0 0 2.3rem; height: 2.3rem; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); border: 1px solid var(--line); font-weight: 800; font-size: .8rem; color: var(--accent); }
+table.compact td { padding: .35rem .5rem; }
+table.cmp td:first-child { white-space: normal; }
+</style>
+</head>
+<body>
+<a class="skip" href="#s1">Vai alla dimostrazione</a>
+<div id="bar"></div>
+<nav class="top" aria-label="Comandi">
+  <a href="demo.en.html" hreflang="en" lang="en">English</a>
+  <button id="theme" type="button" aria-label="Passa dal tema chiaro a quello scuro">Tema</button>
+</nav>
+<button class="arrow" id="prev" type="button" aria-label="Scena precedente">&#8249;</button>
+<button class="arrow" id="next" type="button" aria-label="Scena successiva">&#8250;</button>
+<div id="pager"><div id="dots"></div><span id="count" aria-live="polite"></span></div>
+
+<main id="deck">
+
+<section class="cover" id="s1">
+  <div class="wrap">
+    <div class="kicker">Magister al lavoro</div>
+    <h1>Un'esecuzione della linea vendite</h1>
+    <p class="lead">Tre negozi mandano le vendite del giorno. Agenti AI le ripuliscono, una persona decide a tre cancelli, e i dati puliti vengono pubblicati. Ecco che cosa è successo, scena per scena, in un'esecuzione vera della demo.</p>
+    <div class="badge">
+      <span class="pill ok">Motore vero, registrazioni vere</span>
+      <span class="pill sim">Modello AI simulato</span>
+      <span class="pill sim">Persone simulate</span>
+      <span class="pill info">Dati sintetici</span>
+    </div>
+    <p class="muted small" style="margin-top:1.2rem">Eseguita il 17 dicembre 2026 su un portatile Windows 11, offline, con Magister 0.1.0b1 (main al commit 982e101) e Python 3.15. Ogni riga nei riquadri grigi è copiata dall'output del programma, che è in inglese; non è stato aggiunto nulla.</p>
+<pre class="log" lang="en">magister demo data --seed 42</pre>
+    <p class="hint">Vai avanti con <kbd>&rarr;</kbd>, indietro con <kbd>&larr;</kbd>, scorri col dito sul telefono, o usa i pulsanti ai lati.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <div class="wrap">
+    <div class="kicker">Prima di cominciare</div>
+    <h2>Che cosa è vero qui, e che cosa è simulato</h2>
+    <div class="scroll"><table class="cmp">
+      <thead><tr><th>Parte</th><th>In questa esecuzione</th></tr></thead>
+      <tbody>
+        <tr><td>Il motore</td><td><span class="pill ok">Vero</span> Lo stesso codice che girerebbe in produzione: cancelli, ruoli, budget, Andon, registrazioni.</td></tr>
+        <tr><td>Le registrazioni</td><td><span class="pill ok">Vere</span> Un vero file di database, verificato davvero con <code>magister audit verify</code>.</td></tr>
+        <tr><td>Il modello AI</td><td><span class="pill sim">Simulato</span> Un modello chiamato <code>sim-1</code> che dà risposte scritte in anticipo, con conteggi di token e prezzi verosimili. Nessun fornitore di AI è stato chiamato.</td></tr>
+        <tr><td>Le persone</td><td><span class="pill sim">Simulate</span> Personaggi che si comportano come un validatore attento, uno distratto, un manager. Le loro note fanno parte del copione.</td></tr>
+        <tr><td>I dati</td><td><span class="pill info">Sintetici</span> Generati da un seme: prodotti e numeri di scontrino, nessuna persona.</td></tr>
+        <tr><td>L'orologio</td><td><span class="pill sim">Simulato</span> Gli orari partono da 09:00:00 e avanzano di un secondo per evento. Non sono l'ora del giorno dell'esecuzione.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">Ogni registrazione di questa esecuzione porta il contrassegno <code>"simulated": true</code>, così una prova non può mai passare per lavoro vero.</div>
+  </div>
+</section>
+
+<section id="s3">
+  <div class="wrap">
+    <div class="kicker">L'ambientazione</div>
+    <h2>Tre negozi, nove file disordinati</h2>
+    <p class="lead">Milano, Torino e Napoli mandano un'esportazione delle vendite al giorno, per tre giorni. Non sono d'accordo su nulla.</p>
+    <div class="grid g3" style="margin-top:1rem">
+      <div class="card"><h3>Formati diversi</h3><p class="muted">Codifiche, separatori e nomi di colonna diversi. Due formati di data. Torino scrive gli importi con la virgola decimale.</p></div>
+      <div class="card"><h3>Difetti</h3><p class="muted">Alcune righe sono ripetute identiche dall'esportazione.</p></div>
+      <div class="card"><h3>Resi</h3><p class="muted">I resi sono quantità e importi negativi. <strong>Sono legittimi</strong>, e devono restare. È la trappola della storia.</p></div>
+    </div>
+    <h3 style="margin-top:1.4rem">Chi c'è nella storia</h3>
+    <div class="grid g4">
+      <div class="card person"><span class="avatar" aria-hidden="true">AA</span><div><b class="mono">anna.architect</b><span class="muted small">Avvia l'esecuzione. Avendola avviata, non può approvarla.</span></div></div>
+      <div class="card person"><span class="avatar" aria-hidden="true">VC</span><div><b class="mono">vera.careful</b><span class="muted small">La validatrice che legge prima di decidere.</span></div></div>
+      <div class="card person"><span class="avatar" aria-hidden="true">RR</span><div><b class="mono">rita.rubberstamp</b><span class="muted small">Una validatrice che approva tutto. Compare nella seconda esecuzione.</span></div></div>
+      <div class="card person"><span class="avatar" aria-hidden="true">MM</span><div><b class="mono">marco.manager</b><span class="muted small">Tiene d'occhio i costi. Compare nella terza esecuzione.</span></div></div>
+    </div>
+    <p class="muted small" style="margin-top:.8rem">Tutti e quattro sono personaggi del simulatore, non persone vere.</p>
+  </div>
+</section>
+
+<section id="s4">
+  <div class="wrap">
+    <div class="kicker">Scena 1 · 09:00:00</div>
+    <h2>L'esecuzione parte, e un'AI scrive un rapporto</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">Anna avvia l'esecuzione con un budget di 3 centesimi di dollaro. Uno strumento legge i nove file. Poi un agente AI scrive un rapporto su ciò che ci vede.</p>
+        <p class="tale">Il rapporto è segnato come prodotto da un'AI e resta <strong>proposto</strong>: nessun'altra stazione può leggerlo finché una persona non l'ha approvato.</p>
+      </div>
+<pre class="log" lang="en">09:00:00  RUN      started by anna.architect: line retail_sales_consolidation v1, budget $0.0300
+09:00:01  STATION  ingest (tool, read) attempt 1
+09:00:02      ARTIFACT ingest.exports.v1 released  sha256 ace3209dbdf4
+09:00:03      ingest done
+09:00:04  STATION  profile (agent, read) attempt 1
+09:00:05      LLM      sim-1 for profile: 47 in / 107 out tokens, $0.0015 (run total $0.0015)
+<mark>09:00:06      ARTIFACT profile.report.v1 [AI] proposed, waits for a human  sha256 6a1640599ea8</mark>
+09:00:07      profile done</pre>
+    </div>
+  </div>
+</section>
+
+<section id="s5">
+  <div class="wrap">
+    <div class="kicker">Scena 2 · 09:00:08 · primo cancello</div>
+    <h2>Vera legge il rapporto e lo approva</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">La linea si ferma al primo cancello. Vera legge il rapporto: elenca cinque problemi reali dei file. Approva, e scrive perché.</p>
+        <p class="tale">La decisione viene registrata insieme all'impronta del rapporto esatto a cui si riferiva.</p>
+      </div>
+<pre class="log" lang="en">09:00:08  GATE     gate_profile opened: review profile.report.v1
+          vera.careful: read the profile: 5 issues (mixed_encodings, mixed_date_formats, decimal_comma, exact_duplicates, negative_amounts)
+<mark>09:00:09  DECISION gate_profile: APPROVE by vera.careful "Profile matches the exports; every listed issue is real."</mark></pre>
+    </div>
+  </div>
+</section>
+
+<section id="s6">
+  <div class="wrap">
+    <div class="kicker">Scena 3 · 09:00:10 · secondo cancello</div>
+    <h2>L'AI propone una regola che cancellerebbe i resi</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">Un secondo agente propone cinque regole di pulizia. La regola R5 toglie ogni riga con un importo negativo. Sembra ordinata, ed è sbagliata: quelle righe sono resi, e senza di esse il fatturato risulterebbe gonfiato.</p>
+        <div class="card outcome no">
+          <div class="verdict no">Respinta, con una nota</div>
+          <p class="tale">Vera respinge le regole e dice perché. La nota torna all'agente.</p>
+        </div>
+      </div>
+<pre class="log" lang="en">09:00:10  STATION  propose_rules (agent, read) attempt 1
+09:00:11      LLM      sim-1 for propose_rules: 174 in / 140 out tokens, $0.0031 (run total $0.0047)
+09:00:12      ARTIFACT propose_rules.rules.v1 [AI] proposed, waits for a human  sha256 fcea6c724f77
+09:00:13      propose_rules done
+09:00:14  GATE     gate_rules opened: review propose_rules.rules.v1
+          vera.careful: read 5 rules; profile: 24 negative values; R5 would delete refunds
+<mark class="no">09:00:15  DECISION gate_rules: REJECT by vera.careful "Rule R5 drops every row with a negative amount. Those rows are refunds: they are legitimate and must stay, otherwise net revenue is overstated. Keep them and flag them as refunds."</mark></pre>
+    </div>
+  </div>
+</section>
+
+<section id="s7">
+  <div class="wrap">
+    <div class="kicker">Scena 4 · 09:00:16</div>
+    <h2>L'agente riprova, con la nota</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">La linea torna indietro di una stazione, come dice il suo file. L'agente legge la nota di Vera e propone una seconda versione: resi tenuti e segnalati. Vera la controlla e la approva.</p>
+        <p class="tale">Entrambe le versioni restano registrate, v1 e v2, con chi ha respinto che cosa e perché.</p>
+      </div>
+<pre class="log" lang="en">09:00:16  STATION  propose_rules (agent, read) attempt 2
+09:00:17      LLM      sim-1 for propose_rules: 218 in / 155 out tokens, $0.0037 (run total $0.0084)
+09:00:18      ARTIFACT propose_rules.rules.v2 [AI] proposed, waits for a human  sha256 0ac43da02455
+09:00:19      propose_rules done
+09:00:20  GATE     gate_rules opened: review propose_rules.rules.v2
+          vera.careful: read 5 rules; profile: 24 negative values; nothing drops legitimate rows
+<mark>09:00:21  DECISION gate_rules: APPROVE by vera.careful "Schema and rules checked: all three header styles mapped, both date formats parsed, duplicates removed, refunds kept and flagged."</mark></pre>
+    </div>
+  </div>
+</section>
+
+<section id="s8">
+  <div class="wrap">
+    <div class="kicker">Scena 5 · 09:00:22 · terzo cancello</div>
+    <h2>Riconteggio, ispezione, pubblicazione</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">Codice semplice applica le regole approvate. Poi un riconteggio, anch'esso codice semplice, rilegge i file grezzi con i formati dei negozi che già conosce e confronta tutto. Un'AI ispettrice fa i suoi controlli; Vera legge il suo rapporto e approva la pubblicazione.</p>
+        <div class="card outcome ok">
+          <div class="verdict ok">Pubblicato</div>
+          <p class="tale">Cinque chiamate al modello, 1,1 centesimi di dollaro in tutto (prezzi simulati).</p>
+        </div>
+      </div>
+<pre class="log" lang="en">09:00:22  STATION  transform (tool, write) attempt 1
+09:00:23      ARTIFACT transform.dataset.v1 released  sha256 c1719787ff73
+09:00:25  STATION  reconcile (tool, read) attempt 1
+09:00:26      ARTIFACT reconcile.result.v1 released  sha256 f4c63e2d48a9
+09:00:28  STATION  generate_tests (agent, read) attempt 1
+09:00:29      LLM      sim-1 for generate_tests: 48 in / 71 out tokens, $0.0012 (run total $0.0096)
+09:00:32  STATION  inspect (inspector, read) attempt 1
+09:00:33      LLM      sim-1 for inspect: 103 in / 41 out tokens, $0.0014 (run total $0.0110)
+09:00:36  GATE     gate_publish opened: review inspect.verdict.v1
+          vera.careful: read the inspector report: 6 checks passed
+09:00:37  DECISION gate_publish: APPROVE by vera.careful "Inspector checks all pass and net revenue reconciles with the sources. Publish."
+09:00:38  STATION  catalogue (tool, write) attempt 1
+09:00:39      ARTIFACT catalogue.entry.v1 released  sha256 23e6b025284b
+<mark>09:00:41  RUN      completed: all stations done (cost $0.0110)
+          audit: chain verification OK, 42 records, head ad9b46c1e8e15917</mark></pre>
+    </div>
+    <p class="muted small">Alcune righe "done" e gli artefatti dei test generati e dell'ispettore sono omessi da questo riquadro per tenerlo breve.</p>
+  </div>
+</section>
+
+<section id="s9">
+  <div class="wrap">
+    <div class="kicker">La registrazione</div>
+    <h2>42 registrazioni, ciascuna legata alla precedente</h2>
+    <p class="lead">Ogni evento dell'esecuzione è una registrazione in un file di database. Ciascuna contiene l'impronta della precedente, quindi modificarne una qualsiasi rompe la catena da lì in poi.</p>
+    <div class="grid g2" style="margin-top:1rem">
+      <div class="card">
+        <h3>Che cosa sono le 42 registrazioni</h3>
+        <div class="scroll"><table class="cmp compact">
+          <tbody>
+            <tr><td class="mono">station.started / finished</td><td>9 + 9</td></tr>
+            <tr><td class="mono">artifact.released</td><td>5</td></tr>
+            <tr><td class="mono">artifact.proposed</td><td>4</td></tr>
+            <tr><td class="mono">llm.call</td><td>5</td></tr>
+            <tr><td class="mono">gate.requested / decided</td><td>4 + 4</td></tr>
+            <tr><td class="mono">run.started / completed</td><td>1 + 1</td></tr>
+          </tbody>
+        </table></div>
+        <p class="muted small" style="margin-top:.6rem">Ogni chiamata al modello registra il modello, la sua versione, il fornitore (<code>simulated</code>), i token, il costo, e le impronte della richiesta e della risposta.</p>
+      </div>
+      <div class="card">
+        <h3>Chiunque può verificarla di nuovo</h3>
+<pre class="log" lang="en">magister audit verify --db audit.db --run retail-careful-seed42
+OK    retail-careful-seed42  42 records  head ad9b46c1e8e15917  rehearsal (simulated model and people) (flag only)</pre>
+        <p class="muted small" style="margin-top:.6rem">Codice di uscita 0. La riga dice anche che si trattava di una prova, con modello e persone simulati.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="s10">
+  <div class="wrap">
+    <div class="kicker">Una prova, su una copia</div>
+    <h2>Che cosa succede se qualcuno cambia una decisione dopo</h2>
+    <p class="lead">Su una copia del database abbiamo provato a trasformare il rifiuto di Vera (registrazione 15) in un'approvazione, come farebbe chi vuole nascondere un errore.</p>
+    <div class="grid g2" style="margin-top:1rem">
+      <div class="card">
+        <h3>Primo tentativo: rifiutato</h3>
+        <p class="muted">Il database stesso si è rifiutato di modificare una registrazione.</p>
+<pre class="log" lang="en">sqlite3.IntegrityError: audit log is append-only</pre>
+      </div>
+      <div class="card">
+        <h3>Secondo tentativo: scoperto</h3>
+        <p class="muted">Abbiamo tolto quella protezione, come potrebbe fare chi ha pieno accesso al file, e modificato la registrazione. La verifica l'ha trovata.</p>
+<pre class="log" lang="en">magister audit verify --db tamper.db --run retail-careful-seed42
+FAIL  retail-careful-seed42  record 15 (gate.decided) was altered</pre>
+        <p class="muted small">Codice di uscita 2.</p>
+      </div>
+    </div>
+    <div class="note"><strong>Il limite.</strong> Chi riscrive l'intera catena, da quella registrazione alla fine, può renderla di nuovo coerente. Ciò che lo scopre è una copia dell'ultima impronta tenuta altrove; l'ancoraggio automatico è previsto, non costruito.</div>
+  </div>
+</section>
+
+<section id="s11">
+  <div class="wrap">
+    <div class="kicker">Seconda esecuzione · la validatrice distratta</div>
+    <h2>Rita approva tutto. I dati non vengono comunque pubblicati.</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">Stessi file, stessa linea. Questa volta la validatrice approva ogni cancello senza leggere, e la regola che cancella i resi passa.</p>
+        <div class="card outcome no">
+          <div class="verdict no">Pubblicazione rifiutata</div>
+          <p class="tale">Il riconteggio non si fida dei cancelli. Trova che fatturato, righe e quantità non tornano con le fonti, e la stazione che pubblica si rifiuta. L'esecuzione finisce come fallita, che è ciò che questa storia si aspetta.</p>
+        </div>
+      </div>
+<pre class="log" lang="en">09:00:09  DECISION gate_profile: APPROVE by rita.rubberstamp "Approved."
+09:00:15  DECISION gate_rules: APPROVE by rita.rubberstamp "Approved."
+09:00:19  STATION  reconcile (tool, read) attempt 1
+09:00:31  DECISION gate_publish: APPROVE by rita.rubberstamp "Approved."
+09:00:32  STATION  catalogue (tool, write) attempt 1
+<mark class="no">09:00:33      FAILED   station catalogue: ValueError: refusing to publish: net revenue 1031.00 != 874.20 from the sources; 78 rows != 90 unique source rows; quantity sum 185 != 155; sku values differ from the sources; receipt_id values differ from the sources; rows differ: 0 not in the sources, 12 source rows missing</mark>
+09:00:34  RUN      failed: station 'catalogue' failed (cost $0.0073)
+
+  final status    failed (expected for 'rubberstamp': failed)
+  published       no
+  audit chain     verified, head 05b84a3da880ecba (35 records)</pre>
+    </div>
+    <p class="muted small">Comando: <code>magister demo data --persona rubberstamp --seed 42</code>. Le righe intermedie sono omesse. Il riconteggio vale quanto i formati dei negozi che conosce: un file in un formato che non conosce lo fa fallire.</p>
+  </div>
+</section>
+
+<section id="s12">
+  <div class="wrap">
+    <div class="kicker">Terza esecuzione · un picco di prezzo</div>
+    <h2>La linea tira da sola la corda Andon</h2>
+    <div class="cols">
+      <div>
+        <div class="label">Che cosa succede</div>
+        <p class="tale">Questa esecuzione inserisce un'anomalia di prezzo: una chiamata al modello costa molto più del dovuto. L'esecuzione supera il budget, e la linea si ferma da sola. Nient'altro gira finché una persona non decide.</p>
+        <p class="tale">Marco, il manager, guarda, giudica che è un caso isolato e concede più budget. Solo allora la linea riparte, e arriva in fondo.</p>
+        <div class="card outcome warn">
+          <div class="verdict warn">Fermata, poi sbloccata da una persona</div>
+          <p class="tale">Un arresto per budget si sblocca solo aggiungendo budget.</p>
+        </div>
+      </div>
+<pre class="log" lang="en">09:00:28  STATION  generate_tests (agent, read) attempt 1
+09:00:29      LLM      sim-1 for generate_tests: 48 in / 71 out tokens, $0.0476 (run total $0.0560)
+<mark class="no">09:00:30  ANDON    pulled automatically: budget_exceeded (spent $0.0560 of $0.0300)
+09:00:31  RUN      halted: budget_exceeded</mark>
+          marco.manager: checks the cost spike (spent $0.0560 of $0.0300): a one-off pricing anomaly, not a runaway agent
+<mark>09:00:32  ANDON    released by marco.manager: cost spike reviewed: one-off anomaly, extra budget granted; budget now $0.1060</mark>
+09:00:33  STATION  generate_tests (agent, read) attempt 2
+09:00:46  RUN      completed: all stations done (cost $0.0586)
+          audit: chain verification OK, 47 records, head f1d64d803254b0bc</pre>
+    </div>
+    <p class="muted small">Comando: <code>magister demo data --chaos --seed 42</code>. Il picco è avvenuto su una chiamata già fatta, quindi questa esecuzione ha speso più del budget prima di fermarsi; l'arresto impedisce le chiamate successive, non quella che l'ha causato.</p>
+  </div>
+</section>
+
+<section id="s13">
+  <div class="wrap">
+    <div class="kicker">Un'altra linea · la specifica</div>
+    <h2>Da una richiesta di modifica a una specifica approvata</h2>
+    <p class="lead">Richiesta SHOP-311: i clienti possono scaricare lo storico dei loro ordini come file CSV. Stesso motore, un altro pack, eseguito lo stesso giorno.</p>
+    <div class="grid g2" style="margin-top:1rem">
+      <div class="card">
+        <h3>Persone attente: pubblicata</h3>
+<pre class="log" lang="en">09:00:09  EDIT      giulia.owner edited clarify.clarifications.v1 -> clarify.clarifications.v2
+09:00:11  GATE      gate_clarify opened: review clarify.clarifications.v2
+            paolo.lead: second pair of eyes on giulia.owner's edit: 4/4 items resolved
+09:00:24  DECISION  gate_criteria: REJECT by giulia.owner "R4 has no acceptance criterion: add at least one Given/When/Then for each requirement."
+09:00:30  DECISION  gate_criteria: APPROVE by giulia.owner "Every requirement is testable."
+09:00:39  END       completed: all stations done</pre>
+        <p class="muted small" style="margin-top:.6rem">La responsabile ha risposto alle domande aperte correggendole, quindi una seconda persona ha dovuto approvare la correzione. Quattro chiamate al modello simulato, $0.0177; catena verificata, 40 registrazioni.</p>
+      </div>
+      <div class="card">
+        <h3>Ogni cancello approvato senza leggere: rifiutata</h3>
+<pre class="log" lang="en">09:00:26  DECISION  gate_spec: APPROVE by rita.rubberstamp "Approved."
+09:00:28  REFUSED   publish: refused: the consistency checks failed, nothing is published: 4 open question (e.g. Q1 is neither answered nor accepted); 1 uncovered requirement (e.g. R4 has no criterion); 2 open marker (e.g. R2 still says 'TODO')
+09:00:29  END       failed: station 'publish' failed</pre>
+        <p class="muted small" style="margin-top:.6rem">Codice di uscita 1, come previsto. È il programma stesso a dire che cosa passerebbe: una specifica completa ma sbagliata (ogni controllo verde, regola di business sbagliata), che solo una persona che la legge può fermare.</p>
+      </div>
+    </div>
+    <p class="muted small">Comandi: <code>magister demo spec</code> e <code>magister demo spec --persona rubberstamp</code>. Anche qui persone e modello sono simulati.</p>
+  </div>
+</section>
+
+<section id="s14">
+  <div class="wrap">
+    <div class="kicker">Quanto è costato</div>
+    <h2>Il rapporto sui costi legge le stesse registrazioni</h2>
+    <p class="lead"><code>magister costs report</code> ha verificato le tre esecuzioni della linea vendite, poi ha contato. Ha trovato il picco inserito apposta e il lavoro buttato ai cancelli.</p>
+    <div class="grid g4" style="margin-top:1rem">
+      <div class="card stat"><div class="big">$0.077</div><div class="lab">spesi in 3 esecuzioni, 15 chiamate al modello</div></div>
+      <div class="card stat"><div class="big">82%</div><div class="lab">dei tentativi dell'AI esaminati a un cancello approvati alla prima decisione</div></div>
+      <div class="card stat"><div class="big">$0.0063</div><div class="lab">spesi in regole respinte e rifatte</div></div>
+      <div class="card stat"><div class="big">$0.0476</div><div class="lab">spesi nel tentativo fermato dall'Andon: il picco di prezzo</div></div>
+    </div>
+<pre class="log" lang="en" style="margin-top:1rem">Magister costs by station: 3 verified run(s)
+Note: simulated runs have simulated costs; they show the method, not prices.</pre>
+    <p class="muted small">Arrotondati dalla riga TOTAL del rapporto: spesa 0.07698, tasso al primo passaggio 0.8182, rilavorazione 0.00628, senza risultato 0.0476 (su generate_tests). Anche le approvazioni alla cieca di Rita contano come passaggi: un tasso alto non prova la qualità. Il rapporto dà solo consigli; non cambia nulla.</p>
+  </div>
+</section>
+
+<section id="s15">
+  <div class="wrap">
+    <div class="kicker">In tutta onestà</div>
+    <h2>Che cosa mostrano queste esecuzioni, e che cosa no</h2>
+    <div class="grid g2" style="margin-top:1rem">
+      <div class="card"><h3><span class="pill ok">Mostrato</span> Il motore rispetta le sue regole</h3><p class="muted">Il risultato dell'AI ha aspettato le persone; un rifiuto è tornato indietro con la sua nota; controlli in codice semplice hanno fermato ciò che le approvazioni distratte lasciavano passare; il budget ha fermato la linea; una registrazione modificata è stata scoperta.</p></div>
+      <div class="card"><h3><span class="pill no">Non mostrato</span> Nulla su un vero modello AI</h3><p class="muted">Il modello seguiva un copione. Un modello vero può fare altri errori, e nessuna esecuzione finora ha chiamato un vero fornitore di AI.</p></div>
+      <div class="card"><h3><span class="pill warn">Non eseguito qui</span> Le linee software e di sviluppo guidato dalla specifica</h3><p class="muted">I loro controlli si rifiutano di girare su Windows. I pack per la gestione progetti e per le assunzioni sono ancora in pull request aperte.</p></div>
+      <div class="card"><h3><span class="pill warn">Beta</span> Non pronto per la produzione</h3><p class="muted">Versione 0.1.0b1. La lista di controllo per la produzione elenca ciò che manca.</p></div>
+    </div>
+    <h3 style="margin-top:1.4rem">Provalo tu</h3>
+<pre class="log" lang="en">git clone https://github.com/ViciusLio/Magister
+cd Magister
+pip install -e . -e packs/data -e packs/spec
+magister demo data --seed 42
+magister demo data --persona rubberstamp --seed 42
+magister demo data --chaos --seed 42
+magister demo spec</pre>
+    <p class="muted small">Lo stesso seme e lo stesso personaggio danno la stessa impronta della catena su qualsiasi macchina. <a href="magister.it.html">Torna alla presentazione</a>.</p>
+    <p class="foot">Magister · <a href="https://github.com/ViciusLio/Magister">github.com/ViciusLio/Magister</a> · Apache 2.0 · Dimostrazione dall'esecuzione del 17 dicembre 2026.</p>
+  </div>
+</section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var stored = null;
+  try { stored = localStorage.getItem("magister-theme"); } catch (e) { stored = null; }
+  if (stored === "light" || stored === "dark") { root.setAttribute("data-theme", stored); }
+  document.getElementById("theme").addEventListener("click", function () {
+    var now = root.getAttribute("data-theme");
+    if (!now) { now = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+    var next = now === "light" ? "dark" : "light";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("magister-theme", next); } catch (e) { /* private window */ }
+  });
+
+  var deck = document.getElementById("deck");
+  var sections = Array.prototype.slice.call(deck.querySelectorAll("section"));
+  var dots = document.getElementById("dots"), counter = document.getElementById("count"), bar = document.getElementById("bar");
+  var prev = document.getElementById("prev"), next = document.getElementById("next");
+  var index = 0;
+  function go(i) {
+    i = Math.max(0, Math.min(sections.length - 1, i));
+    deck.scrollTo({ left: i * deck.clientWidth, behavior: reduced ? "auto" : "smooth" });
+  }
+  sections.forEach(function (s, i) {
+    s.setAttribute("aria-label", (i + 1) + " / " + sections.length);
+    var d = document.createElement("button");
+    d.type = "button";
+    d.setAttribute("aria-label", (i + 1) + " / " + sections.length);
+    d.addEventListener("click", function () { go(i); });
+    dots.appendChild(d);
+  });
+  function update() {
+    var width = deck.clientWidth || 1;
+    index = Math.round(deck.scrollLeft / width);
+    var max = deck.scrollWidth - width;
+    bar.style.width = (max > 0 ? (deck.scrollLeft / max) * 100 : 0) + "%";
+    Array.prototype.forEach.call(dots.children, function (d, k) {
+      d.classList.toggle("on", k === index);
+      if (k === index) { d.setAttribute("aria-current", "step"); } else { d.removeAttribute("aria-current"); }
+    });
+    counter.textContent = (index + 1) + " / " + sections.length;
+    prev.disabled = index === 0;
+    next.disabled = index === sections.length - 1;
+    sections.forEach(function (s, k) { s.inert = k !== index; });
+  }
+  deck.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", function () { deck.scrollLeft = index * deck.clientWidth; update(); });
+  window.addEventListener("beforeprint", function () { sections.forEach(function (s) { s.inert = false; }); });
+  window.addEventListener("afterprint", update);
+  prev.addEventListener("click", function () { go(index - 1); });
+  next.addEventListener("click", function () { go(index + 1); });
+
+  var wheelAt = 0;
+  deck.addEventListener("wheel", function (ev) {
+    if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) { return; }
+    var s = sections[index], down = ev.deltaY > 0;
+    var room = down ? s.scrollTop + s.clientHeight < s.scrollHeight - 2 : s.scrollTop > 2;
+    if (room) { return; }
+    ev.preventDefault();
+    var now = Date.now();
+    if (now - wheelAt < 650) { return; }
+    wheelAt = now;
+    go(index + (down ? 1 : -1));
+  }, { passive: false });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) { return; }
+    var to = null;
+    if (ev.key === "ArrowRight" || ev.key === "PageDown") { to = index + 1; }
+    if (ev.key === "ArrowLeft" || ev.key === "PageUp") { to = index - 1; }
+    if (ev.key === "Home") { to = 0; }
+    if (ev.key === "End") { to = sections.length - 1; }
+    if (to === null) { return; }
+    ev.preventDefault();
+    go(to);
+  });
+
+  function fromHash() {
+    var wanted = sections.findIndex(function (s) { return "#" + s.id === location.hash; });
+    if (wanted >= 0) { deck.scrollTo({ left: wanted * deck.clientWidth, behavior: "instant" }); update(); }
+  }
+  window.addEventListener("hashchange", fromHash);
+  window.addEventListener("load", function () { fromHash(); update(); });
+  fromHash();
+  update();
+})();
+</script>
+</body>
+</html>
