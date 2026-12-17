@@ -11,9 +11,11 @@ It is one page with no build step and no external assets, works on a 380 px phon
 system light/dark setting (with a switch) and speaks English and Italian (default from the
 browser, switch in the header).
 
-> **Limits of v0, read first.** Run state lives in the server's memory: **restarting the
-> server loses the runs in progress**. Their audit chains are kept in SQLite and stay
-> verifiable, and the page lists them as "interrupted". Run the server with a single worker.
+> **Limits of v0, read first.** By default run state lives in the server's memory:
+> **restarting the server loses the runs in progress**. Their audit chains are kept in SQLite
+> and stay verifiable, and the page lists them as "interrupted". With `persist_runs: true`
+> live runs survive a restart (see [Restarts](#restarts-persist_runs), ADR 0013, Proposed).
+> Run the server with a single worker.
 
 ## Run it
 
@@ -66,6 +68,7 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 # auth_failure_window_seconds: 300
 # max_active_runs: 50                # runs not yet ended, overall
 # max_active_runs_per_principal: 10
+# persist_runs: true                 # keep live runs across restarts (needs workspace_dir)
 ```
 
 Quote the digests: YAML would read a digest made only of digits as a number.
@@ -315,10 +318,40 @@ Andon).
   runs it also compares with the head held in memory, which catches truncation. Runs from an
   earlier process are verified without that anchor (the page says so).
 
+## Restarts (`persist_runs`)
+
+[ADR 0013](adr/0013-persistent-run-state.md) (Proposed). With `persist_runs: true` (and an
+explicit `workspace_dir`, which must stay the same between restarts) the server saves the
+state of every run that has not ended in its database (`--db`), next to the audit chain, and
+restores it when it starts:
+
+- A run **waiting at a gate** comes back waiting at the same gate request; people decide it as
+  before, with the same content hashes.
+- A run **stopped by an Andon** stays stopped. A pulled **global Andon stays pulled**: it is
+  rebuilt from the control chain, which continues across restarts. If that chain does not
+  verify, the server starts with the global Andon pulled.
+- A run that was **between two steps** comes back stopped by an automatic Andon (`restarted`):
+  a manager releases it to continue. Nothing runs at boot.
+- A run whose **step was executing** when the server stopped is **not run again**: it ends as
+  `failed`, with `station.interrupted` (which step, its side effect) in its chain. Start a new
+  run if needed.
+- Every saved document is signed with the audit key and checked against the run's audit chain
+  (line fingerprint, initial data, position in the chain, artifact hashes, pending gate). A run
+  whose state fails a check ends as `failed` with the reason in its chain. Restored runs carry a
+  `run.restored` record.
+- A line must support resuming (`LineSpec.resume`; `retail_sales` and `retail_sales_live` do).
+  Runs of other lines, of lines no longer installed or changed, or of a live line no longer
+  configured with the same provider and model, end as `failed` at the restart.
+
+Not kept across a restart: browser sessions (people sign in again), rate-limit counters,
+refusal counts of the last minute not yet written, and runs started with `persist_runs` off.
+The saved state holds the payloads of live runs (removed when a run ends): protect the
+database file like the audit key. Do not point two servers at the same database.
+
 ### Limits (v0)
 
-- Run state, the global Andon, sessions and rate-limit counters are in memory. A restart
-  loses them; the audit chain stays.
+- Without `persist_runs`, run state and the global Andon are in memory and a restart loses
+  them (the audit chain stays). Sessions and rate-limit counters are always in memory.
 - Every authenticated principal can read every run, gate and line (live runs included; only
   `/models` is restricted). Any registered human or system principal can start a simulated run
   (agents cannot); a run with a real model needs a manager or an architect (ADR 0010).
