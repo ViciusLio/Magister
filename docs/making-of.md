@@ -37,13 +37,18 @@ Control Room, live model adapters and the SDLC reference pack: pull requests #1 
 By the evening of 4 December the project had 742 collected tests and a green CI.
 
 The plan for the beta did not start from that picture. On 16 and 17 December, before any new
-code, a production plan was written first, and then checked row by row in a **requirements
-matrix against the code**, with a file and a line number as evidence for each row. The result
-was uncomfortable: of 29 rows, 3 were covered and 26 only partly. Run state lived only in memory, identities
-were static tokens, the audit chain was not signed, and nothing had been run against a real AI
-provider.
+code, a production plan was written first, and then checked in a **requirements matrix
+against the code** of 70 rows. Each of the 29 rows marked covered or partial was verified with a
+file and a line number as evidence: 26 held, and 3 were corrected (two downgraded from covered
+to partial, one note substantially changed). The rows marked absent were confirmed by spot
+checks in the code. The result was uncomfortable: **3 covered, 26 partial, 41 absent**. Run
+state lived only in memory, identities were static tokens, the audit chain was not signed, and
+nothing had been run against a real AI provider. The check also found something nobody had
+planned for: Windows was supported only in part (fixed in
+[#15](https://github.com/ViciusLio/Magister/pull/15)).
 
-That result reshaped the plan, and on 17 December it fixed the goal. Instead of calling the project "production-ready", the target
+That result reshaped the plan, and on 17 December it fixed the goal. Instead of calling the
+project "production-ready", the target
 became a **beta, 0.1.0b1**, with a guided demo that shows the real engine with simulated
 models and people. Production comes later, by plugging real services (identity, secrets,
 storage, signing) in behind interfaces that the beta already defines. ADR 0019, proposed in
@@ -133,7 +138,7 @@ Times are CET. Pull requests are on
 |---|---|
 | 3 Dec, 20:56 | First commit: governance, roadmap, [ADR 0001](adr/0001-foundations.md) |
 | 3-4 Dec | Engine, data pack, Control Room, live adapters, SDLC pack ([#1](https://github.com/ViciusLio/Magister/pull/1)-[#12](https://github.com/ViciusLio/Magister/pull/12)) |
-| 16-17 Dec | Planning: a production plan, then a 29-row requirements matrix against the code; on 17 Dec, beta 0.1.0b1 fixed as the goal |
+| 16-17 Dec | Planning: a production plan, then a 70-row requirements matrix against the code (3 covered, 26 partial, 41 absent); on 17 Dec, beta 0.1.0b1 fixed as the goal |
 | 17 Dec, 15:04 | First executor PR opened: honest tests per platform ([#15](https://github.com/ViciusLio/Magister/pull/15)) |
 | 15:04-15:43 | Packaging [#17](https://github.com/ViciusLio/Magister/pull/17), demo [#16](https://github.com/ViciusLio/Magister/pull/16), persistence [#18](https://github.com/ViciusLio/Magister/pull/18), SDLC live [#19](https://github.com/ViciusLio/Magister/pull/19), SDD [#21](https://github.com/ViciusLio/Magister/pull/21), spec [#22](https://github.com/ViciusLio/Magister/pull/22), FinOps [#23](https://github.com/ViciusLio/Magister/pull/23), PM [#24](https://github.com/ViciusLio/Magister/pull/24), HR [#25](https://github.com/ViciusLio/Magister/pull/25) opened |
 | 15:37 | Red `main` fixed first: [#20](https://github.com/ViciusLio/Magister/pull/20) merged |

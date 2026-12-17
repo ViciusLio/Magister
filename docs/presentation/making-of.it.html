@@ -263,7 +263,7 @@ ol.tl li.key { border-color: var(--warn); }
     <h2>Verificare prima di pianificare</h2>
     <p class="lead">Al 4 dicembre il progetto aveva un motore, un pacchetto dati, una Control Room, gli adattatori per i modelli veri e un pacchetto SDLC (<a href="https://github.com/ViciusLio/Magister/pull/1">#1</a>-<a href="https://github.com/ViciusLio/Magister/pull/12">#12</a>), 742 test e la CI verde. Il piano della beta non è partito da quell'immagine.</p>
     <div class="grid g2" style="margin-top:1rem">
-      <div class="card"><h3>16-17 dicembre: un piano, poi una matrice sul codice</h3><p class="muted">Un piano per la produzione, verificato riga per riga con file e riga come prova. Su 29 righe, 3 coperte e 26 solo in parte: stato solo in memoria, token statici, catena di audit non firmata, nessuna esecuzione con un fornitore di AI vero.</p></div>
+      <div class="card"><h3>16-17 dicembre: un piano, poi una matrice sul codice</h3><p class="muted">Un piano per la produzione, verificato in una matrice di 70 righe: ogni riga coperta o parziale con file e riga come prova, le assenti controllate a campione. Risultato: 3 coperte, 26 parziali, 41 assenti. Windows era supportato solo in parte. Le lacune: stato solo in memoria, token statici, catena di audit non firmata, nessuna esecuzione con un fornitore di AI vero.</p></div>
       <div class="card"><h3>Quindi l'obiettivo è diventato una beta</h3><p class="muted"><b>0.1.0b1</b>, con una demo guidata del motore vero e modelli e persone simulati. La produzione dopo, collegando servizi veri dietro interfacce (ADR 0019, <a href="https://github.com/ViciusLio/Magister/pull/26">#26</a>: 6 lacune grandi, 8 medie, 1 piccola).</p></div>
     </div>
   </div>
@@ -311,7 +311,7 @@ ol.tl li.key { border-color: var(--warn); }
     <div class="kicker">Cronologia</div>
     <h2>Lo sprint, 16-18 dicembre</h2>
     <ol class="tl">
-      <li><b>16-17 dic</b><span>Prima la pianificazione: un piano per la produzione, una matrice di 29 righe sul codice, poi la beta come obiettivo.</span></li>
+      <li><b>16-17 dic</b><span>Prima la pianificazione: un piano per la produzione, una matrice di 70 righe sul codice (3 coperte, 26 parziali, 41 assenti), poi la beta come obiettivo.</span></li>
       <li><b>17 dic 15:04</b><span>Prima PR di un'esecutrice (<a href="https://github.com/ViciusLio/Magister/pull/15">#15</a>). Entro le 15:43 sono aperte pacchettizzazione, demo, persistenza, SDLC con modello vero, SDD, specifiche, FinOps, PM e HR (<a href="https://github.com/ViciusLio/Magister/pull/16">#16</a>-<a href="https://github.com/ViciusLio/Magister/pull/25">#25</a>).</span></li>
       <li class="key"><b>15:37</b><span>Si ripara <code>main</code> rosso prima di tutto (<a href="https://github.com/ViciusLio/Magister/pull/20">#20</a>).</span></li>
       <li><b>16:01-16:26</b><span>Prontezza per la produzione <a href="https://github.com/ViciusLio/Magister/pull/26">#26</a>, confronto con Orca <a href="https://github.com/ViciusLio/Magister/pull/27">#27</a>, Control Room visuale <a href="https://github.com/ViciusLio/Magister/pull/28">#28</a>.</span></li>

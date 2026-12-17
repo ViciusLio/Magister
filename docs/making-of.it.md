@@ -38,13 +38,19 @@ Control Room, gli adattatori per i modelli veri e il pacchetto di riferimento SD
 request da #1 a #12. La sera del 4 dicembre il progetto aveva 742 test raccolti e la CI verde.
 
 Il piano per la beta non è partito da quell'immagine. Il 16 e il 17 dicembre, prima di scrivere
-codice nuovo, è stato scritto prima un piano per la produzione, e poi lo si è verificato riga per
-riga in una **matrice dei requisiti sul codice**, con un file e un numero di riga come prova per
-ogni riga. Il risultato era scomodo: su 29 righe, 3 erano coperte e 26 solo in parte. Lo stato
-delle esecuzioni viveva solo in memoria, le identità erano token statici, la catena di audit non
-era firmata, e nulla era mai stato eseguito con un fornitore di AI vero.
+codice nuovo, è stato scritto prima un piano per la produzione, e poi lo si è verificato in una
+**matrice dei requisiti sul codice** di 70 righe. Ciascuna delle 29 righe segnate come coperte o
+parziali è stata verificata con un file e un numero di riga come prova: 26 hanno retto, e 3 sono
+state corrette (due declassate da coperte a parziali, una nota cambiata in modo sostanziale). Le
+righe segnate come assenti sono state confermate con controlli a campione nel codice. Il
+risultato era scomodo: **3 coperte, 26 parziali, 41 assenti**. Lo stato delle esecuzioni viveva
+solo in memoria, le identità erano token statici, la catena di audit non era firmata, e nulla era
+mai stato eseguito con un fornitore di AI vero. La verifica ha trovato anche una cosa che nessuno
+aveva previsto: Windows era supportato solo in parte (corretto nella
+[#15](https://github.com/ViciusLio/Magister/pull/15)).
 
-Quel risultato ha cambiato il piano, e il 17 dicembre ha fissato l'obiettivo. Invece di dichiarare il progetto "pronto per la
+Quel risultato ha cambiato il piano, e il 17 dicembre ha fissato l'obiettivo. Invece di
+dichiarare il progetto "pronto per la
 produzione", il traguardo è diventato una **beta, 0.1.0b1**, con una demo guidata che mostra il
 motore vero con modelli e persone simulati. La produzione viene dopo, collegando servizi veri
 (identità, segreti, archiviazione, firma) dietro interfacce che la beta già definisce. L'ADR 0019,
@@ -139,7 +145,7 @@ Orari CET. Le pull request sono su
 |---|---|
 | 3 dic, 20:56 | Primo commit: governo del progetto, roadmap, [ADR 0001](adr/0001-foundations.md) |
 | 3-4 dic | Motore, pacchetto dati, Control Room, adattatori per modelli veri, pacchetto SDLC ([#1](https://github.com/ViciusLio/Magister/pull/1)-[#12](https://github.com/ViciusLio/Magister/pull/12)) |
-| 16-17 dic | Pianificazione: un piano per la produzione, poi una matrice di 29 requisiti sul codice; il 17 dic, beta 0.1.0b1 fissata come obiettivo |
+| 16-17 dic | Pianificazione: un piano per la produzione, poi una matrice di 70 requisiti sul codice (3 coperti, 26 parziali, 41 assenti); il 17 dic, beta 0.1.0b1 fissata come obiettivo |
 | 17 dic, 15:04 | Prima PR di un'esecutrice: test onesti per piattaforma ([#15](https://github.com/ViciusLio/Magister/pull/15)) |
 | 15:04-15:43 | Aperte pacchettizzazione [#17](https://github.com/ViciusLio/Magister/pull/17), demo [#16](https://github.com/ViciusLio/Magister/pull/16), persistenza [#18](https://github.com/ViciusLio/Magister/pull/18), SDLC con modello vero [#19](https://github.com/ViciusLio/Magister/pull/19), SDD [#21](https://github.com/ViciusLio/Magister/pull/21), specifiche [#22](https://github.com/ViciusLio/Magister/pull/22), FinOps [#23](https://github.com/ViciusLio/Magister/pull/23), PM [#24](https://github.com/ViciusLio/Magister/pull/24), HR [#25](https://github.com/ViciusLio/Magister/pull/25) |
 | 15:37 | Prima si ripara `main` rosso: unita la [#20](https://github.com/ViciusLio/Magister/pull/20) |
