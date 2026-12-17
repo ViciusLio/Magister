@@ -263,7 +263,7 @@ ol.tl li.key { border-color: var(--warn); }
     <h2>Verify before planning</h2>
     <p class="lead">By 4 December the project had an engine, a data pack, a Control Room, live model adapters and an SDLC pack (<a href="https://github.com/ViciusLio/Magister/pull/1">#1</a> to <a href="https://github.com/ViciusLio/Magister/pull/12">#12</a>), 742 tests and a green CI. The beta plan did not start from that picture.</p>
     <div class="grid g2" style="margin-top:1rem">
-      <div class="card"><h3>16 December: a requirements matrix against the code</h3><p class="muted">Each requirement got a status (present, partial, absent) and evidence as a file and a line. Most rows came out partial or absent: run state only in memory, static tokens, unsigned audit chain, no run against a real AI provider.</p></div>
+      <div class="card"><h3>16-17 December: a plan, then a matrix against the code</h3><p class="muted">A production plan, checked row by row with a file and a line as evidence. Of 29 rows, 3 were covered and 26 only partly: run state only in memory, static tokens, unsigned audit chain, no run against a real AI provider.</p></div>
       <div class="card"><h3>So the goal became a beta</h3><p class="muted"><b>0.1.0b1</b>, with a guided demo of the real engine and simulated models and people. Production later, by plugging real services in behind interfaces (ADR 0019, <a href="https://github.com/ViciusLio/Magister/pull/26">#26</a>: 6 large gaps, 8 medium, 1 small).</p></div>
     </div>
   </div>
@@ -298,11 +298,11 @@ ol.tl li.key { border-color: var(--warn); }
       <thead><tr><th>Role</th><th>Model</th><th>Why</th></tr></thead>
       <tbody>
         <tr><td>Orchestration, most executors</td><td>Claude Opus 5.5</td><td>Design and code where a wrong turn costs hours</td></tr>
-        <tr><td>Independent ADR review; CI fixes, dress rehearsal, packaging-style tasks</td><td>Claude Sonnet 5.5</td><td>A different model for reviews; cheaper and faster for well-defined work</td></tr>
-        <tr><td>Project supervisor, controller</td><td>Claude Fable 5.2</td><td>The most capable model to judge the whole and its costs</td></tr>
+        <tr><td>Independent ADR security review; a CI fix, dress rehearsal, production image and Helm, observability</td><td>Claude Sonnet 5.5</td><td>A different model for reviews; cheaper and faster for well-defined work</td></tr>
+        <tr><td>Technical and FinOps controller; supervisor checking coherence across PRs</td><td>Claude Fable 5.2</td><td>The most capable model to judge what no single PR shows</td></tr>
       </tbody>
     </table></div>
-    <div class="note">A review only counts if the reviewer is not the author. Choosing the model per role is part of the cost discipline.</div>
+    <div class="note">A review only counts if the reviewer is not the author. The controller found that the FinOps metric rewarded rubber-stamping; the supervisor found a guarantee hole that appears only when two PRs combine; Sonnet and Fable found the same two guarantee issues separately.</div>
   </div>
 </section>
 
@@ -311,7 +311,7 @@ ol.tl li.key { border-color: var(--warn); }
     <div class="kicker">Timeline</div>
     <h2>The sprint, 16-18 December</h2>
     <ol class="tl">
-      <li><b>16 Dec</b><span>Planning only: the requirements matrix, the beta as the goal.</span></li>
+      <li><b>16-17 Dec</b><span>Planning first: a production plan, a 29-row matrix against the code, then the beta as the goal.</span></li>
       <li><b>17 Dec 15:04</b><span>First executor PR (<a href="https://github.com/ViciusLio/Magister/pull/15">#15</a>). By 15:43 packaging, demo, persistence, SDLC live, SDD, spec, FinOps, PM and HR are open (<a href="https://github.com/ViciusLio/Magister/pull/16">#16</a>-<a href="https://github.com/ViciusLio/Magister/pull/25">#25</a>).</span></li>
       <li class="key"><b>15:37</b><span>Red <code>main</code> fixed before anything else (<a href="https://github.com/ViciusLio/Magister/pull/20">#20</a>).</span></li>
       <li><b>16:01-16:26</b><span>Production readiness <a href="https://github.com/ViciusLio/Magister/pull/26">#26</a>, Orca comparison <a href="https://github.com/ViciusLio/Magister/pull/27">#27</a>, visual Control Room <a href="https://github.com/ViciusLio/Magister/pull/28">#28</a>.</span></li>
@@ -328,7 +328,7 @@ ol.tl li.key { border-color: var(--warn); }
     <div class="kicker">What went wrong</div>
     <h2>Mistakes, and what we did about them</h2>
     <div class="grid g3" style="margin-top:1rem">
-      <div class="card"><h3>A client that did not exist</h3><p class="muted small">The agents assumed a client. The owner corrected it: there is none. The plan was rewritten.</p></div>
+      <div class="card"><h3>A client that did not exist</h3><p class="muted small">The orchestrator assumed a client. The owner corrected it: there is none, only what serves the library.</p></div>
       <div class="card"><h3>Docker on a PC without it</h3><p class="muted small">Containers moved to Codespaces and CI; a Docker-free Windows path, both run in CI (<a href="https://github.com/ViciusLio/Magister/pull/16">#16</a>).</p></div>
       <div class="card"><h3>A red <code>main</code></h3><p class="muted small">A mypy release broke the type check. A small PR fixed it first, then the branches rebased (<a href="https://github.com/ViciusLio/Magister/pull/20">#20</a>).</p></div>
       <div class="card"><h3>Tests that lied about platforms</h3><p class="muted small">Windows-only failures now skip with a stated reason; new tests prove the refusal (<a href="https://github.com/ViciusLio/Magister/pull/15">#15</a>).</p></div>

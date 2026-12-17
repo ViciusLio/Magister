@@ -36,14 +36,14 @@ The first two working days (3 and 4 December) produced the engine, the data pack
 Control Room, live model adapters and the SDLC reference pack: pull requests #1 to #12.
 By the evening of 4 December the project had 742 collected tests and a green CI.
 
-The plan for the beta did not start from that picture. On 16 December, before any new code,
-the planning began with a **requirements matrix checked against the code**: each requirement
-got a status (present, partial, absent) and evidence as a file and line number. The result was
-uncomfortable. Most rows came out partial or absent. Run state lived only in memory, identities
+The plan for the beta did not start from that picture. On 16 and 17 December, before any new
+code, a production plan was written first, and then checked row by row in a **requirements
+matrix against the code**, with a file and a line number as evidence for each row. The result
+was uncomfortable: of 29 rows, 3 were covered and 26 only partly. Run state lived only in memory, identities
 were static tokens, the audit chain was not signed, and nothing had been run against a real AI
 provider.
 
-That result fixed the goal. Instead of calling the project "production-ready", the target
+That result reshaped the plan, and on 17 December it fixed the goal. Instead of calling the project "production-ready", the target
 became a **beta, 0.1.0b1**, with a guided demo that shows the real engine with simulated
 models and people. Production comes later, by plugging real services (identity, secrets,
 storage, signing) in behind interfaces that the beta already defines. ADR 0019, proposed in
@@ -88,7 +88,8 @@ The beta sprint used the same idea Magister sells: many agents producing, one pe
   the build and the presentation site.
 - **Independent reviewers** read ADRs and security-relevant changes, separately from the
   sessions that wrote them.
-- **The owner, as Architect, decided.** Merges happened only on the owner's word. With Remote
+- **The owner, as Architect, decided.** Merges happened only on the owner's word. Open ADR questions were collected
+  into one structured brief, and the owner decided 16 of them in a single message. With Remote
   Control, the owner could read a pull request and approve from a phone.
 
 The executors covered the packs (data, spec, SDLC with a real model in a sandbox, SDD with
@@ -109,12 +110,19 @@ mechanical.
 | Role | Model | Why |
 |---|---|---|
 | Orchestration, most executors | Claude Opus 5.5 | Design work and code where a wrong turn costs hours |
-| Independent ADR review, mechanical work (CI fixes, dress rehearsal, packaging-style tasks) | Claude Sonnet 5.5 | A second model with a different view for reviews; cheaper and faster for well-defined tasks |
-| Project supervisor, controller | Claude Fable 5.2 | The most capable model for judging the whole and its costs |
+| Independent ADR security review (with a second pass on the Postgres store); well-defined work: the PR #13 CI fix, the dress rehearsal, the production image and Helm chart, observability | Claude Sonnet 5.5 | A second model with a different view for reviews; cheaper and faster for well-defined tasks |
+| Technical and FinOps controller; project supervisor checking coherence across PRs in batches | Claude Fable 5.2 | The most capable model for judging the whole: what no single PR shows |
 
 The review rule only works if the reviewer is not the author. On 4 December the evaluation of
 ADRs 0004 to 0007 was done by a second model independent of the authors; in the sprint, ADR
 reviews went to a different model from the one that wrote the ADR.
+
+The roles above the executors found things no executor could see. The controller found that the
+FinOps metric rewarded rubber-stamping: a validator who approves everything made the numbers look
+better. The supervisor, reading open PRs in batches, found a guarantee hole that appears only
+when two PRs are combined and is invisible in either one alone. And two independent models,
+Sonnet and Fable, found the same two guarantee issues separately: agreement between reviewers
+who did not talk to each other is what makes a finding worth acting on.
 
 ## 6. Timeline of the sprint
 
@@ -125,7 +133,7 @@ Times are CET. Pull requests are on
 |---|---|
 | 3 Dec, 20:56 | First commit: governance, roadmap, [ADR 0001](adr/0001-foundations.md) |
 | 3-4 Dec | Engine, data pack, Control Room, live adapters, SDLC pack ([#1](https://github.com/ViciusLio/Magister/pull/1)-[#12](https://github.com/ViciusLio/Magister/pull/12)) |
-| 16 Dec | Planning: requirements matrix against the code; beta 0.1.0b1 chosen as the goal |
+| 16-17 Dec | Planning: a production plan, then a 29-row requirements matrix against the code; on 17 Dec, beta 0.1.0b1 fixed as the goal |
 | 17 Dec, 15:04 | First executor PR opened: honest tests per platform ([#15](https://github.com/ViciusLio/Magister/pull/15)) |
 | 15:04-15:43 | Packaging [#17](https://github.com/ViciusLio/Magister/pull/17), demo [#16](https://github.com/ViciusLio/Magister/pull/16), persistence [#18](https://github.com/ViciusLio/Magister/pull/18), SDLC live [#19](https://github.com/ViciusLio/Magister/pull/19), SDD [#21](https://github.com/ViciusLio/Magister/pull/21), spec [#22](https://github.com/ViciusLio/Magister/pull/22), FinOps [#23](https://github.com/ViciusLio/Magister/pull/23), PM [#24](https://github.com/ViciusLio/Magister/pull/24), HR [#25](https://github.com/ViciusLio/Magister/pull/25) opened |
 | 15:37 | Red `main` fixed first: [#20](https://github.com/ViciusLio/Magister/pull/20) merged |
@@ -138,11 +146,11 @@ Times are CET. Pull requests are on
 
 ## 7. What went wrong, and how we corrected it
 
-- **A "client" that did not exist.** Early on, the agents assumed the work was for a client and
-  started reasoning about their requirements. The owner corrected it: there is no client.
-  Magister is an open-source project, and the plan was rewritten around that.
-- **Docker on a PC that has none.** The first demo plan relied on Docker locally. The owner's
-  Windows PC has no Docker. Containers moved to GitHub Codespaces and CI, and the demo got a
+- **A "client" that did not exist.** Early on, the orchestrator assumed the work was for a
+  client and started planning around that client's needs. The owner corrected it: there is no
+  client, and the only test is what serves the library. The plan was rewritten around that.
+- **Docker on a PC that has none.** The orchestrator assumed Docker would be available
+  locally. The owner said there is none on this PC. Containers moved to GitHub Codespaces and CI, and the demo got a
   Docker-free path for Windows ([#16](https://github.com/ViciusLio/Magister/pull/16)). CI now
   runs both paths, so the runbook cannot drift from reality.
 - **A red `main`.** A new mypy release broke the type check of the data pack, so every pull
