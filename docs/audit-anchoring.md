@@ -37,6 +37,8 @@ magister audit keygen --secrets-dir secrets --public audit-signing.pub
 
 mkdir anchors
 magister audit anchor --db audit.db --anchors anchors --secrets-dir secrets --first-anchor
+# on Windows, where file permissions cannot be checked, add --allow-unchecked-permissions
+# once the folder is protected with ACLs (ADR 0021)
 magister audit verify --db audit.db --anchors anchors --public-key audit-signing.pub --require-sealed
 ```
 

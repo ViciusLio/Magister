@@ -11,7 +11,6 @@ import importlib
 import os
 import secrets
 import sqlite3
-import stat
 import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import entry_points
@@ -33,6 +32,7 @@ from .anchoring import (
 )
 from .audit import SqliteAuditStore, run_provenance, verify_records
 from .errors import AuditIntegrityError, MagisterError
+from .secrets import FileSecretsProvider, SecretsError
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -122,6 +122,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--secrets-dir",
         help=f"folder holding the Ed25519 private key as the secret {SIGNING_KEY_SECRET} "
         "(PEM or hex seed; mode 600 on POSIX); omit for unsigned checkpoints",
+    )
+    anchor.add_argument(
+        "--allow-unchecked-permissions",
+        action="store_true",
+        help="where file permissions cannot be checked (Windows), accept --secrets-dir anyway: "
+        "you have protected the folder with ACLs (ADR 0021)",
     )
     anchor.add_argument(
         "--first-anchor",
@@ -243,61 +249,17 @@ def _load_anchors(
     return public_keys, anchored
 
 
-class _FileSecrets:
-    """Reads secret `NAME` from `<folder>/NAME`, refusing on POSIX a file that is not a regular
-    file, that others can access or its group write, or that belongs to another user.
-    Temporary: the same contract as `magister.secrets.FileSecretsProvider` (ADR 0021, PR #35),
-    which replaces it when that lands."""
-
-    def __init__(self, folder: str) -> None:
-        self._folder = Path(folder)
-
-    def get(self, name: str) -> _Secret | None:
-        path = self._folder / name
-        try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise AnchorError(f"cannot open secret file {path}: {exc.strerror}") from None
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
-                raise AnchorError(f"secret file {path} is not a regular file")
-            if os.name == "posix":
-                mode = stat.S_IMODE(info.st_mode)
-                if mode & 0o027:
-                    raise AnchorError(
-                        f"secret file {path} is accessible by others or writable by its group "
-                        f"(mode {mode:o}); run: chmod 600 {path}"
-                    )
-                if info.st_uid not in (os.geteuid(), 0):  # type: ignore[attr-defined,unused-ignore]
-                    raise AnchorError(f"secret file {path} belongs to another user")
-            with os.fdopen(fd, "rb", closefd=False) as fh:
-                return _Secret(fh.read(64 * 1024).decode("utf-8", "replace"))
-        finally:
-            os.close(fd)
-
-
-class _Secret:
-    def __init__(self, value: str) -> None:
-        self._value = value
-
-    def reveal(self) -> str:
-        return self._value
-
-    def __repr__(self) -> str:
-        return "Secret(***)"
-
-
 def _audit_anchor(args: argparse.Namespace) -> int:
     signer = None
     if args.secrets_dir:
         try:
             signer = Ed25519Signer.from_secrets_provider(
-                _FileSecrets(args.secrets_dir), SIGNING_KEY_SECRET
+                FileSecretsProvider(
+                    args.secrets_dir, allow_unchecked=args.allow_unchecked_permissions
+                ),
+                SIGNING_KEY_SECRET,
             )
-        except (SigningUnavailable, AnchorError) as exc:
+        except (SigningUnavailable, AnchorError, SecretsError) as exc:
             print(f"--secrets-dir: {exc}", file=sys.stderr)
             return 1
     key = Path(args.key_file).read_bytes().strip() if args.key_file else None

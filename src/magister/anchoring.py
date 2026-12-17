@@ -40,6 +40,7 @@ from .audit import (
     verify_records,
 )
 from .errors import AuditIntegrityError, MagisterError
+from .secrets import SecretsError, SecretsProvider, check_name
 
 CHECKPOINT_FORMAT = "magister.checkpoint/1"
 # The name of the secret holding the private key (ADR 0021 `check_name` accepts it).
@@ -136,20 +137,6 @@ class Checkpoint:
 # --------------------------------------------------------------------------- keys
 
 
-class _Revealable(Protocol):
-    def reveal(self) -> str: ...
-
-
-class SecretsProvider(Protocol):
-    """Where the private signing key comes from: the subset of ADR 0021's `SecretsProvider`
-    (`get(name) -> Secret | None`, `Secret.reveal() -> str`) this module needs, named the same
-    and structural, so that provider satisfies it without being imported here; replace this
-    with an import of `magister.secrets.SecretsProvider` once ADR 0021 lands. The secret holds
-    a PKCS#8 PEM private key or the 32-byte Ed25519 seed as 64 hex characters."""
-
-    def get(self, name: str) -> _Revealable | None: ...
-
-
 class CheckpointSigner(Protocol):
     """Signs checkpoint payloads. A KMS or HSM signer implements the same three members."""
 
@@ -227,7 +214,10 @@ class Ed25519Signer:
     def from_secrets_provider(
         cls, source: SecretsProvider, name: str = SIGNING_KEY_SECRET
     ) -> Ed25519Signer:
-        secret = source.get(name)
+        try:
+            secret = source.get(check_name(name))
+        except SecretsError as exc:
+            raise AnchorError(str(exc)) from None
         if secret is None:
             raise AnchorError(f"signing key {name!r} not found")
         return cls.from_bytes(secret.reveal().encode("utf-8"))

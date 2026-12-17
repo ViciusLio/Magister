@@ -365,20 +365,17 @@ def test_keys_load_from_pem_hex_and_a_secrets_provider(signer: Ed25519Signer) ->
     )
     assert Ed25519Signer.from_bytes(raw.hex().encode()).key_id == signer.key_id
 
-    class Secret:
-        def __init__(self, value: str) -> None:
-            self._v = value
+    from magister.secrets import Secret
 
-        def reveal(self) -> str:
-            return self._v
+    class Provider:  # an ADR 0021 SecretsProvider
+        name = "test"
 
-    class Provider:  # the shape of ADR 0021's SecretsProvider
         def get(self, name: str) -> Secret | None:
-            return Secret(pem.decode()) if name == "audit-signing" else None
+            return Secret(pem.decode()) if name == "AUDIT_SIGNING_KEY" else None
 
-    assert Ed25519Signer.from_secrets_provider(Provider(), "audit-signing").key_id == signer.key_id
+    assert Ed25519Signer.from_secrets_provider(Provider()).key_id == signer.key_id
     with pytest.raises(AnchorError, match="not found"):
-        Ed25519Signer.from_secrets_provider(Provider(), "other")
+        Ed25519Signer.from_secrets_provider(Provider(), "OTHER")
     with pytest.raises(AnchorError):
         Ed25519Signer.from_bytes(b"garbage")
     with pytest.raises(AnchorError):
@@ -617,7 +614,7 @@ def test_cli_keygen_anchor_and_verify(tmp_path: Path, capsys: pytest.CaptureFixt
     anchors = tmp_path / "anchors"
     anchors.mkdir()
     argv = ["audit", "anchor", "--db", str(db), "--anchors", str(anchors)]
-    argv += ["--secrets-dir", str(secrets_dir)]
+    argv += ["--secrets-dir", str(secrets_dir), "--allow-unchecked-permissions"]
     assert main(argv) == 2  # decision A: no earlier checkpoint needs --first-anchor
     assert "--first-anchor" in capsys.readouterr().out
     assert main([*argv, "--first-anchor"]) == 0
@@ -706,7 +703,7 @@ def test_cli_anchor_refuses_what_it_should_not_vouch_for(
     os.chmod(key_file, 0o600)
     anchors = tmp_path / "a.jsonl"
     argv = ["audit", "anchor", "--db", str(db), "--anchors", str(anchors)]
-    argv += ["--secrets-dir", str(secrets_dir), "--first-anchor"]
+    argv += ["--secrets-dir", str(secrets_dir), "--first-anchor", "--allow-unchecked-permissions"]
     assert main([*argv, "--key-file", str(tmp_path / "hmac.key")]) == 2  # wrong HMAC
     assert "no valid signature" in capsys.readouterr().out
     assert main(argv) == 0  # no key given: anchored

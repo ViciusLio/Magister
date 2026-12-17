@@ -102,15 +102,12 @@ reading fail until an operator moves the file aside (kept as evidence) and start
 Control Room config and the demos is left for a follow-up, so this change stays out of files
 other open work touches.
 
-### 3. Keys: a small local interface, wired to `SecretsProvider` later
+### 3. Keys: ADR 0021 `SecretsProvider`, secret `AUDIT_SIGNING_KEY`
 
 Signing goes through a `CheckpointSigner` protocol (`key_id`, `algorithm`, `sign(payload)`),
-implemented by `Ed25519Signer`. The private key comes from a `SecretsProvider`: a local,
-structural protocol with only `get(name) -> object with reveal() -> str, or None`. It is named
-the same as ADR 0021's `SecretsProvider` and has the same shape on purpose, so there is one
-secrets abstraction: that provider plugs in without this module importing it
-(`Ed25519Signer.from_secrets_provider(provider)`, secret `AUDIT_SIGNING_KEY`), and once ADR 0021 lands the
-local protocol is replaced by an import. The secret holds a PKCS#8 PEM or
+implemented by `Ed25519Signer`. The private key comes from ADR 0021's `SecretsProvider`
+(`magister.secrets`), as the secret `AUDIT_SIGNING_KEY`:
+`Ed25519Signer.from_secrets_provider(provider)`. The secret holds a PKCS#8 PEM or
 the 32-byte seed in hex. A KMS or HSM signer implements `CheckpointSigner` itself and never
 exposes the key. `Ed25519Signer` never prints or pickles its key.
 
@@ -249,9 +246,8 @@ by probes). They amend the sections above where they differ.
 - **E. Key loading.** The private key is the secret `AUDIT_SIGNING_KEY` (accepted by ADR 0021's
   `check_name`). The CLI reads it from `--secrets-dir` with the file checks of ADR 0021's
   `FileSecretsProvider` (POSIX: refused if others can access it, its group can write it, or
-  another user owns it); `keygen` writes it there with mode 600. Until PR #35 lands the reader
-  and the `SecretsProvider` protocol are local copies of that contract; when it lands they are
-  replaced by imports from `magister.secrets`.
+  another user owns it); `keygen` writes it there with mode 600. It goes through `magister.secrets.FileSecretsProvider` (merged with
+  PR #35); there is one secrets abstraction.
 - **F. The window is stated, not hidden.** Records after the last checkpoint are unprotected; with
   the default `every=0` that is the whole live run until its seal. Unsealed chains (live runs,
   engine control chains) fail `verify --anchors` until they have a checkpoint.
