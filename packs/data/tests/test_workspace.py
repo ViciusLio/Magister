@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,9 @@ def test_out_pointing_at_a_file_is_a_clean_error(
 
 
 @pytest.mark.parametrize("name", ["incoming", "staging", "published", "audit.db", "report.html"])
-def test_symlinked_outputs_are_refused(tmp_path: Path, name: str) -> None:
+def test_symlinked_outputs_are_refused(
+    tmp_path: Path, name: str, make_dir_symlink: Callable[[Path, Path], None]
+) -> None:
     ws = tmp_path / "ws"
     run_scenario(ws, persona="absent")  # a genuine previous demo folder
     elsewhere = tmp_path / "elsewhere"
@@ -33,7 +36,7 @@ def test_symlinked_outputs_are_refused(tmp_path: Path, name: str) -> None:
         victim.rmdir()
     else:
         victim.unlink(missing_ok=True)
-    victim.symlink_to(elsewhere, target_is_directory=True)
+    make_dir_symlink(victim, elsewhere)
     with pytest.raises(ValueError, match="symbolic links"):
         run_scenario(ws, persona="absent")
     assert (elsewhere / "precious.txt").read_text(encoding="utf-8") == "keep"

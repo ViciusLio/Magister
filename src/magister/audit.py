@@ -7,6 +7,7 @@ import hmac
 import json
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -84,9 +85,14 @@ class MemoryAuditStore:
 
 
 class SqliteAuditStore:
-    """SQLite store whose triggers refuse any UPDATE or DELETE on the audit table."""
+    """SQLite store whose triggers refuse any UPDATE or DELETE on the audit table.
 
-    def __init__(self, path: str | Path) -> None:
+    An append that finds the database locked or busy (another connection or process is
+    writing) is retried for up to `lock_retry_s` seconds before it fails, so a short lock
+    cannot cost a run its audit records."""
+
+    def __init__(self, path: str | Path, *, lock_retry_s: float = 30.0) -> None:
+        self.lock_retry_s = lock_retry_s
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         with self._lock:
@@ -112,11 +118,22 @@ class SqliteAuditStore:
             )
 
     def append(self, record: AuditRecord) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                "INSERT INTO audit (run_id, seq, record) VALUES (?, ?, ?)",
-                (record.run_id, record.seq, record.to_json()),
-            )
+        deadline = time.monotonic() + self.lock_retry_s
+        wait = 0.05
+        while True:
+            try:
+                with self._lock, self._conn:
+                    self._conn.execute(
+                        "INSERT INTO audit (run_id, seq, record) VALUES (?, ?, ?)",
+                        (record.run_id, record.seq, record.to_json()),
+                    )
+                return
+            except sqlite3.OperationalError as exc:
+                text = str(exc).lower()
+                if ("locked" not in text and "busy" not in text) or time.monotonic() > deadline:
+                    raise
+            time.sleep(wait)  # outside the lock: readers are not blocked meanwhile
+            wait = min(wait * 2, 1.0)
 
     def records(self, run_id: str) -> list[AuditRecord]:
         with self._lock:

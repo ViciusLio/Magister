@@ -12,10 +12,14 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [x] ADR 0007 live LLM adapters, models config, worst-case budget checks (Accepted 2026-12-04
   with the evaluation's changes)
 - [x] Independent evaluation of ADRs 0004-0007 (`docs/adr/EVALUATION-2026-12-04.md`)
-- [~] ADR 0008 run provenance: `model_simulated` and `people_simulated` (Proposed; implemented
-  on `feat/provenance-and-adr-fixes`, needs Architect approval and a second-model review)
-- [~] ADR 0009 gates show and bind what side-effect steps act on (Proposed; implemented on the
-  same branch; same review)
+- [x] ADR 0008 run provenance: `model_simulated` and `people_simulated` (Accepted 2026-12-04 by
+  the Architect, after its second-model review)
+- [x] ADR 0009 gates show and bind what side-effect steps act on (Accepted 2026-12-04, same)
+- [x] ADR 0007 amendment (2026-12-04): Architect decisions on who may spend (architect, manager),
+  a persistent provider ledger, and the unknown-price cap
+- [~] ADR 0010 Control Room live lines (Proposed; implemented on `feat/live-control-room`;
+  second-model review done 2026-12-04, R1-R7 and I8 fixed with regression tests; awaiting the
+  Architect's approval)
 - [x] ADR 0007 amendment: a real model with no bound on spend is refused at start (same branch)
 - [ ] ADR 0012 implementation language and process boundaries (Proposed, awaiting the
   Architect): engine stays Python; language-neutral, versioned protocol for out-of-process pack
@@ -42,16 +46,19 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [x] Human gates (approve / reject with notes / edit) with Architect, Validator, Manager roles
 - [x] Audit log (append-only, tamper-evident) and provenance per artifact
 - [x] OpenTelemetry traces, metrics, logs
-- [~] LLM adapters (ADR 0007, Proposed): OpenAI-compatible adapter with presets (OpenAI, Gemini,
+- [~] LLM adapters (ADR 0007, Accepted): OpenAI-compatible adapter with presets (OpenAI, Gemini,
   Groq, OpenRouter, Mistral, Cloudflare, NVIDIA, Cohere, SambaNova, Ollama, LM Studio) and native
   Anthropic, behind `magister[live]`; `magister.models.yaml`, `magister models list|check`,
   worst-case pre-call budget check, per-provider caps, audited JSON repair. Second-model review
   (2026-12-04): H1-H3, M1-M3, L1-L3 fixed with regression tests (ADR 0007, "Review"). Verified
   only against a local fake server: real providers still to be exercised by a human with
   `magister models check`
-  - [ ] persist provider spend across processes; Control Room hosting of live lines (explicit
-    opt-in, who may start a paid run: ADR 0006 open question 1; the server refuses live models
-    until then); streaming and tool calling
+  - [x] persist provider spend across processes (SQLite ledger, crash recovery; `--ledger` for
+    the CLI and the demo) and Control Room hosting of live lines (explicit `live_lines` opt-in,
+    managers and architects only, `confirm_live`, `/api/v1/models`, `retail_sales_live`):
+    ADR 0010 (Proposed), branch `feat/live-control-room`, reviewed, awaiting approval
+  - [ ] streaming and tool calling; per-period provider budgets and a ledger reset command;
+    background execution of live stations (today in the request thread)
 - [ ] MCP tool support
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
@@ -70,6 +77,12 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [~] HTML run report done (data pack); OTel docker-compose demo still to do
 
 ## Phase 2 — More packs
+- [~] SDLC pack: change request → spec → patch → checks → PR (ADR 0011, Proposed; `packs/sdlc`,
+  `magister demo sdlc`, line v2). Second-model adversarial review done 2026-12-04, findings
+  H1-H7, M1-M6, L1-L7 fixed with regression tests (checks out of process and judged by the
+  engine, one path rule, base and PR payload binding, live models refused). Next: out-of-process
+  sandbox first; only then MCP tools with real credentials (Jira/Bitbucket/Jenkins), live models
+  and a hosted line
 - [ ] Commercial pack: request → quote → margin check → contract draft
 - [ ] HR pack: job brief → screening → shortlist → interview kit (propose-only, human decides)
 - [ ] `docs/ai-act/` mapping per pack, flagged for legal review

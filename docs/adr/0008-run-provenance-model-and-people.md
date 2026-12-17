@@ -1,7 +1,7 @@
 # ADR 0008 — Run provenance: simulated model and simulated people, recorded separately
 
-- Status: **Proposed** (2026-12-04), awaiting Architect approval and a second-model review
-  (it changes audit records: AGENTS.md).
+- Status: **Accepted** (2026-12-04) by the Architect, who approved it on 2026-12-04 after
+  the second-model review below (Proposed 2026-12-04).
 - Date: 2026-12-04
 - Depends on: ADR 0002 (audit), ADR 0003 (simulator), ADR 0006 (Control Room), ADR 0007 (live
   adapters)
@@ -84,6 +84,10 @@ longer drop real spend or real decisions. Consequences:
   `inconsistent provenance, treat as real` when the chain contradicts itself.
 
 ### 6. Hosts stay simulated-only
+*Amended 2026-12-04:* superseded for lines the server config explicitly opts in, by
+[ADR 0010](0010-control-room-live-lines.md) (who may start a paid run was answered by the
+Architect). Lines not opted in are still refused as described here.
+
 The Control Room refuses to start a run whose adapter does not declare `simulated = True`
 (ADR 0007 section 8 said so; now the code enforces it) until ADR 0006 open question 1 (who may
 start a paid run) is answered. `LineSpec.simulated` only describes the line's model for the lines

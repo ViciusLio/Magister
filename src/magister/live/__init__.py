@@ -5,6 +5,7 @@ Importing this package does not need httpx; building an adapter does (`magister[
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -23,12 +24,16 @@ from .config import (
     resolve,
     resolve_path,
 )
+from .ledger import Ledger, SpendLedger, SqliteLedgerStore
 from .presets import PRESETS, Preset
+
+log = logging.getLogger("magister.live")
 
 __all__ = [
     "DEFAULT_FILE",
     "ENV_VAR",
     "PRESETS",
+    "Ledger",
     "ModelRegistry",
     "ModelsConfig",
     "ModelsConfigError",
@@ -36,6 +41,8 @@ __all__ = [
     "ProviderSummary",
     "ResolvedProvider",
     "Secret",
+    "SpendLedger",
+    "SqliteLedgerStore",
     "load_models_config",
     "resolve_path",
 ]
@@ -57,19 +64,63 @@ class ProviderSummary:
 
 
 class ModelRegistry:
-    """Providers from one config, with one spend ledger per provider for this process."""
+    """Providers from one config, with one spend ledger per provider.
 
-    def __init__(self, config: ModelsConfig, env: Mapping[str, str] | None = None) -> None:
+    `ledger`: an SQLite file (or an open `SqliteLedgerStore`) where spend persists across
+    processes (ADR 0010); the Control Room passes its database. Without it, each provider's
+    ledger lives in this process's memory (ADR 0007)."""
+
+    def __init__(
+        self,
+        config: ModelsConfig,
+        env: Mapping[str, str] | None = None,
+        *,
+        ledger: str | os.PathLike[str] | SqliteLedgerStore | None = None,
+    ) -> None:
         self._env: Mapping[str, str] = dict(os.environ if env is None else env)
         self._providers = resolve(config, self._env)
-        self._ledgers: dict[str, Any] = {}
+        self._ledgers: dict[str, Ledger] = {}
+        if ledger is None or isinstance(ledger, SqliteLedgerStore):
+            self.ledger_store = ledger
+        else:
+            self.ledger_store = SqliteLedgerStore(Path(ledger))
+        if self.ledger_store is not None:
+            for orphan in sorted(set(self.ledger_store.providers()) - set(self._providers)):
+                log.warning(
+                    "spend ledger: provider %s has recorded spend but is not in the models "
+                    "config; if it was renamed, its spend does not count against the new "
+                    "name's cap",
+                    orphan[:40],
+                )
 
     @classmethod
     def from_file(
-        cls, path: str | os.PathLike[str] | None = None, env: Mapping[str, str] | None = None
+        cls,
+        path: str | os.PathLike[str] | None = None,
+        env: Mapping[str, str] | None = None,
+        *,
+        ledger: str | os.PathLike[str] | SqliteLedgerStore | None = None,
     ) -> ModelRegistry:
         environ = dict(os.environ if env is None else env)
-        return cls(load_models_config(resolve_path(path, environ)), environ)
+        return cls(load_models_config(resolve_path(path, environ)), environ, ledger=ledger)
+
+    def ledger(self, name: str) -> Ledger:
+        """The spend ledger of a configured provider (shared by all its adapters)."""
+        provider = self.provider(name)
+        found = self._ledgers.get(name)
+        if found is None:
+            cap = provider.config.budget_usd
+            found = (
+                self.ledger_store.ledger(name, cap)
+                if self.ledger_store is not None
+                else SpendLedger(cap)
+            )
+            self._ledgers[name] = found
+        return found
+
+    def close(self) -> None:
+        if self.ledger_store is not None:
+            self.ledger_store.close()
 
     def names(self) -> list[str]:
         return sorted(self._providers)
@@ -117,12 +168,10 @@ class ModelRegistry:
         sleep: Callable[[float], None] | None = None,
     ) -> Any:
         """Build an adapter (needs httpx). Adapters of the same provider share its ledger."""
-        from .adapters import SpendLedger, build_adapter
+        from .adapters import build_adapter
 
         provider = self.provider(name)
-        ledger = self._ledgers.get(name)
-        if ledger is None:
-            ledger = self._ledgers[name] = SpendLedger(provider.config.budget_usd)
+        ledger = self.ledger(name)
         kwargs: dict[str, Any] = {}
         if sleep is not None:
             kwargs["sleep"] = sleep

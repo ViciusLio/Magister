@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 import math
+import re
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -39,6 +41,8 @@ from .line import AI_KINDS, LineDef, StationDef, StationKind
 from .llm import BudgetAware, LLMAdapter, LLMResponse
 from .principals import Permission, Principal, PrincipalKind
 
+log = logging.getLogger("magister.engine")
+_LINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,79}")  # recorded in run.start_denied
 SYSTEM = Principal.system("magister")
 CONTROL_LINE = "magister.control"  # `line` of the engine's own chain (see Engine.control_log)
 INITIAL_KEY = "@initial"  # seen_context_sha256 key for the run's initial data (ADR 0009)
@@ -81,6 +85,7 @@ class GateRequest:
 class _DenialWindow:
     opened: datetime
     repeats: int = 0  # identical refusals seen since `opened` and not written
+    log: AuditLog | None = field(default=None, repr=False, compare=False)
 
 
 class LLMClient(Protocol):
@@ -250,6 +255,30 @@ class _MeteredLLM:
             span.set_attribute("gen_ai.usage.input_tokens", response.tokens_in)
             span.set_attribute("gen_ai.usage.output_tokens", response.tokens_out)
         run.cost_usd = round(run.cost_usd + response.cost_usd, 8)
+        try:
+            self._append_call(response, system, prompt, purpose)
+        except Exception:
+            # The call was billed: it must not vanish. The station fails and its
+            # `station.failed` record carries the charge (review 2026-12-04, item 1).
+            raise ModelCallError(
+                "the audit record of a billed model call could not be written",
+                charged_usd=response.cost_usd,
+            ) from None
+        attrs = {"station": st.id, "model": response.model}
+        telemetry.llm_cost.add(response.cost_usd, attrs)
+        telemetry.llm_tokens.add(response.tokens_in, {**attrs, "direction": "in"})
+        telemetry.llm_tokens.add(response.tokens_out, {**attrs, "direction": "out"})
+        if run.budget_usd is not None and run.cost_usd > run.budget_usd:
+            engine._auto_andon(
+                run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
+            )
+            raise LineStopped("budget exceeded")
+        return response
+
+    def _append_call(
+        self, response: LLMResponse, system: str, prompt: str, purpose: str | None
+    ) -> None:
+        run, st = self._run, self._station
         run.audit.append(
             "llm.call",
             f"agent:{st.id}",
@@ -265,16 +294,6 @@ class _MeteredLLM:
             latency_ms=response.latency_ms,
             **self._optional_fields(response, purpose),
         )
-        attrs = {"station": st.id, "model": response.model}
-        telemetry.llm_cost.add(response.cost_usd, attrs)
-        telemetry.llm_tokens.add(response.tokens_in, {**attrs, "direction": "in"})
-        telemetry.llm_tokens.add(response.tokens_out, {**attrs, "direction": "out"})
-        if run.budget_usd is not None and run.cost_usd > run.budget_usd:
-            engine._auto_andon(
-                run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
-            )
-            raise LineStopped("budget exceeded")
-        return response
 
     def _check_budget(self, adapter: LLMAdapter, system: str, prompt: str) -> None:
         """Stop before the call if past spend, or past spend plus the adapter's worst case,
@@ -321,16 +340,21 @@ class _MeteredLLM:
         if charged <= 0:
             return
         run.cost_usd = round(run.cost_usd + charged, 8)
-        run.audit.append(
-            "llm.call_failed",
-            f"agent:{st.id}",
-            station=st.id,
-            provider=_recorded_provider(adapter),
-            error_type=type(exc).__name__,
-            error=_clean(str(exc), 300),
-            charged_usd=charged,
-        )
         telemetry.llm_cost.add(charged, {"station": st.id, "model": "unknown"})
+        try:
+            run.audit.append(
+                "llm.call_failed",
+                f"agent:{st.id}",
+                station=st.id,
+                provider=_recorded_provider(adapter),
+                error_type=type(exc).__name__,
+                error=_clean(str(exc), 300),
+                charged_usd=charged,
+            )
+        except Exception:
+            # The original error goes on; `station.failed` (retried) carries `charged_usd`
+            # and the closing record the run's cost, so the charge is not lost.
+            log.error("could not write llm.call_failed for run %s", run.id)
 
     @staticmethod
     def _optional_fields(response: LLMResponse, purpose: str | None) -> dict[str, Any]:
@@ -476,17 +500,46 @@ class Engine:
     # ------------------------------------------------------------- refusals
     def _record_denial(self, log: AuditLog, type_: str, actor: str, what: str, **data: Any) -> None:
         """Write a refusal, coalescing repeats per chain, principal, kind (`type_` and `what`,
-        e.g. the action or the reason) and time window."""
+        e.g. the action or the reason) and time window. Windows that have expired are evicted
+        (their pending count is written first), so the table cannot grow without bound."""
         key = (log.run_id, actor, type_, what)
         now = self._clock()
         with self._denials_lock:
+            evicted = self._evict_expired(now, keep=key)
             window = self._denials.get(key)
             if window is not None and now - window.opened < self._denial_window:
                 window.repeats += 1
-                return
-            not_written = window.repeats if window is not None else 0
-            self._denials[key] = _DenialWindow(now)
-        log.append(type_, actor, repeats_not_recorded=not_written, **data)
+                write = False
+            else:
+                not_written = window.repeats if window is not None else 0
+                self._denials[key] = _DenialWindow(now, log=log)
+                write = True
+        self._write_pending(evicted)
+        if write:
+            log.append(type_, actor, repeats_not_recorded=not_written, **data)
+
+    def _evict_expired(
+        self, now: datetime, keep: tuple[str, str, str, str] | None = None
+    ) -> list[tuple[tuple[str, str, str, str], _DenialWindow]]:
+        """Drop expired windows (call with the lock held); return those with pending counts."""
+        expired = [
+            (k, w)
+            for k, w in self._denials.items()
+            if k != keep and now - w.opened >= self._denial_window
+        ]
+        for k, _ in expired:
+            del self._denials[k]
+        return [(k, w) for k, w in expired if w.repeats]
+
+    @staticmethod
+    def _write_pending(pending: list[tuple[tuple[str, str, str, str], _DenialWindow]]) -> None:
+        for (_, actor, type_, what), window in pending:
+            if window.log is None:
+                continue
+            try:
+                window.log.append(type_, actor, coalesced=what, repeats_not_recorded=window.repeats)
+            except Exception as exc:  # a sealed or unwritable chain: counted in the log only
+                log.warning("refusal count not written (%s)", type(exc).__name__)
 
     def _flush_denials(self, log: AuditLog) -> None:
         """Before a chain is sealed, write the refusals counted but not yet written."""
@@ -497,6 +550,14 @@ class Engine:
         for (_, actor, type_, what), window in pending:
             if window.repeats:
                 log.append(type_, actor, coalesced=what, repeats_not_recorded=window.repeats)
+
+    def flush_denials(self) -> None:
+        """Write every refusal count still pending (all chains). Hosts call it at shutdown,
+        so coalesced refusals are not lost with the process."""
+        with self._denials_lock:
+            pending = [(k, w) for k, w in self._denials.items() if w.repeats]
+            self._denials.clear()
+        self._write_pending(pending)
 
     def control_log(self) -> AuditLog:
         """The engine's own chain for events that concern no single run: the global Andon
@@ -522,12 +583,51 @@ class Engine:
         """The adapter a run started with `llm` would use (the engine's own if None)."""
         return llm if llm is not None else self._llm
 
-    def check_can_start(self, principal: Principal) -> None:
+    def check_can_start(
+        self, principal: Principal, *, real_model: bool = False, line: str | None = None
+    ) -> None:
         """The checks `start` makes on who starts a run, so a host can make them before it
-        prepares anything (raises PermissionDenied)."""
+        prepares anything (raises PermissionDenied).
+
+        `real_model`: the run's model adapter is not simulated, so the run can spend real money.
+        Only managers and architects may start such a run (`start_live_run`, ADR 0010); agents
+        and system principals never can. Those refusals are written, coalesced, to the engine's
+        control chain as `run.start_denied` (the run has no chain yet)."""
+        # Every kind is checked against the directory before anything is recorded: an
+        # unregistered identity cannot write to the control chain (review 2026-12-04).
+        if (
+            real_model
+            and self._directory is not None
+            and self._directory.get(principal.id) != principal
+        ):
+            raise PermissionDenied(f"{_clean(principal.id, 64)} is not a registered identity")
         if principal.kind is PrincipalKind.AGENT:
+            if real_model:
+                self._deny_start(principal, "agents cannot start runs", line)
             raise PermissionDenied("agents cannot start runs")
         self._authenticate(principal)
+        if real_model and not principal.has(Permission.START_LIVE_RUN):
+            reason = (
+                "only a manager or an architect can start a run with a real model"
+                if principal.kind is PrincipalKind.HUMAN
+                else "system principals cannot start a run with a real model"
+            )
+            self._deny_start(principal, reason, line)
+            raise PermissionDenied(reason)
+
+    def _deny_start(self, principal: Principal, reason: str, line: str | None) -> None:
+        """Coalesced per principal and reason (not per line name, which the caller chooses),
+        with the actor and the line name capped: refusals cannot flood the control chain."""
+        shown = line if isinstance(line, str) and _LINE_NAME.fullmatch(line) else "?"
+        self._record_denial(
+            self.control_log(),
+            "run.start_denied",
+            _clean(principal.id, 64),
+            reason,
+            reason=reason,
+            line=shown,
+            real_model=True,
+        )
 
     def _authenticate(self, principal: Principal) -> None:
         """With a directory configured, only registered identities are accepted."""
@@ -555,8 +655,13 @@ class Engine:
         model adapter, and each chain says truthfully what was simulated (ADR 0008).
 
         Refused with `UnboundedSpendError`, before anything is recorded, when the line has AI
-        stations and a real model with no bound on spend (ADR 0007, amended)."""
-        self.check_can_start(triggered_by)
+        stations and a real model with no bound on spend (ADR 0007, amended). A run with a
+        real model needs a manager or an architect as `triggered_by` (ADR 0010)."""
+        adapter = llm if llm is not None else self._llm
+        model_simulated = adapter is None or declares_simulated(adapter)
+        self.check_can_start(
+            triggered_by, real_model=not model_simulated, line=str(getattr(line, "name", "?"))
+        )
         line = LineDef.from_dict(
             line.model_dump()
         )  # never trust an object that may have been altered
@@ -567,8 +672,6 @@ class Engine:
         )
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
-        adapter = llm if llm is not None else self._llm
-        model_simulated = adapter is None or declares_simulated(adapter)
         if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
             _require_spend_bound(adapter, line)
         resolved = _people(simulated, people_simulated)
@@ -652,10 +755,10 @@ class Engine:
                     self._halt(run)
                     break
                 except GateViolation as exc:  # includes ArtifactIntegrityError
-                    run.audit.append(
-                        "gate.violation", "magister", station=station.id, detail=str(exc)
+                    self._try_append(
+                        run, "gate.violation", "magister", station=station.id, detail=str(exc)
                     )
-                    self._finish(run, RunStatus.FAILED, f"gate violation at '{station.id}'")
+                    self._finish_safely(run, f"gate violation at '{station.id}'")
                     break
                 except Exception as exc:
                     charged = getattr(exc, "charged_usd", 0.0)
@@ -664,7 +767,8 @@ class Engine:
                         if isinstance(charged, float) and math.isfinite(charged) and charged > 0
                         else {}
                     )
-                    run.audit.append(
+                    self._try_append(
+                        run,
                         "station.failed",
                         f"agent:{station.id}",
                         station=station.id,
@@ -672,7 +776,7 @@ class Engine:
                         error=_clean(str(exc), 300),
                         **extra,
                     )
-                    self._finish(run, RunStatus.FAILED, f"station '{station.id}' failed")
+                    self._finish_safely(run, f"station '{station.id}' failed")
                     break
                 run.cursor += 1
         return run
@@ -1153,8 +1257,32 @@ class Engine:
         return self.advance(run) if run.status is RunStatus.RUNNING else run
 
     # --------------------------------------------------------------- finishing
+    @staticmethod
+    def _try_append(run: Run, type_: str, actor: str, **data: Any) -> None:
+        """A failure record; if it cannot be written, the closing record is still tried."""
+        try:
+            run.audit.append(type_, actor, **data)
+        except Exception as exc:
+            log.error("could not write %s for run %s (%s)", type_, run.id, type(exc).__name__)
+
+    def _finish_safely(self, run: Run, reason: str) -> None:
+        """End a failed run. The closing record is always attempted (the audit store retries
+        a locked database); if it still cannot be written, the run ends FAILED in memory, the
+        reason says the chain has no closing record, and verification will show it unsealed
+        (review 2026-12-04, item 1)."""
+        try:
+            self._finish(run, RunStatus.FAILED, reason)
+        except Exception as exc:
+            run.status = RunStatus.FAILED
+            run.pending_gate = None
+            run.end_reason = f"{reason}; the closing audit record could not be written"
+            log.error("run %s: closing record not written (%s)", run.id, type(exc).__name__)
+
     def _finish(self, run: Run, status: RunStatus, reason: str) -> None:
-        self._flush_denials(run.audit)
+        try:
+            self._flush_denials(run.audit)
+        except Exception as exc:  # the closing record below is still attempted
+            log.error("run %s: pending refusal counts not written (%s)", run.id, type(exc).__name__)
         run.status = status
         run.end_reason = reason
         run.audit.append(

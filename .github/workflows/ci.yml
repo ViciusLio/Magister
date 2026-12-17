@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: python -m pip install -e . -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+        run: python -m pip install -e . -e packs/data -e packs/sdlc pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
       - name: Lint (core and packs)
         run: ruff check . && ruff format --check .
       - name: Type check (core without the server extra)
@@ -45,6 +45,21 @@ jobs:
       - name: Data pack tests
         working-directory: packs/data
         run: pytest
+      - name: SDLC pack type check
+        working-directory: packs/sdlc
+        run: mypy
+      - name: SDLC pack tests
+        working-directory: packs/sdlc
+        run: pytest
+      - name: SDLC demo smoke run (both personas)
+        run: |
+          magister demo sdlc --persona careful --workdir "$RUNNER_TEMP/sdlc-careful"
+          test -f "$RUNNER_TEMP/sdlc-careful/bitbucket_outbox/SHOP-142.pr.json"
+          # rubberstamp approves every gate: the failing patch must still be refused (exit 1, no PR)
+          code=0
+          magister demo sdlc --persona rubberstamp --workdir "$RUNNER_TEMP/sdlc-rubberstamp" || code=$?
+          test "$code" = 1
+          test ! -e "$RUNNER_TEMP/sdlc-rubberstamp/bitbucket_outbox/SHOP-142.pr.json"
       - name: Demo smoke run (every persona, chaos, audit verify)
         run: |
           # runs that ended (completed, rejected, failed at catalogue) must have a sealed chain
@@ -129,6 +144,277 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install build twine
-      - run: python -m build && twine check dist/*
-      - run: python -m build packs/data && twine check packs/data/dist/*
+      - run: python -m pip install build twine packaging
+      # The same steps as the release workflow, minus the tag: a pack added under packs/ is
+      # built, checked and smoke-tested here with no workflow edit.
+      - name: Build the core and every pack (packs/*/pyproject.toml)
+        run: bash .github/scripts/build-all.sh dist
+      - name: One wheel and one sdist per project, one version, pins, package data
+        run: python .github/scripts/check_dists.py dist
+      - run: twine check --strict dist/*
+      - name: Wheels install together and the two reference demos run from them
+        run: bash .github/scripts/smoke-wheels.sh dist
+
+  demo-stack:
+    # The Docker Compose demo (docs/demo.md): build the image, run both use cases in it with
+    # simulated models (no keys, no network to any provider), start the stack and check the
+    # Control Room, the live-model opt-in and the trace pipeline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: deploy/compose.yaml
+      C: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose file is valid
+        run: docker compose config --quiet
+      - name: Build the image
+        run: docker compose build
+      - name: The image runs as a non-root user and holds no identity or key
+        run: |
+          test "$(docker compose run --rm -T --no-deps --entrypoint id cli -u)" = 10001
+          test -z "$(docker compose run --rm -T --no-deps --entrypoint ls cli -A /data)"
+      - name: Use case 1 on the command line (careful, rubberstamp, audit verify)
+        run: |
+          for persona in careful rubberstamp; do
+            docker compose run --rm -T cli demo data --persona "$persona" --out "/data/demos/$persona"
+            docker compose run --rm -T cli audit verify --db "/data/demos/$persona/audit.db" --require-sealed
+          done
+      - name: Use case 2 (POSIX checks inside the container)
+        run: |
+          docker compose run --rm -T cli demo sdlc --persona careful --workdir /data/demos/sdlc-careful
+          docker compose run --rm -T --no-deps --entrypoint test cli -f /data/demos/sdlc-careful/bitbucket_outbox/SHOP-142.pr.json
+          # a second PR for the same ticket is refused, not overwritten
+          code=0
+          docker compose run --rm -T cli demo sdlc --persona careful --workdir /data/demos/sdlc-careful || code=$?
+          test "$code" = 1
+          # rubberstamp approves every gate: the failing patch must still be refused (exit 1, no PR)
+          code=0
+          docker compose run --rm -T cli demo sdlc --persona rubberstamp --workdir /data/demos/sdlc-rubberstamp || code=$?
+          test "$code" = 1
+          docker compose run --rm -T --no-deps --entrypoint test cli ! -e /data/demos/sdlc-rubberstamp/bitbucket_outbox/SHOP-142.pr.json
+      - name: Start the stack
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Control Room through the published loopback port
+        run: |
+          curl -sf "$C/healthz"
+          # the server's Host check still applies behind the forwarder
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: example.org' "$C/healthz")" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$C/api/v1/runs")" = 401
+          docker compose exec -T controlroom magister-demo tokens > "$RUNNER_TEMP/tokens.txt"
+          ANNA=$(awk '$1=="anna"{print $3}' "$RUNNER_TEMP/tokens.txt")
+          test -n "$ANNA"
+          curl -sf -X POST -H "Authorization: Bearer $ANNA" -H 'Content-Type: application/json' \
+            -d '{"line":"retail_sales"}' "$C/api/v1/runs"
+          # live models are off: the live line is not hosted
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $ANNA" \
+            -H 'Content-Type: application/json' -d '{"line":"retail_sales_live","confirm_live":true}' "$C/api/v1/runs")
+          echo "retail_sales_live without opt-in: HTTP $code"
+          test "$code" -ge 400
+          docker compose run --rm -T cli audit verify --db /data/magister.db --key-file /data/identities/audit.key
+      - name: Traces reach Jaeger and metrics reach the collector
+        run: |
+          # Jaeger's query API: the UI's /api/services, or the v3 API on newer releases
+          services() {
+            curl -s http://127.0.0.1:16686/api/services || true
+            curl -s http://127.0.0.1:16686/api/v3/services || true
+          }
+          for i in $(seq 30); do
+            s=$(services)
+            echo "$s" | grep -q magister-control-room && echo "$s" | grep -q magister-cli && break
+            sleep 2
+          done
+          echo "$s"
+          curl -s -o /dev/null -w 'api/services HTTP %{http_code} ' http://127.0.0.1:16686/api/services || true
+          curl -s -o /dev/null -w 'api/v3/services HTTP %{http_code} ' http://127.0.0.1:16686/api/v3/services || true
+          echo
+          echo "$s" | grep -q magister-control-room
+          echo "$s" | grep -q magister-cli
+          for i in $(seq 30); do
+            curl -sf http://127.0.0.1:8889/metrics | grep -q '^magister_' && break
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:8889/metrics | grep '^magister_'
+      - name: Live opt-in fails closed without a key, and only managers or architects may start
+        run: |
+          docker compose stop controlroom-port controlroom
+          code=0
+          MAGISTER_DEMO_LIVE_PROVIDER=groq timeout 60 docker compose run --rm -T --no-deps controlroom > "$RUNNER_TEMP/nokey.txt" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/nokey.txt"
+          test "$code" != 0 && test "$code" != 124
+          # a fake key (never sent: no live run is started here) lets the server start
+          export MAGISTER_DEMO_LIVE_PROVIDER=groq GROQ_API_KEY=ci-only-fake-key-0123456789
+          docker compose up -d --wait --wait-timeout 120 controlroom controlroom-port
+          VERA=$(awk '$1=="vera"{print $3}' "$RUNNER_TEMP/tokens.txt")
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $VERA" \
+            -H 'Content-Type: application/json' -d '{"line":"retail_sales_live","confirm_live":true}' "$C/api/v1/runs")
+          echo "retail_sales_live started by a validator: HTTP $code"
+          test "$code" = 403
+          ! docker compose logs controlroom | grep -q "$GROQ_API_KEY"
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Clean up
+        if: always()
+        run: docker compose down -v
+
+  demo-windows:
+    # The runbook's Windows path (docs/demo.md), in Windows PowerShell 5.1 as presenters use it:
+    # use case 1 simulated, audit verify, the Control Room from deploy/magister_demo.py, the
+    # budget stop before any call (against a provider that cannot be reached: nothing is sent),
+    # the live opt-in failing closed, and the SDLC demo refusing a non-POSIX host.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 5-minute setup
+        run: |
+          python -m venv .venv
+          .venv\Scripts\Activate.ps1
+          pip install -e ".[server,live]" -e packs/data -e packs/sdlc -e packs/spec
+          if ($LASTEXITCODE) { throw "install failed" }
+          $out = magister demo
+          $out
+          if (-not ($out -match "installed demos: data, sdlc, spec")) { throw "demos not installed" }
+      - name: Use case 1, simulated, and the audit
+        run: |
+          .venv\Scripts\Activate.ps1
+          $out = magister demo data --out demo\careful | Out-String
+          if ($LASTEXITCODE) { throw "careful failed" }
+          if ($out -notmatch "published\s+yes") { throw "careful did not publish" }
+          $out = magister demo data --persona rubberstamp --out demo\rubberstamp | Out-String
+          if ($LASTEXITCODE) { throw "rubberstamp story failed" }
+          if ($out -notmatch "published\s+no") { throw "rubberstamp published" }
+          magister audit verify --db demo\careful\audit.db --require-sealed
+          if ($LASTEXITCODE) { throw "audit verify failed" }
+      - name: FinOps segment and the spec line
+        run: |
+          .venv\Scripts\Activate.ps1
+          magister demo data --persona hasty --out demo\hasty | Out-Null
+          $out = magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by station | Out-String
+          $out
+          if ($LASTEXITCODE -or $out -notmatch "2 verified run") { throw "costs report failed" }
+          magister costs recommend --db demo\careful\audit.db --db demo\hasty\audit.db
+          if ($LASTEXITCODE) { throw "costs recommend failed" }
+          $out = magister demo spec --workdir demo\spec | Out-String
+          if ($LASTEXITCODE -or -not (Test-Path demo\spec\outbox\SHOP-311.spec.md)) { throw "spec careful failed" }
+          magister demo spec --persona rubberstamp --workdir demo\spec-rs | Out-Null
+          if ($LASTEXITCODE -ne 1) { throw "spec rubberstamp should exit 1" }
+          exit 0
+      - name: Budget stop before the first call (no key, nothing sent)
+        run: |
+          .venv\Scripts\Activate.ps1
+          "version: 1`nproviders:`n  nowhere:`n    kind: openai`n    base_url: http://127.0.0.1:9/v1`n    model: test-model`n    requires_key: false`n    budget_usd: 1.00`n" | Out-File -Encoding utf8 magister.models.yaml
+          $out = magister demo data --live --provider nowhere --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop | Out-String
+          $out
+          if ($out -notmatch "budget_exceeded" -or $out -notmatch "over 0 calls") { throw "no budget stop before the first call" }
+          magister models --ledger demo\spend.db list
+          if ($LASTEXITCODE) { throw "ledger list failed" }
+          magister audit verify --db demo\live-stop\audit.db
+          if ($LASTEXITCODE) { throw "audit verify failed" }
+      - name: Control Room from deploy/magister_demo.py
+        run: |
+          .venv\Scripts\Activate.ps1
+          $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
+          python deploy\magister_demo.py config
+          if ($LASTEXITCODE) { throw "config failed" }
+          $tokens = python deploy\magister_demo.py tokens
+          $anna = (($tokens | Select-String "^\s+anna\s").Line -split '\s+')[3]
+          $server = Start-Process magister -ArgumentList "serve","--config","demo-data\config\server.yaml","--db","demo-data\magister.db" -PassThru -NoNewWindow
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:8000/healthz | Out-Null; break } catch { Start-Sleep 1 } }
+          $run = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/runs -Headers @{Authorization = "Bearer $anna"} -ContentType "application/json" -Body '{"line":"retail_sales"}'
+          "$($run.id) $($run.status)"
+          if ($run.status -ne "awaiting_gate") { throw "run did not reach the first gate" }
+          Stop-Process -Id $server.Id
+          Start-Sleep 2
+          magister audit verify --db demo-data\magister.db --key-file demo-data\identities\audit.key
+          if ($LASTEXITCODE) { throw "audit verify failed" }
+      - name: Live opt-in fails closed without a key; validators may not start a live run
+        run: |
+          .venv\Scripts\Activate.ps1
+          $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
+          $env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
+          python deploy\magister_demo.py config
+          $p = Start-Process magister -ArgumentList "serve","--config","demo-data\config\server.yaml","--db","demo-data\magister.db" -PassThru -NoNewWindow -Wait
+          if ($p.ExitCode -eq 0) { throw "the server started without the provider key" }
+          # a fake key, never sent: no live run is started here
+          $env:GROQ_API_KEY = "ci-only-fake-key-0123456789"
+          $tokens = python deploy\magister_demo.py tokens
+          $vera = (($tokens | Select-String "^\s+vera\s").Line -split '\s+')[3]
+          $server = Start-Process magister -ArgumentList "serve","--config","demo-data\config\server.yaml","--db","demo-data\magister.db" -PassThru -NoNewWindow
+          foreach ($i in 1..30) { try { Invoke-RestMethod http://127.0.0.1:8000/healthz | Out-Null; break } catch { Start-Sleep 1 } }
+          '{"line":"retail_sales_live","confirm_live":true}' | Out-File -Encoding ascii body.json
+          $code = curl.exe -s -o NUL -w "%{http_code}" -X POST -H "Authorization: Bearer $vera" -H "Content-Type: application/json" --data "@body.json" http://127.0.0.1:8000/api/v1/runs
+          "retail_sales_live started by a validator: HTTP $code"
+          Stop-Process -Id $server.Id
+          if ($code -ne "403") { throw "expected 403" }
+      - name: The SDLC demo refuses a non-POSIX host (use a Codespace)
+        run: |
+          .venv\Scripts\Activate.ps1
+          $out = magister demo sdlc --persona careful 2>&1 | Out-String
+          $out
+          if ($out -notmatch "POSIX") { throw "expected the POSIX refusal" }
+          exit 0  # the demo itself exits 1 here, by design
+
+  demo-codespace:
+    # The runbook's Codespace path: the devcontainer's install, the collector and Jaeger from
+    # deploy/compose.yaml, the SDLC demo started with an empty environment, traces in Jaeger.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: deploy/compose.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install as the devcontainer's postCreateCommand
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[server,live]' -e packs/data -e packs/sdlc 'opentelemetry-distro==0.67b2' 'opentelemetry-exporter-otlp-proto-http==1.46.2'
+          magister version && magister demo
+      - name: Collector and Jaeger
+        run: docker compose up -d --wait --wait-timeout 120 otel-collector jaeger
+      - name: Use case 2 as in the runbook
+        run: |
+          otel() {
+            env -i PATH="$PATH" HOME="$HOME" OTEL_SERVICE_NAME=magister-cli OTEL_TRACES_EXPORTER=otlp \
+              OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=none OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+              OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 opentelemetry-instrument "$@"
+          }
+          otel magister demo sdlc --persona careful --workdir /tmp/sdlc-careful
+          test -f /tmp/sdlc-careful/bitbucket_outbox/SHOP-142.pr.json
+          code=0
+          otel magister demo sdlc --persona rubberstamp --workdir /tmp/sdlc-rs || code=$?
+          test "$code" = 1
+          test ! -e /tmp/sdlc-rs/bitbucket_outbox/SHOP-142.pr.json
+      - name: The trace is in Jaeger
+        run: |
+          for i in $(seq 30); do
+            s=$(curl -s http://127.0.0.1:16686/api/services; curl -s http://127.0.0.1:16686/api/v3/services)
+            echo "$s" | grep -q magister-cli && break
+            sleep 2
+          done
+          echo "$s"
+          echo "$s" | grep -q magister-cli
+      - name: Clean up
+        if: always()
+        run: docker compose down -v
+
+  devcontainer:
+    # Builds .devcontainer/devcontainer.json (what a Codespace starts from) and runs the SDLC
+    # demo inside it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: devcontainers/ci@v0.3
+        with:
+          push: never
+          runCmd: magister demo sdlc --persona careful --workdir /tmp/dc && test -f /tmp/dc/bitbucket_outbox/SHOP-142.pr.json

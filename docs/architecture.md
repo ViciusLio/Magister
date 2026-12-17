@@ -197,7 +197,7 @@ src/magister/
   telemetry.py    spans and metrics
   cli.py          magister demo / audit / serve / models
   server/         Control Room (extra: server)
-  live/           real model adapters and config (extra: live)
+  live/           real model adapters, config and spend ledgers (extra: live for HTTP)
 packs/data/       the data pack: line, handlers, personas, demo, report
 docs/             this documentation, ADRs, threat model
 tests/            engine, security regressions, server, live (fake HTTP server)

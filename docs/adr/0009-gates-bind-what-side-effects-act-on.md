@@ -1,7 +1,7 @@
 # ADR 0009 — Gates show, and can bind, what the next side-effect steps act on
 
-- Status: **Proposed** (2026-12-04), awaiting Architect approval and a second-model review
-  (it changes gate decisions and audit records: AGENTS.md).
+- Status: **Accepted** (2026-12-04) by the Architect, who approved it on 2026-12-04 after
+  the second-model review below (Proposed 2026-12-04).
 - Date: 2026-12-04
 - Depends on: ADR 0002 (gates, `seen_sha256`), ADR 0004, ADR 0006 (Control Room)
 - Origin: [evaluation of 2026-12-04](EVALUATION-2026-12-04.md), ADR 0006 (b) "What the

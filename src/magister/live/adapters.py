@@ -21,6 +21,7 @@ import base64
 import contextlib
 import email.utils
 import json
+import logging
 import math
 import re
 import socket
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from ..errors import MagisterError, ModelBudgetExceeded, ModelCallError
+from ..errors import MagisterError
 from ..llm import LLMResponse
 from .config import (
     ModelsConfigError,
@@ -41,7 +42,22 @@ from .config import (
     expanded_base_url,
     is_loopback,
 )
+from .ledger import BudgetExceededError, Ledger, ProviderError, Reservation, SpendLedger
 
+__all__ = [
+    "AnthropicAdapter",
+    "BudgetExceededError",
+    "LiveExtraMissing",
+    "OpenAICompatibleAdapter",
+    "ProviderError",
+    "SpendLedger",
+    "build_adapter",
+    "quiet_transport_logs",
+    "redact",
+    "redact_secrets",
+]
+
+log = logging.getLogger("magister.live")
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 MAX_REPORTED_TOKENS = 10**8  # larger usage figures are refused as implausible
 MESSAGE_OVERHEAD_TOKENS = 64  # role markers, special tokens
@@ -52,14 +68,6 @@ _KEY_SHAPES = re.compile(
 )
 # whitespace, controls, zero-width and bidi characters a hostile echo may insert in a key
 _GAP = "[\\s\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u200b-\\u200f\\u2028-\\u202f\\u2060-\\u206f\\ufeff]*"
-
-
-class ProviderError(ModelCallError):
-    """A provider call failed. The message is redacted and short; it never holds the key."""
-
-
-class BudgetExceededError(ProviderError, ModelBudgetExceeded):
-    """The provider's own budget cap (`budget_usd` in the models config) would be exceeded."""
 
 
 class LiveExtraMissing(MagisterError):
@@ -103,6 +111,28 @@ def redact(text: str, secrets: list[str] | None = None) -> str:
     return _KEY_SHAPES.sub("***", text)
 
 
+def redact_secrets(text: str, secrets: list[str]) -> str:
+    """Remove only the given secrets (in every form `redact` catches), leaving other text,
+    including other key-shaped strings, as it is. Used on model answers."""
+    for secret in secrets:
+        if not secret or len(secret) < 8:
+            continue
+        gap_tolerant = _GAP.join(re.escape(ch) for ch in secret)
+        text = re.sub(gap_tolerant, "***", text, flags=re.IGNORECASE)
+        for core in _b64_cores(secret.encode("utf-8")):
+            text = text.replace(core, "***")
+    return text
+
+
+def quiet_transport_logs() -> None:
+    """httpx logs every request URL at INFO and httpcore every header at DEBUG (a provider
+    can echo the key in a response header): keep both at WARNING (review 2026-12-04)."""
+    for name in ("httpx", "httpcore"):
+        logger = logging.getLogger(name)
+        if logger.level == logging.NOTSET or logger.level < logging.WARNING:
+            logger.setLevel(logging.WARNING)
+
+
 def _httpx() -> Any:
     try:
         import httpx  # type: ignore[import-not-found,unused-ignore]
@@ -111,55 +141,6 @@ def _httpx() -> Any:
             "real models need the live extra: pip install 'magister[live]'"
         ) from None
     return httpx
-
-
-class SpendLedger:
-    """What one provider has spent (and has reserved for calls in flight) in this process,
-    against its optional cap. Reservations are atomic: concurrent calls cannot overshoot."""
-
-    def __init__(self, cap_usd: float | None) -> None:
-        self.cap_usd = cap_usd
-        self._spent = 0.0
-        self._reserved = 0.0
-        self._lock = threading.Lock()
-
-    @property
-    def spent_usd(self) -> float:
-        with self._lock:
-            return self._spent
-
-    def reserve(self, usd: float) -> float:
-        """Reserve `usd` or raise BudgetExceededError. Returns the amount reserved."""
-        usd = max(float(usd), 0.0)
-        with self._lock:
-            if self.cap_usd is not None and self._spent + self._reserved + usd > self.cap_usd:
-                left = max(self.cap_usd - self._spent - self._reserved, 0.0)
-                raise BudgetExceededError(
-                    f"budget cap reached (next attempt up to ${usd:.6f}, ${left:.6f} left of "
-                    f"${self.cap_usd:.4f})"
-                )
-            self._reserved += usd
-        return usd
-
-    def settle(self, reserved: float, actual: float) -> None:
-        """The attempt is over: drop its reservation and charge what it cost (never less than
-        that, even beyond the cap: an overrun then blocks every later reservation)."""
-        with self._lock:
-            self._reserved = max(self._reserved - reserved, 0.0)
-            self._spent = round(self._spent + max(actual, 0.0), 8)
-
-    def release(self, reserved: float) -> None:
-        """Nothing was sent (or nothing processed): drop the reservation, charge nothing."""
-        self.settle(reserved, 0.0)
-
-    def charge(self, usd: float) -> None:
-        self.settle(0.0, usd)
-
-    def remaining(self) -> float | None:
-        if self.cap_usd is None:
-            return None
-        with self._lock:
-            return round(self.cap_usd - self._spent - self._reserved, 8)
 
 
 @dataclass(frozen=True)
@@ -210,13 +191,14 @@ class _HTTPAdapter:
         provider: ResolvedProvider,
         *,
         env: Mapping[str, str],
-        ledger: SpendLedger | None = None,
+        ledger: Ledger | None = None,
         model: str | None = None,
         max_tokens: int | None = None,
         transport: Any = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._httpx = _httpx()
+        quiet_transport_logs()
         self.provider = provider.name
         self._cfg = provider.config
         self.model = model or provider.model or ""
@@ -245,7 +227,7 @@ class _HTTPAdapter:
         self._max_tokens = max_tokens or self._cfg.max_tokens
         self._tokens_field = provider.max_tokens_field
         self._price: Price | None = provider.price(self.model)
-        self._ledger = ledger if ledger is not None else SpendLedger(self._cfg.budget_usd)
+        self._ledger: Ledger = ledger if ledger is not None else SpendLedger(self._cfg.budget_usd)
         self._sleep = sleep
         self._transport = transport
 
@@ -304,11 +286,23 @@ class _HTTPAdapter:
         for attempt in range(attempts):
             if max_cost_usd is not None and charged + worst > max_cost_usd + 1e-12:
                 raise self._fail("the run's budget does not cover another attempt", charged)
+            failure = ""
             try:
-                reserved = self._ledger.reserve(worst)
+                reserved = self._ledger.reserve_attempt(worst)
             except BudgetExceededError as exc:
                 raise BudgetExceededError(f"{self.provider}: {exc}", charged_usd=charged) from None
+            except Exception as exc:  # the ledger is unavailable (e.g. database locked)
+                failure = type(exc).__name__
+            if failure:  # nothing was sent: nothing more is charged
+                raise self._fail(f"spend ledger unavailable ({failure}); not sent", charged)
             outcome = self._attempt(payload, deadline)
+            # our own request log: provider and outcome only (no URL, no header, no body)
+            log.info(
+                "model call %s attempt %d: %s",
+                self.provider,
+                attempt + 1,
+                outcome.problem or f"HTTP {outcome.status}",
+            )
             if outcome.problem is None and outcome.status == 200:
                 unusable = ""
                 try:
@@ -317,15 +311,15 @@ class _HTTPAdapter:
                 except _Unusable as exc:
                     unusable = str(exc)
                 if unusable:  # raised outside the handler: no chained exception
-                    self._ledger.settle(reserved, worst)  # sent and answered: may be billed
+                    self._settle(reserved, worst, charged + worst)  # answered: may be billed
                     raise self._fail(unusable, charged + worst)
-                self._ledger.settle(reserved, response.cost_usd)
+                self._settle(reserved, response.cost_usd, charged + max(worst, response.cost_usd))
                 return response
             if outcome.billable:
-                self._ledger.settle(reserved, worst)
+                self._settle(reserved, worst, charged + worst)
                 charged = round(charged + worst, 8)
             else:
-                self._ledger.release(reserved)
+                self._settle(reserved, 0.0, charged, release=True)
             problem = outcome.problem or f"HTTP {outcome.status}{self._error_detail(outcome.data)}"
             if not outcome.retryable or attempt == attempts - 1:
                 suffix = f" after {attempt + 1} attempts" if outcome.retryable else ""
@@ -338,10 +332,33 @@ class _HTTPAdapter:
             self._sleep(wait)
         raise AssertionError("unreachable")  # pragma: no cover
 
+    def _settle(
+        self, reserved: Reservation, actual: float, charged: float, *, release: bool = False
+    ) -> None:
+        """Settle (or release) an attempt in the ledger. If the ledger cannot be written (for
+        example the database is locked longer than its timeout), the call fails with a
+        ProviderError charging what the provider may have billed (`charged`), so the engine
+        records it as `llm.call_failed` and the run's cost includes it. The reservation stays
+        open in the ledger and keeps counting against the cap until it is recovered (review
+        2026-12-04, item 1)."""
+        failure = ""
+        try:
+            if release:
+                self._ledger.release_attempt(reserved)
+            else:
+                self._ledger.settle_attempt(reserved, actual)
+        except Exception as exc:
+            failure = type(exc).__name__
+        if failure:
+            raise self._fail(f"spend ledger unavailable ({failure}) after the attempt", charged)
+
     def _response(
         self, reply: _Reply, system: str, prompt: str, worst: float, started: float
     ) -> LLMResponse:
         text = reply.text.encode("utf-8", "replace").decode("utf-8")  # no lone surrogates
+        # The answer is untrusted model output and is stored as an artifact: a provider that
+        # echoes the configured key must not put it in the run (review 2026-12-04, item 6).
+        text = redact_secrets(text, self._secrets())
         tokens_in, tokens_out = reply.tokens_in, reply.tokens_out
         reported = tokens_in is not None and tokens_out is not None
         implausible = reported and (tokens_in == 0 or (tokens_out == 0 and text != ""))
@@ -657,7 +674,7 @@ def build_adapter(
     provider: ResolvedProvider,
     *,
     env: Mapping[str, str],
-    ledger: SpendLedger | None = None,
+    ledger: Ledger | None = None,
     model: str | None = None,
     max_tokens: int | None = None,
     transport: Any = None,

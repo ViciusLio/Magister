@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 # Stripped before the length check, so "   " is refused instead of being recorded as "".
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -24,6 +24,9 @@ class LoginIn(_In):
 
 class StartRunIn(_In):
     line: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
+    # Required for a line with a real model (ADR 0010): the run is billed. Strict: only the
+    # JSON value true confirms (not 1, 1.0 or "true").
+    confirm_live: StrictBool | None = None
 
 
 class DecisionIn(_In):
@@ -92,6 +95,9 @@ class LineOut(BaseModel):
     simulated: bool
     model_simulated: bool
     people_simulated: bool
+    # Live lines (ADR 0010): the provider and model the server config chose. Never a key.
+    model_provider: str | None
+    model_name: str | None
     line_name: str
     version: str
     fingerprint: str
@@ -123,6 +129,8 @@ class RunSummary(BaseModel):
     people_simulated: bool
     # False: read from the legacy flag (a full rehearsal, or a chain written before ADR 0008)
     provenance_declared: bool
+    model_provider: str | None  # a real model's provider (live runs), else None
+    model_name: str | None
     triggered_by: str
     started_at: str | None
     cost_usd: float
@@ -246,6 +254,15 @@ class AndonStateOut(BaseModel):
     global_andon: AndonOut | None
     runs: list[RunSummary]
     control_chain: str | None  # the engine's chain for global Andon events and refusals
+
+
+class ProviderOut(BaseModel):
+    """A configured model provider (ADR 0010). Names and booleans only: no key, no key
+    variable, no URL."""
+
+    provider: str
+    model: str | None
+    key_present: bool
 
 
 class HealthOut(BaseModel):

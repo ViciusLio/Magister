@@ -1,22 +1,27 @@
 """The retail line as a hosted line (entry point group `magister.lines`, ADR 0006).
 
 Unlike `magister demo data`, there are no personas: real people decide at the gates through the
-Control Room. The model is simulated and the data synthetic, so the run is flagged simulated.
+Control Room. `retail_sales` uses the simulated model and synthetic data. `retail_sales_live`
+(ADR 0010) is the same line with the real model the host gives it; a host exposes it only when
+its configuration opts it in (the Control Room's `live_lines`).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from magister import SimulatedLLM
+from magister import MagisterError, SimulatedLLM
 from magister.hosting import LineSpec, RunBundle
+from magister.llm import LLMAdapter
 
 from .generator import generate
 from .handlers import make_handlers
 from .scenario import load_line, load_script
 
 NAME = "retail_sales"
+LIVE_NAME = "retail_sales_live"
 SEED = 7
+LIVE_JSON_REPAIRS = 1  # as `magister demo data --live`
 
 DESCRIPTION = (
     "Consolidates synthetic daily sales exports from three branches (simulated model, no API "
@@ -28,14 +33,39 @@ DESCRIPTION = (
 )
 
 
+INITIAL = {"incoming_dir": "incoming", "staging_dir": "staging", "publish_dir": "published"}
+
+LIVE_DESCRIPTION = (
+    "Consolidates synthetic daily sales exports from three branches with a REAL model chosen by "
+    "the server configuration: every call is billed by the provider and bounded by the run "
+    "budget and the provider cap. Same three gates as retail_sales; a real model need not "
+    "repeat the planted rule-R5 mistake. A deterministic reconcile check still blocks "
+    "publication if the clean data disagrees with the sources."
+)
+
+
 def build(workspace: Path) -> RunBundle:
     """Generate the exports in a new workspace and bind handlers and a fresh model to it."""
     generate(workspace / "incoming", seed=SEED)
     return RunBundle(
         handlers=make_handlers(workspace),
         llm=SimulatedLLM(load_script()),  # stateful: one per run
-        initial={"incoming_dir": "incoming", "staging_dir": "staging", "publish_dir": "published"},
+        initial=dict(INITIAL),
     )
+
+
+def build_live(workspace: Path, llm: LLMAdapter) -> RunBundle:
+    """The same run with the host's real model adapter; agents may ask once to repair JSON."""
+    generate(workspace / "incoming", seed=SEED)
+    return RunBundle(
+        handlers=make_handlers(workspace, json_repairs=LIVE_JSON_REPAIRS),
+        llm=llm,
+        initial=dict(INITIAL),
+    )
+
+
+def _needs_a_model(workspace: Path) -> RunBundle:
+    raise MagisterError(f"{LIVE_NAME} needs a real model from the host (build_live)")
 
 
 def retail_sales() -> LineSpec:
@@ -46,4 +76,17 @@ def retail_sales() -> LineSpec:
         line=load_line(),
         simulated=True,
         build=build,
+    )
+
+
+def retail_sales_live() -> LineSpec:
+    """The live variant. Registered through `magister.lines`, hosted only when opted in."""
+    return LineSpec(
+        name=LIVE_NAME,
+        title="Retail sales consolidation (live model)",
+        description=LIVE_DESCRIPTION,
+        line=load_line(),
+        simulated=False,
+        build=_needs_a_model,
+        build_live=build_live,
     )

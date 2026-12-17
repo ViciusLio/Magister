@@ -9,6 +9,7 @@ installing one is `pip install` and nothing else.
 | Pack | Status | What it does |
 |---|---|---|
 | `magister-data` | available | Retail sales consolidation: ingest, profile, propose rules, transform, reconcile, test, inspect, catalogue, with human gates |
+| `magister-sdlc` | proposed (ADR 0011) | Change request to pull request: spec, patch, checks run in a separate process on a throw-away copy and judged by the engine, exact PR reviewed at release, PR refused unless checks pass and the allowed files and the check file are unchanged (other files are not bound). Simulated model only: the check is not an isolation boundary. Next: out-of-process sandbox first; only then MCP tools with real credentials, live models and a hosted line |
 | Commercial | planned | Request, quote, margin check, contract draft; a person approves discounts and terms before anything is sent |
 | HR | planned | Job brief, screening, shortlist, interview kit; propose-only, a person decides. High risk under the AI Act, so its mapping ships with it |
 
@@ -53,7 +54,7 @@ retail_sales = "magister_data.hosted:retail_sales"   # appears in the Control Ro
 ## Gates that release a side effect
 
 A gate placed before a `write` or `external` station is, in practice, the approval of that side
-effect. Pack requirement ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed):
+effect. Pack requirement ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Accepted):
 
 - the gate should **review a deterministic, tool-made summary** of what the side effect will do
   (what, where, a content hash, counts), not only an AI verdict about it;

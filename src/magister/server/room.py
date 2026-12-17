@@ -11,8 +11,10 @@ import json
 import logging
 import shutil
 import threading
+import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,10 +28,11 @@ from ..audit import (
     verify_records,
 )
 from ..engine import TERMINAL, AndonState, Decision, Engine, Run, declares_simulated
-from ..errors import AuditIntegrityError, MagisterError
-from ..hosting import LineSpec
-from ..line import AI_KINDS, SideEffect, StationKind
-from ..principals import Principal
+from ..errors import AuditIntegrityError, MagisterError, PermissionDenied
+from ..hosting import LineSpec, RunBundle
+from ..line import AI_KINDS, LineDef, SideEffect, StationKind
+from ..llm import LLMAdapter
+from ..principals import Permission, Principal
 from .models import (
     AndonOut,
     ArtifactOut,
@@ -39,6 +42,7 @@ from .models import (
     GateSummary,
     InitialOut,
     LineOut,
+    ProviderOut,
     RecordOut,
     RunDetail,
     RunSummary,
@@ -51,6 +55,7 @@ from .models import (
 log = logging.getLogger("magister.server")
 MAX_TIMELINE_PAGE = 1000
 MAX_CONTEXT_CONTENT = 64 * 1024
+REFUSAL_LOG_WINDOW_S = 60.0
 
 
 class NotFound(MagisterError):
@@ -63,6 +68,26 @@ class Busy(MagisterError):
 
 class TooMany(MagisterError):
     """A limit on active runs was reached (429)."""
+
+
+class LineError(MagisterError):
+    """An installed line failed to prepare a run (a bug in the pack): 500, not the caller's
+    fault, and never reported as a malformed request."""
+
+
+class ConfirmationRequired(MagisterError):
+    """A run with a real model needs an explicit confirmation of its cost (400)."""
+
+
+@dataclass(frozen=True)
+class LiveBinding:
+    """A line the server config opts in to a real model (ADR 0010). `adapter()` builds a fresh
+    adapter for one run; adapters of one provider share its (persistent) spend ledger."""
+
+    provider: str
+    model: str
+    budget_usd: float | None  # replaces the line's own run budget when set
+    adapter: Callable[[], LLMAdapter]
 
 
 _RECORD_TYPES: dict[str, type | tuple[type, ...]] = {
@@ -113,6 +138,8 @@ class ControlRoom:
         workspace_dir: Path,
         max_active_runs: int = 50,
         max_active_runs_per_principal: int = 10,
+        live: Mapping[str, LiveBinding] | None = None,
+        providers: Sequence[ProviderOut] = (),
     ) -> None:
         # Every configured principal, as ADR 0006 says (the engine checks humans against it).
         directory = {p.id: p for p in principals}
@@ -122,8 +149,21 @@ class ControlRoom:
         self._starting: dict[str, int] = {}
         self._history_cache: dict[str, tuple[int, str, RunSummary]] = {}
         self.lines = dict(lines)
+        self.live = dict(live or {})
+        self.providers = list(providers)
+        for key in self.live:
+            spec = self.lines.get(key)
+            if spec is None or not spec.live_variant:
+                raise MagisterError(f"live line '{key}' is not a hosted line with a live variant")
         for key, spec in self.lines.items():
-            if spec.simulated is not True:
+            if key in self.live:
+                log.warning(
+                    "line %s is hosted with a real model (%s / %s): runs are billed",
+                    key,
+                    self.live[key].provider,
+                    self.live[key].model,
+                )
+            elif spec.simulated is not True:
                 log.warning(
                     "line %s is registered with a real model (LineSpec.simulated is not True); "
                     "the Control Room hosts simulated models only and will refuse to start it",
@@ -134,6 +174,8 @@ class ControlRoom:
         self.workspace_dir = workspace_dir
         self._runs: dict[str, Run] = {}
         self._run_line: dict[str, str] = {}
+        self._run_model: dict[str, tuple[str, str]] = {}  # live runs: provider, model
+        self._refusal_log: dict[tuple[str, str, str], list[float]] = {}
         self._started_at: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -173,26 +215,106 @@ class ControlRoom:
             else:
                 self._starting.pop(principal.id, None)
 
-    def start_run(self, principal: Principal, line_key: str) -> Run:
+    def start_run(self, principal: Principal, line_key: str, *, confirm_live: bool = False) -> Run:
         spec = self.lines.get(line_key)
         if spec is None:
             raise NotFound(f"no line '{line_key}'")
+        live = self.live.get(line_key)
         try:
-            # Who may start is the engine's rule; ask it before preparing anything.
-            self.engine.check_can_start(principal)
+            # Who may start is the engine's rule; ask it before preparing anything. A live line
+            # needs a manager or an architect, and a refusal is audited (ADR 0010).
+            self.engine.check_can_start(principal, real_model=live is not None, line=line_key)
+            if live is not None and confirm_live is not True:
+                raise ConfirmationRequired(
+                    f"line '{line_key}' uses a real model ({live.provider} / {live.model}) and "
+                    "is billed: confirm with confirm_live: true"
+                )
             self._reserve(principal)
         except MagisterError as exc:
-            log.warning("start refused for %s on %s: %s", principal.id, line_key, exc)
+            self._log_refusal(principal, line_key, exc)
             raise
         try:
+            if live is not None:
+                return self._start_live(principal, line_key, spec, live)
             return self._start(principal, line_key, spec)
         finally:
             self._unreserve(principal)
 
-    def _start(self, principal: Principal, line_key: str, spec: LineSpec) -> Run:
+    def _log_refusal(self, principal: Principal, line_key: str, exc: MagisterError) -> None:
+        """One log line per principal, line and kind of refusal per minute, with the number
+        of identical refusals not logged (the audit coalesces the same way)."""
+        key = (principal.id, line_key, type(exc).__name__)
+        now = time.monotonic()
+        with self._lock:
+            seen = self._refusal_log.get(key)
+            if seen is not None and now - seen[0] < REFUSAL_LOG_WINDOW_S:
+                seen[1] += 1
+                return
+            skipped = seen[1] if seen is not None else 0
+            self._refusal_log[key] = [now, 0]
+        log.warning(
+            "start refused for %s on %s: %s (%d identical refusals not logged)",
+            principal.id,
+            line_key,
+            exc,
+            skipped,
+        )
+
+    def close(self) -> None:
+        """At shutdown: write the refusal counts still pending to the audit chains."""
+        self.engine.flush_denials()
+
+    def _workspace(self, line_key: str) -> tuple[str, Path]:
         run_id = f"{line_key}-{uuid.uuid4().hex[:12]}"
         workspace = self.workspace_dir / run_id
         workspace.mkdir(parents=True, exist_ok=False)
+        return run_id, workspace
+
+    def _register(self, run: Run, line_key: str) -> None:
+        first = self.store.records(run.id)[:1]
+        with self._lock:
+            self._runs[run.id] = run
+            self._run_line[run.id] = line_key
+            self._started_at[run.id] = first[0].ts if first else ""
+
+    def _start_live(
+        self, principal: Principal, line_key: str, spec: LineSpec, live: LiveBinding
+    ) -> Run:
+        """A run with the real model the server config chose for this line (ADR 0010)."""
+        run_id, workspace = self._workspace(line_key)
+        try:
+            adapter = live.adapter()
+            if declares_simulated(adapter) or spec.build_live is None:
+                raise MagisterError(f"line '{line_key}': the live adapter is not a real model")
+            bundle = _build(line_key, lambda: spec.build_live(workspace, adapter))  # type: ignore[misc]
+            if bundle.llm is not adapter:
+                raise MagisterError(
+                    f"line '{line_key}': its live variant must use the model adapter the Control "
+                    "Room built for it (provider, key and spend ledger are the server's choice)"
+                )
+            line = spec.line
+            if live.budget_usd is not None:
+                line = LineDef.from_dict({**line.model_dump(), "budget_usd": live.budget_usd})
+            run = self.engine.start(  # checks the starter again, and the spend bound
+                line,
+                triggered_by=principal,
+                initial=bundle.initial,
+                run_id=run_id,
+                handlers=bundle.handlers,
+                llm=adapter,
+                people_simulated=False,  # real people decide here (ADR 0008)
+            )
+        except Exception:
+            if not self.store.records(run_id):  # refused before anything was recorded
+                shutil.rmtree(workspace, ignore_errors=True)
+            raise
+        with self._lock:
+            self._run_model[run.id] = (live.provider, live.model)
+        self._register(run, line_key)
+        return run
+
+    def _start(self, principal: Principal, line_key: str, spec: LineSpec) -> Run:
+        run_id, workspace = self._workspace(line_key)
         try:
             # ADR 0007 section 8 and ADR 0008: hosted lines stay simulated-only until who may
             # start a paid run is decided (ADR 0006, open question 1).
@@ -201,7 +323,7 @@ class ControlRoom:
                     f"line '{line_key}' is registered with a real model (LineSpec.simulated is "
                     "not True); the Control Room hosts simulated models only"
                 )
-            bundle = spec.build(workspace)
+            bundle = _build(line_key, lambda: spec.build(workspace))
             adapter = self.engine.effective_llm(bundle.llm)
             if adapter is not None and not declares_simulated(adapter):
                 raise MagisterError(
@@ -222,11 +344,7 @@ class ControlRoom:
             if not self.store.records(run_id):  # refused before anything was recorded
                 shutil.rmtree(workspace, ignore_errors=True)
             raise
-        first = self.store.records(run.id)[:1]
-        with self._lock:
-            self._runs[run.id] = run
-            self._run_line[run.id] = line_key
-            self._started_at[run.id] = first[0].ts if first else ""
+        self._register(run, line_key)
         return run
 
     def decide(
@@ -274,6 +392,14 @@ class ControlRoom:
     def release_global_andon(self, principal: Principal, reason: str) -> None:
         self.engine.release_global_andon(principal, reason)
 
+    def models(self, principal: Principal) -> list[ProviderOut]:
+        """Configured providers (names, models, whether a key is present) for those who may
+        start a run with a real model. Never a key, a key variable or a URL (ADR 0010)."""
+        if not principal.has(Permission.START_LIVE_RUN):
+            log.warning("models view refused for %s", principal.id)
+            raise PermissionDenied("only a manager or an architect can see the configured models")
+        return [p.model_copy() for p in self.providers]
+
     # ---------------------------------------------------------------- read models
     def line_out(self, spec: LineSpec) -> LineOut:
         line = spec.line
@@ -290,6 +416,9 @@ class ControlRoom:
             )
             for s in line.stations
         ]
+        live = self.live.get(spec.name)
+        if live is not None and live.budget_usd is not None:
+            line = LineDef.from_dict({**line.model_dump(), "budget_usd": live.budget_usd})
         return LineOut(
             name=spec.name,
             title=spec.title,
@@ -297,6 +426,8 @@ class ControlRoom:
             simulated=False,  # the people are real
             model_simulated=spec.simulated,
             people_simulated=False,
+            model_provider=live.provider if live else None,
+            model_name=live.model if live else None,
             line_name=line.name,
             version=str(line.version),
             fingerprint=line.fingerprint(),
@@ -308,6 +439,8 @@ class ControlRoom:
     def summary(self, run: Run) -> RunSummary:
         spec = self._spec_for(run)
         gate = run.pending_gate
+        with self._lock:
+            model = self._run_model.get(run.id)
         return RunSummary(
             id=run.id,
             line=spec.name if spec else run.line.name,
@@ -318,6 +451,8 @@ class ControlRoom:
             model_simulated=run.model_simulated,
             people_simulated=run.people_simulated,
             provenance_declared=True,
+            model_provider=model[0] if model else None,
+            model_name=model[1] if model else None,
             triggered_by=run.triggered_by.id,
             started_at=self._started_at.get(run.id) or None,
             cost_usd=run.cost_usd,
@@ -343,6 +478,8 @@ class ControlRoom:
             model_simulated=False,
             people_simulated=False,
             provenance_declared=False,
+            model_provider=None,
+            model_name=None,
             triggered_by="?",
             started_at=None,
             cost_usd=0.0,
@@ -381,7 +518,20 @@ class ControlRoom:
         cost = (
             _num(last.data.get("cost_usd"))
             if sealed
-            else sum(_num(r.data.get("cost_usd")) for r in records if r.type == "llm.call")
+            else sum(
+                _num(r.data.get("cost_usd") if r.type == "llm.call" else r.data.get("charged_usd"))
+                for r in records
+                if r.type in ("llm.call", "llm.call_failed")
+            )
+        )
+        real_call = next(
+            (
+                r
+                for r in records
+                if r.type in ("llm.call", "llm.call_failed")
+                and _str(r.data.get("provider")) not in ("", "simulated", "unknown")
+            ),
+            None,
         )
         return RunSummary(
             id=run_id,
@@ -395,6 +545,8 @@ class ControlRoom:
             model_simulated=provenance.model_simulated,
             people_simulated=provenance.people_simulated and provenance.declared,
             provenance_declared=provenance.declared,
+            model_provider=_str(real_call.data.get("provider")) or None if real_call else None,
+            model_name=_str(real_call.data.get("model")) or None if real_call else None,
             triggered_by=first.actor,
             started_at=first.ts,
             cost_usd=round(cost, 8),
@@ -689,6 +841,20 @@ class ControlRoom:
             total=len(run_ids),
             next_offset=following if following < len(run_ids) else None,
         )
+
+
+def _build(line_key: str, build: Callable[[], Any]) -> Any:
+    try:
+        bundle = build()
+    except MagisterError:
+        raise
+    except Exception as exc:
+        kind = type(exc).__name__
+        log.error("line %s failed to prepare a run (%s)", line_key, kind)
+        raise LineError(f"line '{line_key}' failed to prepare a run ({kind})") from None
+    if not isinstance(bundle, RunBundle):
+        raise LineError(f"line '{line_key}' did not return a RunBundle")
+    return bundle
 
 
 def parse_json_text(text: str) -> Any:

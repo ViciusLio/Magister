@@ -10,7 +10,7 @@ how the run ended.
 A `gate.decided` record carries `seen_context_sha256` when the person also had other artifacts on
 screen, for example what the writing or sending steps after the gate will read, and `@initial`
 for the run's initial data, and `unseen_context` for artifacts listed without their content
-(too large) ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Proposed). The engine
+(too large) ([ADR 0009](adr/0009-gates-bind-what-side-effects-act-on.md), Accepted). The engine
 checks those hashes against the current artifacts and the initial data before it accepts the
 decision.
 
@@ -25,12 +25,18 @@ decision.
   which exact content a person decided on.
 - Refused actions are recorded too (a denied approval, a denied Andon), coalesced per time window
   with a repeat count so they cannot be used to flood the log.
-- Global Andon events go to an engine-wide "control" chain.
+- Global Andon events go to an engine-wide "control" chain. So do refused starts of a run with a
+  real model (`run.start_denied`, with `reason`, `line` and `real_model: true`): only managers and
+  architects may start one ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed). The run
+  has no chain yet, so the refusal cannot go in its own.
+- What each run was charged is in its chain (`llm.call.cost_usd`, `llm.call_failed.charged_usd`).
+  The per-provider spend ledger that enforces provider caps across runs and restarts is kept in
+  two tables of its own (`spend_ledger`, `spend_reservations`), never in the audit table.
 
 ## Provenance: simulated model and people
 
 Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)
-(Proposed) it means a **full rehearsal**: the model *and* the people were simulated, so no real
+(Accepted) it means a **full rehearsal**: the model *and* the people were simulated, so no real
 money was spent and no real person decided. Whenever it is false, `run.started` also says which
 was simulated:
 
@@ -39,6 +45,7 @@ was simulated:
 | `magister demo data` (any persona, `--chaos`) | `true` | nothing (byte-identical to older chains) |
 | `magister demo data --live` | `false` | `model_simulated: false, people_simulated: true` |
 | Control Room | `false` | `model_simulated: true, people_simulated: false` |
+| Control Room, opted-in live line (ADR 0010) | `false` | `model_simulated: false, people_simulated: false` |
 | Python API with a real model and real people | `false` | `model_simulated: false, people_simulated: false` |
 
 The model fact follows the adapter (`simulated = True` on the simulator); the people fact is
