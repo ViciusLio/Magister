@@ -398,7 +398,7 @@ viene mai eseguito, quindi oggi gira su un modello reale anche su Windows.
 ```powershell
 magister demo spec --workdir demo\spec
 magister demo spec --persona rubberstamp --workdir demo\spec-rs
-magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # non eseguito
+magister demo spec --live --provider groq --workdir demo\spec-live   # non eseguito; budget = caso peggiore, qui 0,90 USD
 magister demo spec --sample CRM-58 --workdir demo\spec-it                              # la stessa storia in italiano
 ```
 

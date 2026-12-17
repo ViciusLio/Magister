@@ -385,7 +385,7 @@ Windows today.
 ```powershell
 magister demo spec --workdir demo\spec
 magister demo spec --persona rubberstamp --workdir demo\spec-rs
-magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # not run
+magister demo spec --live --provider groq --workdir demo\spec-live   # not run; budget = worst case, 0.90 USD here
 ```
 
 *First two tested.* **Expect**: `final status   completed`, the spec published to
