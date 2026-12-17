@@ -3,7 +3,7 @@
 *English: [production-readiness.md](production-readiness.md)*
 
 Stato: documento vivo, scritto la prima volta il 2026-12-17 su `main` a `afbeb7f`, aggiornato lo
-stesso giorno su `main` a `1234e8f` (unite le PR #15, #16, #17, #22, #23, #24). Le regole che
+stesso giorno su `main` a `404f39d` (unite le PR #15, #16, #17, #22, #23, #24, #30, #31). Le regole che
 tengono economico il passaggio da beta a produzione sono
 nell'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed, in inglese). I
 servizi che servono alla produzione, e l'interfaccia a cui ciascuno si collega, sono
@@ -93,10 +93,12 @@ unita e il suo criterio è verificato.
   "One process per database", non rilevato). Sessioni e contatori di rate limit sono in memoria
   ([threat model](security/threat-model.md) punto 8). Le stazioni live girano nel thread della
   richiesta (ROADMAP, "background execution of live stations"). Il recupero del registro della
-  spesa dopo un crash si basa su `flock` POSIX su un filesystem locale (threat model punto 7). Su
-  `main` non si costruiscono né un'immagine container né un chart Helm (ROADMAP Fase 3, "Helm
-  chart"); in `deploy/` ci sono un'immagine demo e uno stack Compose (costruiti dal job
-  `demo-stack` della CI), non un'immagine di produzione.
+  spesa dopo un crash si basa su `flock` POSIX su un filesystem locale (threat model punto 7).
+  Un'immagine di produzione (`deploy/prod/Dockerfile`) e un chart Helm
+  (`deploy/helm/magister/`) sono costruiti e installati dalla CI in un cluster kind
+  (`.github/workflows/prod-image.yml`), vedi [deploy in produzione](deploy-production.it.md). Il
+  chart è un Deployment a replica singola (`Recreate`) su un volume, e il suo `database.type`
+  accetta solo `sqlite`.
 - **Requisito di produzione**: più di una replica del server senza doppia esecuzione di una run;
   il lavoro delle stazioni in worker separati dal processo web; sessioni e rate limit condivisi;
   un comportamento documentato quando il database non è raggiungibile; un'immagine container e un
@@ -104,7 +106,8 @@ unita e il suo criterio è verificato.
 - **Criterio di accettazione**: (a) un test con due processi server su un database mostra che
   ogni run è eseguita da uno solo dei due (un lease o un lock nell'archivio) e che le run di un
   processo ucciso vengono riprese; (b) immagine e chart sono costruiti in CI a ogni pull request e
-  un test di installazione del chart (per esempio in kind) raggiunge `/api/v1/openapi.json`;
+  un test di installazione del chart (per esempio in kind) raggiunge l'API (soddisfatto per una
+  replica: `prod-image.yml` installa il chart in kind e chiama `/api/v1/lines` autenticato);
   (c) una capacità documentata e misurata (run, persone, chiamate live) per una replica.
 - **Distanza**: grande. Serve una decisione su lease e worker (un ADR) sopra lo stato persistente;
   oggi non c'è nulla per più processi.
@@ -230,7 +233,10 @@ unita e il suo criterio è verificato.
 - **Beta oggi**: solo l'API OpenTelemetry; span per stazione e per chiamata al modello e sei
   contatori (`src/magister/telemetry.py`, [osservabilità](observability.md)). Le linee live
   dell'ADR 0010 non aggiungono ancora span né metriche. Lo stack della demo ha
-  un collector e Jaeger opzionali (`deploy/compose.yaml`). Non sono definiti obiettivi di servizio, allarmi o dashboard.
+  un collector e Jaeger opzionali (`deploy/compose.yaml`). La Control Room ha `/healthz` (sempre
+  `ok`: non controlla il database) e un `/metrics` autenticato (`src/magister/server/app.py`); il
+  chart Helm usa `/healthz` per le sue sonde. Non sono definiti obiettivi di servizio, allarmi o
+  dashboard.
 - **Requisito di produzione**: SLO documentati (disponibilità della Control Room, latenza della
   pagina dei gate, tempo perché l'Andon abbia effetto, successo delle scritture di audit); metriche
   e allarmi che li misurano; endpoint di salute e di prontezza per l'orchestratore.
@@ -262,9 +268,12 @@ unita e il suo criterio è verificato.
 - **Beta oggi**: le dipendenze hanno solo limiti inferiori (`pyproject.toml`). Il workflow di
   release (`.github/workflows/release.yml`) pubblica su PyPI con Trusted Publishing e attestazioni
   PEP 740, ogni action bloccata a un commit SHA, e la CI controlla che i pack vincolino il core
-  entro una minor. L'immagine demo (`deploy/Dockerfile`) blocca la base per digest e gira con un
-  utente non root. Niente SBOM, niente lock file per l'immagine, niente immagine firmata, niente
-  immagine di produzione, niente chart Helm.
+  entro una minor. L'immagine di produzione (`deploy/prod/Dockerfile`) è costruita dalle wheel,
+  blocca la base per digest e gira con un utente non root su un filesystem radice in sola
+  lettura; la CI produce una SBOM SPDX, la analizza con Trivy e installa il chart in kind
+  (`prod-image.yml`). La firma keyless con cosign e la pubblicazione su GHCR sono scritte per i
+  tag `v*` ma non sono ancora state eseguite. Le dipendenze non sono bloccate con hash
+  ([deploy in produzione](deploy-production.it.md)).
 - **Requisito di produzione**: un lock file per l'immagine del server; una SBOM per release (wheel
   e immagine); immagini firmate con provenienza; una politica di aggiornamento delle dipendenze.
 - **Criterio di accettazione**: (a) la release allega una SBOM (CycloneDX o SPDX) per le wheel e
@@ -272,8 +281,9 @@ unita e il suo criterio è verificato.
   firmata (per esempio con Sigstore), e la firma è verificata in un passo di CI; (c) una scansione
   delle vulnerabilità dell'immagine gira in CI e la sua politica (che cosa blocca una release) è
   scritta.
-- **Distanza**: media. Pubblicazione e attestazioni esistono; SBOM, un'immagine di produzione,
-  firma dell'immagine e lock file sono aggiunte standard.
+- **Distanza**: media. Pubblicazione, attestazioni, un'immagine di produzione, una SBOM e una
+  scansione esistono; la firma deve girare una volta su un tag reale, e mancano ancora un lock
+  file e una politica di scansione scritta.
 
 ## 12. Test di sicurezza
 

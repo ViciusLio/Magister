@@ -2,7 +2,7 @@
 
 *English: [architecture-production.md](architecture-production.md)*
 
-Stato: obiettivo, non costruito. Scritto il 2026-12-17 su `main` a `1234e8f`. Il principio è del
+Stato: obiettivo, non costruito. Scritto il 2026-12-17 su `main` a `404f39d`. Il principio è del
 proprietario: **la beta gira su pezzi fatti in casa** (SQLite, variabili d'ambiente, il container
 Codespace della demo), **la produzione ha già nell'architettura tutti i servizi che sappiamo le
 serviranno**. Questa pagina nomina quei servizi e l'interfaccia di Magister a cui ciascuno si
@@ -58,8 +58,10 @@ flowchart LR
   otelcol --> obs
 ```
 
-Di questo diagramma oggi gira solo `magister serve` (come processo unico), gli adapter dei
+Di questo diagramma oggi esistono `magister serve` come processo unico, gli adapter dei
 fornitori di modelli e, nella demo, un collector OpenTelemetry con Jaeger (`deploy/compose.yaml`).
+Il riquadro del cluster esiste come chart Helm a replica singola con un'immagine di produzione,
+costruiti e installati in kind solo dalla CI ([deploy in produzione](deploy-production.it.md)).
 
 ## Come leggere lo stato
 
@@ -104,7 +106,8 @@ stime in giorni.
 - **Stato**: l'interfaccia è **pronta** (tre implementazioni passano un'unica suite). Manca la
   scelta: la CLI (`src/magister/cli.py:97`) e la Control Room (`src/magister/server/app.py:544`)
   costruiscono direttamente `SqliteAuditStore`, e non c'è una chiave di configurazione per
-  scegliere Postgres. L'archivio SQLite non ha ancora una versione di schema.
+  scegliere Postgres (il `database.type` del chart Helm rifiuta tutto tranne `sqlite`).
+  L'archivio SQLite non ha ancora una versione di schema.
 - **Distanza**: piccola. Una sezione per l'archivio nella configurazione del server e nella CLI,
   la versione di schema per SQLite, e dichiarare stabile l'archivio Postgres.
 
@@ -199,8 +202,9 @@ stime in giorni.
   di tracce, metriche e log dell'organizzazione.
 - **Interfaccia**: l'API OpenTelemetry, uno standard aperto. Qualunque backend con un ricevitore
   OTLP si collega senza cambiare codice.
-- **Stato**: pronta per il collegamento. Manca il contenuto: SLO, allarmi, sonde di salute e di
-  prontezza, span e metriche per le linee live (area 9 della checklist).
+- **Stato**: pronta per il collegamento. Manca il contenuto: SLO, allarmi, una sonda di
+  prontezza che controlli il database (`/healthz` risponde sempre `ok`), span e metriche per le
+  linee live (area 9 della checklist).
 - **Distanza**: piccola per il collegamento. Il lavoro sugli SLO è nell'area 9 della checklist
   (media).
 
@@ -222,16 +226,20 @@ stime in giorni.
 
 - **Beta**: wheel su PyPI tramite `.github/workflows/release.yml` (Trusted Publishing,
   attestazioni PEP 740). Un devcontainer per la demo in Codespace (`.devcontainer/`).
-  Un'immagine demo e uno stack Compose (`deploy/Dockerfile`, `deploy/compose.yaml`), costruiti dal
-  job `demo-stack` della CI.
+  Un'immagine demo e uno stack Compose (`deploy/Dockerfile`, `deploy/compose.yaml`).
+  Un'immagine di produzione (`deploy/prod/Dockerfile`) e un chart Helm a replica singola
+  (`deploy/helm/magister/`), costruiti, analizzati (SBOM SPDX, Trivy) e installati in kind da
+  `.github/workflows/prod-image.yml`.
 - **Servizio di produzione**: un'immagine di produzione firmata, costruita dalle wheel
   rilasciate, con SBOM, più un chart Helm. Entrambi costruiti e provati in CI (regola 5 dell'ADR
   0019) e pubblicati solo a una release.
 - **Interfaccia**: non applicabile (pacchettizzazione).
-- **Stato**: parziale. Le wheel sono rilasciate ed esiste un'immagine demo. Mancano un'immagine di
-  produzione, un chart Helm, la firma dell'immagine e una SBOM.
-- **Distanza**: media. Lavoro standard, ma serve un cluster di prova per il chart in CI (per
-  esempio kind) e servono le sonde di salute del bisogno 8.
+- **Stato**: parziale. Immagine, chart, SBOM e scansione esistono e girano in CI. La firma
+  keyless con cosign e la pubblicazione su GHCR sono scritte per i tag `v*` e non sono mai state
+  eseguite. Le dipendenze non sono bloccate con hash. Il chart è a replica singola, solo SQLite,
+  e non ha mai girato su un cluster reale.
+- **Distanza**: piccola per la pacchettizzazione (eseguire la firma una volta su un tag, aggiungere
+  un lock file). Più di una replica dipende dai bisogni 1, 3 e 4, non dalla pacchettizzazione.
 
 ## Altri due bisogni che l'elenco non nominava
 
@@ -244,7 +252,7 @@ stime in giorni.
 
 - **Pronti oggi**: l'interfaccia dell'archivio dell'audit e il collegamento della telemetria.
 - **Parziali**: stato delle run (dopo la PR #18), registro della spesa, identità, fornitori di
-  modelli, distribuzione.
+  modelli, distribuzione (immagine e chart esistono; firma non ancora eseguita, replica singola).
 - **Interfaccia mancante**: segreti, isolamento dei controlli, integrità dell'audit, connettori,
   sessioni.
 

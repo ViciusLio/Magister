@@ -2,7 +2,7 @@
 
 *Italiano: [architecture-production.it.md](architecture-production.it.md)*
 
-Status: target, not built. Written 2026-12-17 against `main` at `1234e8f`. The principle comes
+Status: target, not built. Written 2026-12-17 against `main` at `404f39d`. The principle comes
 from the owner: **the beta runs on home-made pieces** (SQLite, environment variables, the
 Codespace container of the demo), **production already has in its architecture every service we
 know it will need**. This page names those services and the Magister interface each one plugs
@@ -58,8 +58,10 @@ flowchart LR
   otelcol --> obs
 ```
 
-Nothing in this diagram runs today except `magister serve` (as one process), the model provider
-adapters and, in the demo, an OpenTelemetry collector with Jaeger (`deploy/compose.yaml`).
+Of this diagram, what exists today is `magister serve` as one process, the model provider
+adapters, and an OpenTelemetry collector with Jaeger in the demo (`deploy/compose.yaml`). The
+cluster box exists as a single-replica Helm chart with a production image, built and installed
+in kind by CI only ([production deployment](deploy-production.md)).
 
 ## How to read the status
 
@@ -102,7 +104,8 @@ estimates.
 - **Status**: the interface is **ready** (three implementations pass one suite). Selection is
   missing: the CLI (`src/magister/cli.py:97`) and the Control Room
   (`src/magister/server/app.py:544`) build `SqliteAuditStore` directly, and there is no
-  configuration key to choose Postgres. The SQLite store has no schema version yet.
+  configuration key to choose Postgres (the Helm chart's `database.type` refuses anything but
+  `sqlite`). The SQLite store has no schema version yet.
 - **Gap**: small. A store section in the server config and the CLI, the SQLite schema version,
   and declaring the Postgres store stable.
 
@@ -191,8 +194,9 @@ estimates.
   organisation's traces, metrics and logs backend.
 - **Interface**: the OpenTelemetry API, an open standard. Any backend with an OTLP receiver
   plugs in without code changes.
-- **Status**: ready for plumbing. What is missing is content: SLOs, alerts, health and readiness
-  probes, and spans or metrics for live lines (checklist area 9).
+- **Status**: ready for plumbing. What is missing is content: SLOs, alerts, a readiness probe
+  that checks the database (`/healthz` always answers `ok`), and spans or metrics for live lines
+  (checklist area 9).
 - **Gap**: small for the plumbing. The SLO work is in checklist area 9 (medium).
 
 ### 9. Connectors
@@ -213,15 +217,18 @@ estimates.
 
 - **Beta**: wheels on PyPI through `.github/workflows/release.yml` (Trusted Publishing, PEP 740
   attestations). A devcontainer for the Codespace demo (`.devcontainer/`). A demo image and
-  Compose stack (`deploy/Dockerfile`, `deploy/compose.yaml`), built in CI's `demo-stack` job.
+  Compose stack (`deploy/Dockerfile`, `deploy/compose.yaml`). A production image
+  (`deploy/prod/Dockerfile`) and a single-replica Helm chart (`deploy/helm/magister/`), built,
+  scanned (SPDX SBOM, Trivy) and installed in kind by `.github/workflows/prod-image.yml`.
 - **Production service**: a signed production image built from the released wheels, with an
   SBOM, plus a Helm chart. Both are built and smoke-tested in CI (ADR 0019 rule 5) and published
   only on a release.
 - **Interface**: not applicable (packaging).
-- **Status**: partial. Wheels are released; a demo image exists. There is no production image,
-  no Helm chart, no image signature and no SBOM.
-- **Gap**: medium. Standard work, but it needs a chart test cluster in CI (for example kind)
-  and the health probes of need 8.
+- **Status**: partial. Image, chart, SBOM and scan exist and run in CI. Keyless cosign signing
+  and publishing to GHCR are written for `v*` tags and have never run. Dependencies are not
+  hash-locked. The chart is single-replica and SQLite-only, and has never run on a real cluster.
+- **Gap**: small for packaging (run the signing once on a tag, add a lock file). Running more
+  than one replica depends on needs 1, 3 and 4, not on packaging.
 
 ## Two more needs the list did not name
 
@@ -233,7 +240,8 @@ estimates.
 ## What follows from this page
 
 - **Ready today**: the audit store interface and telemetry plumbing.
-- **Partial**: run state (after PR #18), spend ledger, identity, model providers, distribution.
+- **Partial**: run state (after PR #18), spend ledger, identity, model providers, distribution
+  (image and chart exist; signing not yet run, single replica).
 - **Missing interface**: secrets, check isolation, audit integrity, connectors, sessions.
 
 The ADR 0019 rules apply to each of these when they are written: a Protocol first, with the

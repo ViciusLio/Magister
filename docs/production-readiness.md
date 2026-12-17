@@ -3,7 +3,7 @@
 *Italiano: [production-readiness.it.md](production-readiness.it.md)*
 
 Status: living document, first written 2026-12-17 against `main` at `afbeb7f`, updated the same
-day against `main` at `1234e8f` (PRs #15, #16, #17, #22, #23, #24 merged). The rules that keep the
+day against `main` at `404f39d` (PRs #15, #16, #17, #22, #23, #24, #30, #31 merged). The rules that keep the
 step from beta to production cheap are in
 [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed). The services production
 needs, and the interface each one plugs into, are in the
@@ -88,9 +88,11 @@ merged and its criterion is checked.
   process per database", not detected). Sessions and rate-limit counters are in memory
   ([threat model](security/threat-model.md) item 8). Live stations run in the request thread
   (ROADMAP, "background execution of live stations"). Ledger crash recovery relies on POSIX
-  `flock` on a local filesystem (threat model item 7). No container image or Helm chart is built
-  on `main` (ROADMAP Phase 3, "Helm chart"); a demo image and Compose stack are in `deploy/`
-  (built by CI's `demo-stack` job), not a production image.
+  `flock` on a local filesystem (threat model item 7).
+  A production image (`deploy/prod/Dockerfile`) and a Helm chart (`deploy/helm/magister/`) are
+  built and installed in a kind cluster by CI (`.github/workflows/prod-image.yml`), see
+  [production deployment](deploy-production.md). The chart is a single-replica Deployment
+  (`Recreate`) on one volume, and its `database.type` accepts only `sqlite`.
 - **Production requirement**: more than one server replica without double execution of a run;
   station work in workers apart from the web process; shared sessions and rate limits; a
   documented failure mode when the database is unavailable; a container image and a Helm chart
@@ -98,7 +100,8 @@ merged and its criterion is checked.
 - **Acceptance criterion**: (a) a test with two server processes on one database shows that each
   run is executed by exactly one of them (a lease or lock in the store) and that a killed
   process's runs are taken over; (b) the image and chart are built in CI on every pull request
-  and a chart install test (for example in kind) reaches `/api/v1/openapi.json`; (c) a
+  and a chart install test (for example in kind) reaches the API (met for one replica:
+  `prod-image.yml` installs the chart in kind and calls the authenticated `/api/v1/lines`); (c) a
   documented and measured capacity figure (runs, people, live calls) for one replica.
 - **Gap**: large. Needs a decision on leases and workers (an ADR) on top of persistent run state;
   nothing exists for multi-process today.
@@ -217,7 +220,9 @@ merged and its criterion is checked.
 
 - **Beta today**: OpenTelemetry API only; spans per station and model call and six counters
   (`src/magister/telemetry.py`, [observability](observability.md)). ADR 0010's live lines add no
-  span or metric yet. The demo stack has an optional collector and Jaeger (`deploy/compose.yaml`). No
+  span or metric yet. The demo stack has an optional collector and Jaeger (`deploy/compose.yaml`).
+  The Control Room has `/healthz` (always `ok`: no check of the database) and an authenticated
+  `/metrics` (`src/magister/server/app.py`); the Helm chart uses `/healthz` for its probes. No
   service-level objectives, alerts or dashboards are defined.
 - **Production requirement**: documented SLOs (availability of the Control Room, gate page
   latency, time to Andon effect, audit append success); metrics and alerts that measure them;
@@ -248,9 +253,11 @@ merged and its criterion is checked.
 - **Beta today**: dependencies have lower bounds only (`pyproject.toml`). The release workflow
   (`.github/workflows/release.yml`) publishes to PyPI with Trusted Publishing and PEP 740
   attestations, every action pinned to a commit SHA, and CI checks that packs pin the core within
-  a minor range. The demo image (`deploy/Dockerfile`) pins its base by digest and runs as a
-  non-root user. No SBOM, no lock file for the image, no signed image, no production image, no
-  Helm chart.
+  a minor range. The production image (`deploy/prod/Dockerfile`) is built from wheels, pins its
+  base by digest and runs as a non-root user on a read-only root filesystem; CI produces an SPDX
+  SBOM and scans it with Trivy, and installs the chart in kind (`prod-image.yml`). Keyless cosign
+  signing and publishing to GHCR are written for `v*` tags but have not run yet. Dependencies are
+  not hash-locked ([production deployment](deploy-production.md#what-is-still-missing)).
 - **Production requirement**: a lock file for the server image; an SBOM per release (wheels and
   image); signed images with provenance; a dependency update policy.
 - **Acceptance criterion**: (a) the release attaches an SBOM (CycloneDX or SPDX) for the wheels
@@ -258,8 +265,9 @@ merged and its criterion is checked.
   signed (for example with Sigstore), and the signature is verified in a CI step; (c) a
   vulnerability scan of the image runs in CI and its policy (what blocks a release) is written
   down.
-- **Gap**: medium. Publishing and attestation exist; SBOM, a production image, image signing and
-  a lock file are standard additions.
+- **Gap**: medium. Publishing, attestation, a production image, an SBOM and a scan exist;
+  signing has to run once on a real tag, and a lock file and a written scan policy are still
+  missing.
 
 ## 12. Security testing
 
