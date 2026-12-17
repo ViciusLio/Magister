@@ -356,7 +356,9 @@
       n > 1 ? h("button", { type: "button", class: "ghost", on: { click: () => showIntro(n - 1) } }, t("intro_back")) : null,
       n < 3 ? h("button", { type: "button", class: "primary", id: "intro-next", on: { click: () => showIntro(n + 1) } }, t("intro_next"))
         : h("button", { type: "button", class: "primary", id: "intro-done", on: { click: close } }, t("intro_done")));
+    save(INTRO_KEY, "1"); // shown once: later visits reach it from "?"
     box.replaceChildren(
+      h("button", { type: "button", class: "ghost intro-close", id: "intro-close", "aria-label": t("intro_close"), on: { click: close } }, "×"),
       h("p", { class: "intro-step" }, tf("intro_step", { n })),
       h("h2", { id: "intro-title" }, t("intro_" + n + "_title")),
       h("p", null, t("intro_" + n)),
@@ -483,11 +485,11 @@
     const help = $("help");
     if (help) help.hidden = !signedIn;
     if (!signedIn) {
-      $("next-step").hidden = true;
-      $("intro").hidden = true;
+      if ($("next-step")) $("next-step").hidden = true;
+      if ($("intro")) $("intro").hidden = true;
     } else {
       if (!state.useCases || state.useCases.lang !== state.lang) loadUseCases().then(() => { if (state.view && state.view !== "login") route(); });
-      if (load(INTRO_KEY) !== "1" && $("intro").hidden) showIntro(0);
+      if (load(INTRO_KEY) !== "1" && $("intro") && $("intro").hidden) showIntro(0);
     }
   }
 
@@ -605,9 +607,32 @@
     }
   }
 
+  // A refresh must never take away what someone is doing: text typed in a note (even after the
+  // focus moved), or a button they are about to press twice (Andon pull, then confirm).
+  const QUIET_AFTER_MS = 6000;
+  let lastTouch = 0;
+  let dirty = false;
+  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); }, true);
+  document.addEventListener("keydown", () => { lastTouch = Date.now(); }, true);
+  document.addEventListener("input", (ev) => {
+    const main = $("main");
+    if (main && ev.target && main.contains(ev.target)) dirty = true;
+  }, true);
+  window.addEventListener("hashchange", () => { dirty = false; });
+  function busyHuman() {
+    if (Date.now() - lastTouch < QUIET_AFTER_MS) return true;
+    if (dirty) {
+      // still dirty only while a typed field keeps text
+      const main = $("main");
+      const typed = main ? [...main.querySelectorAll("textarea, input[type=text], input:not([type])")].some((el) => el.value && el.value !== el.defaultValue) : false;
+      if (typed) return true;
+      dirty = false;
+    }
+    return !!document.querySelector("dialog[open]");
+  }
   async function poll() {
     if (document.hidden || !state.me || state.busy || state.polling) return;
-    if ($("confirm").open) return;
+    if (($("confirm") && $("confirm").open) || busyHuman()) return;
     const active = document.activeElement;
     if (active && $("main").contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     state.polling = true;
@@ -1193,7 +1218,7 @@
       h("label", { for: "note" }, t("note")),
       note,
       h("p", { id: "note-hint", class: "hint" }, t("note_hint")),
-      suggestButton(gate, note),
+      suggestButton(gate, note) || "",
       editBox,
       error,
       h("div", { class: "actions decision-actions" }, approve, reject, editToggle, submitEdit)
@@ -1349,26 +1374,32 @@
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
 
+  /** Listen on an element of the page if it is there: a page cached before an update may lack
+   * newer elements, and boot must still bring the Control Room up. */
+  function listen(id, type, fn) {
+    const el = $(id);
+    if (el) el.addEventListener(type, fn);
+  }
   async function boot() {
     state.lang = pickLang();
     applyTheme(load("magister.theme"));
     applyStatic();
-    $("lang").addEventListener("change", (ev) => {
+    listen("lang", "change", (ev) => {
       state.lang = Object.prototype.hasOwnProperty.call(I18N, ev.target.value) ? ev.target.value : "en";
       save("magister.lang", state.lang);
       applyStatic();
       renderChrome();
-      if (!$("intro").hidden) showIntro(state.introStep || 1);
+      if ($("intro") && !$("intro").hidden) showIntro(state.introStep || 1);
       if (state.me) route();
       else renderLogin("");
     });
-    $("theme").addEventListener("click", () => {
+    listen("theme", "click", () => {
       const next = currentTheme() === "dark" ? "light" : "dark";
       applyTheme(next);
       save("magister.theme", next);
     });
-    $("logout").addEventListener("click", signOut);
-    $("help").addEventListener("click", () => showIntro(1));
+    listen("logout", "click", signOut);
+    listen("help", "click", () => showIntro(1));
     window.addEventListener("hashchange", route);
     try {
       const me = await api("GET", "/session");

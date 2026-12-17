@@ -43,6 +43,7 @@ from .guide import (
     use_case_for,
 )
 from .models import RunSummary
+from .nocache import NO_CACHE
 from .report import render_report
 from .room import ControlRoom, NotFound, well_formed
 from .story import build_story, narrate_all, steps, stopped_by, stopped_kind
@@ -676,7 +677,10 @@ def visual_router() -> APIRouter:
     ) -> Scenarios:
         """The guided scenarios and their checklists, ticked from the run's audit chain."""
         view = scenarios_view(_state(request).room, run, lang=lang)
-        if demo_mode(request) is not None and _state(request).sessions.people_signed_in() <= 1:
+        if (
+            demo_mode(request) is not None
+            and _state(request).sessions.people_signed_in(active_within=90) <= 1
+        ):
             view.suggested = "alone"
         return view
 
@@ -717,7 +721,9 @@ def mount_visual(app: FastAPI) -> None:
 
     @app.get("/visual", include_in_schema=False)
     def visual_page() -> FileResponse:
-        return FileResponse(STATIC / "visual.html", media_type="text/html; charset=utf-8")
+        return FileResponse(
+            STATIC / "visual.html", media_type="text/html; charset=utf-8", headers=NO_CACHE
+        )
 
 
 __all__ = ["may_read_payloads", "mount_visual", "visual_router"]

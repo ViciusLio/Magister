@@ -359,8 +359,32 @@
     }
   }
 
+  // A refresh must never take away what someone is doing: text typed in a note (even after the
+  // focus moved), or a button they are about to press twice (Andon pull, then confirm).
+  const QUIET_AFTER_MS = 6000;
+  let lastTouch = 0;
+  let dirty = false;
+  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); }, true);
+  document.addEventListener("keydown", () => { lastTouch = Date.now(); }, true);
+  document.addEventListener("input", (ev) => {
+    const main = $("main");
+    if (main && ev.target && main.contains(ev.target)) dirty = true;
+  }, true);
+  window.addEventListener("hashchange", () => { dirty = false; });
+  function busyHuman() {
+    if (Date.now() - lastTouch < QUIET_AFTER_MS) return true;
+    if (dirty) {
+      // still dirty only while a typed field keeps text
+      const main = $("main");
+      const typed = main ? [...main.querySelectorAll("textarea, input[type=text], input:not([type])")].some((el) => el.value && el.value !== el.defaultValue) : false;
+      if (typed) return true;
+      dirty = false;
+    }
+    return !!document.querySelector("dialog[open]");
+  }
   async function poll() {
     if (document.hidden || !state.me || state.polling || state.view === "login") return;
+    if (busyHuman()) return;
     const active = document.activeElement;
     if (active && $("main").contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     state.polling = true;
@@ -584,7 +608,7 @@
     const [story, coachData, scen, cases] = await Promise.all([
       api("GET", "/visual/runs/" + enc(runId) + "/story?lang=" + state.lang),
       api("GET", "/visual/runs/" + enc(runId) + "/coach?lang=" + state.lang),
-      picked || (state.demo && load("magister.scenario") === null) ? scenariosFor(runId) : null,
+      picked || (state.demo && pickedScenario() === null) ? scenariosFor(runId) : null,
       useCases().catch(() => null),
     ]);
     const chosen = chosenScenario(scen);
@@ -903,8 +927,15 @@
   async function scenariosFor(runId) {
     return api("GET", "/visual/scenarios?lang=" + state.lang + (runId ? "&run=" + enc(runId) : ""));
   }
+  function pickedScenario() {
+    try {
+      return window.sessionStorage.getItem("magister.scenario");
+    } catch (_) {
+      return null;
+    }
+  }
   function chosenScenario(scen) {
-    const id = load("magister.scenario");
+    const id = pickedScenario();
     if (id === null && scen && scen.suggested) return scen.suggested; // never picked: the suggestion
     return id && /^[a-z]+$/.test(id) ? id : "";
   }
@@ -920,7 +951,7 @@
     const runForList = scen.run_id;
     const menu = h("ul", { class: "scenario-menu" }, scen.items.map((sc) => h("li", null,
       h("button", { type: "button", class: "scenario-pick" + (sc.id === chosen ? " is-chosen" : ""), "aria-pressed": sc.id === chosen ? "true" : "false",
-        on: { click: () => { save("magister.scenario", sc.id === chosen ? "" : sc.id); state.lastVersion = ""; render(); } } },
+        on: { click: () => { try { window.sessionStorage.setItem("magister.scenario", sc.id === chosen ? "" : sc.id); } catch (_) { /* not kept */ } state.lastVersion = ""; render(); } } },
       h("strong", null, (sc.done ? "✔ " : "") + sc.title), h("span", { class: "small" }, sc.about)))));
     const current = scen.items.find((x) => x.id === chosen);
     const picker = runs.length ? runPicker("guide-run", runs, runForList || "", (id) => { location.hash = id ? route("guide", id) : "#/guide"; }, "scenario_run") : null;

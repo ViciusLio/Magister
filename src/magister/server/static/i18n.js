@@ -286,6 +286,7 @@ window.MAGISTER_I18N = Object.freeze({
     sim_chip_t: "In demo mode a presenter let a demo person decide here. The engine checked that person as usual; the audit record says the person was simulated and who asked.",
     sim_person_chip: "simulated person",
     use_suggested: "Use the suggested note",
+    intro_close: "Close the introduction",
   },
   it: {
     skip: "Vai al contenuto",
@@ -571,5 +572,6 @@ window.MAGISTER_I18N = Object.freeze({
     sim_chip_t: "In modalità demo chi presenta ha fatto decidere qui una persona della demo. Il motore l'ha controllata come sempre; il record di audit dice che la persona era simulata e chi l'ha chiesto.",
     sim_person_chip: "persona simulata",
     use_suggested: "Usa la nota suggerita",
+    intro_close: "Chiudi l'introduzione",
   },
 });

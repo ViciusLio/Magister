@@ -60,3 +60,5 @@ button.has-tip, a.has-tip, select.has-tip, .chip.has-tip, .badge.has-tip, .node.
 
 /* "Use the suggested note": a button that looks like a link */
 .link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.intro { position: relative; }
+.intro .intro-close { position: absolute; z-index: 1; top: 6px; right: 8px; font-size: 1.2rem; line-height: 1; padding: 2px 8px; }

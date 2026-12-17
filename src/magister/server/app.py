@@ -21,7 +21,6 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..audit import AuditStore, SqliteAuditStore
@@ -71,6 +70,7 @@ from .models import (
     VerifyOut,
     VerifyPage,
 )
+from .nocache import NO_CACHE, RevalidatedStaticFiles
 from .readers import andon_state_for, detail_for, summary_for
 from .room import (
     Busy,
@@ -570,9 +570,11 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+        return FileResponse(
+            STATIC / "index.html", media_type="text/html; charset=utf-8", headers=NO_CACHE
+        )
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=STATIC), name="static")
     app.add_middleware(TelemetryMiddleware)
     app.add_middleware(
         SecurityMiddleware,
