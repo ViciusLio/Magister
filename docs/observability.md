@@ -18,6 +18,7 @@ is exported and nothing breaks.
 |---|---|---|
 | `magister.runs.started` | counter | runs started |
 | `magister.runs.ended` | counter | runs ended, by status |
+| `magister.runs.restored` | counter | saved runs found at a restart, by outcome (`restored`, `ended`; ADR 0013) |
 | `magister.gate.decisions` | counter | human decisions, by decision |
 | `magister.andon.pulled` | counter | Andon pulls |
 | `magister.llm.cost` | counter (USD) | model spend |

@@ -45,7 +45,7 @@ Pick the row that describes you. Each page stands on its own.
 | Host the Control Room behind a reverse proxy, with tokens and roles | [Control Room](control-room.md) |
 | Configure model providers, keys, prices, caps and the spend ledger | [Real models](models.md) |
 | Send traces and metrics to my monitoring | [Observability](observability.md) |
-| Verify an audit trail and keep its head somewhere safe | [Audit trail](audit.md) · [Signed checkpoints and anchors](audit-anchoring.md) · [Italiano](audit-anchoring.it.md) |
+| Verify an audit trail and keep its head somewhere safe | [Audit trail](audit.md) |
 | Read cost reports and recommendations | [FinOps](finops.md) |
 | Know the platforms each part supports | [Getting started: supported platforms](getting-started.md#supported-platforms) |
 | Cut a release | [Releasing](releasing.md) · [Changelog](../CHANGELOG.md) |
@@ -57,7 +57,7 @@ Pick the row that describes you. Each page stands on its own.
 |---|---|
 | Know exactly what the engine enforces, and what it does not | [Guarantees](guarantees.md) |
 | See trust boundaries and known limits | [Threat model](security/threat-model.md) |
-| Check how the audit chain works and what it cannot detect | [Audit trail](audit.md) · [Signed checkpoints and anchors](audit-anchoring.md) (ADR 0022, Proposed) |
+| Check how the audit chain works and what it cannot detect | [Audit trail](audit.md) |
 | See how features map to the EU AI Act (not legal advice; no legal review yet) | [AI Act](ai-act.md) |
 | Read why each design decision was taken | [Architecture decisions](adr/) and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md) |
 | Report a vulnerability | [SECURITY.md](../SECURITY.md) |

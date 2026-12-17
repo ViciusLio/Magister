@@ -114,6 +114,9 @@ class ServerConfig(BaseModel):
     # The models config those providers come from (default: $MAGISTER_MODELS or
     # ./magister.models.yaml); read only when live_lines is set.
     models_config: Path | None = None
+    # Save live run state in the database and restore it at start (ADR 0013). Needs an
+    # explicit workspace_dir, so restored runs find their files.
+    persist_runs: bool = False
 
     @field_validator("public_origin")
     @classmethod
@@ -135,6 +138,10 @@ class ServerConfig(BaseModel):
         digests = [p.token_sha256 for p in self.principals]
         if len(set(digests)) != len(digests):
             raise ValueError("two principals share the same token digest")
+        if self.persist_runs and self.workspace_dir is None:
+            raise ValueError(
+                "persist_runs needs workspace_dir (a temporary folder is new in each process)"
+            )
         for key in self.live_lines or {}:
             if not re.fullmatch(LINE_KEY, key):
                 raise ValueError("live_lines: line names are 1 to 41 of a-z, 0-9 and _")

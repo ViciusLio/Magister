@@ -1,0 +1,189 @@
+# Alert rules. Two severities only:
+#   severity="page"   wakes a person. Exactly two alerts: audit verification failure and a
+#                     pulled global Andon. Each has a runbook in deploy/observability/runbooks/.
+#   severity="notify" goes to a chat channel or a ticket queue; nobody is woken for it.
+# Burn-rate alerts follow the multi-window pattern: fire only when a long and a short window
+# both exceed the threshold (long = it is real, short = it is still happening).
+groups:
+  - name: magister-page
+    rules:
+      - alert: MagisterAuditVerificationFailed
+        # Source today: deploy/observability/probes/audit_verify_probe.py (no in-app metric yet).
+        expr: max(magister_audit_verification_failed_chains) > 0
+        for: 0m
+        labels:
+          severity: page
+          slo: audit-integrity
+        annotations:
+          summary: "An audit chain failed verification"
+          description: "{{ $value }} audit chain(s) failed `magister audit verify`. The record may have been altered or damaged. Treat as a security incident until shown otherwise."
+          runbook: deploy/observability/runbooks/audit-verification-failed.md
+
+      - alert: MagisterGlobalAndonPulled
+        # Control Room /metrics gauge (src/magister/server/app.py:_metrics).
+        expr: max(magister_global_andon) == 1
+        for: 0m
+        labels:
+          severity: page
+          slo: andon
+        annotations:
+          summary: "The line-wide Andon is pulled: every run is stopped"
+          description: "A person pulled the global Andon. No run advances until a manager or architect releases it. The page asks someone to own the decision to release; it does not mean something is broken."
+          runbook: deploy/observability/runbooks/global-andon.md
+
+  - name: magister-notify-slo-burn
+    rules:
+      # Control Room availability, SLO 99.5% over 30 days (error budget 0.5%).
+      - alert: MagisterControlRoomAvailabilityFastBurn
+        expr: |
+          magister:http_error_ratio:rate1h > (14.4 * 0.005)
+          and magister:http_error_ratio:rate5m > (14.4 * 0.005)
+        for: 2m
+        labels: {severity: notify, slo: control-room-availability}
+        annotations:
+          summary: "Control Room is spending its 30-day error budget 14x too fast"
+          description: "5xx ratio {{ $value | humanizePercentage }} (1h). At this pace the monthly budget is gone in about two days."
+      - alert: MagisterControlRoomAvailabilitySlowBurn
+        expr: |
+          magister:http_error_ratio:rate1d > (3 * 0.005)
+          and magister:http_error_ratio:rate2h > (3 * 0.005)
+        for: 15m
+        labels: {severity: notify, slo: control-room-availability}
+        annotations:
+          summary: "Control Room is spending its 30-day error budget 3x too fast"
+          description: "5xx ratio {{ $value | humanizePercentage }} (1d)."
+
+      # Control Room read latency, SLO 95% of GETs under 500 ms (error budget 5%).
+      - alert: MagisterControlRoomReadLatencyBurn
+        expr: |
+          magister:http_read_slow_ratio:rate1h > (6 * 0.05)
+          and magister:http_read_slow_ratio:rate5m > (6 * 0.05)
+        for: 10m
+        labels: {severity: notify, slo: control-room-latency}
+        annotations:
+          summary: "More than 30% of Control Room reads take over 500 ms"
+          description: "Slow share {{ $value | humanizePercentage }} (1h)."
+
+      # Model calls, SLO 99% without error (budget 1%) and 95% under 30 s (budget 5%).
+      - alert: MagisterModelCallErrorsFastBurn
+        expr: |
+          magister:llm_error_ratio:rate1h > (14.4 * 0.01)
+          and magister:llm_error_ratio:rate5m > (14.4 * 0.01)
+        for: 5m
+        labels: {severity: notify, slo: model-call-errors}
+        annotations:
+          summary: "Model calls are failing fast (provider outage or rate limit?)"
+          description: "Error ratio {{ $value | humanizePercentage }} (1h), simulator excluded."
+      - alert: MagisterModelCallErrorsSlowBurn
+        expr: |
+          magister:llm_error_ratio:rate1d > (3 * 0.01)
+          and magister:llm_error_ratio:rate2h > (3 * 0.01)
+        for: 30m
+        labels: {severity: notify, slo: model-call-errors}
+        annotations:
+          summary: "Model-call errors are above budget for a day"
+          description: "Error ratio {{ $value | humanizePercentage }} (1d)."
+      - alert: MagisterModelCallLatencyBurn
+        expr: |
+          magister:llm_slow_ratio:rate1h > (6 * 0.05)
+          and magister:llm_slow_ratio:rate5m > (6 * 0.05)
+        for: 10m
+        labels: {severity: notify, slo: model-call-latency}
+        annotations:
+          summary: "More than 30% of model calls take over 30 s"
+          description: "Slow share {{ $value | humanizePercentage }} (1h)."
+
+      # Run success, SLO 90% of runs that ended by themselves are completed (budget 10%).
+      - alert: MagisterRunFailureRateHigh
+        expr: |
+          magister:run_failure_ratio:increase6h > 0.2
+          and sum(increase(magister_runs_ended_total{status=~"failed|completed"}[6h])) >= 5
+        for: 15m
+        labels: {severity: notify, slo: run-success}
+        annotations:
+          summary: "More than 20% of runs that ended in the last 6 h failed"
+          description: "Failure ratio {{ $value | humanizePercentage }} over at least 5 ended runs."
+
+  - name: magister-notify-control
+    rules:
+      - alert: MagisterAutomaticAndon
+        expr: sum by (reason) (increase(magister_andon_pulled_total{automatic="true"}[15m])) > 0
+        labels: {severity: notify, slo: andon}
+        annotations:
+          summary: "The engine pulled an Andon by itself: {{ $labels.reason }}"
+          description: "An automatic Andon stops one run. Budget reasons are expected behaviour at the cap; any other reason means the engine found a fault."
+      - alert: MagisterBudgetRefusals
+        expr: sum(increase(magister_andon_pulled_total{automatic="true",reason=~"budget_exceeded|provider_budget_exceeded"}[1h])) > 0
+        labels: {severity: notify, slo: budget-refusals}
+        annotations:
+          summary: "Runs were stopped by a budget cap in the last hour"
+          description: "{{ $value }} stop(s). A run cap protects the budget; a provider cap means the account itself is spent or limited."
+      - alert: MagisterGatePendingOverOneHour
+        # Proxy until a gate-wait histogram exists: at least one request was pending the whole hour.
+        expr: min_over_time(magister_pending_gates[1h]) > 0
+        labels: {severity: notify, slo: gate-wait}
+        annotations:
+          summary: "A human gate has had a request waiting for more than an hour"
+          description: "{{ $value }} request(s) pending continuously. Agents wait; nothing is wrong with the line."
+      - alert: MagisterGatePendingOverOneWorkday
+        expr: min_over_time(magister_pending_gates[8h]) > 0
+        labels: {severity: notify, slo: gate-wait}
+        annotations:
+          summary: "A human gate has had a request waiting for more than 8 hours"
+          description: "Escalate to the manager: the validator is absent or overloaded."
+
+  - name: magister-notify-spend
+    rules:
+      - alert: MagisterSpendProjectionOverBudget
+        expr: magister:budget_burn:projection_ratio > 1
+        for: 1h
+        labels: {severity: notify, slo: spend-burn}
+        annotations:
+          summary: "At the last week's pace the monthly model budget will be exceeded"
+          description: "Projected spend is {{ $value | humanizePercentage }} of the budget in rules/budget.yaml."
+      - alert: MagisterSpendPaceSpike
+        expr: magister:budget_burn:pace_ratio1h > 3 and magister:llm_spend_usd:increase1h > 1
+        for: 15m
+        labels: {severity: notify, slo: spend-burn}
+        annotations:
+          summary: "Model spend in the last hour runs at more than 3x the even monthly pace"
+          description: "Pace {{ $value }}x. A loop, a bad prompt or a stuck retry can do this."
+
+  - name: magister-notify-pipeline
+    rules:
+      # Without these the two paging alerts could go silent because the data stopped arriving.
+      - alert: MagisterControlRoomMetricsMissing
+        expr: absent(magister_global_andon)
+        for: 10m
+        labels: {severity: notify, slo: monitoring}
+        annotations:
+          summary: "No Control Room /metrics data: the global-Andon page cannot fire"
+          description: "Check the scrape job, its bearer token and the Control Room itself."
+      - alert: MagisterAuditVerificationStale
+        expr: |
+          (time() - max(magister_audit_verification_last_run_timestamp_seconds)) > 7200
+          or absent(magister_audit_verification_last_run_timestamp_seconds)
+        for: 10m
+        labels: {severity: notify, slo: audit-integrity}
+        annotations:
+          summary: "Audit verification has not run for 2 hours: the integrity page cannot fire"
+          description: "Check the probe's scheduler (cron, CronJob) and its output file."
+      - alert: MagisterTelemetryPipelineDown
+        expr: absent(magister_runs_started_total) and absent(magister_span_calls_total)
+        for: 30m
+        labels: {severity: notify, slo: monitoring}
+        annotations:
+          summary: "No Magister telemetry has reached Prometheus for 30 minutes"
+          description: "Quiet systems also look like this. If runs are expected, check the collector (otel-collector.yaml) and the OTLP endpoint."
+
+  # TODO(enable after PR #18 merges; the supervisor will say when): runs restored from saved
+  # state. Metric name and attribute are as announced, not yet in main, so this stays commented
+  # (promtool tests and the lint check cannot know a name that does not exist).
+  # - name: magister-notify-restore
+  #   rules:
+  #     - alert: MagisterRestoredRunsEnded
+  #       expr: sum(increase(magister_runs_restored_total{outcome="ended"}[1h])) > 0
+  #       labels: {severity: notify, slo: run-success}
+  #       annotations:
+  #         summary: "Runs restored after a restart ended instead of continuing"
+  #         description: "{{ $value }} restored run(s) ended in the last hour. Check the restart and the saved state."

@@ -17,3 +17,6 @@ gate_decisions = _meter.create_counter(
 andon_pulled = _meter.create_counter("magister.andon.pulled", description="Andon pulls")
 llm_cost = _meter.create_counter("magister.llm.cost", unit="USD", description="Model spend")
 llm_tokens = _meter.create_counter("magister.llm.tokens", description="Tokens, by direction")
+runs_restored = _meter.create_counter(
+    "magister.runs.restored", description="Saved runs at a restart, by outcome (ADR 0013)"
+)

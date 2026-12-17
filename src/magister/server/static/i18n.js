@@ -15,6 +15,8 @@ window.MAGISTER_I18N = Object.freeze({
     nav_lines: "Lines",
     memory_note:
       "Live run state is kept in memory: a server restart loses the runs in progress. The audit trail is saved and can still be verified.",
+    persisted_note:
+      "Live runs are saved: after a restart they come back waiting at their gate or stopped. A step that was running when the server stopped is not run again: its run ends as failed.",
     reason: "Reason",
     extra_budget: "Extra budget (USD)",
     cancel: "Cancel",
@@ -200,6 +202,8 @@ window.MAGISTER_I18N = Object.freeze({
     nav_lines: "Linee",
     memory_note:
       "Lo stato delle esecuzioni è tenuto in memoria: un riavvio del server perde le esecuzioni in corso. La traccia di audit è salvata e resta verificabile.",
+    persisted_note:
+      "Le esecuzioni in corso sono salvate: dopo un riavvio tornano in attesa al loro gate o ferme. Un passo che era in esecuzione quando il server si è fermato non viene rieseguito: la sua esecuzione termina come fallita.",
     reason: "Motivo",
     extra_budget: "Budget aggiuntivo (USD)",
     cancel: "Annulla",

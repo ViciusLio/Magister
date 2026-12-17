@@ -1,0 +1,18 @@
+# Example Prometheus scrape jobs. Merge into your prometheus.yml,
+# adapting the hosts and the token file path.
+rule_files:
+  - rules/*.yaml
+scrape_configs:
+  - job_name: magister-otel-collector      # app metrics and span-derived metrics
+    static_configs:
+      - targets: ["otel-collector:8889"]
+  - job_name: magister-control-room        # /metrics: pending gates, live runs, global Andon
+    metrics_path: /metrics
+    authorization:                         # a manager-role token; read-only use
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/magister-metrics-token
+    static_configs:
+      - targets: ["control-room:8000"]
+  - job_name: magister-audit-probe         # textfile output of probes/audit_verify_probe.py
+    static_configs:
+      - targets: ["node-exporter:9100"]

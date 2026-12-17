@@ -373,7 +373,10 @@ def _serve(args: argparse.Namespace) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 2
     print(f"Magister Control Room on http://{args.host}:{args.port}  (audit database {db})")
-    print("Run state is held in memory: stopping the server loses live runs (not their audit).")
+    if config.persist_runs:
+        print("Live runs are saved in the database and restored at start (ADR 0013).")
+    else:
+        print("Run state is held in memory: stopping the server loses live runs (not their audit).")
     uvicorn.run(
         app,
         host=args.host,

@@ -45,7 +45,6 @@ Architect decides.
 | [#25](https://github.com/ViciusLio/Magister/pull/25) | 0017 | HR pack: a propose-only hiring round (no ranking, no automatic rejection) |
 | [#26](https://github.com/ViciusLio/Magister/pull/26) | 0019 | Production-readiness checklist (EN/IT) and the rules that keep the step from beta to production cheap |
 | [#28](https://github.com/ViciusLio/Magister/pull/28) | 0020 | Read-only visual views and a guided demo in the Control Room |
-| [#37](https://github.com/ViciusLio/Magister/pull/37) | 0022 | Ed25519-signed checkpoints of audit heads published to an external anchor; `audit verify --anchors --public-key` detects rewrite, truncation and deleted runs up to the last checkpoint |
 
 ## Decisions
 
@@ -127,10 +126,8 @@ In order of priority within each phase. Items marked [~] are in an open pull req
 ### Phase C: hardening for production
 - [~] Visual views and guided demo in the Control Room (PR #28, ADR 0020)
 - [ ] Authenticated identities: OIDC/SSO (or an OIDC-fronting proxy), per-role read permissions
-- [ ] Waivers (architect-signed, time-limited gate skips)
-- [ ] Ed25519 signing and external anchoring of audit heads: in review ([#37](https://github.com/ViciusLio/Magister/pull/37), ADR 0022);
-  then an S3 Object Lock / Azure immutable blob anchor, Control Room wiring, key revocation
-- [ ] Postgres audit store; payload retention and redaction
+- [ ] Waivers (architect-signed, time-limited gate skips) and Ed25519 signing of chain heads
+- [ ] External anchoring of audit heads; Postgres audit store; payload retention and redaction
 - [ ] Gate timeouts and error-rate Andon triggers
 - [ ] MCP tool support; streaming and tool calling; per-period provider budgets and a ledger
   reset command; background execution of live stations
