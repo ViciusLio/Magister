@@ -102,15 +102,16 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     the runner runs as a dedicated unprivileged user through `sudo -n -u`, with an empty
     environment, on a copy it owns, with no IP network (a per-user `iptables`/`ip6tables` reject
     rule installed once by `packs/sdlc/scripts/setup-check-user.sh`), and every process of that
-    user is killed after the run. The engine *proves* the boundary at the start of the run and
-    before every check (a probe through the same launcher must fail to read the engine's
+    user is killed after the run. It is a minimal boundary (one OS user, not a container or a
+    namespace). The engine *proves* it at the start of the run, before every check and right
+    before the pull request (a probe through the same launcher must fail to read the engine's
     `/proc/<pid>/environ`, a private sentinel and the configured secret files, to create files in
     engine folders and to open sockets; the engine checks its own listeners and positive
     controls) and stores each proof as an `isolation` artifact (hash in the chain). Only then
     does the pack accept a live model. Still open with the boundary: files readable by others
     (a default repository checkout, `/etc`) and world-writable folders (`/tmp`), the process list,
-    abstract Unix sockets, the shared kernel, and a network left open if the operator accepted it
-    (recorded in every proof). The engine's user can run anything as the check user; one engine
+    abstract Unix sockets and the shared kernel. Without the firewall rule the proof fails and live
+    runs are refused, with no override. The engine's user can run anything as the check user; one engine
     per check user. Tested on GitHub's Ubuntu runners only.
 
 ## SDLC pack review (2026-12-04)

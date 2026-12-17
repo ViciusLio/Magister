@@ -18,8 +18,9 @@ What a run binds, end to end:
 Live models are refused by default: the check runs model-written code as the engine's user,
 which is not an isolation boundary (docs/guarantees.md, "SDLC pack"). With the opt-in
 `Workspace.isolation` (ADR 0014) the check runs as a separate unprivileged OS user; `ticket`
-proves that boundary before any model call and `sandbox_test` proves it again before every
-check run. A live model is accepted only by stations that see a passing proof.
+proves that boundary before any model call, `sandbox_test` proves it again before every
+check run, and `open_pr` once more right before it writes the pull request. A live model is
+accepted only by stations that see a passing proof.
 """
 
 from __future__ import annotations
@@ -510,6 +511,11 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             raise _refuse("the check file changed since the ticket was read")
         if not KEY_PATTERN.fullmatch(tk["key"]):
             raise _refuse("invalid ticket key")
+        if ws.isolation is not None and t.get("isolation") is None:
+            raise _refuse("the checks ran without the isolation proof")
+        # Last thing before the external side effect: the boundary must still hold (ADR 0014,
+        # decision c). A failure refuses the PR and is recorded as station.failed.
+        isolation = proven()
         ws.outbox.mkdir(parents=True, exist_ok=True)
         outbox = ws.outbox.resolve(strict=True)
         out = outbox / f"{tk['key']}.pr.json"
@@ -520,7 +526,13 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
                 fh.write(json.dumps(approved, indent=2, ensure_ascii=False))
         except FileExistsError:
             raise _refuse(f"a PR for {tk['key']} is already in the outbox") from None
-        return {"pr_file": out.name, "pr_sha256": s["pr_sha256"], "patch_sha256": digest}
+        extra = {} if isolation is None else {"isolation": isolation}
+        return {
+            **extra,
+            "pr_file": out.name,
+            "pr_sha256": s["pr_sha256"],
+            "patch_sha256": digest,
+        }
 
     return {
         "sdlc.ticket": ticket,

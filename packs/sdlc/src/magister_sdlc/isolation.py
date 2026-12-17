@@ -13,8 +13,9 @@ Nothing of this is assumed. `prove()` launches the same runner through the same 
 probe mode and checks, from the engine's side and with positive controls, that the probe
 could not read the engine's environment, a private sentinel file or the configured secret
 files, could not create files in the engine's folders and could not open a socket. The pack
-accepts a live model only with a passing proof, taken at the start of the run (`ticket`) and
-again before every check run (`sandbox_test`); both are stored in the station's artifact.
+accepts a live model only with a passing proof, taken at the start of the run (`ticket`),
+before every check run (`sandbox_test`) and right before the pull request (`open_pr`); each
+is stored as an `isolation` artifact of its station.
 Fail closed: any doubt (no user, no sudo, a readable file, an open socket) fails the proof.
 
 Linux only. Residual risks are listed in ADR 0014.
@@ -71,12 +72,11 @@ class SeparateUser:
     """Run checks as `user`, a dedicated unprivileged account (not root, not the engine's).
 
     `secret_paths`: files or folders the check must not be able to read (the models file,
-    for example); each is probed by the self-test. `allow_network`: accept a boundary
-    without network isolation; recorded in every proof, never the default."""
+    for example); each is probed by the self-test. There is no network override: a check
+    user that can open a socket never passes the proof (Architect decision, 2026-12-17)."""
 
     user: str = "magister-check"
     secret_paths: tuple[str, ...] = ()
-    allow_network: bool = False
     name: str = field(default="separate_user", init=False)
 
     def prefix(self) -> list[str]:
@@ -109,7 +109,6 @@ class NoBoundary:
     show that the self-test detects a missing boundary; it can never pass a proof."""
 
     secret_paths: tuple[str, ...] = ()
-    allow_network: bool = False
     name: str = field(default="none", init=False)
 
     def prefix(self) -> list[str]:
@@ -279,7 +278,6 @@ def prove(boundary: Boundary, *, timeout_s: float = PROOF_TIMEOUT_S) -> dict[str
     proof: dict[str, Any] = {
         "boundary": boundary.name,
         "user": getattr(boundary, "user", None),
-        "allow_network": boundary.allow_network,
         "engine_uid": os.getuid() if hasattr(os, "getuid") else None,
         "kernel": platform.release(),
         "passed": False,
@@ -420,10 +418,7 @@ def _judge_probe(
         if not str(verdict).startswith("denied")
     ] + [f"connect {key}: the engine received it" for key, did in arrived.items() if did]
     proof["network_isolated"] = not network_failures
-    if network_failures and not boundary.allow_network:
-        failures.extend(network_failures)
-    elif network_failures:
-        proof["accepted_risks"] = ["network not isolated (allow_network=True)"]
+    failures.extend(network_failures)  # no override (ADR 0014, decision b)
     if probe.get("nproc_limit") != 0:
         failures.append("the process limit was not applied")
 
@@ -441,6 +436,5 @@ def _privileged_gids() -> set[int]:
 def summary(proof: dict[str, Any]) -> str:
     """One line for people and logs."""
     if proof.get("passed"):
-        net = "no network" if proof.get("network_isolated") else "NETWORK OPEN (accepted)"
-        return f"check boundary proven: user {proof.get('user')}, {net}"
+        return f"check boundary proven: user {proof.get('user')}, no network"
     return "check boundary NOT proven: " + "; ".join(proof.get("failures", []))[:600]

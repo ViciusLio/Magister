@@ -71,13 +71,13 @@ What it does **not** guarantee:
 | It cannot change the engine's files | It works on a copy it owns; engine folders are not writable by others |
 | No network | A per-user firewall rule rejects every IP packet of that user (installed once by the setup script) |
 | Nothing survives the run | Forks are refused (per-user process limit), and every process of the check user is killed after the run |
-| Nothing above is assumed | A self-test through the same launcher must fail to read the environment, a sentinel and the secret files, to write and to connect, with positive controls; run at `ticket` (before any model call) and before every check, stored as an `isolation` artifact. A failure refuses the run |
+| Nothing above is assumed | A self-test through the same launcher must fail to read the environment, a sentinel and the secret files, to write and to connect, with positive controls; run at `ticket` (before any model call), before every check and right before `open_pr` writes the PR, each stored as an `isolation` artifact. A failure refuses the run (or the PR); without the firewall rule it always fails, there is no override |
 | Live models only behind it | Each AI station accepts a real model's answer only next to a passing proof |
 
 Not covered: files readable by others (a default repository checkout, so a patch can still read
 the check file there and hard-code the cases), world-writable folders such as `/tmp`, the
-process list, abstract Unix sockets, kernel bugs, and a network the operator chose to leave open
-(recorded). The person at `gate_code` is still the only control against a patch that cheats.
+process list, abstract Unix sockets and kernel bugs: it is a minimal boundary (one OS user and a
+firewall rule), not a container or a namespace. The person at `gate_code` is still the only control against a patch that cheats.
 
 The complete list, with reproduced attacks and fixes, is in the [threat model](security/threat-model.md).
 

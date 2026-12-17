@@ -236,11 +236,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="run checks as this unprivileged OS user after proving the boundary (Linux, "
         "one-time setup: packs/sdlc/scripts/setup-check-user.sh; ADR 0014)",
     )
-    ap.add_argument(
-        "--allow-check-network",
-        action="store_true",
-        help="accept a check boundary without network isolation (recorded in every proof)",
-    )
     live = ap.add_argument_group("live model (real, billed API calls with your own key)")
     live.add_argument("--live", action="store_true", help="use a real model (needs --check-user)")
     live.add_argument("--provider", help="provider name from the models config (with --live)")
@@ -256,8 +251,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not args.live and (args.provider or args.model or args.models or args.ledger):
         ap.error("--provider, --model, --models and --ledger need --live")
-    if args.allow_check_network and not args.check_user:
-        ap.error("--allow-check-network needs --check-user")
     if args.live and not args.provider:
         ap.error("--live needs --provider NAME (see: magister models list)")
     if args.live and not args.check_user:
@@ -277,7 +270,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         isolation = SeparateUser(
             user=args.check_user,
             secret_paths=tuple(secret_paths),
-            allow_network=args.allow_check_network,
         )
         proof = prove(isolation)  # before any key is loaded or any call is made
         print("·", summary(proof))

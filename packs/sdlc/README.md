@@ -55,6 +55,14 @@ user. On a disposable Linux machine (a GitHub Codespace, a devcontainer, a CI ru
 let checks run as a separate, unprivileged OS user with no network, and then use a real model
 ([ADR 0014](../../docs/adr/0014-sdlc-check-isolation-separate-user.md), Proposed).
 
+> **This is a minimal boundary**: one separate OS user and a firewall rule, **not a container,
+> a namespace or a VM**. It keeps the checked code away from your keys, your private files and
+> the network, and kills it after the run. It does **not** stop it from reading files any user
+> may read (a repository checkout with default permissions, so the check file can still be read
+> and the cases hard-coded), writing in `/tmp`, seeing the process list, reaching abstract Unix
+> sockets, or exploiting a kernel bug. Use a disposable machine, and read the patch at
+> `gate_code`.
+
 **One-time setup** (as root; re-run after every restart, the firewall rule is not persistent):
 
 ```bash
@@ -83,13 +91,13 @@ magister demo sdlc --live --provider anthropic --check-user magister-check   # b
 Before loading any key, the demo proves the boundary: a probe started exactly like a check must
 fail to read the engine's environment, a private file and your models file, to write into the
 engine's folders and to open any socket. If one of those succeeds, the demo prints why and exits
-2: no call is made. The run proves it again at its first station and before every check, and
-stores each proof as an `isolation` artifact; `gate_release` shows a one-line summary. The gates
-are the same: `rubberstamp` still cannot open a PR for a failing patch.
+2: no call is made. The run proves it again at its first station, before every check and right
+before it writes the pull request (a failure there refuses the PR), and stores each proof as an
+`isolation` artifact; `gate_release` shows a one-line summary. The gates are the same:
+`rubberstamp` still cannot open a PR for a failing patch.
 
 Where the firewall rule cannot be installed (a container without `CAP_NET_ADMIN`), the proof
-fails on the network. `--allow-check-network` accepts that risk explicitly and records it in
-every proof; it is never the default.
+fails on the network and live runs are refused, always: there is no override.
 
 **Devcontainer / Codespace.** Run the setup from the container's lifecycle, for example
 `"postStartCommand": "sudo bash packs/sdlc/scripts/setup-check-user.sh $(id -un)"` (after the

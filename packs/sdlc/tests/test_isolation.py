@@ -38,10 +38,10 @@ from magister import (
 )
 from magister.llm import LLMResponse
 
-from magister_sdlc import demo
+from magister_sdlc import demo, handlers
 from magister_sdlc.checks import parse_check, run_check
 from magister_sdlc.handlers import Workspace, make_handlers
-from magister_sdlc.isolation import NoBoundary, SeparateUser, prove
+from magister_sdlc.isolation import Launch, NoBoundary, SeparateUser, _judge_probe, prove
 
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux boundary")
 STARTER = Principal.human("marco", Role.MANAGER)
@@ -251,6 +251,8 @@ def test_isolated_demo_keeps_the_same_outcomes(tmp_path: Path, persona: str) -> 
     assert art(res.run, "sandbox_test")["isolation"]["passed"] is True
     summary = art(res.run, "change_summary")
     assert summary["isolation"].startswith("check boundary proven")
+    if persona == "careful":  # proven a third time right before the PR (decision c)
+        assert art(res.run, "open_pr")["isolation"]["passed"] is True
 
 
 @linux
@@ -324,3 +326,72 @@ def test_live_model_with_a_proven_boundary_ships_a_passing_patch(tmp_path: Path)
     run, ws, _ = go(tmp_path, GOOD, isolation=check_user(), live=True)
     assert run.status is RunStatus.COMPLETED
     assert (ws.outbox / "SHOP-7.pr.json").exists()
+    # the proof taken right before the PR is its own artifact, hash-chained
+    proof = next(a for a in run.artifacts.current("open_pr") if a.name == "isolation")
+    assert proof.payload["passed"] is True
+    released = [r.data for r in run.audit.records() if r.type == "artifact.released"]
+    assert {"artifact": proof.id, "content_sha256": proof.content_hash}.items() <= next(
+        d for d in released if d["artifact"] == proof.id
+    ).items()
+
+
+@linux
+def test_a_boundary_lost_before_open_pr_refuses_the_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision c: the proof runs again right before the PR; if the boundary no longer holds
+    (here: the third proof reports an open socket), no PR is written and the refusal is in
+    the audit chain."""
+    real = prove  # the function handlers.py imported
+    calls: list[int] = []
+
+    def flaky(boundary: Any) -> dict[str, Any]:
+        calls.append(1)
+        proof = real(boundary)
+        if len(calls) == 3:
+            proof = {**proof, "passed": False, "failures": ["connect tcp4_loopback: allowed"]}
+        return proof
+
+    monkeypatch.setattr(handlers, "prove", flaky)
+    run, ws, _ = go(tmp_path, GOOD, isolation=check_user())
+    assert len(calls) == 3  # ticket, sandbox_test, open_pr
+    rec = failed(run)
+    assert rec[0]["station"] == "open_pr" and "boundary NOT proven" in rec[0]["error"]
+    assert "tcp4_loopback" in rec[0]["error"]
+    assert not (ws.outbox / "SHOP-7.pr.json").exists()
+
+
+# ------------------------------------------------------------------ no network override
+@linux
+def test_an_open_network_always_fails_the_proof() -> None:
+    """Decision b: a probe that reaches the network fails the proof; there is no override."""
+    denied = "denied: PermissionError"
+    report = {
+        "nonce": "n",
+        "probe": {
+            "uid": os.getuid() + 1,
+            "euid": os.getuid() + 1,
+            "gid": 65533,
+            "groups": [],
+            "env_keys": ["PATH"],
+            "read": {"engine_environ": denied},
+            "write": {"engine_private_dir": denied},
+            "connect": {"tcp4_loopback": denied, "tcp4_external": "allowed"},
+            "unix": {},
+            "nproc_limit": 0,
+        },
+    }
+    run = Launch(json.dumps(report).encode(), 0, False, 0)
+    proof: dict[str, Any] = {"failures": []}
+    _judge_probe(NoBoundary(), "n", run, {"tcp4_loopback": False}, {}, proof)
+    assert proof["failures"] == ["connect tcp4_external: allowed"]
+    assert proof["network_isolated"] is False
+    assert "accepted_risks" not in proof
+
+
+def test_there_is_no_network_override() -> None:
+    fields = {f.name for f in dataclasses.fields(SeparateUser)}
+    assert "allow_network" not in fields
+    with pytest.raises(SystemExit) as exc:
+        demo.main(["--check-user", "magister-check", "--allow-check-network"])
+    assert exc.value.code == 2

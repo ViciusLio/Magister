@@ -1,7 +1,8 @@
 # ADR 0014 — SDLC checks behind a proven separate-user boundary on Linux
 
-- Status: **Proposed** (2026-12-17), awaiting the Architect's decision. Security-related: it
-  needs a second-model adversarial review before acceptance (AGENTS.md).
+- Status: **Proposed** (2026-12-17). The Architect decided its open questions on 2026-12-17
+  (see "Decisions"); it stays Proposed until the second-model adversarial review that
+  security-related changes need (AGENTS.md) is done.
 - Date: 2026-12-17
 - Depends on: ADR 0007 (live adapters, budget), ADR 0011 (SDLC pack, Proposed), ADR 0012
   (implementation language and process boundaries, Proposed, branch
@@ -25,6 +26,13 @@ need privileges. The smallest boundary the Linux kernel enforces without new sof
 **another user id**.
 
 ## Decision
+**A minimal boundary, said plainly.** This is one separate, unprivileged OS user plus a
+firewall rule. It is **not a container, not a namespace, not a virtual machine**: the check
+shares the kernel, the filesystem view, the process list and `/tmp` with the engine. It stops
+the check from reading the engine's keys and private files, writing to the engine's folders,
+using the network and outliving the run. It does not stop what "What this does not guarantee"
+lists below.
+
 1. **Opt-in, Linux only.** `Workspace.isolation = SeparateUser(user="magister-check")` (or
    `magister demo sdlc --check-user magister-check`). Default: `None`, which is ADR 0011's
    behaviour unchanged (checks as the engine's user, live models refused). The line definition
@@ -50,10 +58,9 @@ need privileges. The smallest boundary the Linux kernel enforces without new sof
    The engine refuses a check user that is root or its own user before launching anything.
 3. **No network for the check user**, installed once by root: an `iptables` and `ip6tables`
    `OUTPUT` rule rejecting every packet whose owner is the check user (loopback included).
-   Where the rule cannot be installed (a container without `CAP_NET_ADMIN`), the proof fails;
-   an operator may accept that explicitly (`allow_network=True`, `--allow-check-network`),
-   and every proof then records `network_isolated: false` and the accepted risk. Never the
-   default.
+   Where the rule cannot be installed (a container without `CAP_NET_ADMIN`), the proof fails
+   and the run is refused, with the failed network probes recorded in `station.failed`. There
+   is no operator override (decision b).
 4. **One-time setup** (`packs/sdlc/scripts/setup-check-user.sh ENGINE_USER`, run as root,
    idempotent, re-run after every restart because the firewall rule is not persistent):
    creates the system user (no home, no shell, no supplementary groups), a sudoers drop-in that
@@ -79,7 +86,9 @@ need privileges. The smallest boundary the Linux kernel enforces without new sof
    the proof, and the reasons are listed.
 6. **When it is proven, and where it is recorded.** `ticket` (the first station, before any
    model call) proves the boundary and refuses the run if the proof fails; `sandbox_test`
-   proves it again immediately before every check run. Each proof is stored as an `isolation`
+   proves it again immediately before every check run; `open_pr` proves it once more right
+   before it writes the pull request, and refuses the PR if it fails (decision c). Each proof
+   is stored as an `isolation`
    artifact of that station, so its content hash is in the audit chain
    (`artifact.released`); a failed proof is a `station.failed` record whose error lists the
    failed probes. `change_summary` shows a one-line summary to the person at `gate_release`.
@@ -100,7 +109,7 @@ Guaranteed when the proof passes, on the host and at the moment it ran:
   file), or the configured secret paths;
 - it cannot create or change files in the engine's folders (the original repository, the
   outbox, the audit database) unless they are writable by others;
-- it cannot send IP packets (unless the operator accepted an open network, which is recorded);
+- it cannot send IP packets (a host where the firewall rule is missing never passes the proof);
 - it cannot fork, and none of its processes survives the run.
 
 Residual risks, honestly:
@@ -123,17 +132,17 @@ Residual risks, honestly:
 - **One engine per check user.** The cleanup kills every process of that user; two engines
   sharing it would kill each other's checks. Runs are serialised inside one engine process
   only.
-- **The proof is a point in time.** It runs at the start of the run and before every check;
-  an administrator who removes the firewall rule in between is not detected until the next
-  proof.
+- **The proof is a point in time.** It runs at the start of the run, before every check and
+  right before the PR; an administrator who weakens the boundary *during* a check is not
+  detected by that check.
 - **What the check proves does not change**: ADR 0011's limits on "correct" stand. A patch can
   still hard-code the cases, and it can still read the check file if the original repository is
   readable by others; only the person at `gate_code` stops that. The boundary removes the
   *key theft and host tampering* path, not the *cheating* path.
 - **Untested on hosts other than GitHub's Ubuntu runners** at the time of writing. The setup
   needs `useradd`, `sudo` and `iptables`; a Codespace container may lack `CAP_NET_ADMIN`
-  (the proof then fails on the network unless the risk is accepted). The proof, not this text,
-  decides on each host.
+  (the proof then fails on the network and live runs are refused there). The proof, not this
+  text, decides on each host.
 
 ## Alternatives considered
 - **A container per check** (ADR 0012's long-run boundary): stronger (own mount, PID and
@@ -170,8 +179,18 @@ Residual risks, honestly:
   closer to a sandbox, but the rename question stays the Architect's.
 - AI Act classification of this pack is still not assessed (ADR 0011).
 
-## Open questions for the Architect
-1. Is a separate uid enough for the beta demo, given the residual risks above, or must the
-   first live demo wait for a namespace or container profile?
-2. Should `allow_network` exist at all, or should a missing network rule always refuse?
-3. Should the proof also run at `open_pr`, or is "start of run and before each check" enough?
+## Decisions (Architect, 2026-12-17)
+The open questions of the first draft were decided by the Architect, confirmed by the owner, on
+2026-12-17:
+
+a. **A separate OS user is enough isolation for the beta live demo.** The ADR, the pack README
+   and the demo documentation must say plainly that it is a minimal boundary, not a container
+   or a namespace, and list what it does not stop (see "A minimal boundary, said plainly" and
+   "What this does not guarantee"). A namespace, container or VM profile remains the next step
+   (Alternatives).
+b. **No network override.** The first draft's `allow_network` / `--allow-check-network` is
+   removed: without the firewall rule the proof fails, the live run is always refused, and the
+   refusal (the failed network probes) is recorded as `station.failed`.
+c. **Prove again right before the pull request.** `open_pr` runs the proof immediately before
+   writing the PR, stores it as an `isolation` artifact (hash in the chain) and refuses the PR,
+   recorded as `station.failed`, if it fails.
