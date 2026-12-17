@@ -559,7 +559,7 @@ def reconcile(ctx: StationContext) -> Mapping[str, Any]:
         "net_revenue": revenue(source),
         "qty_sum": sum(int(r[5]) for r in source),
     }
-    got = {"rows": len(clean), "net_revenue": revenue(clean), "qty_sum": sum(r[5] for r in clean)}
+    got = {"rows": len(clean), "net_revenue": revenue(clean), "qty_sum": sum(int(r[5]) for r in clean)}
     mismatches = problems[:10]
     if got["net_revenue"] != expected["net_revenue"]:
         mismatches.append(
