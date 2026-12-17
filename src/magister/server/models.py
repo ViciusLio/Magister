@@ -73,6 +73,7 @@ class SessionOut(BaseModel):
     permissions: list[str]
     auth: Literal["session", "bearer"]
     csrf_token: str | None = None
+    run_state_persisted: bool = False  # live runs survive a restart (ADR 0013)
 
 
 class StationOut(BaseModel):

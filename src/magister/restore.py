@@ -1,0 +1,607 @@
+"""Saving and restoring the state of live runs across restarts (ADR 0013).
+
+The audit chain is the authority. A saved document is accepted only if it is authenticated
+with the audit key, matches the chain's `run.started`, sits at a position the chain contains,
+and lists exactly the artifacts the chain recorded, with the same hashes. Anything else ends the
+run, failed, with the reason in its chain. A station that was executing is never run again.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from . import state as _state_module
+from . import telemetry
+from .artifacts import Artifact, ArtifactStatus, ArtifactStore
+from .audit import (
+    SEALING_TYPES,
+    AuditLog,
+    AuditRecord,
+    canonical_json,
+    sha256_hex,
+    verify_records,
+)
+from .engine import (
+    CONTROL_CHAIN_KEY,
+    CONTROL_LINE,
+    SYSTEM,
+    AndonState,
+    Engine,
+    GateRequest,
+    Rebind,
+    RestoredRun,
+    RestoreReport,
+    Run,
+    RunStatus,
+    declares_simulated,
+)
+from .errors import AuditIntegrityError, MagisterError
+from .line import LineDef
+from .principals import Principal, PrincipalKind, Role
+from .state import state_mac
+
+log = logging.getLogger("magister.restore")
+
+# Records that change no run state: they may follow the saved head (refusals are written
+# without saving the state, ADR 0013 decision 3).
+NEUTRAL_TYPES = frozenset({"gate.decision_denied", "andon.denied"})
+_ARTIFACT_TYPES = frozenset({"artifact.proposed", "artifact.released", "artifact.edited"})
+RESTART_REASON = "restarted"
+UNVERIFIABLE_CONTROL = "control_chain_unverifiable"
+
+
+class _Refused(Exception):
+    """The saved state cannot be trusted or used: the run is ended, failed."""
+
+    def __init__(self, reason: str, interrupted: dict[str, Any] | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.interrupted = interrupted
+
+
+# --------------------------------------------------------------------------- saving
+def _andon(state: AndonState | None) -> dict[str, Any] | None:
+    if state is None:
+        return None
+    return {"reason": state.reason, "by": state.by, "automatic": state.automatic}
+
+
+def _artifact(a: Artifact) -> dict[str, Any]:
+    return {
+        "id": a.id,
+        "station_id": a.station_id,
+        "name": a.name,
+        "version": a.version,
+        "content_hash": a.content_hash,
+        "status": a.status.value,
+        "produced_by": a.produced_by,
+        "derived_from": list(a.derived_from),
+        "decided_by": a.decided_by,
+        "edited_by": a.edited_by,
+        "note": a.note,
+        "json": a._json,
+    }
+
+
+def run_document(run: Run, executing: str | None) -> dict[str, Any]:
+    """The JSON document saved for a live run. `executing`: the station about to run."""
+    gate = run.pending_gate
+    return {
+        "format": _state_module.STATE_FORMAT,
+        "run_id": run.id,
+        "chain": {"seq": run.audit.length, "head": run.audit.head},
+        "executing": executing,
+        "line": run.line.model_dump(mode="json"),
+        "line_fingerprint": run.line_fingerprint,
+        "triggered_by": {
+            "id": run.triggered_by.id,
+            "kind": run.triggered_by.kind.value,
+            "role": run.triggered_by.role.value if run.triggered_by.role else None,
+        },
+        "initial": run.initial,
+        "status": run.status.value,
+        "resume_status": run.resume_status.value if run.resume_status else None,
+        "cursor": run.cursor,
+        "cost_usd": run.cost_usd,
+        "budget_usd": run.budget_usd,
+        "andon": _andon(run.andon),
+        "pending_gate": None
+        if gate is None
+        else {
+            "id": gate.id,
+            "gate_id": gate.gate_id,
+            "artifact_ids": list(gate.artifact_ids),
+            "content_sha256": dict(gate.content_sha256),
+        },
+        "feedback": run.feedback,
+        "attempts": run.attempts,
+        "executions": run.executions,
+        "gate_seq": run.gate_seq,
+        "model_simulated": run.model_simulated,
+        "people_simulated": run.people_simulated,
+        "host_data": run.host_data,
+        "artifacts": [_artifact(a) for a in run.artifacts.all()],
+    }
+
+
+# ------------------------------------------------------------------------ restoring
+def restore_engine(engine: Engine, rebind: Rebind) -> RestoreReport:
+    store = engine._state
+    if store is None:
+        raise MagisterError("this engine has no run-state store")
+    if engine._runs:
+        raise MagisterError("restore runs before starting any")
+    if engine._audit_key is None:
+        # Without a key a saved document cannot be authenticated (ADR 0013, decision 10).
+        raise MagisterError(
+            "restoring runs needs an audit key: without one the saved state cannot be "
+            "authenticated (configure audit_key)"
+        )
+    report = RestoreReport()
+    had_control = _restore_global_andon(engine)
+    report.global_andon = engine._global_andon is not None
+    for run_id, blob in store.items():
+        try:
+            outcome = _restore_run(engine, run_id, blob, rebind)
+        except Exception as exc:  # never let one run stop the others or the host
+            log.error("run %s: restore failed (%s)", run_id, type(exc).__name__)
+            report.ended[run_id] = f"restore failed ({type(exc).__name__})"
+            continue
+        if outcome is None:
+            continue
+        if isinstance(outcome, Run):
+            report.restored.append(run_id)
+            telemetry.runs_restored.add(1, {"outcome": "restored"})
+        else:
+            report.ended[run_id] = outcome
+            telemetry.runs_restored.add(1, {"outcome": "ended"})
+    if had_control or report.restored or report.ended:
+        engine.control_log().append(
+            "engine.restored",
+            SYSTEM.id,
+            restored=len(report.restored),
+            ended=len(report.ended),
+            global_andon=report.global_andon,
+        )
+    return report
+
+
+def _restore_global_andon(engine: Engine) -> bool:
+    """Rebuild the global Andon from the control chains (ADR 0013, decision 6). The last global
+    pull or release across every verifying control chain, by time, decides. The recorded current
+    chain is reopened and continued. Fail closed: if the record of the current chain is missing,
+    names a chain that is missing or not the latest, or any control chain does not verify, the
+    Andon is pulled, in a new control chain. Returns whether any control chain existed."""
+    store = engine._state
+    assert store is not None  # noqa: S101
+    chain_id = store.get_value(CONTROL_CHAIN_KEY)
+    chains = [rid for rid in engine._store.run_ids() if rid.startswith("control-")]
+    if not chain_id and not chains:
+        return False
+    problems: list[str] = []
+    last_ts: dict[str, str] = {}
+    events: list[tuple[str, str, int, AndonState | None]] = []
+    first_records: dict[str, AuditRecord] = {}
+    for cid in chains:
+        records = engine._store.records(cid)
+        try:
+            verify_records(records, key=engine._audit_key)
+            if records[0].data.get("line") != CONTROL_LINE:
+                raise AuditIntegrityError("not a control chain")
+        except (AuditIntegrityError, AttributeError, TypeError, ValueError):
+            problems.append(f"control chain {cid[:40]} does not verify")
+            continue
+        first_records[cid] = records[0]
+        last_ts[cid] = records[-1].ts
+        for r in records:
+            if r.type in ("andon.pulled", "andon.released") and r.data.get("scope") == "global":
+                state = (
+                    AndonState(
+                        str(r.data.get("reason", "")), r.actor, r.data.get("automatic") is True
+                    )
+                    if r.type == "andon.pulled"
+                    else None
+                )
+                events.append((r.ts, cid, r.seq, state))
+    if not chain_id:
+        problems.append("the record of the current control chain is missing")
+    elif chain_id not in last_ts:
+        problems.append("the recorded control chain is missing or does not verify")
+    elif last_ts[chain_id] < max(last_ts.values()):
+        problems.append("the recorded control chain is not the latest one")
+    if problems:
+        for problem in problems:
+            log.error("global Andon pulled at restore: %s", problem)
+        new = engine.control_log()  # a new control chain, recorded as the current one
+        new.append(
+            "andon.pulled",
+            SYSTEM.id,
+            scope="global",
+            automatic=True,
+            reason=UNVERIFIABLE_CONTROL,
+            problems=[p[:120] for p in problems[:5]],
+            previous_control_chain=(chain_id or "")[:80],
+        )
+        engine._global_andon = AndonState(UNVERIFIABLE_CONTROL, SYSTEM.id, True)
+        telemetry.andon_pulled.add(1, {"automatic": True, "reason": UNVERIFIABLE_CONTROL})
+        return True
+    assert chain_id is not None  # noqa: S101  (checked above)
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+    with engine._control_lock:
+        engine._control = AuditLog(
+            chain_id,
+            engine._store,
+            clock=engine._clock,
+            simulated=first_records[chain_id].simulated,
+            key=engine._audit_key,
+        )
+    engine._global_andon = events[-1][3] if events else None
+    return True
+
+
+def _restore_run(engine: Engine, run_id: str, blob: str, rebind: Rebind) -> Run | str | None:
+    """A restored run, the reason it was ended, or None when there was nothing to do."""
+    state_store = engine._state
+    assert state_store is not None  # noqa: S101
+    records = engine._store.records(run_id)
+    try:
+        verify_records(records, key=engine._audit_key)
+    except AuditIntegrityError as exc:
+        # Nothing can be appended to a chain that does not verify; it shows as unreadable.
+        state_store.remove(run_id)
+        log.error("run %s: audit chain does not verify (%s); state discarded", run_id, exc)
+        return f"the audit chain does not verify: {exc}"
+    if records[-1].type in SEALING_TYPES:  # it ended; only the removal of its state was lost
+        state_store.remove(run_id)
+        return None
+    try:
+        run = _rebuild(engine, run_id, blob, records, rebind)
+    except _Refused as refusal:
+        return _end(engine, run_id, records, refusal)
+    _resume_restored(engine, run, records)
+    return run
+
+
+def _end(engine: Engine, run_id: str, records: Sequence[AuditRecord], refusal: _Refused) -> str:
+    """Close the chain of a run that cannot be restored, failed, with the reason."""
+    audit = AuditLog(
+        run_id,
+        engine._store,
+        clock=engine._clock,
+        simulated=records[0].simulated,
+        key=engine._audit_key,
+    )
+    if refusal.interrupted is not None:
+        audit.append("station.interrupted", "magister", **refusal.interrupted)
+    audit.append(
+        "run.ended",
+        "magister",
+        status=RunStatus.FAILED.value,
+        reason=refusal.reason,
+        cost_usd=_chain_cost(records),
+        artifacts=sorted(_chain_artifacts(records)),
+    )
+    assert engine._state is not None  # noqa: S101
+    engine._state.remove(run_id)
+    telemetry.runs_ended.add(1, {"line": str(records[0].data.get("line", "?")), "status": "failed"})
+    log.warning("run %s ended at restore: %s", run_id, refusal.reason)
+    return refusal.reason
+
+
+def _num(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value)
+
+
+def _chain_cost(records: Sequence[AuditRecord]) -> float:
+    total = 0.0
+    for r in records:
+        if r.type == "llm.call":
+            total += _num(r.data.get("cost_usd"))
+        elif r.type == "llm.call_failed":
+            total += _num(r.data.get("charged_usd"))
+    return round(total, 8)
+
+
+def _chain_artifacts(records: Sequence[AuditRecord]) -> dict[str, str]:
+    """Artifact id -> content hash, as the chain recorded them."""
+    out: dict[str, str] = {}
+    for r in records:
+        if r.type in _ARTIFACT_TYPES:
+            out[str(r.data.get("artifact"))] = str(r.data.get("content_sha256"))
+    return out
+
+
+def _parse(engine: Engine, run_id: str, blob: str) -> dict[str, Any]:
+    try:
+        outer = json.loads(blob)
+        document = outer["state"]
+        mac = outer["mac"]
+        raw = canonical_json(document)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise _Refused("the saved run state is unreadable") from exc
+    key = engine._audit_key
+    if key is not None and not (
+        isinstance(mac, str) and hmac.compare_digest(mac, state_mac(key, raw))
+    ):
+        raise _Refused("the saved run state failed its integrity check")
+    if not isinstance(document, dict):
+        raise _Refused("the saved run state is unreadable")
+    document = _migrate(document)
+    if document.get("run_id") != run_id:
+        raise _Refused("the saved run state belongs to another run")
+    return document
+
+
+def _migrate(document: dict[str, Any]) -> dict[str, Any]:
+    """Bring an authenticated document of an earlier format to the current one, one version at
+    a time (ADR 0013, decision 9). A newer or unknown format is refused, never guessed at."""
+    current = _state_module.STATE_FORMAT
+    version = document.get("format")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise _Refused("the saved run state has an unknown format")
+    if version > current:
+        raise _Refused(f"the saved run state has format {version}, newer than this Magister")
+    while version < current:
+        step = _state_module.STATE_MIGRATIONS.get(version)
+        if step is None:
+            raise _Refused(f"no migration of the saved run state from format {version}")
+        document = step(dict(document))
+        version += 1
+        if document.get("format") != version:
+            raise _Refused(f"the migration from format {version - 1} did not produce {version}")
+    return document
+
+
+def _rebuild(
+    engine: Engine, run_id: str, blob: str, records: list[AuditRecord], rebind: Rebind
+) -> Run:
+    doc = _parse(engine, run_id, blob)
+    try:
+        return _rebuild_from(engine, run_id, doc, records, rebind)
+    except _Refused:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError, MagisterError) as exc:
+        raise _Refused(f"the saved run state is invalid ({type(exc).__name__})") from exc
+
+
+def _rebuild_from(
+    engine: Engine,
+    run_id: str,
+    doc: dict[str, Any],
+    records: list[AuditRecord],
+    rebind: Rebind,
+) -> Run:
+    started = records[0].data
+    line = LineDef.from_dict(doc["line"])
+    fingerprint = line.fingerprint()
+    if not (fingerprint == doc["line_fingerprint"] == started.get("line_sha256")):
+        raise _Refused("the saved line definition is not the one the run started with")
+    initial = doc["initial"]
+    if not isinstance(initial, dict) or sha256_hex(initial) != started.get("initial_sha256"):
+        raise _Refused("the saved initial data is not the data the run started with")
+    who = doc["triggered_by"]
+    principal = Principal(
+        who["id"], PrincipalKind(who["kind"]), Role(who["role"]) if who["role"] else None
+    )
+    if principal.id != records[0].actor:
+        raise _Refused("the saved starter is not the one the run started with")
+    model_simulated, people_simulated = doc["model_simulated"], doc["people_simulated"]
+    if "model_simulated" in started:
+        expected = (started.get("model_simulated"), started.get("people_simulated"))
+    else:  # a full rehearsal states nothing more than the flag (ADR 0008)
+        expected = (records[0].simulated, records[0].simulated)
+    if (model_simulated, people_simulated) != expected:
+        raise _Refused("the saved provenance is not the one the run started with")
+
+    # Position: the saved head must be in the chain, where the state says.
+    seq, head = doc["chain"]["seq"], doc["chain"]["head"]
+    if not (isinstance(seq, int) and 1 <= seq <= len(records) and records[seq - 1].hash == head):
+        raise _Refused("the saved run state does not match its audit chain (rolled back or forged)")
+    known, after = records[:seq], records[seq:]
+    executing = doc["executing"]
+    if executing is not None:
+        station = line.station(executing)
+        if any(r.type == "station.started" and r.data.get("station") == executing for r in after):
+            raise _Refused(
+                f"station '{executing}' was executing when the engine stopped; it is not re-run",
+                interrupted={
+                    "station": executing,
+                    "kind": station.kind.value,
+                    "side_effect": station.side_effect.value,
+                    "attempt": int(doc["executions"].get(executing, 0)) + 1,
+                },
+            )
+    unexplained = sorted({r.type for r in after if r.type not in NEUTRAL_TYPES})
+    if unexplained:
+        raise _Refused(
+            "the audit chain has records the saved run state does not reflect: "
+            + ", ".join(unexplained)[:200]
+        )
+
+    artifacts = ArtifactStore()
+    for item in doc["artifacts"]:
+        artifact = Artifact(
+            id=item["id"],
+            station_id=item["station_id"],
+            name=item["name"],
+            version=int(item["version"]),
+            content_hash=item["content_hash"],
+            status=ArtifactStatus(item["status"]),
+            produced_by=item["produced_by"],
+            derived_from=tuple(item["derived_from"]),
+            decided_by=item["decided_by"],
+            edited_by=item["edited_by"],
+            note=item["note"],
+            _json=item["json"],
+        )
+        line.station(artifact.station_id)  # raises on an unknown station
+        if not artifact.intact():
+            raise _Refused(f"the saved artifact {artifact.id} does not match its hash")
+        artifacts.insert(artifact)
+    recorded = _chain_artifacts(known)
+    saved = {a.id: a.content_hash for a in artifacts.all()}
+    if saved != recorded:
+        raise _Refused("the saved artifacts are not the ones the audit chain recorded")
+
+    _check_money_and_andon(doc, known)
+    status = RunStatus(doc["status"])
+    if status in (RunStatus.COMPLETED, RunStatus.REJECTED, RunStatus.FAILED):
+        raise _Refused("the saved run state says the run ended but its chain is open")
+    gate = _gate(doc["pending_gate"])
+    _check_gate(gate, status, doc, known)
+
+    host_data = doc["host_data"]
+    if not isinstance(host_data, dict):
+        raise _Refused("the saved host data is invalid")
+    binding = _bind(rebind, RestoredRun(run_id, line, dict(host_data), model_simulated))
+    handlers = dict(binding.handlers)
+    missing = sorted({s.handler for s in line.stations if s.handler and s.handler not in handlers})
+    if missing:
+        raise _Refused(f"the host gave no handler for: {', '.join(missing)}"[:200])
+    adapter = engine.effective_llm(binding.llm)
+    if model_simulated != (adapter is None or declares_simulated(adapter)):
+        raise _Refused("the host's model adapter does not match the run's model (ADR 0008)")
+    calls = Counter(str(r.data.get("station")) for r in records if r.type == "llm.call")
+    forward = getattr(adapter, "fast_forward", None)
+    if callable(forward) and declares_simulated(adapter):
+        forward(dict(calls))  # a stateful simulator continues where it was
+
+    andon = doc["andon"]
+    resume = doc["resume_status"]
+    return Run(
+        id=run_id,
+        line=line,
+        triggered_by=principal,
+        initial=initial,
+        audit=AuditLog(
+            run_id,
+            engine._store,
+            clock=engine._clock,
+            simulated=records[0].simulated,
+            key=engine._audit_key,
+        ),
+        artifacts=artifacts,
+        status=status,
+        cursor=int(doc["cursor"]),
+        cost_usd=float(doc["cost_usd"]),
+        budget_usd=None if doc["budget_usd"] is None else float(doc["budget_usd"]),
+        andon=None
+        if andon is None
+        else AndonState(str(andon["reason"]), str(andon["by"]), andon["automatic"] is True),
+        resume_status=None if resume is None else RunStatus(resume),
+        pending_gate=gate,
+        feedback={str(k): [str(n) for n in v] for k, v in doc["feedback"].items()},
+        attempts={str(k): int(v) for k, v in doc["attempts"].items()},
+        executions={str(k): int(v) for k, v in doc["executions"].items()},
+        gate_seq=int(doc["gate_seq"]),
+        line_fingerprint=fingerprint,
+        handlers=handlers,
+        llm=binding.llm,
+        model_simulated=model_simulated,
+        people_simulated=people_simulated,
+        host_data=dict(host_data),
+    )
+
+
+def _check_money_and_andon(doc: Mapping[str, Any], known: Sequence[AuditRecord]) -> None:
+    """The state may not claim less spend, another budget or another Andon than the chain
+    records (ADR 0013, decision 10)."""
+    cost = doc["cost_usd"]
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        raise _Refused("the saved cost is invalid")
+    if float(cost) < _chain_cost(known) - 1e-6:  # rounding of the running total
+        raise _Refused("the saved cost is lower than what the audit chain recorded")
+    budget = known[0].data.get("budget_usd")
+    andon: dict[str, Any] | None = None
+    for r in known:
+        if r.data.get("scope") == "global":
+            continue  # the global Andon is not the run's own
+        if r.type == "andon.pulled":
+            andon = {
+                "reason": r.data.get("reason"),
+                "by": r.actor,
+                "automatic": r.data.get("automatic") is True,
+            }
+        elif r.type == "andon.released":
+            andon = None
+            budget = r.data.get("budget_usd")
+    saved_budget = doc["budget_usd"]
+    if (saved_budget is None) != (budget is None) or (
+        budget is not None and round(float(saved_budget), 8) != round(float(budget), 8)
+    ):
+        raise _Refused("the saved budget is not the one the audit chain recorded")
+    if doc["andon"] != andon:
+        raise _Refused("the saved Andon is not the one the audit chain recorded")
+
+
+def _gate(item: Any) -> GateRequest | None:
+    if item is None:
+        return None
+    return GateRequest(
+        id=str(item["id"]),
+        gate_id=str(item["gate_id"]),
+        artifact_ids=[str(a) for a in item["artifact_ids"]],
+        content_sha256={str(k): str(v) for k, v in item["content_sha256"].items()},
+    )
+
+
+def _check_gate(
+    gate: GateRequest | None,
+    status: RunStatus,
+    doc: Mapping[str, Any],
+    known: Sequence[AuditRecord],
+) -> None:
+    waiting = status is RunStatus.AWAITING_GATE or (
+        status is RunStatus.STOPPED and doc["resume_status"] == RunStatus.AWAITING_GATE.value
+    )
+    if waiting != (gate is not None):
+        raise _Refused("the saved pending gate does not match the run's status")
+    if gate is None:
+        return
+    requested = [r for r in known if r.type == "gate.requested"]
+    last = requested[-1] if requested else None
+    if (
+        last is None
+        or last.data.get("request") != gate.id
+        or last.data.get("gate") != gate.gate_id
+        or last.data.get("artifacts") != gate.artifact_ids
+        or last.data.get("content_sha256") != gate.content_sha256
+        or any(r.type == "gate.decided" and r.data.get("request") == gate.id for r in known)
+    ):
+        raise _Refused("the saved pending gate is not the one the audit chain requested")
+
+
+def _bind(rebind: Rebind, restored: RestoredRun) -> Any:
+    try:
+        return rebind(restored)
+    except MagisterError as exc:
+        raise _Refused(f"the host cannot resume this run: {exc}"[:300]) from exc
+    except Exception as exc:
+        raise _Refused(f"the host cannot resume this run ({type(exc).__name__})") from exc
+
+
+def _resume_restored(engine: Engine, run: Run, records: Sequence[AuditRecord]) -> None:
+    """Record the restore, then make sure nothing runs without a person: a run that was between
+    stations (or stopped with no Andon left) gets an automatic Andon a manager must release."""
+    with run.lock:
+        run.audit.append(
+            "run.restored",
+            "magister",
+            from_seq=len(records),
+            from_head=records[-1].hash,
+            status=run.status.value,
+        )
+        engine._runs.append(run)
+        idle_stop = run.status is RunStatus.STOPPED and run.andon is None
+        if run.status is RunStatus.RUNNING or (idle_stop and engine.global_andon is None):
+            engine._auto_andon(run, RESTART_REASON)
+        if run.status is not RunStatus.STOPPED:
+            engine._halt(run)
+        engine._save(run)
