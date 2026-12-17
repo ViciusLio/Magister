@@ -1,7 +1,8 @@
 # Releasing
 
-Magister ships three distributions together, all with the same version: `magister` (the core),
-`magister-data` and `magister-sdlc` (the packs). A release starts when someone pushes a tag
+Magister ships its distributions together, all with the same version: `magister` (the core)
+and one distribution per reference pack under `packs/` (`magister-data`, `magister-sdlc`, and
+every pack added later). A release starts when someone pushes a tag
 `v<version>`. The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 then does the rest. No PyPI token or other secret is stored in the repository or in GitHub:
 uploads use [Trusted Publishing](https://docs.pypi.org/trusted-publishers/), where PyPI trusts
@@ -12,14 +13,15 @@ else.
 
 | Job | What | Gate |
 |---|---|---|
-| `build` | Checks that the tag, the core and both packs carry the same canonical PEP 440 version and that `CHANGELOG.md` has a section for it. Builds the 3 sdists and 3 wheels and runs `twine check --strict`. Installs the wheels in a fresh venv outside the checkout and runs `magister demo data`, `magister audit verify --require-sealed` and `magister demo sdlc` from them | none |
-| `github-release` | Creates the GitHub release for the tag (marked as a pre-release for `a`/`b`/`rc` versions), with that version's changelog section as notes and the 6 files attached. If the release already exists, it uploads the files to it | `contents: write` for this job only |
+| `build` | Builds an sdist and a wheel for the core and for every `packs/*/pyproject.toml` ([`build-all.sh`](../.github/scripts/build-all.sh)). [`check_dists.py`](../.github/scripts/check_dists.py) then reads the wheels' metadata and checks four things: each project has exactly one wheel and one sdist; all of them carry the tag's version in canonical PEP 440 form; a requirement on another distribution of the release admits this version and excludes the next minor; every git-tracked file under a project's `src/` is inside its wheel. Also checks that `CHANGELOG.md` has a section for the version, and runs `twine check --strict`. Finally it installs all the wheels in a fresh venv outside the checkout, loads every `magister.demos` and `magister.lines` entry point, and runs `magister demo data`, `magister audit verify --require-sealed` and `magister demo sdlc` | none |
+| `github-release` | Creates the GitHub release for the tag (marked as a pre-release for `a`/`b`/`rc` versions), with that version's changelog section as notes and every built file attached. If the release already exists, it uploads the files to it | `contents: write` for this job only |
 | `publish-testpypi` | Uploads to TestPyPI | environment `testpypi` |
-| `verify-testpypi` | Installs the three packages from TestPyPI (dependencies from PyPI only, so a look-alike package on TestPyPI is never used) and runs the data demo | none |
+| `verify-testpypi` | Downloads each of our wheels from TestPyPI (`--no-deps`), checks that they are byte-identical to the built ones, then runs the same wheel smoke test on them, taking dependencies from PyPI only, so a look-alike package on TestPyPI is never used | none |
 | `publish-pypi` | Uploads the same files to PyPI | environment `pypi`, **which needs a person to approve it** |
 
-PyPI only receives files that were built once, checked, smoke-tested and installed from
-TestPyPI. The action also publishes [PEP 740](https://peps.python.org/pep-0740/) attestations,
+PyPI only receives files that were built once, checked and smoke-tested, after TestPyPI has
+been shown to serve exactly the same files. The CI `build` job runs the same build, checks and
+smoke test on every pull request. The action also publishes [PEP 740](https://peps.python.org/pep-0740/) attestations,
 so anyone can check that a file on PyPI was built by this workflow.
 
 ## One-time setup (owner)
@@ -32,8 +34,9 @@ The projects do not exist yet, so register a *pending* publisher for each of the
 successful upload creates the project. A pending publisher does **not** reserve the name: until
 that first upload, someone else can still register it.
 
-On **PyPI** (<https://pypi.org/manage/account/publishing/>, account with 2FA), add three
-pending GitHub publishers with these values:
+On **PyPI** (<https://pypi.org/manage/account/publishing/>, account with 2FA), add a pending
+GitHub publisher for every distribution in the release. Today those are these three (for a new
+pack, see [Adding a pack](#adding-a-pack)):
 
 | PyPI project name | Owner | Repository | Workflow | Environment |
 |---|---|---|---|---|
@@ -42,7 +45,7 @@ pending GitHub publishers with these values:
 | `magister-sdlc` | `ViciusLio` | `Magister` | `release.yml` | `pypi` |
 
 On **TestPyPI** (<https://test.pypi.org/manage/account/publishing/>, a separate account), add
-the same three, with the environment set to **`testpypi`**.
+the same ones, with the environment set to **`testpypi`**.
 
 The environment name is part of the trust: an upload from any other job or workflow in the
 repository is refused.
@@ -69,23 +72,20 @@ release.
 
 ### 4. Check
 
-The first tag is the test. Before pushing it, check that `CHANGELOG.md` has the section and the
-three `__version__` strings agree (the `build` job refuses otherwise).
+The first tag is the test. Before pushing it, check that `CHANGELOG.md` has the section and that
+the CI `build` job is green on `main`. The release runs the same checks and refuses otherwise.
 
 ## Cutting a release
 
-1. Set the version in the three places that hold it (each package has one source of truth;
-   `pyproject.toml` reads it):
-   - `src/magister/__init__.py`
-   - `packs/data/src/magister_data/__init__.py`
-   - `packs/sdlc/src/magister_sdlc/__init__.py`
-
-   If the core's minor version changes, also move the packs' `magister>=X,<Y` range in
-   `packs/*/pyproject.toml`.
+1. Set the same version in the core and in every pack. Each has one source of truth: for the
+   core, `data` and `sdlc` it is `__version__` in the package's `__init__.py`, which
+   `pyproject.toml` reads; a pack may instead write `version` in its `pyproject.toml`. If the
+   core's minor version changes, also move every pack's `magister>=X,<Y` range. `check_dists.py`
+   names anything you missed.
 2. In `CHANGELOG.md`, move the *Unreleased* entries under `## [<version>] - <date>` and update
    the links at the bottom.
-3. Merge that through a pull request with green CI. The CI `build` job builds the same 6 files
-   and runs the same wheel smoke test as the release.
+3. Merge that through a pull request with green CI. The CI `build` job builds the same files
+   and runs the same checks and wheel smoke test as the release.
 4. Tag the merge commit on `main` and push the tag:
 
    ```bash
@@ -97,6 +97,27 @@ three `__version__` strings agree (the `build` job refuses otherwise).
    then approve the `pypi` deployment in the workflow run.
 6. Check: `pip install magister==0.1.0b1 magister-data==0.1.0b1` in a fresh venv, then run
    `magister demo data`. pip installs a pre-release only when you name it, or with `--pre`.
+
+## Adding a pack
+
+A new folder `packs/<name>/` with a `pyproject.toml` joins the release automatically. The
+workflows list no packs: `build-all.sh` builds every `packs/*/pyproject.toml`, `check_dists.py`
+checks every one, the smoke test installs every wheel and loads every entry point, and the
+upload jobs publish whatever was built. The pack must meet these rules, which CI enforces on
+the pull request that adds it:
+
+- **Distribution name `magister-<name>`**, with the same version as the core.
+- **A bounded core range**: `magister>=<this version>,<<next minor>` (today
+  `magister>=0.1.0b1,<0.2`), and the same kind of range on any other pack it builds on.
+- **Package data under `src/<package>/` and tracked in git**: every tracked file there must be
+  in the wheel. Prefer an explicit sdist `include` list (as `data` and `sdlc` do), so untracked
+  files in the folder never reach the sdist.
+
+One step is not automatic: **before the next tag, the owner adds the new name as a pending
+trusted publisher on PyPI and on TestPyPI** (step 1 above, same values). If one is missing, the
+upload of that project is refused, and the other projects of the same release may already be
+up. The fix is to add the publisher and re-run the failed job. If the new pack must not ship in
+the next release, keep it out of `packs/` until it should.
 
 ## When something fails
 

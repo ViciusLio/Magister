@@ -22,6 +22,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      names: ${{ steps.version.outputs.names }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,56 +31,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install build twine packaging
-      - name: Tag, core and packs carry one version
+      - name: Build the core and every pack (packs/*/pyproject.toml)
+        run: bash .github/scripts/build-all.sh dist
+      - name: One wheel and one sdist per project, one version equal to the tag, pins, package data
         id: version
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          python - <<'EOF'
-          import ast, os, pathlib
-          from packaging.version import Version
-
-          def read(path):
-              tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
-              for node in tree.body:
-                  if (
-                      isinstance(node, ast.Assign)
-                      and isinstance(node.targets[0], ast.Name)
-                      and node.targets[0].id == "__version__"
-                  ):
-                      return node.value.value
-              raise SystemExit(f"no __version__ in {path}")
-
-          found = {
-              "magister": read("src/magister/__init__.py"),
-              "magister-data": read("packs/data/src/magister_data/__init__.py"),
-              "magister-sdlc": read("packs/sdlc/src/magister_sdlc/__init__.py"),
-          }
-          tag = os.environ["TAG"].removeprefix("v")
-          bad = {k: v for k, v in found.items() if v != tag}
-          if bad:
-              raise SystemExit(f"tag v{tag} does not match {bad}")
-          if str(Version(tag)) != tag:
-              raise SystemExit(f"{tag} is not in canonical PEP 440 form ({Version(tag)})")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"version={tag}\n")
-              out.write(f"prerelease={str(Version(tag).is_prerelease).lower()}\n")
-          print(f"releasing {tag} for {', '.join(found)}")
-          EOF
+        run: python .github/scripts/check_dists.py dist --tag "$TAG"
       - name: Changelog has an entry for this version
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: grep -qF "## [$VERSION] - " CHANGELOG.md
-      - name: Build
-        run: |
-          python -m build --outdir dist .
-          python -m build --outdir dist packs/data
-          python -m build --outdir dist packs/sdlc
-          ls -l dist
-          test "$(ls dist | wc -l)" = 6
       - run: twine check --strict dist/*
-      - name: Wheels install and both demos run from them
-        run: bash .github/scripts/smoke-wheels.sh dist "${{ steps.version.outputs.version }}"
+      - name: Wheels install together and the two reference demos run from them
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/smoke-wheels.sh dist "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -148,27 +115,40 @@ jobs:
     needs: [build, publish-testpypi]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install from TestPyPI and run the data demo
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: TestPyPI serves exactly the files that were built
         env:
           VERSION: ${{ needs.build.outputs.version }}
+          NAMES: ${{ needs.build.outputs.names }}
         run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          py="$RUNNER_TEMP/venv/bin/python"
-          # Dependencies from PyPI only; our three packages from TestPyPI with --no-deps, so a
-          # look-alike dependency uploaded to TestPyPI can never be picked up.
-          "$py" -m pip install "pydantic>=2.6" "pyyaml>=6" "opentelemetry-api>=1.25"
-          for i in $(seq 10); do
-            "$py" -m pip install --no-deps --index-url https://test.pypi.org/simple/ \
-              "magister==$VERSION" "magister-data==$VERSION" "magister-sdlc==$VERSION" && break
-            echo "not on the TestPyPI index yet, retry $i"; sleep 30
+          # Only our own distributions are fetched from TestPyPI (--no-deps), and each must be
+          # byte-identical to the built wheel: a look-alike dependency on TestPyPI is never used.
+          for name in $NAMES; do
+            ok=""
+            for i in $(seq 10); do
+              if python -m pip download --quiet --no-deps --only-binary :all:                   --index-url https://test.pypi.org/simple/ --dest testpypi "$name==$VERSION"; then
+                ok=1; break
+              fi
+              echo "$name $VERSION not on the TestPyPI index yet, retry $i"; sleep 30
+            done
+            [ -n "$ok" ] || { echo "$name $VERSION never appeared on TestPyPI" >&2; exit 1; }
           done
-          "$py" -m pip check
-          cd "$RUNNER_TEMP"
-          test "$("$RUNNER_TEMP/venv/bin/magister" version)" = "$VERSION"
-          "$RUNNER_TEMP/venv/bin/magister" demo data --out "$RUNNER_TEMP/demo"
+          (cd dist && sha256sum *.whl) | sort > built.sha256
+          (cd testpypi && sha256sum *.whl) | sort > served.sha256
+          diff built.sha256 served.sha256
+      - name: The served wheels install together and the demos run from them
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/scripts/smoke-wheels.sh testpypi "$VERSION"
 
   publish-pypi:
     needs: [build, github-release, verify-testpypi]

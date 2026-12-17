@@ -64,8 +64,10 @@ real models).
   simulated model against a bundled fixture repository. The engine judges the checks out of
   process. A single path rule applies to ticket, patch and PR, and the PR is bound to the payload
   that was approved.
-- **Packaging**: wheels and sdists for the three distributions, each with a single version
-  source. Wheels include the line YAML, the demo scripts and fixtures, and the Control Room's
+- Further reference packs ship as separate `magister-<name>` distributions alongside these, at
+  the same version.
+- **Packaging**: a wheel and an sdist for the core and for every pack under `packs/`, all at
+  one version. Wheels include the line YAML, the demo scripts and fixtures, and the Control Room's
   static files. A release workflow builds on a `v*` tag, attaches the files to the GitHub
   release, and publishes to TestPyPI and then PyPI through Trusted Publishing, with the PyPI
   step behind manual approval (see `docs/releasing.md`).
