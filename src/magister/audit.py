@@ -61,7 +61,13 @@ class AuditRecord:
 
 
 class AuditStore(Protocol):
-    """Where records live. Implementations must be append-only."""
+    """Where records live. Implementations must be append-only.
+
+    The contract every implementation must pass is `tests/contracts/test_audit_store.py`
+    (ADR 0019): records come back exactly as appended, in `seq` order; an append whose `seq`
+    is not the next one of its run is refused and changes nothing; `run_ids` lists each run
+    once, in ascending code-point order; durable stores also refuse rewrites made directly in
+    their backend and keep one chain per run when several handles append to it."""
 
     def append(self, record: AuditRecord) -> None: ...
 
@@ -71,17 +77,26 @@ class AuditStore(Protocol):
 
 
 class MemoryAuditStore:
+    """In-process store for tests, demos and simulations; nothing survives the process."""
+
     def __init__(self) -> None:
         self._records: dict[str, list[AuditRecord]] = {}
+        self._lock = threading.Lock()
 
     def append(self, record: AuditRecord) -> None:
-        self._records.setdefault(record.run_id, []).append(record)
+        with self._lock:
+            chain = self._records.get(record.run_id, [])
+            if record.seq != len(chain):  # the same rule as the SQLite trigger
+                raise AuditIntegrityError("audit sequence violation")
+            self._records[record.run_id] = [*chain, record]
 
     def records(self, run_id: str) -> list[AuditRecord]:
-        return list(self._records.get(run_id, []))
+        with self._lock:
+            return list(self._records.get(run_id, []))
 
     def run_ids(self) -> list[str]:
-        return list(self._records)
+        with self._lock:
+            return sorted(self._records)
 
 
 class SqliteAuditStore:
