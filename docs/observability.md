@@ -22,6 +22,7 @@ is exported and nothing breaks.
 | `magister.andon.pulled` | counter | Andon pulls |
 | `magister.llm.cost` | counter (USD) | model spend |
 | `magister.llm.tokens` | counter | tokens, by direction |
+| `magister.audit.checkpoints` | counter | audit checkpoints published to an anchor, by `outcome` (`published`, `failed`); ADR 0022 |
 
 ## Minimal setup
 

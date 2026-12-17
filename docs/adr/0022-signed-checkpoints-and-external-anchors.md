@@ -1,0 +1,193 @@
+# ADR 0022 — Signed audit checkpoints and external anchors
+
+- Status: **Proposed** (2026-12-17)
+- Date: 2026-12-17
+- Depends on: ADR 0002 (engine, gates, audit), ADR 0019 (beta-to-production compatibility
+  rules: beta pieces and production services behind the same interface, with contract tests),
+  ADR 0021 (pluggable identity and secrets, in review: `SecretsProvider`)
+- Needs: the Architect's approval; a second-model review (it changes what the audit trail
+  proves, AGENTS.md)
+
+## Context
+
+The audit trail is a SHA-256 hash chain per run, sealed by a closing record, kept in SQLite
+behind append-only triggers, with an optional HMAC per record (`audit_key`). It proves
+integrity only to whoever holds the HMAC key, and that same person can forge. Two attacks stay
+open (threat model, item 3):
+
+1. **Whole-chain rewrite.** Anyone who can write the database file and holds the key (an
+   operator, an administrator, the server itself) can rebuild a chain that verifies.
+2. **Truncation.** Removing the end of a chain leaves a chain that still links up; only
+   `--require-sealed` (for ended runs) or an `--expect-head` kept by hand notices.
+
+Production also needs evidence a third party (an auditor, a market surveillance authority, a
+customer) can check **without** a secret that would also let them forge. That is an asymmetric
+signature: Ed25519, small and fast, with a mature implementation in `cryptography`.
+
+## Decision
+
+### 1. What is signed: periodic signed checkpoints over the head, not every record
+
+A **checkpoint** is a small object, separate from the chain:
+
+```json
+{"format": "magister.checkpoint/1", "run_id": "...", "seq": 41, "head": "<sha256 of record 41>",
+ "sealed": false, "ts": "<writer clock>", "key_id": "<16 hex>", "alg": "ed25519", "sig": "<hex>"}
+```
+
+`sig` is Ed25519 over the canonical JSON of every other field (`key_id` and `alg` included).
+`key_id` is the first 16 hex characters of the SHA-256 of the raw public key. A checkpoint is
+written when a run is sealed (always) and every N records (`every=N`, optional), and can be
+written on demand (`magister audit anchor`, `AnchoredAuditStore.checkpoint_now`).
+
+Why not a signature in every record:
+
+- **The chain already does the per-record work.** Each record holds the hash of the previous
+  one, so one signature over the head covers every record before it. Per-record signatures add
+  no integrity the head signature does not already give.
+- **The signature alone does not close the open attacks; the anchor does.** Whoever holds the
+  signing key can re-sign a rewritten chain, and a signed chain can still be cut short. What
+  stops both is publishing the head where the writer cannot take it back. Publishing every
+  record to write-once storage would put a network write on the engine's critical path for
+  every record and one storage object per record; a checkpoint per seal and per N records keeps
+  that bounded.
+- **The record format does not change** (section 4), so nothing written today and no reader in
+  the field is affected.
+- **Signing moves off the append path.** A later step can sign checkpoints in a separate
+  process or a KMS without the engine holding a private key at all.
+
+The cost is a **window**: records after the last checkpoint are not anchored, and cutting them
+off is not detectable. The window is at most N records, and closes at the seal; `--require-sealed`
+with anchors fails when the seal itself is not anchored.
+
+### 2. Anchors: the `AnchorSink` protocol
+
+```python
+class AnchorSink(Protocol):
+    def publish(self, checkpoint: Checkpoint) -> None: ...
+    def checkpoints(self, run_id: str | None = None) -> list[Checkpoint]: ...
+```
+
+Contract (run by `tests/test_anchoring.py` against every implementation): a publish never
+overwrites, changes or removes anything published before; republishing is harmless; every
+checkpoint ever published for a run is returned, conflicting ones included (a conflict is
+evidence, never resolved by the sink), in seq order; anything stored that is not a valid
+checkpoint makes reading fail (fail closed); a publish that returned is durable.
+
+Implementations:
+
+| Sink | Role | Immutability comes from |
+|---|---|---|
+| `FileAnchorSink` | beta | one JSON Lines file opened in append mode only; as immutable as the place it lives (another host or user, `chattr +a`, a write-once volume) |
+| `DirectoryAnchorSink` | conformance | one file per checkpoint, created exclusively and made read-only, under `run-<id>/<seq>-<head>-<content hash>.json`: the key layout an object store uses |
+| S3 Object Lock, Azure immutable blob | production (not in this change) | the storage's retention policy in compliance mode / a locked time-based retention policy; same key layout, `If-None-Match: *` (S3) or `If-None-Match: *` on Put Blob (Azure) so an existing key is never replaced |
+
+`AnchoredAuditStore` wraps any `AuditStore`: after each record is stored it publishes a
+checkpoint when one is due. The engine needs no change (it takes a store). A failed publish
+never fails the append (the record is already stored, and failing there would leave the
+engine's chain state behind the store); it is logged, counted (`magister.audit.checkpoints`,
+`outcome=failed`) and retried with the run's next record. A run whose seal could not be
+anchored fails `audit verify --anchors --require-sealed` until it is re-anchored. Wiring into the
+Control Room config and the demos is left for a follow-up, so this change stays out of files
+other open work touches.
+
+### 3. Keys: a small local interface, wired to `SecretsProvider` later
+
+Signing goes through a `CheckpointSigner` protocol (`key_id`, `algorithm`, `sign(payload)`),
+implemented by `Ed25519Signer`. The private key comes from a `KeySource`: a two-line structural
+protocol, `get(name) -> object with reveal() -> str | None`, which is exactly the shape of ADR
+0021's `SecretsProvider`, so that provider plugs in without this module importing it
+(`Ed25519Signer.from_key_source(provider, "audit-signing")`). The secret holds a PKCS#8 PEM or
+the 32-byte seed in hex. A KMS or HSM signer implements `CheckpointSigner` itself and never
+exposes the key. `Ed25519Signer` never prints or pickles its key.
+
+Verifiers hold only public keys (`CheckpointKey`, PEM or hex). They must get them through a
+channel the writer does not control (the release notes, a signed configuration repository, the
+auditor's own copy): a public key read from the same server proves nothing.
+
+**Rotation.** A new key gets a new `key_id`. Switch the signer; old checkpoints stay valid
+under the old public key, which verifiers keep (`--public-key` can be repeated). Verification
+with keys fails on any checkpoint of the run whose key was not given, so a retired key must be
+kept for verification as long as its checkpoints matter, and the private part destroyed.
+**Compromise.** A stolen key lets the thief add validly signed checkpoints, but not remove the
+genuine ones from the anchor; a forged chain then disagrees with the genuine checkpoints and
+fails. What a stolen key does allow is signing a *continuation* of a run that was never
+checkpointed past some point. Revocation with a cut-off time (`key_id` not trusted after T, using
+the storage's own timestamps, not the checkpoint's `ts`) is future work.
+
+### 4. Formats and versions: records unchanged, checkpoints versioned, an N-1 reader
+
+The audit **record** format does not change. That was a choice: `AuditRecord.from_json` builds
+the record with `cls(**json)`, so a reader one version older (N-1) would reject any record that
+gained a field, and a field included in the hash cannot be ignored by a reader without breaking
+the hash. Keeping signatures out of the records is what keeps every N-1 reader working:
+
+- **N-1 reader, new data.** A release without this change reads databases written with it:
+  the audit table is identical; checkpoints live elsewhere.
+- **New reader, old data.** Chains written before this change verify as before
+  (`verify_records` is unchanged). With `--anchors` they fail with "no anchored checkpoint"
+  until someone anchors them (`magister audit anchor`), which proves the head from that moment
+  on, not before.
+- **Checkpoints** carry `format: magister.checkpoint/1`. A reader refuses any other format and
+  any missing, extra or mistyped field with an error, never a guess. A future
+  `magister.checkpoint/2` reader must keep reading `/1` for at least one minor release.
+- **Rule for any future record format change:** add an explicit `v` field to new records; the
+  reader of release N reads `v` N and N-1, and refuses unknown versions explicitly. This ADR
+  does not bump it because nothing in the record needs to change.
+
+### 5. Verification
+
+`magister audit verify --anchors PATH [--anchors PATH] [--public-key FILE ...]` runs the
+existing checks (chain, HMAC with `--key-file`, `--expect-head`, `--require-sealed`), then for
+each run: it fails when the run has no checkpoint, when any checkpoint's head differs from the
+record at its seq ("rewritten"), when a checkpoint points past the end of the chain
+("truncated"), when a checkpoint misstates the seal and, with `--public-key`, when any
+checkpoint of the run is unsigned, signed by a key not given, or not validly signed. Without
+`--run` it also fails for every anchored run that is missing from the database. Unreadable
+anchors fail the whole verification. Python: `verify_with_anchors(records, checkpoints, ...)`.
+
+### 6. Optional extra
+
+`cryptography` is only in `magister[signing]`. Without it nothing changes; unsigned anchoring
+still works; signing, `--public-key` and `audit keygen` fail with a message naming the extra.
+CI checks both: the core without the package, then `tests/test_anchoring.py` and mypy with it.
+
+## Threat model delta
+
+| Attack | Before | After (signed checkpoints in a retention-locked store) |
+|---|---|---|
+| Edit one record | detected (hash) | detected |
+| Whole-chain rewrite by someone with DB write access **and** the HMAC key | not detected | detected up to the last checkpoint |
+| Truncation of the tail | detected only by `--require-sealed` or a hand-kept head | detected up to the last checkpoint; after it, not detected (the window) |
+| Deleting a whole run | not detected | detected when verifying the whole database against the anchors |
+| Third-party verification | needs the HMAC key, which also forges | public key only |
+| Stolen signing key | n/a | can add checkpoints, not remove them; forged chains still disagree with genuine checkpoints; continuations of uncheckpointed runs are possible until revocation exists |
+| Anchor store writable by the writer (beta file sink on the same host) | n/a | no gain against that writer; beta only |
+| Anchor unavailable | n/a | writes continue (logged, counted, retried); detected at verification of sealed runs |
+| Junk appended to the anchor | n/a | verification fails (fail closed: a denial of service, never a false OK) |
+| Checkpoint `ts` | n/a | writer's clock, not evidence; use the storage's timestamps |
+
+Unchanged: handlers are trusted code; the HMAC is still useful against people without the key;
+none of this proves a record was *true*, only that it was not changed after the checkpoint.
+
+## Consequences
+
+- One new module (`magister.anchoring`), additive CLI options, a CLI `audit anchor` and
+  `audit keygen`, an optional extra. `audit.py` and `engine.py` are untouched.
+- Production needs an object-store `AnchorSink` (S3 Object Lock or Azure immutable blob) that
+  passes the same contract tests, and the Control Room configuration to enable anchoring. Both
+  are follow-ups.
+- Not a legal statement: whether checkpoints help with record-keeping duties (AI Act Art. 12,
+  Art. 19) needs a human legal review before anyone claims it.
+
+## Alternatives rejected
+
+- **Ed25519 signature in every record.** Changes the record format (breaks N-1 readers) and does
+  not stop truncation or re-signing by the key holder; the anchor is what does.
+- **Checkpoints as records inside the chain.** The chain is sealed by its closing record, so the
+  final checkpoint could not follow it; and an anchor kept in the same database the attacker
+  controls anchors nothing.
+- **A transparency log (Merkle tree across runs, RFC 9162 style).** Stronger (consistency proofs,
+  one anchor for all runs), and a natural next step; too much machinery for the first step.
+- **Failing the append when anchoring fails.** Would stop the line on a storage outage and leave
+  the engine's chain state behind the store; detected at verification instead.

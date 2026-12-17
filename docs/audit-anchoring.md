@@ -1,0 +1,131 @@
+# Signed checkpoints and external anchors
+
+[Italiano](audit-anchoring.it.md) · Decision record: [ADR 0022](adr/0022-signed-checkpoints-and-external-anchors.md) (Proposed)
+
+The [audit trail](audit.md) is a hash chain: changing a record breaks it. On its own it cannot
+show that someone who can write the database **and** holds the HMAC key rebuilt a whole chain,
+or cut off its end. Checkpoints close that gap, up to the last checkpoint:
+
+- a **checkpoint** says "run R had head H at record N", optionally signed with **Ed25519**;
+- it is published to an **anchor**: storage the audit writer can add to but cannot rewrite;
+- `magister audit verify --anchors` fails when the chain and its checkpoints disagree, and
+  `--public-key` lets anyone check the signatures **without a secret**.
+
+The record format does not change. Chains written before this feature verify as before, and an
+older Magister reads databases written with it.
+
+## Install
+
+```bash
+pip install 'magister[signing]'   # Ed25519 via the cryptography package
+```
+
+Without the extra everything works as before, and unsigned checkpoints can still be anchored;
+signing, `--public-key` and `audit keygen` stop with a message naming the extra.
+
+## Quick start
+
+```bash
+magister audit keygen --private audit-signing.pem --public audit-signing.pub
+# keep audit-signing.pem secret (a secrets manager, not the repository);
+# give audit-signing.pub to whoever verifies, through a channel the server does not control
+
+mkdir anchors
+magister audit anchor --db audit.db --anchors anchors --signing-key audit-signing.pem
+magister audit verify --db audit.db --anchors anchors --public-key audit-signing.pub --require-sealed
+```
+
+`audit anchor` publishes the current head of every run (or `--run <id>`); it refuses a chain
+that does not verify. Anchoring an existing chain proves its head from that moment on, not
+before. An existing directory is a directory anchor; any other path is a JSON Lines file.
+
+## Anchoring every run automatically
+
+Wrap the audit store; the engine needs no change:
+
+```python
+from magister import Engine, SqliteAuditStore
+from magister.anchoring import AnchoredAuditStore, DirectoryAnchorSink, Ed25519Signer
+
+signer = Ed25519Signer.from_bytes(open("audit-signing.pem", "rb").read())
+# or, with a secrets provider (ADR 0021): Ed25519Signer.from_key_source(provider, "audit-signing")
+store = AnchoredAuditStore(
+    SqliteAuditStore("audit.db"), DirectoryAnchorSink("/mnt/worm/anchors"), signer=signer, every=50
+)
+engine = Engine(handlers, llm=llm, audit_store=store)
+```
+
+A checkpoint is published when a run ends (always) and every `every` records. If the anchor is
+unavailable the run goes on: the failure is logged, counted in the metric
+`magister.audit.checkpoints` (`outcome=failed`) and retried with the run's next record. A run
+whose final checkpoint was never published fails `verify --anchors --require-sealed` until you
+run `magister audit anchor` for it.
+
+The Control Room and the demos do not anchor yet (follow-up work).
+
+## What `verify --anchors` checks
+
+On top of the usual checks (chain, `--key-file`, `--expect-head`, `--require-sealed`), for each
+run it fails when:
+
+| Message | Meaning |
+|---|---|
+| `no anchored checkpoint for this run` | nothing was anchored for it |
+| `record N differs from its anchored head (chain rewritten)` | the chain was rebuilt |
+| `seq N was anchored but the chain ends at seq M (truncated)` | records were cut off |
+| `anchored but missing from the database` | a whole run was deleted (only without `--run`) |
+| `checkpoint at seq N is not signed` / `... signed by key K, not a given key` / `... has no valid signature` | with `--public-key`: unsigned, unknown key or forged signature |
+| `the end of the run is not anchored` | with `--require-sealed`: records after the last checkpoint |
+| `FAIL  anchors  ...` | the anchor holds something that is not a checkpoint: nothing is trusted |
+
+An `OK` line ends with, for example, `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
+and, when some records come after the last checkpoint, how many: cutting those off would not be
+detected. `--anchors` and `--public-key` can be repeated (several anchors, rotated keys).
+
+## Keys
+
+- Private key: PKCS#8 PEM, or the 32-byte seed as 64 hex characters. Keep it in a secrets
+  manager; the signer never prints or pickles it.
+- Public key: PEM, or 64 hex characters. Its **key id** is the first 16 hex characters of the
+  SHA-256 of the raw key, printed by `keygen` and written in every checkpoint.
+- **Rotation**: create a new pair, switch the signer, keep the old public key for verification
+  (`--public-key old.pub --public-key new.pub`), destroy the old private key.
+- **Compromise**: a stolen key can add checkpoints, not remove the ones already anchored, so a
+  rewritten chain still fails. Revoking a key from a point in time is not implemented yet.
+
+## Anchors
+
+| Anchor | Use | What makes it immutable |
+|---|---|---|
+| `FileAnchorSink` (a `.jsonl` file) | beta | only where it lives: another host or user, `chattr +a`, a write-once volume. On the same disk as the database, with the same permissions, it adds nothing against that writer |
+| `DirectoryAnchorSink` (a directory) | conformance, tests, a WORM mount | each checkpoint is a new read-only file, never overwritten: `run-<id>/<seq>-<head>-<content hash>.json` |
+| S3 Object Lock / Azure immutable blob | production | the storage's retention policy (adapter not included yet) |
+
+### Plugging in object storage
+
+An adapter implements `publish` and `checkpoints` and must pass the contract tests in
+`tests/test_anchoring.py` (add it to `SINKS`). Keep the directory sink's key layout.
+
+- **S3 Object Lock**: a bucket created with Object Lock, a default retention in **compliance**
+  mode (governance mode can be lifted by privileged users) longer than you must keep the audit.
+  `publish` is a `PutObject` with `If-None-Match: *` so an existing key is never replaced, plus
+  a content checksum; `checkpoints` lists the `run-<id>/` prefix and reads each object. The
+  writer's credentials allow `PutObject` and `GetObject` only, never `PutObjectRetention`,
+  `PutBucketObjectLockConfiguration` or delete.
+- **Azure immutable blob storage**: a container with a time-based retention policy, **locked**
+  (an unlocked policy can be removed), or version-level immutability. `publish` is a Put Blob
+  with `If-None-Match: *`; `checkpoints` lists by prefix. The writer's identity has no right to
+  change or delete the policy.
+
+In both cases the storage's own timestamps, not the checkpoint's `ts` field (the writer's
+clock), are the evidence of when a head existed.
+
+## What it does not prove
+
+- Records after the last checkpoint: cutting them off is not detected. Use `every` and
+  `--require-sealed`.
+- That a record is true: only that it did not change after its checkpoint.
+- Anything, if the anchor is writable by the same person who writes the database.
+- Nothing here is a legal statement; using it for AI Act record-keeping needs a legal review.
+
+Next: [Audit trail](audit.md) · [Threat model](security/threat-model.md)

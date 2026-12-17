@@ -12,6 +12,14 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Added
+
+- **Signed audit checkpoints and external anchors** (ADR 0022, Proposed): `magister.anchoring`
+  with Ed25519 checkpoints over a run's head (extra `magister[signing]`), the `AnchorSink`
+  protocol with a JSON Lines file anchor and a one-file-per-checkpoint directory anchor,
+  `AnchoredAuditStore` (wraps any store), `magister audit verify --anchors --public-key`,
+  `magister audit anchor` and `magister audit keygen`. The audit record format is unchanged.
+
 ## [0.1.0b1] - 2026-12-17
 
 First beta, and the first release published to PyPI. Before it, Magister was only available

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import secrets
 import sqlite3
 import sys
@@ -17,8 +18,18 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import __version__
+from .anchoring import (
+    AnchoredAuditStore,
+    AnchorError,
+    Checkpoint,
+    CheckpointKey,
+    Ed25519Signer,
+    SigningUnavailable,
+    open_anchor_sink,
+    verify_with_anchors,
+)
 from .audit import SqliteAuditStore, run_provenance, verify_records
-from .errors import AuditIntegrityError
+from .errors import AuditIntegrityError, MagisterError
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -76,6 +87,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify.add_argument(
         "--require-sealed", action="store_true", help="fail if a run has no closing record"
     )
+    verify.add_argument(
+        "--anchors",
+        action="append",
+        help="anchored checkpoints (a JSON Lines file or a directory, repeatable): fail when "
+        "the chain disagrees with them, a run has none, or an anchored run is missing (ADR 0022)",
+    )
+    verify.add_argument(
+        "--public-key",
+        action="append",
+        help="Ed25519 public key (PEM or hex) the checkpoints must be signed with; repeat for "
+        "rotated keys (needs --anchors and magister[signing])",
+    )
+    anchor = audit.add_parser(
+        "anchor", help="publish a checkpoint of the current head of one or all runs (ADR 0022)"
+    )
+    anchor.add_argument("--db", required=True, help="path of the SQLite audit database")
+    anchor.add_argument(
+        "--anchors", required=True, help="anchor: an existing directory, else a JSON Lines file"
+    )
+    anchor.add_argument("--run", help="run id (default: every run in the database)")
+    anchor.add_argument(
+        "--signing-key",
+        help="Ed25519 private key file (PEM or hex seed); omit for unsigned checkpoints",
+    )
+    keygen = audit.add_parser("keygen", help="create an Ed25519 key pair for checkpoints")
+    keygen.add_argument("--private", required=True, help="new private key file (PEM, mode 600)")
+    keygen.add_argument("--public", required=True, help="new public key file (PEM)")
     _add_costs_parser(sub)
     args = parser.parse_args(argv)
 
@@ -91,26 +129,56 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "costs":
         return _costs(args)
 
+    if args.audit_command == "anchor":
+        return _audit_anchor(args)
+    if args.audit_command == "keygen":
+        return _audit_keygen(args)
+
     if args.expect_head and not args.run:
         parser.error("--expect-head needs --run")
+    if args.public_key and not args.anchors:
+        parser.error("--public-key needs --anchors (signatures are on anchored checkpoints)")
     key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+    loaded = _load_anchors(args)
+    if isinstance(loaded, int):
+        return loaded
+    public_keys, anchored = loaded
     store = SqliteAuditStore(args.db)
     run_ids = [args.run] if args.run else store.run_ids()
+    status = 0
+    if anchored is not None and not args.run:
+        for run_id in sorted({c.run_id for c in anchored} - set(run_ids)):
+            print(f"FAIL  {run_id}  anchored but missing from the database")
+            status = 2
     if not run_ids:
         print("no runs found", file=sys.stderr)
-        return 1
-    status = 0
+        store.close()
+        return status or 1
     for run_id in run_ids:
         try:
             records = store.records(run_id)
-            head = verify_records(
-                records,
-                key=key,
-                expect_head=args.expect_head,
-                require_sealed=args.require_sealed,
-            )
+            if anchored is None:
+                head = verify_records(
+                    records,
+                    key=key,
+                    expect_head=args.expect_head,
+                    require_sealed=args.require_sealed,
+                )
+                anchoring = ""
+            else:
+                report = verify_with_anchors(
+                    records,
+                    anchored,
+                    public_keys=public_keys,
+                    key=key,
+                    expect_head=args.expect_head,
+                    require_sealed=args.require_sealed,
+                )
+                head, anchoring = report.head, f"  {report.label()}"
             provenance = run_provenance(records).label()  # ADR 0008
-            print(f"OK    {run_id}  {len(records)} records  head {head[:16]}  {provenance}")
+            print(
+                f"OK    {run_id}  {len(records)} records  head {head[:16]}  {provenance}{anchoring}"
+            )
         except AuditIntegrityError as exc:
             print(f"FAIL  {run_id}  {exc}")
             status = 2
@@ -119,6 +187,83 @@ def main(argv: Sequence[str] | None = None) -> int:
             status = 2
     store.close()
     return status
+
+
+def _load_anchors(
+    args: argparse.Namespace,
+) -> int | tuple[list[CheckpointKey] | None, list[Checkpoint] | None]:
+    """Public keys and anchored checkpoints for `audit verify`, or an exit status."""
+    public_keys: list[CheckpointKey] | None = None
+    if args.public_key:
+        try:
+            public_keys = [CheckpointKey.from_bytes(Path(p).read_bytes()) for p in args.public_key]
+        except (SigningUnavailable, AnchorError, OSError) as exc:
+            print(f"--public-key: {exc}", file=sys.stderr)
+            return 1
+    if not args.anchors:
+        return public_keys, None
+    anchored: list[Checkpoint] = []
+    for path in args.anchors:
+        if not Path(path).exists():
+            print(f"--anchors: {path} does not exist", file=sys.stderr)
+            return 1
+        try:
+            anchored.extend(open_anchor_sink(path).checkpoints(args.run))
+        except AnchorError as exc:  # unreadable anchors are a failure, never "no anchors"
+            print(f"FAIL  anchors  {exc}")
+            return 2
+    return public_keys, anchored
+
+
+def _audit_anchor(args: argparse.Namespace) -> int:
+    signer = None
+    if args.signing_key:
+        try:
+            signer = Ed25519Signer.from_bytes(Path(args.signing_key).read_bytes())
+        except (SigningUnavailable, AnchorError, OSError) as exc:
+            print(f"--signing-key: {exc}", file=sys.stderr)
+            return 1
+    store = AnchoredAuditStore(
+        SqliteAuditStore(args.db), open_anchor_sink(args.anchors), signer=signer
+    )
+    run_ids = [args.run] if args.run else store.run_ids()
+    status = 0 if run_ids else 1
+    for run_id in run_ids:
+        try:
+            records = store.records(run_id)
+            verify_records(records)  # never anchor a chain that does not verify
+            cp = store.checkpoint_now(run_id)
+            print(f"ANCHORED  {run_id}  seq {cp.seq}  head {cp.head[:16]}  {cp.alg}")
+        except Exception as exc:
+            print(
+                f"FAIL  {run_id}  {exc if isinstance(exc, MagisterError) else type(exc).__name__}"
+            )
+            status = 2
+    store.close()
+    return status
+
+
+def _audit_keygen(args: argparse.Namespace) -> int:
+    try:
+        signer = Ed25519Signer.generate()
+    except SigningUnavailable as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    for path in (args.private, args.public):
+        if Path(path).exists():
+            print(f"refusing to overwrite {path}", file=sys.stderr)
+            return 1
+    try:
+        with open(args.private, "xb") as fh:
+            os.chmod(args.private, 0o600)
+            fh.write(signer.private_key_pem())
+        with open(args.public, "xb") as fh:
+            fh.write(signer.public_key_pem())
+    except FileExistsError as exc:
+        print(f"refusing to overwrite {exc.filename}", file=sys.stderr)
+        return 1
+    print(f"key id {signer.key_id}: keep {args.private} secret, publish {args.public}")
+    return 0
 
 
 def _models(args: argparse.Namespace) -> int:

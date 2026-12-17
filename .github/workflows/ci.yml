@@ -39,6 +39,13 @@ jobs:
           (magister models --models "$RUNNER_TEMP/m.yaml" check 2>&1 || true) | grep -q "magister\[live\]"
           printf 'principals:\n  - {id: x, role: manager, token_sha256: "%s"}\n' "$(printf 'a%.0s' $(seq 64))" > "$RUNNER_TEMP/s.yaml"
           (magister serve --config "$RUNNER_TEMP/s.yaml" 2>&1 || true) | grep -q "magister\[server\]"
+      - name: Signing extra (ADR 0022) - refused without it, then tested with it
+        run: |
+          ! python -c "import cryptography"
+          (magister audit keygen --private "$RUNNER_TEMP/k.pem" --public "$RUNNER_TEMP/k.pub" 2>&1 || true) | grep -q "magister\[signing\]"
+          python -m pip install -e '.[signing]'
+          pytest tests/test_anchoring.py --no-cov
+          mypy src/magister/anchoring.py tests/test_anchoring.py
       - name: Data pack type check
         working-directory: packs/data
         run: mypy

@@ -50,7 +50,9 @@ Status legend: [ ] todo · [~] in progress · [x] done
 - [ ] MCP tool support
 - [ ] Waivers (architect-signed, time-limited gate skips), Ed25519 signing of chain heads
 - [ ] Postgres audit store, payload retention and redaction
-- [ ] Out-of-process handlers (sandbox), authenticated identities, external head anchoring, persistent Andon state
+- [ ] Out-of-process handlers (sandbox), authenticated identities, persistent Andon state
+- [ ] External head anchoring: signed checkpoints, `AnchorSink` (file and directory), `audit verify --anchors --public-key`
+  (ADR 0022, Proposed, in review); next: S3 Object Lock / Azure immutable blob sink, Control Room wiring, key revocation
 - [ ] Gate timeouts and error-rate Andon triggers
 - [x] Data pack: ingest, profile, transform, test, catalogue (`packs/data`, `magister-data`)
 - [~] Simulator: simulated LLM, personas (careful/hasty/absent), cost-spike chaos (`--chaos`);
