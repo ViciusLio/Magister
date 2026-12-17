@@ -37,6 +37,14 @@ AI output from a station that no gate reviews is `released` and **can feed read-
 7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
 8. **SDLC pack: running checks on model-written code is not sandboxed** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). See below.
 9. **Some guarantees depend on the platform.** Linux and macOS are supported. On Windows the SDLC pack's checks refuse to run (they need POSIX process groups and rlimits) and the spend ledger does not recover reservations after a crash (they stay counted, so it over-counts, never under-counts). See [Supported platforms](getting-started.md#supported-platforms).
+10. **In demo mode separation of duties is by honour only.** `magister serve --demo
+    --demo-tokens FILE` shows every demo person's token on the page to anyone on the same
+    machine, so one presenter can act as anyone. The engine still checks every decision, but
+    nothing stops the presenter from pasting another person's token. Every run started on a
+    `--demo` server therefore carries `demo: true` in its `run.started` record (inside the hash
+    chain) and is shown as a "DEMO run" everywhere: it is a demonstration, never evidence of who
+    approved. Its chain still says `people_simulated: false`, because real people clicked
+    ([ADR 0020](adr/0020-control-room-visual-views.md), decisions 11-14, Accepted).
 
 ## SDLC pack (`magister-sdlc`)
 

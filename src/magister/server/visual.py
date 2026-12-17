@@ -119,11 +119,26 @@ def _summary(room: ControlRoom, run_id: str, records: list[AuditRecord]) -> RunS
     return room._history_summary(run_id, records)
 
 
+def withhold_free_text(summary: RunSummary) -> RunSummary:
+    """A run summary for a reader who may not read free text (agent and system tokens): the
+    Andon reason and the end reason, which can repeat it or an error message, are withheld
+    (ADR 0020, decision 5, confirmed by the Architect on 2026-12-17)."""
+    andon = summary.andon
+    return summary.model_copy(
+        update={
+            "andon": andon.model_copy(update={"reason": ""}) if andon is not None else None,
+            "end_reason": None,
+        }
+    )
+
+
 def story_for(room: ControlRoom, run_id: str, *, lang: str, detail: bool) -> RunStory:
     if room.is_control(run_id):
         raise NotFound(f"'{run_id}' is the engine's control chain, not a run")
     records = _records(room, run_id)
     summary = _summary(room, run_id, records)
+    if not detail:
+        summary = withhold_free_text(summary)
     if summary.status == "unreadable":  # nothing read from a chain that does not verify
         records = []
     return build_story(
@@ -186,7 +201,7 @@ class CostInsights:
 
 
 # -------------------------------------------------------------------- builders
-def overview(room: ControlRoom, now: datetime | None = None) -> Overview:
+def overview(room: ControlRoom, now: datetime | None = None, *, detail: bool = True) -> Overview:
     now = now or datetime.now(timezone.utc)
     summaries = room.summaries()
     counts: dict[str, int] = {}
@@ -246,10 +261,13 @@ def overview(room: ControlRoom, now: datetime | None = None) -> Overview:
             model_provider=s.model_provider,
             model_name=s.model_name,
             verify=room.verify(s.id) if i < VERIFY_NEWEST else None,
+            demo=s.demo,
         )
         for i, s in enumerate(summaries)
     ]
     andon = room.global_andon()
+    if andon is not None and not detail:  # agents never see Andon reasons
+        andon = andon.model_copy(update={"reason": ""})
     return Overview(
         lines=list(room.lines),
         line_titles=[spec.title for spec in room.lines.values()],
@@ -298,8 +316,10 @@ def audit_view(
     offset = max(0, offset)
     page = selected[offset : offset + max(1, min(limit, MAX_AUDIT_PAGE))]
     following = offset + len(page)
+    first = records[0] if records and records[0].type == "run.started" else None
     return AuditView(
         run_id=run_id,
+        demo=first is not None and first.data.get("demo") is True,
         verify=verify,
         payloads_visible=detail,
         types=sorted({r.type for r in records}),
@@ -346,6 +366,7 @@ def costs_view(room: ControlRoom, run_id: str | None) -> CostsView:
                 model_simulated=s.model_simulated,
                 cost_usd=s.cost_usd,
                 budget_usd=s.budget_usd,
+                demo=s.demo,
                 **insights.run(records),
             )
         )
@@ -562,7 +583,7 @@ def visual_router() -> APIRouter:
     def get_overview(ctx: Auth, request: Request) -> Overview:
         """Lines, runs by status, gates waiting (with age), Andon, spend today, verification
         and provenance of the newest runs."""
-        return overview(_state(request).room)
+        return overview(_state(request).room, detail=may_read_payloads(ctx.principal))
 
     @api.get("/runs/{run_id}/story")
     def get_story(run_id: RunId, ctx: Auth, request: Request, lang: Lang = "en") -> RunStory:

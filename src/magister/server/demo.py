@@ -92,6 +92,9 @@ def enable_demo(app: FastAPI, mode: DemoMode) -> None:
         personas=sorted(mode.tokens) if mode.tokens else [],
     )
     app.state.magister_demo = mode
+    # Every run started from now on carries `demo: true` in its run.started record and state:
+    # a demonstration, never evidence of separation of duties (Architect, 2026-12-17).
+    state.room.demo = True
     log.warning("DEMO MODE: not for real use%s", " (tokens shown)" if mode.tokens else "")
 
 

@@ -53,6 +53,13 @@ def _coach(server: Server, run_id: str, who: str, lang: str = "en") -> dict[str,
     return body
 
 
+def _story(server: Server, run_id: str, who: str) -> dict[str, Any]:
+    res = server.client.get(f"{V}/runs/{run_id}/story", headers=bearer(who))
+    assert res.status_code == 200, res.text
+    body: dict[str, Any] = res.json()
+    return body
+
+
 def _texts(coach: dict[str, Any], kind: str | None = None) -> str:
     return "\n".join(i["text"] for i in coach["items"] if kind is None or i["kind"] == kind)
 
@@ -477,6 +484,53 @@ def test_demo_mode_is_recorded_and_lists_people_only_on_loopback(server: Server)
     assert len(started) == 1 and started[0].data["tokens_shown"] is True
     assert TOKENS["vera"] not in json.dumps([r.data for r in records])  # never the token
     verify_records(records, key=AUDIT_KEY)
+
+
+def test_every_run_on_a_demo_server_is_marked_demo_in_every_view(server: Server) -> None:
+    """The Architect's decision of 2026-12-17: demo runs never look like real evidence of
+    separation of duties. The mark is in the chain (run.started) and in every view."""
+    before = server.start()["id"]  # started before demo mode: not marked, bytes unchanged
+    app: Any = server.client.app
+    enable_demo(app, DemoMode(port=8000))
+    started = server.start(who="marco")
+    rid = started["id"]
+    assert started["demo"] is True
+    first = server.store.records(rid)[0]
+    assert first.type == "run.started" and first.data["demo"] is True
+    assert "demo" not in server.store.records(before)[0].data
+    verify_records(server.store.records(rid), key=AUDIT_KEY)
+    who = bearer("anna")
+    runs = {r["id"]: r for r in server.client.get("/api/v1/runs", headers=who).json()}
+    assert runs[rid]["demo"] is True and runs[before]["demo"] is False
+    assert server.client.get(f"/api/v1/runs/{rid}", headers=who).json()["demo"] is True
+    gates = server.client.get("/api/v1/gates", headers=who).json()
+    assert {g["run_id"]: g["demo"] for g in gates} == {before: False, rid: True}
+    assert _story(server, rid, "anna")["run"]["demo"] is True
+    assert server.client.get(f"{V}/runs/{rid}/audit", headers=who).json()["demo"] is True
+    assert server.client.get(f"{V}/runs/{before}/audit", headers=who).json()["demo"] is False
+    costs = {
+        r["run_id"]: r["demo"] for r in server.client.get(f"{V}/costs", headers=who).json()["runs"]
+    }
+    assert costs == {before: False, rid: True}
+    rows = server.client.get(f"{V}/overview", headers=who).json()["verification"]
+    assert {v["run_id"]: v["demo"] for v in rows} == {before: False, rid: True}
+    compare = server.client.get(f"{V}/compare?a={rid}&b={before}", headers=who).json()
+    assert compare["a"]["run"]["demo"] is True and compare["b"]["run"]["demo"] is False
+    assert "DEMO run" in server.client.get(f"{V}/runs/{rid}/report", headers=who).text
+    assert "DEMO run" not in server.client.get(f"{V}/runs/{before}/report", headers=who).text
+    # Agents see the mark too: it is structure, not free text.
+    assert _story(server, rid, "bot")["run"]["demo"] is True
+
+
+def test_a_demo_run_read_back_from_the_chain_keeps_its_mark(
+    server: Server, make_server: Any
+) -> None:
+    app: Any = server.client.app
+    enable_demo(app, DemoMode())
+    rid = server.start(who="marco")["id"]
+    again = make_server(db=server.db)  # a new process: only the persisted chain is left
+    summary = again.client.get(f"/api/v1/runs/{rid}", headers=bearer("anna")).json()
+    assert summary["live"] is False and summary["demo"] is True
 
 
 def test_demo_personas_are_read_only(server: Server) -> None:

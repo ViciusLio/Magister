@@ -482,12 +482,12 @@ rimasti nel testo. Approvare senza correggerli non supera il controllo determini
 del motore resta sotto "Dettaglio tecnico".
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
-cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per i pack ancora in
+cosa si sta costruendo in questa beta, cosa è pianificato. Il PM pack (stato settimanale
+basato su un export in stile Jira) è su `main`: `magister demo pm`. Spazi per i pack ancora in
 costruzione:
 
-> **Spazio: SDD pack** (`feat/sdd-pack`, Codespace). **Spazio: HR pack** (`feat/hr-pack`, solo
-> proposte, dati sintetici). **Spazio: PM pack** (`feat/pm-pack`, stato settimanale e registro
-> RAID). Usa solo quelli già su `main` il giorno della demo.
+> **Spazio: SDD pack** (#21, Codespace). **Spazio: HR pack** (#25, solo proposte, dati
+> sintetici). Usa solo quelli già su `main` il giorno della demo.
 
 **Di'** (da [Garanzie](guarantees.md)):
 
@@ -499,7 +499,7 @@ costruzione:
   catene di audit restano). Token statici; niente SSO; niente TLS proprio.
 - Gli adapter per i modelli reali sono stati provati contro un server finto; ogni provider è non
   verificato finché `magister models check` non passa con la tua chiave.
-- Pre-alpha. La [pagina sull'AI Act](ai-act.md) collega funzioni e obblighi; non è consulenza
+- Beta. La [pagina sull'AI Act](ai-act.md) collega funzioni e obblighi; non è consulenza
   legale, e questi casi d'uso non sono stati valutati rispetto al regolamento.
 
 ## Se qualcosa non va

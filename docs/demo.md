@@ -462,11 +462,11 @@ left in the text. Approving without fixing them does not get past the determinis
 The engine's own text stays under "Technical detail".
 
 **Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
-built in this beta, what is planned. Slots for packs still in progress:
+built in this beta, what is planned. The PM pack (weekly status grounded in a Jira-like
+export) is on `main`: `magister demo pm`. Slots for packs still in progress:
 
-> **Slot: SDD pack** (`feat/sdd-pack`, Codespace). **Slot: HR pack** (`feat/hr-pack`,
-> propose-only, synthetic data). **Slot: PM pack** (`feat/pm-pack`, weekly status and RAID
-> log). Use only those merged on `main` on the day.
+> **Slot: SDD pack** (#21, Codespace). **Slot: HR pack** (#25, propose-only, synthetic data).
+> Use only those merged on `main` on the day.
 
 **Say** (from [Guarantees](guarantees.md)):
 
@@ -477,7 +477,7 @@ built in this beta, what is planned. Slots for packs still in progress:
   chains stay). Static tokens; no SSO; no TLS of its own.
 - The live adapters were tested against a fake server; each provider is unverified until
   `magister models check` passes with your key.
-- Pre-alpha. The [AI Act page](ai-act.md) maps features to obligations; it is not legal advice,
+- Beta. The [AI Act page](ai-act.md) maps features to obligations; it is not legal advice,
   and these use cases have not been assessed under the Act.
 
 ## If something fails

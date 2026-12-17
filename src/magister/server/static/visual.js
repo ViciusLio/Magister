@@ -174,7 +174,15 @@
     return chip((STATUS_ICON[status] || "•") + " " + statusText(status), STATUS_KIND[status] || "");
   }
   // ADR 0008: say what was simulated, always in words.
+  function demoChip(o) {
+    return o && o.demo ? chip("🎭 " + t("demo_run"), "demo") : null;
+  }
   function provenanceChips(o) {
+    const demo = demoChip(o);
+    if (demo) return [demo, provenanceChipsOnly(o)];
+    return provenanceChipsOnly(o);
+  }
+  function provenanceChipsOnly(o) {
     if (o.provenance_declared === false) {
       return [chip("⚠ " + t("prov_flag_only"), "warn"), o.model_simulated ? chip("◇ " + t("model_sim"), "sim") : chip("◆ " + t("model_live"), "warn")];
     }
@@ -626,6 +634,7 @@
     const v = a.verify;
     const verify = h("section", { class: "card verify-card verify-" + (v.ok ? "ok" : "bad") },
       h("h2", null, t("verify_title")),
+      a.demo ? h("p", { class: "chips" }, demoChip(a), " ", t("demo_run_t")) : null,
       h("p", { class: v.ok ? "ok-text big-verdict" : "error big-verdict" }, v.ok ? "✔ " + t("verify_ok") : "✖ " + t("verify_fail")),
       v.error ? alertBox(v.error) : null,
       h("dl", { class: "kv" },
@@ -708,7 +717,7 @@
     const rows = (items) => items.map((i) => ({ label: i.key, value: i.cost_usd, display: money(i.cost_usd) + " · " + tf("n_calls", { n: i.calls }) }));
     const runRows = runs.map((r) => h("tr", null,
       h("td", null, link(["costs", r.run_id], h("span", { class: "mono" }, r.run_id)), h("br"), h("span", { class: "muted small" }, r.line_title)),
-      h("td", null, statusChip(r.status), " ", r.model_simulated ? chip("◇ " + t("model_sim"), "sim") : chip("◆ " + t("model_live"), "warn")),
+      h("td", null, statusChip(r.status), " ", demoChip(r), " ", r.model_simulated ? chip("◇ " + t("model_sim"), "sim") : chip("◆ " + t("model_live"), "warn")),
       h("td", { class: "num" }, money(r.cost_usd)),
       h("td", { class: "num" }, r.budget_usd ? money(r.budget_usd) + " (" + Math.round((r.cost_usd / r.budget_usd) * 100) + "%)" : "–"),
       c.finops ? [h("td", { class: "num" }, r.first_pass_rate === null ? "–" : Math.round(r.first_pass_rate * 100) + "%"),

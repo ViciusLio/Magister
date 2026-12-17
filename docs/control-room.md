@@ -218,7 +218,7 @@ action to the engine, which decides.
 ## Visual views (`/visual`, read only)
 
 A second page, linked from the tabs as **Guided demo ↗**, shows what the engine recorded as
-pictures and plain sentences ([ADR 0020](adr/0020-control-room-visual-views.md), Proposed). It
+pictures and plain sentences ([ADR 0020](adr/0020-control-room-visual-views.md), Accepted). It
 uses the same sign-in (the session cookie is shared; a token works too), the same language and
 theme settings, and never changes a run: decisions and the Andon stay on the main page.
 
@@ -318,11 +318,16 @@ For people who are not developers. Three parts, all read only
 | Demo people panel (names, roles, permissions) | no | yes | yes |
 | Tokens in the panel | no | no | only tokens whose digest is in the config, people only |
 | `demo.started` in the engine's control chain | no | yes | yes (says tokens are shown, never the tokens) |
+| Runs marked "DEMO run" (`demo: true` in `run.started`, in every view and the report) | no | yes | yes |
 
 The server refuses `--demo` with a non-loopback bind, `--allow-remote` or a public origin. The
 panel answers only a signed-in person whose browser is on the same machine
 (`GET /api/v1/visual/demo/personas`, `Cache-Control: no-store`). It adds **no way to act as
 someone else**: open `http://localhost:PORT` in a private window and paste that person's token.
+
+A run started on a `--demo` server is a demonstration, never evidence of separation of duties:
+the mark is inside its hash chain and stays after a restart. Agent and system tokens never see
+Andon reasons, in the visual views or in the Control Room API (ADR 0020, decision 12).
 
 ```bash
 curl -s -H "$H" "$B/visual/usecases?lang=it"

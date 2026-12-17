@@ -64,6 +64,7 @@ from .models import (
     VerifyOut,
     VerifyPage,
 )
+from .readers import andon_state_for, detail_for, summary_for
 from .room import (
     Busy,
     ConfirmationRequired,
@@ -307,7 +308,7 @@ def _api_router() -> APIRouter:
     # ------------------------------------------------------------------- runs
     @api.get("/runs", tags=["runs"])
     def runs(ctx: Auth, request: Request) -> list[RunSummary]:
-        return _state(request).room.summaries()
+        return [summary_for(ctx.principal, s) for s in _state(request).room.summaries()]
 
     @api.post("/runs", tags=["runs"], status_code=201)
     def start_run(body: StartRunIn, ctx: Auth, request: Request) -> RunSummary:
@@ -336,7 +337,8 @@ def _api_router() -> APIRouter:
         """One page of the timeline, oldest first; `types` filters by record type prefixes,
         comma-separated (`gate.,andon.`)."""
         prefixes = tuple(t for t in types.split(",") if t)
-        return _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+        detail = _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+        return detail_for(ctx.principal, detail)
 
     # ------------------------------------------------------------------ gates
     @api.get("/gates", tags=["gates"])
@@ -389,7 +391,7 @@ def _api_router() -> APIRouter:
 
     @api.get("/andon", tags=["andon"])
     def andon(ctx: Auth, request: Request) -> AndonStateOut:
-        return andon_state(_state(request).room)
+        return andon_state_for(ctx.principal, andon_state(_state(request).room))
 
     @api.post("/andon", tags=["andon"])
     def pull_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:

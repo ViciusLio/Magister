@@ -1,12 +1,10 @@
 # ADR 0020 — Control Room visual views (read-only showcase)
 
-- Status: **Proposed** (2026-12-17). Needs the Architect's approval and a second-model review
-  (it adds a read rule to the Control Room).
+- Status: **Accepted** (2026-12-17) by the Architect, after a second-model review (Sonnet, on
+  head 4288a5c), with the decisions recorded in "Architect's decisions (2026-12-17)" below.
+  Proposed the same day.
 - Date: 2026-12-17
 - Depends on: ADR 0006 (Control Room), ADR 0008 (provenance), ADR 0010 (live lines)
-- **For the Architect**: decision 11 (demo mode) shows demo tokens in a page. It is opt-in,
-  loopback-only and recorded, and adds no way to act without a token, but it is a new way for a
-  token to be displayed, so it needs an explicit yes.
 
 ## Context
 The Control Room is a working console: queues, forms, timelines of raw records. To show how
@@ -90,6 +88,30 @@ the views alone ("you can't understand anything; the demo must be guided"). So:
       engine's control chain at start. The tokens never go into the record.
     - `GET /api/v1/visual/demo` (no sign-in) returns only whether demo mode is on, for the
       banner.
+
+### Architect's decisions (2026-12-17)
+The second-model review found that agent and system tokens received Andon reasons through
+`/visual/overview` (`global_andon.reason`) and `/visual/runs/{id}/story` (`run.andon.reason`),
+against decision 5. The Architect decided:
+
+12. **Agents never see Andon reasons.** Not in the visual views, and not in the Control Room
+    API either (`GET /api/v1/runs`, `/api/v1/runs/{id}`, `/api/v1/andon`, which gave them
+    before this decision). For agent and system tokens the Andon reason and a run's end reason
+    (which can repeat it or an error message) are returned empty, and the `reason` field is
+    left out of `andon.*`, `run.halted`, `run.resumed` and `run.ended` records in a run's
+    timeline. The structure stays: that a run stopped, by whom, automatically or not, and when.
+    One place decides it (`server/readers.py`); `tests/server/test_andon_reasons.py` and
+    `test_visual_api.py` check every endpoint for every role. This narrows ADR 0006 open
+    question 2 for Andon reasons only; other payloads in the v1 timeline are unchanged.
+13. **Demo tokens may be shown in the page**, only with `--demo` on loopback, as decision 11
+    describes.
+14. **Every run started on a `--demo` server is marked `demo: true`**, so a demonstration never
+    reads as real evidence of separation of duties: `Engine.start(..., demo=True)` writes
+    `demo: true` into the run's `run.started` record (inside the hash chain, so the mark cannot
+    be removed without breaking verification) and keeps it on the run's state; `RunSummary`,
+    the gate queue, the visual views (story, overview, audit, costs, compare) and the HTML
+    report show a "DEMO run" mark. A chain read back after a restart keeps it. Runs started
+    without `--demo` are unchanged, byte for byte.
 
 ## Consequences
 - A demo can be run from one screen (presenter mode: large type, high contrast, the current

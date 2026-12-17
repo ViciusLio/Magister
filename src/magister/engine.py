@@ -138,6 +138,9 @@ class Run:
     # declared by the caller. The record flag `simulated` is true only when both are.
     model_simulated: bool = False
     people_simulated: bool = False
+    # Started on a server in demo mode (`magister serve --demo`): a demonstration, never
+    # evidence of separation of duties (the Architect's decision of 2026-12-17, ADR 0020).
+    demo: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
@@ -648,6 +651,7 @@ class Engine:
         llm: LLMAdapter | None = None,
         simulated: bool | None = None,
         people_simulated: bool | None = None,
+        demo: bool = False,
     ) -> Run:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
         replace the engine's own for this run only, so one engine (one directory, one global
@@ -700,6 +704,7 @@ class Engine:
             llm=llm,
             model_simulated=model_simulated,
             people_simulated=people_simulated,
+            demo=demo,
         )
         # Written only when the flag is false, so full rehearsals keep their exact bytes.
         provenance = (
@@ -717,6 +722,8 @@ class Engine:
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
             **provenance,
+            # Written only for a demo run, so every other chain keeps its exact bytes.
+            **({"demo": True} if demo else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)

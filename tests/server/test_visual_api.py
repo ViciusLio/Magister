@@ -378,3 +378,80 @@ def test_tokens_are_never_in_visual_responses(server: Server) -> None:
     for path in (f"{V}/overview", f"{V}/runs/{rid}/story", f"{V}/runs/{rid}/audit", f"{V}/costs"):
         text = server.client.get(path, headers=bearer("anna")).text
         assert not any(token in text for token in TOKENS.values())
+
+
+# ------------------------------------------- Andon reasons (Architect, 2026-12-17)
+RUN_REASON = "RUN-ANDON-REASON-supplier-called"
+GLOBAL_REASON = "GLOBAL-ANDON-REASON-fire-drill"
+
+
+def _andon_everywhere(server: Server) -> tuple[str, str, str]:
+    """A run stopped by hand, a run stopped by its budget, and the global Andon pulled."""
+    stopped = server.start()["id"]
+    res = server.client.post(
+        f"/api/v1/runs/{stopped}/andon",
+        json={"reason": RUN_REASON, "confirm": True},
+        headers=bearer("marco"),
+    )
+    assert res.status_code == 200, res.text
+    budget = server.start(line="pricey")["id"]
+    other = server.start()["id"]
+    res = server.client.post(
+        "/api/v1/andon", json={"reason": GLOBAL_REASON, "confirm": True}, headers=bearer("marco")
+    )
+    assert res.status_code == 200, res.text
+    return stopped, budget, other
+
+
+def _visual_paths(stopped: str, budget: str, other: str) -> list[str]:
+    paths = [f"{V}/overview", f"{V}/usecases", f"{V}/scenarios", f"{V}/costs"]
+    for rid in (stopped, budget, other):
+        paths += [
+            f"{V}/runs/{rid}/story",
+            f"{V}/runs/{rid}/story?lang=it",
+            f"{V}/runs/{rid}/audit",
+            f"{V}/runs/{rid}/report",
+            f"{V}/runs/{rid}/coach",
+            f"{V}/runs/{rid}/coach?lang=it",
+            f"{V}/costs?run={rid}",
+            f"{V}/scenarios?run={rid}",
+        ]
+    paths += [f"{V}/compare?a={stopped}&b={other}", f"{V}/compare?a={budget}&b={stopped}"]
+    return paths
+
+
+@pytest.mark.parametrize("who", ["bot", "ci"])
+def test_agents_never_see_andon_reasons_on_any_visual_endpoint(server: Server, who: str) -> None:
+    stopped, budget, other = _andon_everywhere(server)
+    # What the engine wrote for the budget stop, so no form of it may reach an agent either.
+    budget_reasons = {
+        r["data"]["reason"]
+        for r in server.records(budget)
+        if r["type"] in ("andon.pulled", "run.halted")
+        and isinstance(r.get("data"), dict)
+        and r["data"].get("reason")
+    }
+    for path in _visual_paths(stopped, budget, other):
+        res = server.client.get(path, headers=bearer(who))
+        assert res.status_code in (200, 404), (path, res.status_code)
+        assert RUN_REASON not in res.text, path
+        assert GLOBAL_REASON not in res.text, path
+    story = _story(server, stopped, who)
+    assert story["run"]["andon"] is not None and story["run"]["andon"]["reason"] == ""
+    assert story["run"]["end_reason"] is None
+    overview = server.client.get(f"{V}/overview", headers=bearer(who)).json()
+    assert overview["global_andon"] is not None and overview["global_andon"]["reason"] == ""
+    assert stopped in overview["runs_stopped"]  # the structure stays: who and that it stopped
+    assert budget_reasons  # the budget stop wrote a reason; the story keeps it from agents
+    budget_story = server.client.get(f"{V}/runs/{budget}/story", headers=bearer(who)).json()
+    assert budget_story["run"]["andon"] is None or budget_story["run"]["andon"]["reason"] == ""
+
+
+@pytest.mark.parametrize("who", ["anna", "vera", "hugo", "marco"])
+def test_people_still_read_andon_reasons(server: Server, who: str) -> None:
+    stopped, _budget, _other = _andon_everywhere(server)
+    overview = server.client.get(f"{V}/overview", headers=bearer(who)).json()
+    assert overview["global_andon"]["reason"] == GLOBAL_REASON
+    story = _story(server, stopped, who)
+    assert story["run"]["andon"]["reason"] == RUN_REASON
+    assert any(RUN_REASON in n["text"] for n in story["narration"])

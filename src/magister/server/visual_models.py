@@ -106,6 +106,7 @@ class RunVerification(BaseModel):
     model_provider: str | None
     model_name: str | None
     verify: VerifyOut | None  # None: not verified on this page (older than the newest N)
+    demo: bool = False
 
 
 class Overview(BaseModel):
@@ -148,6 +149,7 @@ class AuditView(BaseModel):
     offset: int
     next_offset: int | None
     entries: list[AuditEntry]
+    demo: bool = False  # the run started on a server in demo mode
 
 
 class CostItem(BaseModel):
@@ -164,6 +166,7 @@ class RunCost(BaseModel):
     model_simulated: bool
     cost_usd: float
     budget_usd: float | None
+    demo: bool = False
     # Present only with the FinOps module (PR #23): None otherwise.
     first_pass_rate: float | None = None
     rework_usd: float | None = None

@@ -122,6 +122,11 @@
   }
   // ADR 0008: say what was simulated. `simulated` alone means a full rehearsal.
   function provenanceChips(o) {
+    // A run started on a --demo server: a demonstration, never evidence (ADR 0020).
+    const demo = o && o.demo ? chip("🎭 " + t("demo_run"), "demo") : null;
+    return demo ? [demo, provenanceOnly(o)] : provenanceOnly(o);
+  }
+  function provenanceOnly(o) {
     // A chain that does not state its provenance may have had real people: never a rehearsal.
     if (o.provenance_declared === false) {
       return [chip(t("prov_flag_only"), "warn"), o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn")];

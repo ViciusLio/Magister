@@ -9,9 +9,12 @@ installing one is `pip install` and nothing else.
 | Pack | Status | What it does |
 |---|---|---|
 | `magister-data` | available | Retail sales consolidation: ingest, profile, propose rules, transform, reconcile, test, inspect, catalogue, with human gates |
+| `magister-spec` | available | Change request to approved specification: clarifying questions, numbered requirements, Given/When/Then criteria, a deterministic consistency check that refuses to publish an incomplete spec, with human gates at each step |
+| `magister-pm` | available (ADR 0018) | Weekly project status grounded in a Jira-like export: a report and a RAID log, a grounding check against the export, a person approves before anything is sent |
+| SDD | in review (#21) | Spec-driven development, arriving with its pull request |
+| HR | in review (#25) | Job brief, screening, shortlist, interview kit; propose-only, a person decides. High risk under the AI Act, so its mapping ships with it |
 | `magister-sdlc` | proposed (ADR 0011) | Change request to pull request: spec, patch, checks run in a separate process on a throw-away copy and judged by the engine, exact PR reviewed at release, PR refused unless checks pass and the allowed files and the check file are unchanged (other files are not bound). Simulated model only: the check is not an isolation boundary. Next: out-of-process sandbox first; only then MCP tools with real credentials, live models and a hosted line |
 | Commercial | planned | Request, quote, margin check, contract draft; a person approves discounts and terms before anything is sent |
-| HR | planned | Job brief, screening, shortlist, interview kit; propose-only, a person decides. High risk under the AI Act, so its mapping ships with it |
 
 ## The data pack in one picture
 

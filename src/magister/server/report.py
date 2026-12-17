@@ -26,6 +26,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "no_budget": "no budget",
         "provenance": "Provenance",
         "model_sim": "simulated model",
+        "demo_run": "DEMO run (magister serve --demo): a demonstration, not evidence of who "
+        "approved",
         "model_live": "real model",
         "people_real": "real people decided at the gates",
         "people_sim": "simulated people",
@@ -85,6 +87,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "no_budget": "senza budget",
         "provenance": "Provenienza",
         "model_sim": "modello simulato",
+        "demo_run": "Esecuzione DEMO (magister serve --demo): una dimostrazione, non una prova "
+        "di chi ha approvato",
         "model_live": "modello reale",
         "people_real": "persone reali hanno deciso ai gate",
         "people_sim": "persone simulate",
@@ -228,6 +232,8 @@ def render_report(story: RunStory, verify: VerifyOut, *, lang: str = "en") -> st
         )
         people = t["people_sim"] if run.people_simulated else t["people_real"]
         provenance = f"{model}; {people}"
+    if run.demo:
+        provenance = f"{t['demo_run']}. {provenance}"
     budget = f"{money(run.budget_usd, lang)} {t['budget']}" if run.budget_usd else t["no_budget"]
     verdict = (
         f'<p class="ok">✔ {e(t["verify_ok"])}</p>'
