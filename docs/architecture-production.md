@@ -1,0 +1,241 @@
+# Target production architecture
+
+*Italiano: [architecture-production.it.md](architecture-production.it.md)*
+
+Status: target, not built. Written 2026-12-17 against `main` at `1234e8f`. The principle comes
+from the owner: **the beta runs on home-made pieces** (SQLite, environment variables, the
+Codespace container of the demo), **production already has in its architecture every service we
+know it will need**. This page names those services and the Magister interface each one plugs
+into. It also says plainly where that interface does not exist yet.
+
+Related: [production readiness](production-readiness.md) (the checklist with acceptance
+criteria) and [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed; rule 7
+defines when an interface counts as swappable). How a run flows inside the engine is in
+[architecture](architecture.md).
+
+## Diagram
+
+```mermaid
+flowchart LR
+  subgraph people["People"]
+    browser["Validators, managers, architects<br/>(browser)"]
+  end
+  subgraph edge["Edge"]
+    proxy["TLS proxy / ingress"]
+    idp["Identity provider<br/>(OIDC)"]
+  end
+  subgraph cluster["Kubernetes (Helm chart, signed image)"]
+    room["Control Room replicas<br/>magister serve"]
+    workers["Station workers"]
+    jobs["Check jobs<br/>(one container per run,<br/>no network, no secrets)"]
+    otelcol["OpenTelemetry collector"]
+  end
+  subgraph data["Managed services"]
+    pg[("Postgres<br/>audit, run state, ledger,<br/>sessions")]
+    vault["Secret manager<br/>(provider keys, audit key)"]
+    kms["Signing key<br/>(KMS / HSM)"]
+    worm[("Immutable storage<br/>anchored chain heads")]
+    obs["Traces, metrics, logs<br/>backend"]
+  end
+  subgraph outside["External systems"]
+    llm["Model providers"]
+    mcp["MCP servers<br/>(Git host, issue tracker, ...)"]
+  end
+  browser --> proxy --> room
+  room -. login .-> idp
+  room --> pg
+  workers --> pg
+  room --> workers
+  workers --> jobs
+  workers --> llm
+  workers --> mcp
+  room -. keys .-> vault
+  workers -. keys .-> vault
+  workers -. sign heads .-> kms
+  workers -. anchor heads .-> worm
+  room --> otelcol
+  workers --> otelcol
+  otelcol --> obs
+```
+
+Nothing in this diagram runs today except `magister serve` (as one process), the model provider
+adapters and, in the demo, an OpenTelemetry collector with Jaeger (`deploy/compose.yaml`).
+
+## How to read the status
+
+- **ready**: a Protocol (or an open standard) exists, and at least two implementations pass one
+  contract suite that runs against every implementation, or one implementation plus a
+  conformance fake that is not the reference implementation (ADR 0019, rule 7).
+- **partial**: there is a seam in the code (a Protocol, a mapping, a callable), but no contract
+  suite, only one implementation, or hosts that hard-wire the beta implementation.
+- **missing interface**: the code calls the beta mechanism directly. Plugging in the production
+  service means first adding the interface.
+
+Gap sizes follow the checklist: small, medium or large, with a one-line reason and no day
+estimates.
+
+## Needs, one by one
+
+### 1. Run state
+
+- **Beta**: on `main`, in memory in the engine; a restart loses live runs (threat model item 4).
+  PR #18 (ADR 0013, Proposed) adds `RunStateStore` with a SQLite store in the audit file.
+- **Production service**: Postgres, shared by every replica, with a lease per run (checklist
+  area 2).
+- **Interface**: none on `main`. On PR #18's branch, `RunStateStore` in
+  `src/magister/state.py:37`.
+- **Status**: missing interface on `main`; partial once PR #18 merges (one implementation, no
+  contract suite). PR #18 should adopt the contract pattern of `tests/contracts/` after it
+  merges.
+- **Gap**: medium. The Protocol is designed; what remains is a Postgres implementation, the
+  contract suite, and leases for multi-replica execution.
+
+### 2. Audit store
+
+- **Beta**: SQLite with append-only triggers (`SqliteAuditStore`, `src/magister/audit.py:102`).
+- **Production service**: Postgres (ADR 0002), with an application role that has only `INSERT`
+  and `SELECT` on the audit table.
+- **Interface**: `AuditStore`, `src/magister/audit.py:63`. The contract suite is
+  `tests/contracts/test_audit_store.py`. It runs against the memory store, SQLite and Postgres
+  (`src/magister/postgres.py`, experimental, extra `magister[postgres]`). CI runs the Postgres
+  cases in `.github/workflows/store-contracts.yml` on Postgres 14 and 17.
+- **Status**: the interface is **ready** (three implementations pass one suite). Selection is
+  missing: the CLI (`src/magister/cli.py:97`) and the Control Room
+  (`src/magister/server/app.py:544`) build `SqliteAuditStore` directly, and there is no
+  configuration key to choose Postgres. The SQLite store has no schema version yet.
+- **Gap**: small. A store section in the server config and the CLI, the SQLite schema version,
+  and declaring the Postgres store stable.
+
+### 3. Spend ledger
+
+- **Beta**: SQLite tables next to the audit (`SqliteLedgerStore`,
+  `src/magister/live/ledger.py:195`). Crash recovery relies on POSIX `flock` on a local
+  filesystem.
+- **Production service**: Postgres, one transaction per reservation, shared by every replica.
+  Recovery uses the database (leases or advisory locks), not file locks.
+- **Interface**: `Ledger` (per provider), `src/magister/live/ledger.py:63`. The store underneath
+  (`SqliteLedgerStore`) is a concrete class with no Protocol.
+- **Status**: partial.
+- **Gap**: medium. A store Protocol has to be extracted, and recovery redesigned without
+  `flock`. Then a Postgres implementation, and a contract suite that includes the concurrency
+  and crash cases already tested for SQLite (`tests/test_spend_ledger.py`).
+
+### 4. Identity
+
+- **Beta**: bearer tokens stored as SHA-256 digests in the server config (`TokenDirectory`,
+  `src/magister/server/config.py:187`). Cookie sessions for humans are in memory
+  (`SessionStore`, `src/magister/server/auth.py:33`).
+- **Production service**: the organisation's OIDC identity provider for people; workload
+  identity or short-lived tokens for agents and systems.
+- **Interface**: the engine checks principals against `directory: Mapping[str, Principal]`
+  (`src/magister/engine.py:470`). That seam is enough for the engine. The Control Room's
+  authenticator (`TokenDirectory.lookup`) and session store are concrete classes.
+- **Status**: partial. The engine side is fine. On the server side there is no authenticator
+  Protocol and no session store Protocol, and sessions cannot be shared between replicas.
+- **Gap**: medium. Two small Protocols, an OIDC authenticator, and a shared session store.
+
+### 5. Secrets
+
+- **Beta**: environment variables or owned `chmod 600` files. Provider keys are resolved from
+  the environment in `resolve(config, env)`, `src/magister/live/config.py:306`, and wrapped in
+  `Secret` (`src/magister/live/config.py:41`). The audit key comes from `MAGISTER_AUDIT_KEY` or a
+  key file (`load_audit_key`, `src/magister/server/config.py:204`).
+- **Production service**: a secret manager (Vault, a cloud secret manager, or Kubernetes Secrets
+  mounted through a CSI driver), with rotation.
+- **Interface**: none. `resolve` takes an `env` mapping, which a secret manager could fill once
+  at start. There is no named-secret provider, no refresh and no key id.
+- **Status**: missing interface.
+- **Gap**: medium. A provider Protocol (get by name, with a key id) and an environment/file
+  implementation that keeps today's behaviour. Then one external provider, and key ids in
+  audit records so that a rotated key leaves old chains verifiable.
+
+### 6. Check isolation
+
+- **Beta**: SDLC checks run model-written, approved code as the engine's user, in a subprocess
+  with rlimits (`run_check`, `packs/sdlc/src/magister_sdlc/checks.py:119`). The pack says this is
+  not an isolation boundary. PR #19 (ADR 0014, Proposed) adds a proven separate OS user on
+  Linux. The demo's Codespace container isolates the whole demo from the presenter's machine,
+  not one run from the engine.
+- **Production service**: one short-lived container per check run, for example a Kubernetes Job
+  with a sandboxed runtime (gVisor or Kata). It has no network, no service account token and no
+  secrets, gets a read-only copy of the inputs, and returns its result through the job's output
+  only.
+- **Interface**: none in the core. In PR #19 the boundary is a closed union inside the pack
+  (`SeparateUser | NoBoundary`), and the handler accepts only the name `separate_user`.
+- **Status**: missing interface.
+- **Gap**: large. A core isolation Protocol is needed (prepare, run, prove). The separate user
+  and a Kubernetes Job become two implementations of it, each with the same self-test. Every
+  pack that runs untrusted code has to move to it. ADR 0012 (PR #13) frames the problem; no
+  decision has been taken.
+
+### 7. Audit integrity
+
+- **Beta**: SHA-256 chain per run, sealed on close, optional HMAC per record (`compute_mac`,
+  `src/magister/audit.py:175`). Verification against a head the operator kept elsewhere
+  (`--expect-head`). No signing and no anchoring (threat model item 3).
+- **Production service**: Ed25519 signatures on chain heads, with the key in a KMS or HSM.
+  Heads are anchored on a schedule in immutable storage (object storage with a compliance-mode
+  retention lock, or a transparency log).
+- **Interface**: none. The HMAC key is a constructor argument (`audit_key: bytes`). There is no
+  signer or anchor Protocol, and no record of which key signed what.
+- **Status**: missing interface.
+- **Gap**: large. A signer Protocol and an anchor Protocol, a format change for signed heads
+  (with a format version, ADR 0019 rule 1), and a verifier that checks against the anchor.
+
+### 8. Telemetry
+
+- **Beta**: the OpenTelemetry API only (`src/magister/telemetry.py`). The host chooses SDK and
+  exporter. The demo stack runs a collector and Jaeger (`deploy/compose.yaml`,
+  `deploy/otel-collector.yaml`).
+- **Production service**: an OpenTelemetry collector in the cluster that exports to the
+  organisation's traces, metrics and logs backend.
+- **Interface**: the OpenTelemetry API, an open standard. Any backend with an OTLP receiver
+  plugs in without code changes.
+- **Status**: ready for plumbing. What is missing is content: SLOs, alerts, health and readiness
+  probes, and spans or metrics for live lines (checklist area 9).
+- **Gap**: small for the plumbing. The SLO work is in checklist area 9 (medium).
+
+### 9. Connectors
+
+- **Beta**: tools are Python callables (`Handler`, `src/magister/engine.py:111`). Each declares
+  a `side_effect` in the line (`src/magister/line.py:26`). Packs simulate Git hosts and issue
+  trackers with local inbox and outbox folders.
+- **Production service**: MCP servers for each external system (Git host, issue tracker,
+  catalogue, ...), each with its own credentials (need 5) and declared side effects.
+- **Interface**: missing. `Handler` is a function seam, not a connector contract. There is no MCP
+  client, no connector identity, and no idempotency key.
+- **Status**: missing interface.
+- **Gap**: large. An MCP client in the core, a connector contract (side effect fixed by
+  configuration rather than by the line author, idempotent writes, one audit record per call),
+  and packs that move from outbox folders to connectors.
+
+### 10. Distribution
+
+- **Beta**: wheels on PyPI through `.github/workflows/release.yml` (Trusted Publishing, PEP 740
+  attestations). A devcontainer for the Codespace demo (`.devcontainer/`). A demo image and
+  Compose stack (`deploy/Dockerfile`, `deploy/compose.yaml`), built in CI's `demo-stack` job.
+- **Production service**: a signed production image built from the released wheels, with an
+  SBOM, plus a Helm chart. Both are built and smoke-tested in CI (ADR 0019 rule 5) and published
+  only on a release.
+- **Interface**: not applicable (packaging).
+- **Status**: partial. Wheels are released; a demo image exists. There is no production image,
+  no Helm chart, no image signature and no SBOM.
+- **Gap**: medium. Standard work, but it needs a chart test cluster in CI (for example kind)
+  and the health probes of need 8.
+
+## Two more needs the list did not name
+
+| Need | Beta | Production service | Interface | Status | Gap |
+|---|---|---|---|---|---|
+| Model providers | OpenAI-compatible and Anthropic adapters, simulator (ADR 0007) | The same providers, through an egress proxy | `LLMAdapter`, `src/magister/llm.py:30` | partial: three implementations, no shared contract suite (adapter tests run against a local fake server) | small: turn the existing fake-server tests into a contract suite |
+| Sessions and rate limits | In memory (`SessionStore`, `src/magister/server/auth.py:33`; `FailureLimiter`, `:87`) | Postgres or a shared cache | none | missing interface | medium: needed before a second replica (checklist area 2) |
+
+## What follows from this page
+
+- **Ready today**: the audit store interface and telemetry plumbing.
+- **Partial**: run state (after PR #18), spend ledger, identity, model providers, distribution.
+- **Missing interface**: secrets, check isolation, audit integrity, connectors, sessions.
+
+The ADR 0019 rules apply to each of these when they are written: a Protocol first, with the
+beta mechanism as its first implementation, then a contract suite, then the production
+implementation in CI. Each change updates the matching row here and in the checklist.

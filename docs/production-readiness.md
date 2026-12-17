@@ -2,9 +2,12 @@
 
 *Italiano: [production-readiness.it.md](production-readiness.it.md)*
 
-Status: living document, first written 2026-12-17 against `main` at `afbeb7f` and the open pull
-requests of that day. The rules that keep the step from beta to production cheap are in
-[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed).
+Status: living document, first written 2026-12-17 against `main` at `afbeb7f`, updated the same
+day against `main` at `1234e8f` (PRs #15, #16, #17, #22, #23, #24 merged). The rules that keep the
+step from beta to production cheap are in
+[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed). The services production
+needs, and the interface each one plugs into, are in the
+[target production architecture](architecture-production.md).
 
 **The beta (0.1.0b1) is not production-ready.** This page says why, area by area, and what
 would make each area ready. "Production-ready" means every acceptance criterion below is met
@@ -58,8 +61,14 @@ merged and its criterion is checked.
   ([guarantees](guarantees.md), "Not enforced today" 4); PR #18 (ADR 0013, Proposed) adds a
   `RunStateStore` Protocol with a SQLite store and a versioned document (`STATE_FORMAT = 1`).
   Tables are created with `CREATE TABLE IF NOT EXISTS` and carry no schema version; an
-  `AuditRecord` has no format field (`audit.py`, `class AuditRecord`). ADR 0002 names Postgres
-  as the production backend; it does not exist yet (ROADMAP Phase 1, "Postgres audit store").
+  `AuditRecord` has no format field (`audit.py`, `class AuditRecord`); the record fields FinOps
+  reads are listed as a contract in [FinOps](finops.md#record-contract). ADR 0002 names Postgres
+  as the production backend. A contract suite for `AuditStore`
+  (`tests/contracts/test_audit_store.py`, ADR 0019 rule 7) passes on the memory store, SQLite and
+  an experimental `PostgresAuditStore` (`src/magister/postgres.py`, extra `magister[postgres]`,
+  with a schema version table), the last in CI only (`.github/workflows/store-contracts.yml`,
+  Postgres 14 and 17). No host can select it yet: the CLI and the Control Room build
+  `SqliteAuditStore` directly. Ledger and run state have no Postgres store and no contract suite.
 - **Production requirement**: a server-grade database (Postgres, as ADR 0002 decided) for audit,
   ledger and run state, each behind its Protocol; every stored format carries a version; schema
   changes go through numbered migrations that run forward and are tested.
@@ -68,9 +77,10 @@ merged and its criterion is checked.
   `magister` refuses to start on an unknown or newer one with a clear message; (c) a migration
   test opens a database written by the previous minor release and upgrades it, and the chains
   in it still pass `magister audit verify --require-sealed`.
-- **Gap**: large. Protocols exist, but no second backend, no schema versions and no migration
-  tool; the audit format itself is defined only by Python code (PR #13, ADR 0012, "Impact on the
-  audit format").
+- **Gap**: large. The audit store interface is proven (criterion (a) met for audit only), but the
+  ledger and run state have no second backend, SQLite stores have no schema versions, there is no
+  migration tool, and the audit format itself is defined only by Python code (PR #13, ADR 0012,
+  "Impact on the audit format").
 
 ## 2. High availability and scaling
 
@@ -79,7 +89,8 @@ merged and its criterion is checked.
   ([threat model](security/threat-model.md) item 8). Live stations run in the request thread
   (ROADMAP, "background execution of live stations"). Ledger crash recovery relies on POSIX
   `flock` on a local filesystem (threat model item 7). No container image or Helm chart is built
-  on `main` (ROADMAP Phase 3, "Helm chart"); PR #16 adds a demo image under `deploy/`.
+  on `main` (ROADMAP Phase 3, "Helm chart"); a demo image and Compose stack are in `deploy/`
+  (built by CI's `demo-stack` job), not a production image.
 - **Production requirement**: more than one server replica without double execution of a run;
   station work in workers apart from the web process; shared sessions and rate limits; a
   documented failure mode when the database is unavailable; a container image and a Helm chart
@@ -206,7 +217,7 @@ merged and its criterion is checked.
 
 - **Beta today**: OpenTelemetry API only; spans per station and model call and six counters
   (`src/magister/telemetry.py`, [observability](observability.md)). ADR 0010's live lines add no
-  span or metric yet. PR #16 adds an optional collector and Jaeger stack for the demo. No
+  span or metric yet. The demo stack has an optional collector and Jaeger (`deploy/compose.yaml`). No
   service-level objectives, alerts or dashboards are defined.
 - **Production requirement**: documented SLOs (availability of the Control Room, gate page
   latency, time to Andon effect, audit append success); metrics and alerts that measure them;
@@ -234,11 +245,11 @@ merged and its criterion is checked.
 
 ## 11. Supply chain: SBOM, pinning, signing, images
 
-- **Beta today**: `main` has CI only (`.github/workflows/ci.yml`, `permissions: contents: read`);
-  dependencies have lower bounds only (`pyproject.toml`). PR #17 adds a release workflow with
-  PyPI Trusted Publishing and PEP 740 attestations, every action pinned to a commit SHA, and a
-  check that packs pin the core within a minor range. PR #16's demo image pins its base by
-  digest and runs as a non-root user. No SBOM, no lock file for the image, no signed image, no
+- **Beta today**: dependencies have lower bounds only (`pyproject.toml`). The release workflow
+  (`.github/workflows/release.yml`) publishes to PyPI with Trusted Publishing and PEP 740
+  attestations, every action pinned to a commit SHA, and CI checks that packs pin the core within
+  a minor range. The demo image (`deploy/Dockerfile`) pins its base by digest and runs as a
+  non-root user. No SBOM, no lock file for the image, no signed image, no production image, no
   Helm chart.
 - **Production requirement**: a lock file for the server image; an SBOM per release (wheels and
   image); signed images with provenance; a dependency update policy.
@@ -247,8 +258,8 @@ merged and its criterion is checked.
   signed (for example with Sigstore), and the signature is verified in a CI step; (c) a
   vulnerability scan of the image runs in CI and its policy (what blocks a release) is written
   down.
-- **Gap**: medium. Publishing and attestation exist in PR #17; SBOM, image signing and a lock file
-  are standard additions.
+- **Gap**: medium. Publishing and attestation exist; SBOM, a production image, image signing and
+  a lock file are standard additions.
 
 ## 12. Security testing
 
@@ -290,8 +301,9 @@ such statements need human legal review.
 
 ## 14. Upgrade and migration
 
-- **Beta today**: `main` is at 0.0.1; PR #17 moves to 0.1.0b1 with one version source per
-  package and packs pinned to `magister>=0.1.0b1,<0.2`. Lines carry a `version` and a fingerprint
+- **Beta today**: `main` is at 0.1.0b1, with one version source per package and packs pinned to
+  `magister>=0.1.0b1,<0.2`. FinOps, the spec pack and the PM pack write JSON with a `format`
+  id; the audit chain and the stores do not. Lines carry a `version` and a fingerprint
   checked while a run is live (`src/magister/line.py`, `src/magister/engine.py`). Old chains
   must keep verifying (ADR 0008 pins demo heads). There is no migration tool, no deprecation
   policy and no stated compatibility for the API, the CLI or stored formats.
@@ -311,7 +323,8 @@ such statements need human legal review.
 - **Beta today**: `SECURITY.md` asks for private reports and aims to acknowledge within 5 working
   days, and calls the project pre-alpha. There is no statement of supported versions, Python
   versions per release, or how long a release gets fixes. CI tests Python 3.10 to 3.13 on
-  Ubuntu; PR #15 documents platform limits (for example POSIX-only parts).
+  Ubuntu (plus Windows for some packs); [getting started](getting-started.md) documents
+  platform limits (for example POSIX-only parts).
 - **Production requirement**: a written support policy: which releases get security fixes and
   for how long, supported Python versions and operating systems, and the response times the
   maintainers can commit to.

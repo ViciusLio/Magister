@@ -29,6 +29,9 @@ For contributors and reviewers:
 - [Production readiness](production-readiness.md) ([IT](production-readiness.it.md)): what the beta
   lacks for production, area by area, with acceptance criteria; the rules that keep that step
   cheap are in [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed).
+- [Target production architecture](architecture-production.md) ([IT](architecture-production.it.md)):
+  the services production needs, the interface each one plugs into, and which interfaces are
+  still missing.
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
 - [Releasing](releasing.md): how a tag becomes a GitHub release and a PyPI upload, and the
   owner's one-time setup. What changed in each version: [CHANGELOG](../CHANGELOG.md).

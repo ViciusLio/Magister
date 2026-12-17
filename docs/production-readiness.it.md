@@ -2,9 +2,12 @@
 
 *English: [production-readiness.md](production-readiness.md)*
 
-Stato: documento vivo, scritto la prima volta il 2026-12-17 su `main` a `afbeb7f` e sulle pull
-request aperte quel giorno. Le regole che tengono economico il passaggio da beta a produzione sono
-nell'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed, in inglese).
+Stato: documento vivo, scritto la prima volta il 2026-12-17 su `main` a `afbeb7f`, aggiornato lo
+stesso giorno su `main` a `1234e8f` (unite le PR #15, #16, #17, #22, #23, #24). Le regole che
+tengono economico il passaggio da beta a produzione sono
+nell'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed, in inglese). I
+servizi che servono alla produzione, e l'interfaccia a cui ciascuno si collega, sono
+nell'[architettura di produzione](architecture-production.it.md).
 
 **La beta (0.1.0b1) non è pronta per la produzione.** Questa pagina dice perché, area per area, e
 che cosa renderebbe pronta ciascuna area. "Pronto per la produzione" vuol dire che ogni criterio di
@@ -60,8 +63,15 @@ unita e il suo criterio è verificato.
   aggiunge un Protocol `RunStateStore` con un archivio SQLite e un documento versionato
   (`STATE_FORMAT = 1`). Le tabelle sono create con `CREATE TABLE IF NOT EXISTS` e non hanno una
   versione di schema; un `AuditRecord` non ha un campo di formato (`audit.py`,
-  `class AuditRecord`). L'ADR 0002 indica Postgres come backend di produzione; non esiste ancora
-  (ROADMAP Fase 1, "Postgres audit store").
+  `class AuditRecord`); i campi dei record che FinOps legge sono elencati come contratto in
+  [FinOps](finops.md#record-contract). L'ADR 0002 indica Postgres come backend di produzione. Una
+  suite di contratto per `AuditStore` (`tests/contracts/test_audit_store.py`, regola 7
+  dell'ADR 0019) passa sull'archivio in memoria, su SQLite e su un `PostgresAuditStore`
+  sperimentale (`src/magister/postgres.py`, extra `magister[postgres]`, con una tabella della
+  versione di schema), quest'ultimo solo in CI (`.github/workflows/store-contracts.yml`, Postgres
+  14 e 17). Nessun host può ancora sceglierlo: la CLI e la Control Room costruiscono
+  direttamente `SqliteAuditStore`. Registro della spesa e stato delle run non hanno né un archivio
+  Postgres né una suite di contratto.
 - **Requisito di produzione**: un database da server (Postgres, come deciso dall'ADR 0002) per
   audit, registro della spesa e stato delle esecuzioni, ciascuno dietro il suo Protocol; ogni
   formato archiviato ha una versione; i cambi di schema passano da migrazioni numerate, in avanti
@@ -71,9 +81,11 @@ unita e il suo criterio è verificato.
   `magister` rifiuta di partire su una versione sconosciuta o più recente con un messaggio chiaro;
   (c) un test di migrazione apre un database scritto dalla minor release precedente, lo aggiorna,
   e le catene che contiene passano ancora `magister audit verify --require-sealed`.
-- **Distanza**: grande. I Protocol esistono, ma mancano un secondo backend, le versioni di schema
-  e uno strumento di migrazione; il formato dell'audit è definito solo dal codice Python (PR #13,
-  ADR 0012, "Impact on the audit format").
+- **Distanza**: grande. L'interfaccia dell'archivio di audit è dimostrata (criterio (a)
+  soddisfatto solo per l'audit), ma registro della spesa e stato delle run non hanno un secondo
+  backend, gli archivi SQLite non hanno versioni di schema, manca uno strumento di migrazione, e il
+  formato dell'audit è definito solo dal codice Python (PR #13, ADR 0012, "Impact on the audit
+  format").
 
 ## 2. Alta disponibilità e scalabilità
 
@@ -83,7 +95,8 @@ unita e il suo criterio è verificato.
   richiesta (ROADMAP, "background execution of live stations"). Il recupero del registro della
   spesa dopo un crash si basa su `flock` POSIX su un filesystem locale (threat model punto 7). Su
   `main` non si costruiscono né un'immagine container né un chart Helm (ROADMAP Fase 3, "Helm
-  chart"); la PR #16 aggiunge un'immagine demo in `deploy/`.
+  chart"); in `deploy/` ci sono un'immagine demo e uno stack Compose (costruiti dal job
+  `demo-stack` della CI), non un'immagine di produzione.
 - **Requisito di produzione**: più di una replica del server senza doppia esecuzione di una run;
   il lavoro delle stazioni in worker separati dal processo web; sessioni e rate limit condivisi;
   un comportamento documentato quando il database non è raggiungibile; un'immagine container e un
@@ -216,8 +229,8 @@ unita e il suo criterio è verificato.
 
 - **Beta oggi**: solo l'API OpenTelemetry; span per stazione e per chiamata al modello e sei
   contatori (`src/magister/telemetry.py`, [osservabilità](observability.md)). Le linee live
-  dell'ADR 0010 non aggiungono ancora span né metriche. La PR #16 aggiunge per la demo uno stack
-  opzionale con collector e Jaeger. Non sono definiti obiettivi di servizio, allarmi o dashboard.
+  dell'ADR 0010 non aggiungono ancora span né metriche. Lo stack della demo ha
+  un collector e Jaeger opzionali (`deploy/compose.yaml`). Non sono definiti obiettivi di servizio, allarmi o dashboard.
 - **Requisito di produzione**: SLO documentati (disponibilità della Control Room, latenza della
   pagina dei gate, tempo perché l'Andon abbia effetto, successo delle scritture di audit); metriche
   e allarmi che li misurano; endpoint di salute e di prontezza per l'orchestratore.
@@ -246,12 +259,12 @@ unita e il suo criterio è verificato.
 
 ## 11. Catena di fornitura: SBOM, versioni bloccate, firma, immagini
 
-- **Beta oggi**: su `main` c'è solo la CI (`.github/workflows/ci.yml`,
-  `permissions: contents: read`); le dipendenze hanno solo limiti inferiori (`pyproject.toml`). La
-  PR #17 aggiunge un workflow di release con Trusted Publishing su PyPI e attestazioni PEP 740, ogni
-  action bloccata a un commit SHA, e un controllo che i pack vincolino il core entro una minor. L'immagine
-  demo della PR #16 blocca la base per digest e gira con un utente non root. Niente SBOM, niente
-  lock file per l'immagine, niente immagine firmata, niente chart Helm.
+- **Beta oggi**: le dipendenze hanno solo limiti inferiori (`pyproject.toml`). Il workflow di
+  release (`.github/workflows/release.yml`) pubblica su PyPI con Trusted Publishing e attestazioni
+  PEP 740, ogni action bloccata a un commit SHA, e la CI controlla che i pack vincolino il core
+  entro una minor. L'immagine demo (`deploy/Dockerfile`) blocca la base per digest e gira con un
+  utente non root. Niente SBOM, niente lock file per l'immagine, niente immagine firmata, niente
+  immagine di produzione, niente chart Helm.
 - **Requisito di produzione**: un lock file per l'immagine del server; una SBOM per release (wheel
   e immagine); immagini firmate con provenienza; una politica di aggiornamento delle dipendenze.
 - **Criterio di accettazione**: (a) la release allega una SBOM (CycloneDX o SPDX) per le wheel e
@@ -259,8 +272,8 @@ unita e il suo criterio è verificato.
   firmata (per esempio con Sigstore), e la firma è verificata in un passo di CI; (c) una scansione
   delle vulnerabilità dell'immagine gira in CI e la sua politica (che cosa blocca una release) è
   scritta.
-- **Distanza**: media. Pubblicazione e attestazioni esistono nella PR #17; SBOM, firma
-  dell'immagine e lock file sono aggiunte standard.
+- **Distanza**: media. Pubblicazione e attestazioni esistono; SBOM, un'immagine di produzione,
+  firma dell'immagine e lock file sono aggiunte standard.
 
 ## 12. Test di sicurezza
 
@@ -306,8 +319,9 @@ Tutte queste affermazioni richiedono una revisione legale umana.
 
 ## 14. Aggiornamento e migrazione
 
-- **Beta oggi**: `main` è a 0.0.1; la PR #17 passa a 0.1.0b1 con una sola fonte di versione per
-  pacchetto e i pack vincolati a `magister>=0.1.0b1,<0.2`. Le linee hanno una `version` e
+- **Beta oggi**: `main` è a 0.1.0b1, con una sola fonte di versione per pacchetto e i pack
+  vincolati a `magister>=0.1.0b1,<0.2`. FinOps, il pack spec e il pack PM scrivono JSON con un
+  identificativo `format`; la catena di audit e gli archivi no. Le linee hanno una `version` e
   un'impronta controllata mentre una run è attiva (`src/magister/line.py`,
   `src/magister/engine.py`). Le catene vecchie devono continuare a verificarsi (l'ADR 0008 fissa le
   teste delle demo). Non ci sono uno strumento di migrazione, una politica di deprecazione né una
@@ -330,8 +344,9 @@ Tutte queste affermazioni richiedono una revisione legale umana.
 - **Beta oggi**: `SECURITY.md` chiede segnalazioni private e punta a una presa in carico entro 5
   giorni lavorativi, e chiama il progetto pre-alpha. Non c'è una dichiarazione delle versioni
   supportate, delle versioni di Python per release, o di per quanto tempo una release riceve
-  correzioni. La CI prova Python da 3.10 a 3.13 su Ubuntu; la PR #15 documenta i limiti di
-  piattaforma (per esempio le parti solo POSIX).
+  correzioni. La CI prova Python da 3.10 a 3.13 su Ubuntu (più Windows per alcuni pack);
+  [getting started](getting-started.md) documenta i limiti di piattaforma (per esempio le parti
+  solo POSIX).
 - **Requisito di produzione**: una politica di supporto scritta: quali release ricevono correzioni
   di sicurezza e per quanto tempo, versioni di Python e sistemi operativi supportati, e i tempi di
   risposta che i maintainer possono garantire.

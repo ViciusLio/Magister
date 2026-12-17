@@ -27,6 +27,8 @@ from magister.audit import AuditStore, MemoryAuditStore, SqliteAuditStore
 from magister.errors import AuditIntegrityError
 
 ALL = ("memory", "sqlite", "postgres")
+APPEND_ONLY = "audit log is append-only"
+SEQUENCE = "audit sequence violation"
 DURABLE = ("sqlite", "postgres")
 
 POSTGRES_URL_ENV = "MAGISTER_TEST_POSTGRES_URL"
@@ -38,8 +40,9 @@ class Backend:
     name: str
     _open: Callable[[], AuditStore]
     refusal: tuple[type[BaseException], ...]
-    # Raw rewrites through the backend itself: (description, attempt(run_id)).
-    tampering: list[tuple[str, Callable[[str], None]]] = field(default_factory=list)
+    # Raw rewrites through the backend itself: (description, expected refusal message,
+    # attempt(run_id)). The message proves the store's own guard refused, not a typo.
+    tampering: list[tuple[str, str, Callable[[str], None]]] = field(default_factory=list)
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def open(self) -> AuditStore:
@@ -80,10 +83,15 @@ def _sqlite(tmp_path: Path) -> Backend:
         lambda: SqliteAuditStore(path),
         (sqlite3.Error,),
         [
-            ("UPDATE", raw("UPDATE audit SET record = record WHERE run_id = ?", (_RUN,))),
-            ("DELETE", raw("DELETE FROM audit WHERE run_id = ?", (_RUN,))),
+            (
+                "UPDATE",
+                APPEND_ONLY,
+                raw("UPDATE audit SET record = record WHERE run_id = ?", (_RUN,)),
+            ),
+            ("DELETE", APPEND_ONLY, raw("DELETE FROM audit WHERE run_id = ?", (_RUN,))),
             (
                 "INSERT OR REPLACE of seq 0",
+                SEQUENCE,
                 raw(
                     "INSERT OR REPLACE INTO audit (run_id, seq, record) VALUES (?, 0, '{}')",
                     (_RUN,),
@@ -119,11 +127,16 @@ def _postgres() -> Backend:
         lambda: PostgresAuditStore(url, schema=schema),
         (psycopg.Error,),
         [
-            ("UPDATE", raw("UPDATE audit SET record = record WHERE run_id = %s", True)),
-            ("DELETE", raw("DELETE FROM audit WHERE run_id = %s", True)),
-            ("TRUNCATE", raw("TRUNCATE audit", False)),
+            (
+                "UPDATE",
+                APPEND_ONLY,
+                raw("UPDATE audit SET record = record WHERE run_id = %s", True),
+            ),
+            ("DELETE", APPEND_ONLY, raw("DELETE FROM audit WHERE run_id = %s", True)),
+            ("TRUNCATE", APPEND_ONLY, raw("TRUNCATE audit", False)),
             (
                 "upsert of seq 0",
+                SEQUENCE,
                 raw(
                     "INSERT INTO audit (run_id, seq, record) VALUES (%s, 0, '{}') "
                     "ON CONFLICT (run_id, seq) DO UPDATE SET record = EXCLUDED.record",

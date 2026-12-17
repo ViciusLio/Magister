@@ -16,7 +16,7 @@ import pytest
 from magister import AuditLog, SimClock, verify_records
 from magister.audit import AuditRecord, AuditStore
 
-from .backends import ALL, DURABLE, Backend, build
+from .backends import ALL, DURABLE, SEQUENCE, Backend, build
 
 KEY = b"contract-test-key-0123456789abcdef"
 
@@ -105,7 +105,7 @@ def test_an_append_out_of_sequence_is_refused_and_changes_nothing(
     store = backend.open()
     log = chain(store, "r1", n=2)  # seq 0 and 1; the next is 2
     before = store.records("r1")
-    with pytest.raises(backend.refusal):
+    with pytest.raises(backend.refusal, match=SEQUENCE):
         store.append(forged(store, "r1", bad_seq))
     assert store.records("r1") == before
     log.append("station.finished", "agent:a", station="b")  # the store is still usable
@@ -116,7 +116,7 @@ def test_a_new_run_must_start_at_seq_zero(backend: Backend) -> None:
     store = backend.open()
     chain(store, "r1", n=1)
     stray = dataclasses.replace(store.records("r1")[0], run_id="r2", seq=1)
-    with pytest.raises(backend.refusal):
+    with pytest.raises(backend.refusal, match=SEQUENCE):
         store.append(stray)
     assert store.run_ids() == ["r1"]
 
@@ -172,7 +172,7 @@ def test_two_handles_cannot_fork_a_chain(durable: Backend) -> None:
     log_one = AuditLog("r1", one, clock=SimClock(), key=KEY)
     log_two = AuditLog("r1", two, clock=SimClock(), key=KEY)  # both start at seq 0
     log_one.append("run.started", "bob", by="one")
-    with pytest.raises(durable.refusal):
+    with pytest.raises(durable.refusal, match=SEQUENCE):
         log_two.append("run.started", "bob", by="two")
     recs = one.records("r1")
     assert [r.data["by"] for r in recs] == ["one"]
@@ -184,7 +184,7 @@ def test_the_backend_refuses_rewrites(durable: Backend) -> None:
     chain(store, "r1")
     before = store.records("r1")
     assert durable.tampering, "a durable backend must declare the raw rewrites it refuses"
-    for what, attempt in durable.tampering:
-        with pytest.raises(durable.refusal):
+    for what, message, attempt in durable.tampering:
+        with pytest.raises(durable.refusal, match=message):
             attempt("r1")
         assert store.records("r1") == before, what

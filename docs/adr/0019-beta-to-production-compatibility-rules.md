@@ -33,7 +33,7 @@ little in each of them; the same rules applied after the beta has users cost a m
 
 ## Decision
 
-Six rules apply to every change merged from 0.1.0b1 on. A change that cannot follow one says so
+Seven rules apply to every change merged from 0.1.0b1 on. A change that cannot follow one says so
 in its pull request and in its ADR, with the reason.
 
 ### 1. Stores behind Protocols, with versioned schemas and migrations
@@ -112,9 +112,36 @@ in its pull request and in its ADR, with the reason.
 
 - Each feature pull request has a "Production gap" section: which area of
   [production readiness](../production-readiness.md) it touches, what it leaves missing for
-  production, and whether it follows rules 1 to 5 (or why not).
+  production, and whether it follows rules 1 to 5 and 7 (or why not).
 - Each new ADR has the same section.
 - A pull request that closes part of a gap updates that area of the checklist with its evidence.
+
+### 7. "Swappable" is proven by a contract suite, not claimed
+
+*Added 2026-12-17 at the owner's request: the beta runs on home-made pieces; production must
+already have in its architecture every service we know it will need
+([target production architecture](../architecture-production.md)).*
+
+- Every pluggable interface (a store, an identity, secret or isolation provider, a connector, a
+  model adapter) has a **contract test suite** written against the Protocol, not against one
+  implementation. The suite is parametrised by implementation and runs against **every**
+  implementation in the repository.
+- An interface counts as **swappable** only when at least two implementations pass the same
+  suite, or one implementation plus a conformance fake that is not the reference implementation
+  (a fake written to the contract, not a thin wrapper around the real one). Until then the docs
+  call it "partial", whatever the code's shape.
+- An implementation that needs an external service (Postgres, a secret manager, a container
+  runtime) runs its contract cases in CI against that service, in a workflow that fails rather
+  than skips when the service is missing. The owner's PC is not where this is proven.
+- Behaviour that only some implementations can offer (durability, refusing rewrites in the
+  backend) is a declared capability with its own cases, run against every implementation that
+  claims it; it is never skipped silently.
+- The first suite is `tests/contracts/test_audit_store.py`. It runs against the memory store,
+  SQLite and an experimental Postgres store (`src/magister/postgres.py`), with Postgres in
+  `.github/workflows/store-contracts.yml`. Writing it forced the memory store to refuse
+  out-of-sequence appends and to sort run ids, as SQLite already did: an example of a difference
+  the Protocol alone did not show. The run-state store (ADR 0013, PR #18) adopts the same
+  pattern after it merges; the spend ledger needs a store Protocol first.
 
 ## Alternatives considered
 
@@ -130,6 +157,9 @@ in its pull request and in its ADR, with the reason.
 - **Version only the Python API, not stored formats.** The data outlives the code: a deployment
   keeps its audit chains for years (ADR 0002, retention). Stored formats need versions more than
   function signatures do.
+- **Swappability by Protocol alone (rule 7's alternative).** A Protocol says what methods exist,
+  not what they promise: ordering, refusals, durability, concurrency. Without a shared suite, a
+  second backend passes its own tests and fails in production on a promise nobody wrote down.
 - **Helm and image later, when someone has Docker.** The owner's PC is not where they would run;
   building them in CI from the start finds packaging problems (paths, users, file permissions)
   while the code is still small.
@@ -147,6 +177,10 @@ in its pull request and in its ADR, with the reason.
 - **A format version without a migration** only turns a silent failure into a refusal; it does not
   move the data. Rule 1 requires the migration test, not just the version.
 - **The checklist goes stale.** Rule 6 ties updates to the pull requests that change an area.
+- **Contract suites that test too little** give false confidence. Each suite is reviewed like
+  security code: what a caller relies on (the engine, the verifier, FinOps) must be in it.
+- **CI services are not production services.** A Postgres container in CI proves the contract,
+  not operations (backups, failover, roles); those stay in the checklist.
 
 ## Consequences
 
@@ -155,10 +189,16 @@ in its pull request and in its ADR, with the reason.
 - `docs/production-readiness.md` (+ `.it.md`) becomes the place where the production step is
   tracked; the ROADMAP links to it (to be done by the session that owns the ROADMAP).
 - A pull request template with the "Production gap" section is a follow-up.
-- No code changes with this ADR. Rule 5 (image and chart in CI) and the schema-version checks of
-  rule 1 need their own changes, each with its own review.
+- Code that comes with this ADR is only what proves rule 7 once: the audit store contract suite,
+  the memory store brought to the contract, and the experimental Postgres store with its CI
+  workflow. It changes no record format and no line fingerprint. Rule 5 (image and chart in CI)
+  and the schema-version checks of rule 1 need their own changes, each with its own review.
+- `docs/architecture-production.md` (+ `.it.md`) maps each production service to the interface it
+  plugs into, with the status rule 7 defines.
 
 ## Production gap
 
-This ADR is documentation. It closes nothing in the checklist by itself; it makes the gaps of
-areas 1, 3, 4, 5, 11 and 14 cheaper to close if it is followed.
+The rules close nothing in the checklist by themselves; they make the gaps of areas 1, 3, 4, 5, 11
+and 14 cheaper to close if they are followed. The audit store contract suite proves the audit
+interface (area 1); the Postgres store stays experimental until hosts can select it from
+configuration and its schema is declared stable.

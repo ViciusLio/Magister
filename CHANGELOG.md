@@ -12,6 +12,20 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Added
+
+- **`AuditStore` contract suite** (`tests/contracts/`, ADR 0019 rule 7, Proposed): one suite,
+  run against every audit store implementation.
+- **Experimental Postgres audit store**: `magister.postgres.PostgresAuditStore`, extra
+  `magister[postgres]`, not part of the public API yet. It passes the same contract as SQLite in
+  CI (`store-contracts` workflow, Postgres 14 and 17). No host can select it yet.
+
+### Changed
+
+- `MemoryAuditStore` now refuses an append whose `seq` is not the next one of its run
+  (`AuditIntegrityError`), as the SQLite store already did. It lists run ids sorted and is
+  thread-safe. Code that appended records out of order to a memory store now gets an error.
+
 ## [0.1.0b1] - 2026-12-17
 
 First beta, and the first release published to PyPI. Before it, Magister was only available
