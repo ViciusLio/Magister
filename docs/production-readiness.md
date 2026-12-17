@@ -58,9 +58,10 @@ merged and its criterion is checked.
 - **Beta today**: the audit chain is stored in SQLite (`src/magister/audit.py`,
   `SqliteAuditStore`) behind an `AuditStore` Protocol (`audit.py`, `class AuditStore`). The
   provider spend ledger is a second set of SQLite tables (`src/magister/live/ledger.py`,
-  `_SCHEMA`) behind a `Ledger` Protocol. Run state and the global Andon are in memory on `main`
-  ([guarantees](guarantees.md), "Not enforced today" 4); PR #18 (ADR 0013, Proposed) adds a
-  `RunStateStore` Protocol with a SQLite store and a versioned document (`STATE_FORMAT = 1`).
+  `_SCHEMA`) behind a `Ledger` Protocol. Run state and the global Andon are in memory by default
+  ([guarantees](guarantees.md), "Not enforced today" 4); since PR #18 (ADR 0013, Accepted) the
+  Control Room's `persist_runs` saves them through a `RunStateStore` Protocol (memory and SQLite
+  stores) as a versioned document (`STATE_FORMAT = 1`).
   Tables are created with `CREATE TABLE IF NOT EXISTS` and carry no schema version; an
   `AuditRecord` has no format field (`audit.py`, `class AuditRecord`); the record fields FinOps
   reads are listed as a contract in [FinOps](finops.md#record-contract). ADR 0002 names Postgres
@@ -111,8 +112,8 @@ merged and its criterion is checked.
 
 - **Beta today**: handlers are trusted code in the engine's process (threat model item 1).
   `side_effect` is declared by the line author (item 9). The SDLC pack runs model-written,
-  approved code as the engine's user (item 12, ADR 0011, Proposed); PR #19 (ADR 0014, Proposed)
-  adds a proven separate-OS-user boundary on Linux, and live models stay refused without it.
+  approved code as the engine's user (item 12, ADR 0011, Proposed); PR #19 (ADR 0014, Accepted)
+  added a proven separate-OS-user boundary on Linux, and live models stay refused without it.
   Agents are principals of kind `agent` (`src/magister/principals.py`) that cannot decide at
   gates; there is no per-agent credential towards external systems.
 - **Production requirement**: untrusted tools and model-written code run out of process behind
@@ -125,7 +126,8 @@ merged and its criterion is checked.
   least two implementations (separate user, container) and the same self-test; (c) audit
   records name the provider and the identity each tool call used.
 - **Gap**: large. The process boundary is designed per pack (PR #19), not as a core provider;
-  ADR 0012 (PR #13, Proposed) frames the problem but no decision is taken.
+  ADR 0012 (PR #13, Accepted) decides a versioned, language-neutral
+  process boundary for pack handlers (workers) whose output is untrusted; it is not built yet.
 
 ## 4. Authentication and authorisation
 
@@ -236,7 +238,7 @@ merged and its criterion is checked.
 
 ## 10. Backup and restore
 
-- **Beta today**: SQLite files on local disk (audit, ledger, and with PR #18 run state);
+- **Beta today**: SQLite files on local disk (audit, ledger, and with `persist_runs` run state);
   `magister audit verify` checks a database. No documented backup, restore or recovery test.
   Ledger recovery assumes a local filesystem (`flock`).
 - **Production requirement**: documented backup of every store (online, consistent across audit,

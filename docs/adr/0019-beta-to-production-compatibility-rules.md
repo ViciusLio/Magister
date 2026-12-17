@@ -7,11 +7,11 @@
     (`.github/pull_request_template.md`).
 - Date: 2026-12-17
 - Depends on: ADR 0001 (foundations), ADR 0002 (engine, audit; "storage behind an interface"),
-  ADR 0006 (Control Room), ADR 0007 (live adapters and ledger). Related, all Proposed and in open
-  pull requests: ADR 0012 (language and process boundaries, PR #13), ADR 0013 (persistent run
-  state, PR #18), ADR 0014 (SDLC check isolation, PR #19).
-- Numbering: 0012 to 0015, 0017 and 0018 are used on open branches; 0016 is left for a session
-  that may have claimed it. Renumber at merge if needed.
+  ADR 0006 (Control Room), ADR 0007 (live adapters and ledger). Related, all Accepted on 2026-12-17 and
+  merged: ADR 0012 (language and process boundaries, PR #13), ADR 0013 (persistent run state,
+  PR #18), ADR 0014 (SDLC check isolation, PR #19).
+- Numbering: 0015 to 0017 are not on `main` (open branches or claimed); renumber at merge if
+  needed.
 
 ## Context
 
@@ -149,8 +149,8 @@ already have in its architecture every service we know it will need
   `AuditIntegrityError` in every backend (the `AuditStore` docstring says so), not a
   backend-specific error.
 - **Open items under this rule** (not swappable until their suites pass):
-  - `RunStateStore` (ADR 0013, PR #18, `src/magister/state.py:37` on that branch): a contract
-    suite on the same pattern, written after PR #18 merges.
+  - `RunStateStore` (ADR 0013, `src/magister/state.py:37`): two implementations on `main`
+    (memory, SQLite); its contract suite on the same pattern is a follow-up.
   - The spend `Ledger` (`src/magister/live/ledger.py:63`), and the store under it
     (`SqliteLedgerStore`, which has no Protocol yet): first a store Protocol, then the suite.
   - `LLMAdapter` (`src/magister/llm.py:30`): the fake-server tests become a contract suite.

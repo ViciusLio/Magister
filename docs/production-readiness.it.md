@@ -59,10 +59,10 @@ unita e il suo criterio è verificato.
 - **Beta oggi**: la catena di audit è in SQLite (`src/magister/audit.py`, `SqliteAuditStore`)
   dietro un Protocol `AuditStore` (`audit.py`, `class AuditStore`). Il registro della spesa per
   fornitore è un secondo insieme di tabelle SQLite (`src/magister/live/ledger.py`, `_SCHEMA`)
-  dietro un Protocol `Ledger`. Lo stato delle esecuzioni e l'Andon globale sono in memoria su
-  `main` ([garanzie](guarantees.md), "Not enforced today" 4); la PR #18 (ADR 0013, Proposed)
-  aggiunge un Protocol `RunStateStore` con un archivio SQLite e un documento versionato
-  (`STATE_FORMAT = 1`). Le tabelle sono create con `CREATE TABLE IF NOT EXISTS` e non hanno una
+  dietro un Protocol `Ledger`. Lo stato delle esecuzioni e l'Andon globale sono in memoria per
+  default ([garanzie](guarantees.md), "Not enforced today" 4); dalla PR #18 (ADR 0013, Accepted)
+  l'opzione `persist_runs` della Control Room li salva attraverso un Protocol `RunStateStore`
+  (archivi in memoria e SQLite) come documento versionato (`STATE_FORMAT = 1`). Le tabelle sono create con `CREATE TABLE IF NOT EXISTS` e non hanno una
   versione di schema; un `AuditRecord` non ha un campo di formato (`audit.py`,
   `class AuditRecord`); i campi dei record che FinOps legge sono elencati come contratto in
   [FinOps](finops.md#record-contract). L'ADR 0002 indica Postgres come backend di produzione. Una
@@ -118,7 +118,7 @@ unita e il suo criterio è verificato.
 - **Beta oggi**: gli handler sono codice fidato nel processo del motore (threat model punto 1).
   `side_effect` è dichiarato dall'autore della linea (punto 9). Il pack SDLC esegue codice scritto
   dal modello e approvato come utente del motore (punto 12, ADR 0011, Proposed); la PR #19
-  (ADR 0014, Proposed) aggiunge su Linux un confine dimostrato con un utente di sistema separato, e
+  (ADR 0014, Accepted) ha aggiunto su Linux un confine dimostrato con un utente di sistema separato, e
   senza di esso i modelli live restano rifiutati. Gli agenti sono principal di tipo `agent`
   (`src/magister/principals.py`) che non possono decidere ai gate; non c'è una credenziale per
   agente verso i sistemi esterni.
@@ -132,7 +132,9 @@ unita e il suo criterio è verificato.
   almeno due implementazioni (utente separato, container) e lo stesso autotest; (c) i record di
   audit indicano il fornitore e l'identità usati da ogni chiamata a uno strumento.
 - **Distanza**: grande. Il confine di processo è progettato per pack (PR #19), non come fornitore
-  del core; l'ADR 0012 (PR #13, Proposed) inquadra il problema ma nessuna decisione è presa.
+  del core; l'ADR 0012 (PR #13, Accepted) decide un confine di processo versionato e
+  indipendente dal linguaggio per gli handler dei pack (worker), il cui output non è fidato;
+  non è ancora costruito.
 
 ## 4. Autenticazione e autorizzazione
 
@@ -249,7 +251,7 @@ unita e il suo criterio è verificato.
 
 ## 10. Backup e ripristino
 
-- **Beta oggi**: file SQLite su disco locale (audit, registro della spesa e, con la PR #18, stato
+- **Beta oggi**: file SQLite su disco locale (audit, registro della spesa e, con `persist_runs`, stato
   delle run); `magister audit verify` controlla un database. Nessuna procedura documentata di
   backup, ripristino o prova di ripristino. Il recupero del registro presuppone un filesystem
   locale (`flock`).

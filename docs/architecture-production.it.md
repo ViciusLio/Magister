@@ -81,16 +81,15 @@ stime in giorni.
 
 ### 1. Stato delle run
 
-- **Beta**: su `main`, in memoria nel motore; un riavvio perde le run in corso (threat model
-  punto 4). La PR #18 (ADR 0013, Proposed) aggiunge `RunStateStore` con un archivio SQLite nel file
-  dell'audit.
+- **Beta**: in memoria nel motore per default; un riavvio perde le run in corso (threat model
+  punto 4). Dalla PR #18 (ADR 0013, Accepted) l'opzione `persist_runs` della Control Room lo salva
+  attraverso `RunStateStore` in un archivio SQLite nel file dell'audit.
 - **Servizio di produzione**: Postgres, condiviso da tutte le repliche, con un lease per run
   (area 2 della checklist).
-- **Interfaccia**: nessuna su `main`. Nel branch della PR #18, `RunStateStore` in
-  `src/magister/state.py:37`.
-- **Stato**: interfaccia mancante su `main`; parziale quando la PR #18 sarà unita (una sola
-  implementazione, nessuna suite di contratto). Dopo l'unione la PR #18 dovrebbe adottare lo
-  schema di `tests/contracts/`.
+- **Interfaccia**: `RunStateStore`, `src/magister/state.py:37` (`MemoryRunStateStore`,
+  `SqliteRunStateStore`).
+- **Stato**: parziale: due implementazioni, ancora nessuna suite di contratto (un punto aperto
+  della regola 7 dell'ADR 0019, sullo schema di `tests/contracts/`).
 - **Distanza**: media. Il Protocol è progettato; restano un'implementazione Postgres, la suite di
   contratto e i lease per l'esecuzione su più repliche.
 
@@ -176,20 +175,21 @@ stime in giorni.
 
 - **Beta**: i controlli SDLC eseguono codice scritto dal modello e approvato come utente del
   motore, in un sottoprocesso con rlimit (`run_check`, `packs/sdlc/src/magister_sdlc/checks.py:119`).
-  Il pack dice che questo non è un confine di isolamento. La PR #19 (ADR 0014, Proposed) aggiunge
+  Il pack dice che questo non è un confine di isolamento. La PR #19 (ADR 0014, Accepted) ha aggiunto
   su Linux un utente di sistema separato e dimostrato. Il container Codespace della demo isola la
   demo dalla macchina di chi presenta, non una run dal motore.
 - **Servizio di produzione**: un container di breve durata per ogni run di controllo, per esempio
   un Job Kubernetes con un runtime isolato (gVisor o Kata). Non ha rete, token di service account
   né segreti, riceve una copia in sola lettura degli input e restituisce il risultato solo
   dall'output del job.
-- **Interfaccia**: nessuna nel core. Nella PR #19 il confine è un'unione chiusa dentro il pack
-  (`SeparateUser | NoBoundary`), e l'handler accetta solo il nome `separate_user`.
+- **Interfaccia**: nessuna nel core. Dentro il pack SDLC il confine è un insieme chiuso
+  (`SeparateUser | NoBoundary`, `packs/sdlc/src/magister_sdlc/isolation.py`), e l'handler accetta solo il nome `separate_user`.
 - **Stato**: interfaccia mancante.
 - **Distanza**: grande. Serve un Protocol di isolamento nel core (prepara, esegui, dimostra).
   L'utente separato e un Job Kubernetes ne diventano due implementazioni, con lo stesso
   autotest. Ogni pack che esegue codice non fidato deve passare a questo Protocol. L'ADR 0012
-  (PR #13) inquadra il problema; nessuna decisione è presa.
+  (PR #13, Accepted) decide un confine di worker versionato e indipendente dal linguaggio per gli
+  handler dei pack; non è ancora costruito.
 
 ### 7. Integrità dell'audit
 
@@ -265,7 +265,7 @@ stime in giorni.
 ## Che cosa ne segue
 
 - **Pronti oggi**: l'interfaccia dell'archivio dell'audit e il collegamento della telemetria.
-- **Parziali**: stato delle run (dopo la PR #18), registro della spesa, identità, fornitori di
+- **Parziali**: stato delle run, registro della spesa, identità, fornitori di
   modelli, distribuzione (immagine e chart esistono; firma non ancora eseguita, replica singola).
 - **Interfaccia mancante**: segreti, isolamento dei controlli, integrità dell'audit, connettori,
   sessioni.

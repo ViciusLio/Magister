@@ -80,15 +80,15 @@ estimates.
 
 ### 1. Run state
 
-- **Beta**: on `main`, in memory in the engine; a restart loses live runs (threat model item 4).
-  PR #18 (ADR 0013, Proposed) adds `RunStateStore` with a SQLite store in the audit file.
+- **Beta**: in memory in the engine by default; a restart loses live runs (threat model item 4).
+  Since PR #18 (ADR 0013, Accepted) the Control Room's `persist_runs` saves it through
+  `RunStateStore` in a SQLite store in the audit file.
 - **Production service**: Postgres, shared by every replica, with a lease per run (checklist
   area 2).
-- **Interface**: none on `main`. On PR #18's branch, `RunStateStore` in
-  `src/magister/state.py:37`.
-- **Status**: missing interface on `main`; partial once PR #18 merges (one implementation, no
-  contract suite). PR #18 should adopt the contract pattern of `tests/contracts/` after it
-  merges.
+- **Interface**: `RunStateStore`, `src/magister/state.py:37` (`MemoryRunStateStore`,
+  `SqliteRunStateStore`).
+- **Status**: partial: two implementations, no contract suite yet (an open item under ADR 0019
+  rule 7, on the pattern of `tests/contracts/`).
 - **Gap**: medium. The Protocol is designed; what remains is a Postgres implementation, the
   contract suite, and leases for multi-replica execution.
 
@@ -168,20 +168,20 @@ estimates.
 
 - **Beta**: SDLC checks run model-written, approved code as the engine's user, in a subprocess
   with rlimits (`run_check`, `packs/sdlc/src/magister_sdlc/checks.py:119`). The pack says this is
-  not an isolation boundary. PR #19 (ADR 0014, Proposed) adds a proven separate OS user on
+  not an isolation boundary. PR #19 (ADR 0014, Accepted) added a proven separate OS user on
   Linux. The demo's Codespace container isolates the whole demo from the presenter's machine,
   not one run from the engine.
 - **Production service**: one short-lived container per check run, for example a Kubernetes Job
   with a sandboxed runtime (gVisor or Kata). It has no network, no service account token and no
   secrets, gets a read-only copy of the inputs, and returns its result through the job's output
   only.
-- **Interface**: none in the core. In PR #19 the boundary is a closed union inside the pack
-  (`SeparateUser | NoBoundary`), and the handler accepts only the name `separate_user`.
+- **Interface**: none in the core. Inside the SDLC pack the boundary is a closed set
+  (`SeparateUser | NoBoundary`, `packs/sdlc/src/magister_sdlc/isolation.py`), and the handler accepts only the name `separate_user`.
 - **Status**: missing interface.
 - **Gap**: large. A core isolation Protocol is needed (prepare, run, prove). The separate user
   and a Kubernetes Job become two implementations of it, each with the same self-test. Every
-  pack that runs untrusted code has to move to it. ADR 0012 (PR #13) frames the problem; no
-  decision has been taken.
+  pack that runs untrusted code has to move to it. ADR 0012 (PR #13, Accepted) decides a versioned,
+  language-neutral worker boundary for pack handlers; it is not built yet.
 
 ### 7. Audit integrity
 
@@ -252,7 +252,7 @@ estimates.
 ## What follows from this page
 
 - **Ready today**: the audit store interface and telemetry plumbing.
-- **Partial**: run state (after PR #18), spend ledger, identity, model providers, distribution
+- **Partial**: run state, spend ledger, identity, model providers, distribution
   (image and chart exist; signing not yet run, single replica).
 - **Missing interface**: secrets, check isolation, audit integrity, connectors, sessions.
 
