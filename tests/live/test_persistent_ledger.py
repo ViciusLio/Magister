@@ -51,7 +51,7 @@ def test_spend_survives_a_restart_and_the_cap_still_holds(
 
 
 @pytest.mark.skipif(
-    ledger_module.fcntl is None,
+    getattr(ledger_module, "fcntl", None) is None,
     reason="crash recovery needs POSIX advisory locks (fcntl); not available on Windows, where "
     "the reservation stays counted instead (tests/test_spend_ledger.py::test_without_fcntl_*)",
 )

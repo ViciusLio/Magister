@@ -62,7 +62,6 @@ posix_only = pytest.mark.skipif(
 )
 
 
-
 def answer(changes: list[dict[str, str]], why: str = "r") -> str:
     return "```json\n" + json.dumps({"changes": changes, "rationale": why}) + "\n```"
 

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from magister import AuditLog, SqliteAuditStore, verify_records
 import magister.live.ledger as ledger_module
+from magister import AuditLog, SqliteAuditStore, verify_records
 from magister.live.ledger import (
     BudgetExceededError,
     Reservation,
@@ -18,7 +18,7 @@ from magister.live.ledger import (
 )
 
 needs_fcntl = pytest.mark.skipif(
-    ledger_module.fcntl is None,
+    getattr(ledger_module, "fcntl", None) is None,
     reason="crash recovery needs POSIX advisory locks (fcntl); on Windows open reservations "
     "stay counted instead (see test_without_fcntl_*)",
 )
