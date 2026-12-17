@@ -28,7 +28,6 @@ import tempfile
 import time
 from pathlib import Path
 
-
 _ENTRY = "import sys; from magister.cli import main; sys.exit(main(sys.argv[1:]))"
 
 
@@ -42,7 +41,9 @@ def run_verify(db: str, key_file: str | None, run_id: str | None) -> tuple[int, 
     if run_id:
         cmd += ["--run", run_id]
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+        done = subprocess.run(  # noqa: S603  (fixed argv, no shell)
+            cmd, capture_output=True, text=True, timeout=600, check=False
+        )
     except (OSError, subprocess.TimeoutExpired):
         return 1, 0, True
     lines = done.stdout.splitlines()

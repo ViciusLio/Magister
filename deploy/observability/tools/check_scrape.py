@@ -1,6 +1,6 @@
 """Check what a real collector exposes against what the rules and the dashboard rely on.
 
-    python check_scrape.py http://127.0.0.1:8889/metrics
+python check_scrape.py http://127.0.0.1:8889/metrics
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def main(url: str) -> int:
             bad += 1
     if bad:
         print("\nseries the collector exposes:")
-        for name in sorted({re.split(r"[{ ]", ln, 1)[0] for ln in lines}):
+        for name in sorted({re.split(r"[{ ]", ln, maxsplit=1)[0] for ln in lines}):
             print("  ", name)
         print("\nsample lines:")
         for ln in lines[:60]:

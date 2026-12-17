@@ -1,3 +1,4 @@
+# ruff: noqa: S101, S603
 """The audit probe: a clean database reports 0 failed chains, a tampered one reports 1."""
 
 from __future__ import annotations
@@ -25,7 +26,17 @@ def _run(db: Path, out: Path) -> tuple[int, dict[str, float]]:
 
 def test_probe_clean_then_tampered(tmp_path: Path) -> None:
     subprocess.run(
-        [sys.executable, "-c", ENTRY, "demo", "pm", "--persona", "careful", "--out", str(tmp_path / "d")],
+        [
+            sys.executable,
+            "-c",
+            ENTRY,
+            "demo",
+            "pm",
+            "--persona",
+            "careful",
+            "--out",
+            str(tmp_path / "d"),
+        ],
         check=True,
     )
     db = tmp_path / "d" / "audit.db"

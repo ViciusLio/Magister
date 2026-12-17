@@ -88,12 +88,19 @@ def main() -> int:
         if dotted not in tele:
             errors.append(f"{name}: instrument {dotted!r} not found in telemetry.py")
 
-    for path in ["alertmanager-routes.example.yaml", "prometheus-scrape.example.yaml", "otel-collector.yaml"]:
+    for path in [
+        "alertmanager-routes.example.yaml",
+        "prometheus-scrape.example.yaml",
+        "otel-collector.yaml",
+    ]:
         yaml.safe_load((OBS / path).read_text(encoding="utf-8"))
 
     alerts = yaml.safe_load((OBS / "rules" / "alerts.yaml").read_text(encoding="utf-8"))
     paging = sorted(
-        r["alert"] for g in alerts["groups"] for r in g["rules"] if r["labels"]["severity"] == "page"
+        r["alert"]
+        for g in alerts["groups"]
+        for r in g["rules"]
+        if r["labels"]["severity"] == "page"
     )
     if paging != ["MagisterAuditVerificationFailed", "MagisterGlobalAndonPulled"]:
         errors.append(f"exactly two alerts may page, got {paging}")
@@ -102,9 +109,8 @@ def main() -> int:
             if r["labels"]["severity"] not in ("page", "notify"):
                 errors.append(f"{r['alert']}: severity must be page or notify")
             rb = r["annotations"].get("runbook")
-            if r["labels"]["severity"] == "page":
-                if not rb or not (ROOT / rb).is_file():
-                    errors.append(f"{r['alert']}: runbook missing ({rb})")
+            if r["labels"]["severity"] == "page" and (not rb or not (ROOT / rb).is_file()):
+                errors.append(f"{r['alert']}: runbook missing ({rb})")
 
     for e in errors:
         print("FAIL", e)

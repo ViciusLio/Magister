@@ -37,7 +37,7 @@ from magister import telemetry  # noqa: E402  (after the providers, so it binds 
 tracer = trace.get_tracer("magister.server")
 for status in (200, 200, 200, 404, 500):
     with tracer.start_as_current_span(
-        f"GET /api/runs", kind=SpanKind.SERVER, attributes={"http.request.method": "GET"}
+        "GET /api/runs", kind=SpanKind.SERVER, attributes={"http.request.method": "GET"}
     ) as span:
         span.set_attribute("http.route", "/api/runs")
         span.set_attribute("http.response.status_code", status)
