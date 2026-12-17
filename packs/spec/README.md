@@ -18,9 +18,6 @@ magister demo spec --sample CRM-58                   # the same story in Italian
 magister demo spec --workdir ./spec-run              # keep the outputs somewhere you choose
 ```
 
-> While the core in this repository is still 0.0.x, install the pack with
-> `pip install --no-deps -e packs/spec` (it declares `magister>=0.1.0b1,<0.2`).
-
 Each run prints a timeline (stations, model calls and their cost, gates, edits and decisions
 with their notes, refusals) and writes to the work folder (a new temp folder unless you pass
 `--workdir`):
