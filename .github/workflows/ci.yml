@@ -31,6 +31,7 @@ jobs:
     outputs:
       code: ${{ steps.scope.outputs.code }}
       readme: ${{ steps.scope.outputs.readme }}
+      images: ${{ steps.scope.outputs.images }}
       python-versions: ${{ steps.scope.outputs.python-versions }}
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +49,7 @@ jobs:
             # main, nightly, manual: everything, every version
             echo code=true >> "$GITHUB_OUTPUT"
             echo readme=true >> "$GITHUB_OUTPUT"
+            echo images=true >> "$GITHUB_OUTPUT"
             echo 'python-versions=["3.10", "3.11", "3.12", "3.13"]' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
@@ -283,7 +285,7 @@ jobs:
 
   demo-stack:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.images == 'true'
     # The Docker Compose demo (docs/demo.md): build the image, run both use cases in it with
     # simulated models (no keys, no network to any provider), start the stack and check the
     # Control Room, the live-model opt-in and the trace pipeline.
@@ -494,7 +496,7 @@ jobs:
 
   demo-codespace:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.images == 'true'
     # The runbook's Codespace path: the devcontainer's install, the collector and Jaeger from
     # deploy/compose.yaml, the SDLC demo started with an empty environment, traces in Jaeger.
     runs-on: ubuntu-latest
@@ -541,7 +543,7 @@ jobs:
 
   devcontainer:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.images == 'true'
     # Builds .devcontainer/devcontainer.json (what a Codespace starts from) and runs the SDLC
     # demo inside it.
     runs-on: ubuntu-latest
