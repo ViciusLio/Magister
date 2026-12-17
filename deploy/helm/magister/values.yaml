@@ -1,0 +1,139 @@
+# Magister Control Room chart: values. There are NO secrets in this file and none must be added:
+# tokens, the audit key and model keys live in Kubernetes Secrets that you create yourself
+# (or that an operator such as External Secrets or a CSI vault driver creates) and name below.
+
+image:
+  repository: ghcr.io/viciuslio/magister-control-room
+  # Empty = the chart's appVersion. A digest, when set, wins over the tag (recommended).
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The Control Room keeps run state in memory and runs ONE worker: there is no replicas value.
+# The Deployment is a single pod with the Recreate strategy (a SQLite file on a ReadWriteOnce
+# volume cannot be opened by an old and a new pod at once).
+
+# ---------------------------------------------------------------- configuration and secrets
+config:
+  # REQUIRED. The name of an existing Secret with:
+  #   <serverConfigKey>  the server config (docs/control-room.md): principals with token SHA-256
+  #                      digests, and `public_origin: https://...` (the TLS proxy / ingress host)
+  #   <auditKeyKey>      the HMAC key of the audit chain, at least 32 bytes
+  existingSecret: ""
+  serverConfigKey: server.yaml
+  auditKeyKey: audit.key
+  # Extra environment variables from existing Secrets, for example model-provider keys:
+  #   secretEnv:
+  #     - {name: ANTHROPIC_API_KEY, secretName: magister-model-keys, key: anthropic}
+  # Live lines are off unless the server config opts them in (ADR 0010).
+  secretEnv: []
+
+# ---------------------------------------------------------------- database
+database:
+  # sqlite: the audit database is a file on the volume below (the only store in this version).
+  # postgres: COMING, not implemented yet. The chart refuses it rather than ignore it. The
+  # values below are the planned shape (a DSN read from an existing Secret, never from here):
+  #   type: postgres
+  #   postgres:
+  #     existingSecret: magister-db
+  #     dsnKey: dsn
+  type: sqlite
+
+persistence:
+  # false = an emptyDir: the audit database is LOST when the pod is rescheduled. Never in production.
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  size: 1Gi
+  annotations: {}
+
+# ---------------------------------------------------------------- OpenTelemetry (docs/observability.md)
+otel:
+  enabled: false
+  serviceName: magister-control-room
+  # Base OTLP endpoint of your collector, for example http://otel-collector.observability:4318
+  endpoint: ""
+  protocol: http/protobuf
+  tracesExporter: otlp
+  metricsExporter: otlp
+  logsExporter: none
+  resourceAttributes: ""            # e.g. deployment.environment=prod,k8s.namespace.name=magister
+  # Optional: OTEL_EXPORTER_OTLP_HEADERS from an existing Secret (never put them here).
+  headersSecret: {name: "", key: ""}
+  extraEnv: []                      # plain, non-secret OTEL_* additions: [{name: ..., value: ...}]
+
+# ---------------------------------------------------------------- runtime
+resources:
+  requests: {cpu: 100m, memory: 192Mi}
+  limits: {memory: 512Mi}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities: {drop: [ALL]}
+
+probes:
+  # The Host header is set because the server accepts only a loopback name or its public origin.
+  host: 127.0.0.1
+  startup: {failureThreshold: 30, periodSeconds: 2}
+  readiness: {periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+  liveness: {periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 3}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  # The Control Room never talks to the Kubernetes API: no token is mounted, here or in the pod.
+  automountServiceAccountToken: false
+
+service:
+  type: ClusterIP
+  port: 8000
+  annotations: {}
+
+# Optional. The server speaks plain HTTP inside the cluster and expects a TLS-terminating proxy
+# in front of it; its config must name the same origin in `public_origin`.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: magister.example.org
+  path: /
+  pathType: Prefix
+  tls:
+    enabled: true
+    secretName: ""                  # an existing TLS Secret; empty = the controller's default
+
+networkPolicy:
+  enabled: true
+  # Who may reach the Control Room. Default: pods of an ingress-nginx namespace. An empty list
+  # means nobody (not even in the same namespace). Peers use the NetworkPolicyPeer format.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  egress:
+    dns: true                       # kube-dns / CoreDNS on port 53
+    https: false                    # any destination on 443: needed only for live model providers
+    # Extra egress rules in NetworkPolicyEgressRule format, e.g. the OTLP collector on 4318.
+    extra: []
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
