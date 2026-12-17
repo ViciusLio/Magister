@@ -412,6 +412,11 @@ in costruzione:
 
 ## Facoltativo: lo stack Docker
 
+> **Un'immagine per la demo, non per la produzione.** `deploy/Dockerfile` e
+> `deploy/compose.yaml` servono a far girare questa demo su un portatile o in CI: identità demo
+> generate al primo avvio, un inoltro di porta, niente TLS, niente firma dell'immagine né SBOM,
+> nessun processo di rilascio. Non usarli per servire utenti reali.
+
 Per chi ha Docker (non serve per questa demo): `deploy/compose.yaml` avvia con un comando la
 Control Room, un OpenTelemetry Collector e Jaeger, con le demo da riga di comando nella stessa
 immagine. La CI lo costruisce ed esegue entrambi i casi d'uso a ogni pull request.

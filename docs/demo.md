@@ -397,6 +397,11 @@ built in this beta, what is planned. Slots for live demos of the packs in progre
 
 ## Optional: the Docker stack
 
+> **A demo image, not a production image.** `deploy/Dockerfile` and `deploy/compose.yaml`
+> exist to run this demo on a laptop or in CI: demo identities generated at first start, a
+> port forwarder, no TLS, no image signing or SBOM, no release process. Do not use them to
+> serve real users.
+
 For people who have Docker (it is not needed for this demo): `deploy/compose.yaml` runs the
 Control Room, an OpenTelemetry Collector and Jaeger with one command, with the command-line
 demos in the same image. CI builds it and runs both use cases in it on every pull request.

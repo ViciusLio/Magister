@@ -1,4 +1,8 @@
 # syntax=docker/dockerfile:1
+# DEMO IMAGE, NOT A PRODUCTION IMAGE. It exists to run docs/demo.md on a laptop or in CI:
+# generated demo identities, a socat forwarder, the OTel SDK pinned for the demo, no TLS, no
+# image signing or SBOM, no release process. Do not deploy it to serve real users.
+#
 # Magister demo image: the core with the server and live extras, the data and SDLC packs, and
 # the OpenTelemetry SDK. Built from this repository (docs/demo.md):
 #

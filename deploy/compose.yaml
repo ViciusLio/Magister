@@ -1,3 +1,4 @@
+# DEMO STACK, NOT FOR PRODUCTION (see the note in deploy/Dockerfile).
 # Magister demo stack: the Control Room, an OpenTelemetry Collector and Jaeger (docs/demo.md).
 #
 #   docker compose -f deploy/compose.yaml up --build -d
