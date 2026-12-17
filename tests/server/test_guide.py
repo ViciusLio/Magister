@@ -565,8 +565,8 @@ def test_demo_mode_is_accepted_on_loopback() -> None:
 
 
 def test_demo_mode_needs_the_token_identity_provider() -> None:
-    """The demo shows tokens: with another identity provider (ADR 0021's trusted_header, PR
-    #35) it refuses to start. Before #35 the config has no identity section, which is tokens."""
+    """The demo shows tokens: with another identity provider (ADR 0021's trusted_header) it
+    refuses to start (ADR 0020 decision 15)."""
     import types
 
     def with_provider(provider: str) -> Any:
@@ -575,10 +575,22 @@ def test_demo_mode_needs_the_token_identity_provider() -> None:
             remote=cfg.remote, identity=types.SimpleNamespace(provider=provider)
         )
 
-    with pytest.raises(ConfigError, match="token identity provider"):
+    with pytest.raises(ConfigError, match="identity provider trusted_header"):
         check_demo("127.0.0.1", allow_remote=False, config=with_provider("trusted_header"))
+    with pytest.raises(ConfigError, match="token identity provider"):
+        check_demo("127.0.0.1", allow_remote=False, config=with_provider("oidc"))
     check_demo("127.0.0.1", allow_remote=False, config=with_provider("tokens"))
-    check_demo("127.0.0.1", allow_remote=False, config=_config())  # no identity section yet
+    check_demo("127.0.0.1", allow_remote=False, config=_config())  # the default is tokens
+    # The real config section from ADR 0021 (PR #35)
+    proxied = _config(
+        identity={
+            "provider": "trusted_header",
+            "header": "x-auth-request-email",
+            "trusted_proxies": ["127.0.0.1/32"],
+        }
+    )
+    with pytest.raises(ConfigError, match="trusted_header"):
+        check_demo("127.0.0.1", allow_remote=False, config=proxied)
 
 
 def test_demo_tokens_must_match_the_config(tmp_path: Path) -> None:

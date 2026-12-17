@@ -115,9 +115,10 @@ against decision 5. The Architect decided:
     (ADR 0013) takes the mark from its `run.started` record, never from the saved document.
 15. **`--demo` needs the token identity provider.** It refuses to start, in code, with any
     other provider, in particular ADR 0021's `trusted_header` (PR #35): the demo shows tokens,
-    and a person signed in by a proxy would not be one the demo shows or controls. Until #35
-    is merged the check reads the config field it introduces, `identity.provider`; no such
-    section means tokens.
+    and behind a header-trusting proxy on the same host every remote user is a loopback
+    client. `check_demo` asks ADR 0021's `identity_provider_kind(config)` and refuses
+    `trusted_header` with ADR 0021's own message, and any provider added later until it is
+    reviewed; the simulated-person endpoint checks it again.
 16. **A presenter who is alone may let a demo person decide (simulated).** On the owner's
     request. In demo mode only (`--demo`, loopback, the token identity provider; refused
     otherwise), on a gate the signed-in person cannot decide, the page offers "Let vera decide

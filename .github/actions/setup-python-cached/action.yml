@@ -1,0 +1,18 @@
+name: Python with the pip cache
+description: >
+  setup-python with pip caching, keyed on every pyproject.toml in the repository (the core and
+  each pack), so a workflow needs no list of its own and a new pack is picked up automatically.
+inputs:
+  python-version:
+    description: Python version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: pip
+        cache-dependency-path: |
+          pyproject.toml
+          packs/*/pyproject.toml

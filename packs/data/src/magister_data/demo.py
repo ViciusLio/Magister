@@ -12,11 +12,10 @@ from pathlib import Path
 
 from magister import MagisterError
 
+from .budget import worst_case
 from .personas import PERSONAS
 from .report import build_report
-from .scenario import describe_outcome, facts, run_scenario
-
-LIVE_BUDGET_USD = 0.25
+from .scenario import EXIT_STOPPED, describe_outcome, facts, load_line, run_scenario
 
 
 def _budget(text: str) -> float:
@@ -66,14 +65,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     live.add_argument(
         "--budget-usd",
         type=_budget,
-        default=LIVE_BUDGET_USD,
-        help=f"run budget for --live (default {LIVE_BUDGET_USD}); the provider cap also applies",
+        help="run budget for --live (default: the line's worst case with that model, printed "
+        "at start); the provider cap also applies",
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
     if not args.live and (args.provider or args.model or args.models or args.ledger):
         parser.error("--provider, --model, --models and --ledger need --live")
     if args.live and args.chaos:
         parser.error("--chaos simulates a cost spike and cannot be used with --live")
+    if args.budget_usd is not None and not args.live:
+        parser.error("--budget-usd needs --live")
     if args.live and not args.provider:
         parser.error("--live needs --provider NAME (see: magister models list)")
 
@@ -94,6 +95,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
             return 2
         print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
+        worst = worst_case(load_line(), adapter, LIVE_JSON_REPAIRS)
+        if args.budget_usd is None:
+            # a hair above the worst case, so float sums never stop the last call
+            args.budget_usd = round(worst.total_usd + 0.0001, 4)
+        print(f"  {worst.describe()}; run budget ${args.budget_usd:.4f}")
+        if args.budget_usd < worst.total_usd:
+            print(
+                "  the budget is below the worst case: the run may stop at the Andon "
+                f"(exit {EXIT_STOPPED}) before the dataset is published"
+            )
 
     out_dir: Path = args.out or Path(tempfile.mkdtemp(prefix="magister-demo-data-"))
     try:

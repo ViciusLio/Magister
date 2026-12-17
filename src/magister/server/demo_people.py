@@ -32,6 +32,7 @@ from ..principals import Permission, Principal, PrincipalKind
 from .app import ApiError, Auth, RunId, _state
 from .demo import demo_mode, loopback_client
 from .guide import failing_check, problems_phrase
+from .identity_config import identity_provider_kind
 from .models import RunSummary
 from .readers import may_read_free_text
 
@@ -73,7 +74,7 @@ def _guard(request: Request, ctx: Any) -> None:
     if not loopback_client(request):
         raise ApiError(403, "forbidden", "simulated people work only on this machine")
     config = _state(request).config
-    provider = getattr(getattr(config, "identity", None), "provider", "tokens")
+    provider = identity_provider_kind(config)
     if provider != "tokens":  # also refused at start (check_demo); checked again here
         raise ApiError(403, "forbidden", "simulated people need the token identity provider")
     if not may_read_free_text(ctx.principal):
