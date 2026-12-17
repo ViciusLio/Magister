@@ -22,6 +22,9 @@ For contributors and reviewers:
 - [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0010; 0010 is
   Proposed, 0005 is Deferred), and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md).
 - [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
+- [Production readiness](production-readiness.md) ([IT](production-readiness.it.md)): what the beta
+  lacks for production, area by area, with acceptance criteria; the rules that keep that step
+  cheap are in [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed).
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
 
 > Status: pre-alpha (0.0.x). Docs describe what exists today; planned work is marked as such and
