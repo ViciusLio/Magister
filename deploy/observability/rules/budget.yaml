@@ -1,0 +1,10 @@
+# The one number an operator must set: the monthly model budget in USD.
+# EDIT the value below for your organisation. 1000 is a placeholder, not a recommendation.
+# Per-run budgets live in the line definitions and are enforced by the engine itself; this
+# file is the organisation-wide figure the spend burn-rate alerts compare against.
+groups:
+  - name: magister-budget
+    interval: 1m
+    rules:
+      - record: magister:budget_usd:month
+        expr: vector(1000)

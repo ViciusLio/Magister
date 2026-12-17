@@ -1,0 +1,127 @@
+# Recording rules for the Magister SLIs. Inputs:
+#   - magister_* counters and gauges (docs/observability-production.md, section 1)
+#   - magister_span_* series made from spans by the collector's spanmetrics connector
+#     (deploy/observability/otel-collector.yaml). Without the collector config the
+#     availability, latency and model-call SLIs have no data.
+# Window names: 5m, 1h, 2h, 1d. Alerts pair a long and a short window (rules/alerts.yaml).
+groups:
+  - name: magister-sli-http
+    interval: 1m
+    rules:
+      # Control Room: a request is bad when the server answered 5xx (the span status is ERROR).
+      # 4xx are client errors and do not count against availability.
+      - record: magister:http_error_ratio:rate5m
+        expr: |
+          (sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[5m])) or vector(0))
+          / sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER"}[5m]))
+      - record: magister:http_error_ratio:rate1h
+        expr: |
+          (sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[1h])) or vector(0))
+          / sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER"}[1h]))
+      - record: magister:http_error_ratio:rate2h
+        expr: |
+          (sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[2h])) or vector(0))
+          / sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER"}[2h]))
+      - record: magister:http_error_ratio:rate1d
+        expr: |
+          (sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[1d])) or vector(0))
+          / sum(rate(magister_span_calls_total{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER"}[1d]))
+
+      # Control Room read latency: share of GET requests slower than 500 ms. Writes (run start,
+      # gate decision) can wait on a model and are watched on the dashboard, not held to this SLO.
+      # The 500 ms bucket exists because the collector config sets it (histogram.explicit.buckets).
+      - record: magister:http_read_slow_ratio:rate5m
+        expr: |
+          1 - (
+            sum(rate(magister_span_duration_milliseconds_bucket{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET",le="500"}[5m]))
+            / sum(rate(magister_span_duration_milliseconds_count{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET"}[5m]))
+          )
+      - record: magister:http_read_slow_ratio:rate1h
+        expr: |
+          1 - (
+            sum(rate(magister_span_duration_milliseconds_bucket{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET",le="500"}[1h]))
+            / sum(rate(magister_span_duration_milliseconds_count{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET"}[1h]))
+          )
+      - record: magister:http_read_slow_ratio:rate2h
+        expr: |
+          1 - (
+            sum(rate(magister_span_duration_milliseconds_bucket{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET",le="500"}[2h]))
+            / sum(rate(magister_span_duration_milliseconds_count{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET"}[2h]))
+          )
+      - record: magister:http_read_slow_ratio:rate1d
+        expr: |
+          1 - (
+            sum(rate(magister_span_duration_milliseconds_bucket{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET",le="500"}[1d]))
+            / sum(rate(magister_span_duration_milliseconds_count{service_name="magister-control-room",span_kind="SPAN_KIND_SERVER",http_request_method="GET"}[1d]))
+          )
+
+  - name: magister-sli-llm
+    interval: 1m
+    rules:
+      # Model calls. A failed call is a magister.llm.call span with the error.type attribute
+      # (the span status is deliberately not set: engine.py:218-221). The simulator is excluded.
+      # Model-call error ratio:
+      - record: magister:llm_error_ratio:rate5m
+        expr: |
+          (sum(rate(magister_span_calls_total{span_name="magister.llm.call",error_type!="",gen_ai_system!="simulated"}[5m])) or vector(0))
+          / sum(rate(magister_span_calls_total{span_name="magister.llm.call",gen_ai_system!="simulated"}[5m]))
+      - record: magister:llm_error_ratio:rate1h
+        expr: |
+          (sum(rate(magister_span_calls_total{span_name="magister.llm.call",error_type!="",gen_ai_system!="simulated"}[1h])) or vector(0))
+          / sum(rate(magister_span_calls_total{span_name="magister.llm.call",gen_ai_system!="simulated"}[1h]))
+      - record: magister:llm_error_ratio:rate2h
+        expr: |
+          (sum(rate(magister_span_calls_total{span_name="magister.llm.call",error_type!="",gen_ai_system!="simulated"}[2h])) or vector(0))
+          / sum(rate(magister_span_calls_total{span_name="magister.llm.call",gen_ai_system!="simulated"}[2h]))
+      - record: magister:llm_error_ratio:rate1d
+        expr: |
+          (sum(rate(magister_span_calls_total{span_name="magister.llm.call",error_type!="",gen_ai_system!="simulated"}[1d])) or vector(0))
+          / sum(rate(magister_span_calls_total{span_name="magister.llm.call",gen_ai_system!="simulated"}[1d]))
+      # Model-call latency: share of calls slower than 30 s (bucket 30000 ms).
+      - record: magister:llm_slow_ratio:rate1h
+        expr: |
+          1 - (
+            sum(rate(magister_span_duration_milliseconds_bucket{span_name="magister.llm.call",gen_ai_system!="simulated",le="30000"}[1h]))
+            / sum(rate(magister_span_duration_milliseconds_count{span_name="magister.llm.call",gen_ai_system!="simulated"}[1h]))
+          )
+      - record: magister:llm_slow_ratio:rate5m
+        expr: |
+          1 - (
+            sum(rate(magister_span_duration_milliseconds_bucket{span_name="magister.llm.call",gen_ai_system!="simulated",le="30000"}[5m]))
+            / sum(rate(magister_span_duration_milliseconds_count{span_name="magister.llm.call",gen_ai_system!="simulated"}[5m]))
+          )
+      - record: magister:llm_latency_p95_seconds:rate15m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(magister_span_duration_milliseconds_bucket{span_name="magister.llm.call",gen_ai_system!="simulated"}[15m]))
+          ) / 1000
+
+  - name: magister-sli-runs
+    interval: 1m
+    rules:
+      # Run success: completed / (completed + failed). Runs a human rejected or stopped are
+      # decisions, not failures, and are left out of both sides.
+      - record: magister:runs_ended:increase6h
+        expr: sum by (status) (increase(magister_runs_ended_total[6h]))
+      - record: magister:run_failure_ratio:increase6h
+        expr: |
+          sum(increase(magister_runs_ended_total{status="failed"}[6h]))
+          / sum(increase(magister_runs_ended_total{status=~"failed|completed"}[6h]))
+      - record: magister:run_failure_ratio:increase30d
+        expr: |
+          sum(increase(magister_runs_ended_total{status="failed"}[30d]))
+          / sum(increase(magister_runs_ended_total{status=~"failed|completed"}[30d]))
+
+  - name: magister-sli-spend
+    interval: 1m
+    rules:
+      - record: magister:llm_spend_usd:increase1h
+        expr: sum(increase(magister_llm_cost_USD_total[1h]))
+      - record: magister:llm_spend_usd:increase7d
+        expr: sum(increase(magister_llm_cost_USD_total[7d]))
+      # Projected 30-day spend at the last week's pace, as a fraction of the monthly budget.
+      - record: magister:budget_burn:projection_ratio
+        expr: (magister:llm_spend_usd:increase7d * 30 / 7) / scalar(magister:budget_usd:month)
+      # Current hourly pace against the budget's even hourly allowance (1 = exactly on budget).
+      - record: magister:budget_burn:pace_ratio1h
+        expr: (magister:llm_spend_usd:increase1h * 720) / scalar(magister:budget_usd:month)
