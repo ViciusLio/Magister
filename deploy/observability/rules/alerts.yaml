@@ -181,11 +181,12 @@ groups:
       # Saved runs found at a restart (ADR 0013) that could not continue and were ended.
       - alert: MagisterRestoredRunsEnded
         # The counter is born at the restart with its final value, and increase() ignores the first
-        # sample of a series: the `unless ... offset` half counts a series that is new this hour.
+        # sample of a series: the second branch counts a series that is new within the hour.
+        # `or`, not `+`: a new series that also grows would be counted twice.
         expr: |
-          (sum(increase(magister_runs_restored_total{outcome="ended"}[1h])) or vector(0))
-          + (sum(magister_runs_restored_total{outcome="ended"} unless magister_runs_restored_total{outcome="ended"} offset 1h) or vector(0))
-          > 0
+          sum(increase(magister_runs_restored_total{outcome="ended"}[1h])) > 0
+          or
+          sum(magister_runs_restored_total{outcome="ended"} unless magister_runs_restored_total{outcome="ended"} offset 1h) > 0
         labels: {severity: notify, slo: run-success}
         annotations:
           summary: "Runs saved before a restart were ended instead of continued"
