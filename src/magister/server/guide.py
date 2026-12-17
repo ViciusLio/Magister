@@ -71,6 +71,7 @@ class UseCase:
             hosted=[k for k in self.lines if k in installed],
             demo=self.demo,
             docs_url=DOCS + (self.docs or "docs/use-cases.md"),
+            hints={**(self.hints.get("en") or {}), **(self.hints.get(lang) or {})},
             **{f: text[f] for f in FIELDS},
         )
 

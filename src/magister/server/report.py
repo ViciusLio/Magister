@@ -75,8 +75,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "on_reject_end": "on reject: the run ends",
     },
     "it": {
-        "title": "Report della run",
-        "generated": "Generato il {when} dalla catena di audit della run, dalla Control Room "
+        "title": "Report dell'esecuzione",
+        "generated": "Generato il {when} dalla catena di audit dell'esecuzione, dalla Control Room "
         "di Magister.",
         "line": "Linea",
         "status": "Stato",
@@ -133,7 +133,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "e_write": "scrive",
         "e_external": "agisce fuori",
         "on_reject": "se respinto: torna a {to}, al massimo {n} tentativi",
-        "on_reject_end": "se respinto: la run termina",
+        "on_reject_end": "se respinto: l'esecuzione termina",
     },
 }
 

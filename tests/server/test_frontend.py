@@ -351,3 +351,45 @@ def test_every_engine_refusal_the_page_translates_still_exists() -> None:
     # The decision form never shows a raw engine message on its own.
     form = code[code.index("function decisionForm") : code.index("function confirmDialog")]
     assert "alertBox(err.message)" not in form and "refusalBox(err)" in form
+
+
+def test_the_chosen_line_survives_the_refresh_and_is_the_one_started(live_server: str) -> None:
+    """Dress-rehearsal blocker: the Runs page refresh rebuilt the start form and reset the
+    line to the first one, so a click a moment later started another line."""
+    import httpx
+
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
+        page.goto(live_server + "/")
+        page.evaluate("localStorage.setItem('magister.intro.seen', '1')")
+        page.fill("#token", TOKENS["marco"])
+        page.click("button[type=submit]")
+        page.wait_for_selector("#start-line")
+        options = page.eval_on_selector_all("#start-line option", "els => els.map(e => e.value)")
+        assert len(options) >= 3
+        third = options[2]
+        page.select_option("#start-line", third)
+        page.locator("main h1").first.click()  # focus leaves the select, so the refresh runs
+        # Two refresh cycles: count the page's own GET /runs requests.
+        seen: list[str] = []
+        page.on(
+            "request",
+            lambda r: (
+                seen.append(r.url) if r.url.endswith("/api/v1/runs") and r.method == "GET" else None
+            ),
+        )
+        deadline = time.time() + 30  # the page refreshes every 5 s
+        while len(seen) < 2 and time.time() < deadline:
+            page.wait_for_timeout(250)
+        assert len(seen) >= 2, "the page did not refresh twice"
+        assert page.input_value("#start-line") == third
+        page.click("#start-run")
+        page.wait_for_url("**/#/runs/*")
+        rid = page.url.rsplit("/", 1)[-1]
+        auth = {"Authorization": f"Bearer {TOKENS['marco']}"}
+        run = httpx.get(f"{live_server}/api/v1/runs/{rid}", headers=auth).json()
+        assert run["line"] == third
+    finally:
+        browser.close()
+        pw.stop()

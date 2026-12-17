@@ -170,12 +170,17 @@
   function chip(text, kind) {
     return h("span", { class: "chip" + (kind ? " chip-" + kind : "") }, text);
   }
+  /** Give an element a contextual tip (tips.js: hover, focus, tap). Returns the element. */
+  function tip(el, text) {
+    return window.MagisterTips && text ? window.MagisterTips.tip(el, text) : el;
+  }
+  const known = (key) => (t(key) === key ? "" : t(key));
   function statusChip(status) {
-    return chip((STATUS_ICON[status] || "•") + " " + statusText(status), STATUS_KIND[status] || "");
+    return tip(chip((STATUS_ICON[status] || "•") + " " + statusText(status), STATUS_KIND[status] || ""), known("tip_st_" + status));
   }
   // ADR 0008: say what was simulated, always in words.
   function demoChip(o) {
-    return o && o.demo ? chip("🎭 " + t("demo_run"), "demo") : null;
+    return o && o.demo ? tip(chip("🎭 " + t("demo_run"), "demo"), t("demo_run_t")) : null;
   }
   function provenanceChips(o) {
     const demo = demoChip(o);
@@ -184,12 +189,12 @@
   }
   function provenanceChipsOnly(o) {
     if (o.provenance_declared === false) {
-      return [chip("⚠ " + t("prov_flag_only"), "warn"), o.model_simulated ? chip("◇ " + t("model_sim"), "sim") : chip("◆ " + t("model_live"), "warn")];
+      return [tip(chip("⚠ " + t("prov_flag_only"), "warn"), t("tip_prov_flag")), o.model_simulated ? tip(chip("◇ " + t("model_sim"), "sim"), t("tip_model_sim")) : tip(chip("◆ " + t("model_live"), "warn"), t("tip_model_live"))];
     }
-    const live = !o.model_simulated ? chip("◆ " + t("model_live") + (o.model_provider ? ": " + o.model_provider + " / " + (o.model_name || "?") : ""), "warn") : null;
+    const live = !o.model_simulated ? tip(chip("◆ " + t("model_live") + (o.model_provider ? ": " + o.model_provider + " / " + (o.model_name || "?") : ""), "warn"), t("tip_model_live")) : null;
     return [
-      live || chip("◇ " + t("model_sim"), "sim"),
-      o.people_simulated ? chip(t("people_sim"), "sim") : chip("👤 " + t("people_real"), "human"),
+      live || tip(chip("◇ " + t("model_sim"), "sim"), t("tip_model_sim")),
+      o.people_simulated ? tip(chip(t("people_sim"), "sim"), t("tip_people_sim")) : tip(chip("👤 " + t("people_real"), "human"), t("tip_people_real")),
     ];
   }
   function alertBox(message) {
@@ -483,7 +488,8 @@
     const facts = [];
     if (st.attempts > 1) facts.push(tf(st.kind === "gate" ? "rounds_n" : "attempts_n", { n: st.attempts }));
     if (st.calls) facts.push(tf("calls_cost", { n: st.calls, tokens: compact(st.tokens), cost: money(st.cost_usd) }));
-    return h("li", {
+    const nodeTip = [known("tip_station_" + st.kind) ? tf("tip_station_" + st.kind, { id: st.id }) : "", packHint(opts && opts.line, st.id)].filter(Boolean).join(" ");
+    const node = h("li", {
       class: "node node-" + st.kind + " state-" + st.state + (st.current ? " is-current" : ""),
       "aria-current": st.current ? "step" : null,
       tabindex: opts && opts.focusable === false ? null : 0,
@@ -495,10 +501,17 @@
     effect,
     rule,
     facts.length ? h("p", { class: "small muted" }, facts.join(" · ")) : null);
+    if (opts && opts.focusable === false) return node; // not reachable by keyboard: no tip
+    return tip(node, nodeTip);
+  }
+  function packHint(lineKey, station) {
+    const cards = state.useCases && state.useCases.data ? state.useCases.data.items || [] : [];
+    const card = cards.find((c) => (!lineKey || c.lines.includes(lineKey)) && c.hints && c.hints[station]);
+    return card ? card.hints[station] : "";
   }
   function lineDiagram(story, opts) {
     return h("ol", { class: "flow" + (opts && opts.compact ? " flow-compact" : ""), "aria-label": t("diagram_label") },
-      story.stations.map((st) => stationNode(st, opts)));
+      story.stations.map((st) => stationNode(st, Object.assign({}, opts, { line: story.run.line }))));
   }
   const TONE_ICON = { info: "•", ai: "🤖", human: "👤", ok: "✔", warn: "⚠", bad: "✖", system: "⚙" };
   function narrationList(items, opts) {
@@ -526,7 +539,7 @@
   function costLine(run) {
     const budget = run.budget_usd;
     return h("div", { class: "cost" },
-      h("span", { class: "cost-label" }, t("cost"), ": ", h("strong", null, money(run.cost_usd)), " / ", budget ? money(budget) + " " + t("budget") : t("no_budget")),
+      tip(h("span", { class: "cost-label" }, t("cost"), ": ", h("strong", null, money(run.cost_usd)), " / ", budget ? money(budget) + " " + t("budget") : t("no_budget")), t("tip_cost")),
       budget ? (() => {
         const m = h("meter", { min: 0, max: budget, low: budget * 0.7, high: budget * 0.9, optimum: 0, "aria-label": t("cost") });
         m.value = Math.min(run.cost_usd, budget);

@@ -26,6 +26,9 @@
         <option value="en">EN</option>
         <option value="it">IT</option>
       </select>
+      <button id="help" class="icon-btn" type="button" hidden data-i18n-label="help_open" aria-label="How this page works" aria-controls="intro">
+        <span aria-hidden="true">?</span>
+      </button>
       <button id="theme" class="icon-btn" type="button" data-i18n-label="theme_toggle" aria-label="Switch light/dark theme">
         <span aria-hidden="true">&#9680;</span>
       </button>
@@ -39,6 +42,8 @@
     <a href="#/lines" data-view="lines" data-i18n="nav_lines">Lines</a>
     <a href="/visual#/guide" data-i18n="nav_visual">Guided demo ↗</a>
   </nav>
+  <p id="next-step" class="next-strip" role="status" aria-live="polite" hidden></p>
+  <section id="intro" class="card intro" aria-labelledby="intro-title" hidden></section>
   <div id="global-andon" class="andon-banner" role="alert" hidden></div>
   <p id="memory-note" class="note" data-i18n="memory_note">Live run state is kept in memory: a server restart loses the runs in progress. The audit trail is saved and can still be verified.</p>
   <main id="main" tabindex="-1" aria-live="polite"></main>

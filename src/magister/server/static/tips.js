@@ -63,9 +63,9 @@
   function show(el, byTap) {
     if (!el || !el.dataset.tip) return;
     ensure();
-    if (target && target !== el) describe(target, false);
+    if (target && target !== el) { describe(target, false); pinned = false; }
     target = el;
-    pinned = !!byTap;
+    pinned = !!byTap || (pinned && el === target); // the focus that follows a tap keeps it pinned
     box.textContent = el.dataset.tip;
     box.hidden = false;
     describe(el, true);

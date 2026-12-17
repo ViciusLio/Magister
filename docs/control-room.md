@@ -215,6 +215,32 @@ request slow (bounded by the provider's `timeout_s` and `deadline_s`).
 Buttons a role cannot use are hidden, but that is only a convenience: the server passes every
 action to the engine, which decides.
 
+### Help on the page
+
+Help is a read-only layer over the same data; it never decides anything and never holds the
+only copy of a fact (what a tip says is also on the page or in these docs).
+
+- **Tips.** Status badges, gate and station names, roles, the Approve, Reject, Edit, Andon
+  and Start buttons, cost bars, the hash "matches" ticks and the AI-generated, simulated and
+  DEMO labels each explain, in one or two sentences, what they are, why they matter and what
+  to do now. A station also shows the hint its pack writes in its use-case card (`hints`).
+  One shared component (`static/tips.js`) serves the console and `/visual`: it opens on
+  mouse hover, on keyboard focus (Escape closes it) and on a tap on a touch screen, and
+  sets `aria-describedby` while open. Text only, never HTML.
+- **Next step.** A strip under the tabs says what to do now, from the state and your role:
+  the Andon is pulled; *N gates wait for you* (with a link); *you started this run: someone
+  else must decide* (in demo mode, with the names); your role cannot decide; or nothing waits.
+- **First visit.** A three-step introduction appears once (remembered in this browser's
+  local storage only) and opens again from the **?** button in the header.
+
+![Next step strip and a tip on a status badge](images/control-room/18-next-step-and-tip.png)
+
+| | |
+|---|---|
+| ![The starter is told who must decide](images/control-room/21-next-step-starter.png) | ![First-visit introduction, in Italian](images/control-room/22-intro-it.png) |
+| ![Approve explains what it does](images/control-room/19-button-tip.png) | ![Why a rubber-stamped run failed, in plain words](images/control-room/20-rubber-stamp-reason.png) |
+| ![A tap opens a tip on a phone](images/control-room/23-tip-on-tap-phone.png) | ![DEMO run chip and a station tip in the visual views](images/control-room/24-visual-demo-chip-station-tip.png) |
+
 ## Visual views (`/visual`, read only)
 
 A second page, linked from the tabs as **Guided demo ↗**, shows what the engine recorded as

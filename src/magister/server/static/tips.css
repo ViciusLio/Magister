@@ -43,7 +43,7 @@ button.has-tip, a.has-tip, select.has-tip, .chip.has-tip, .badge.has-tip, .node.
 .next-strip a { margin-left: 0.4em; font-weight: 600; }
 
 /* First-visit intro */
-.intro { max-width: 520px; border-radius: 12px; border: 1px solid rgba(127, 127, 127, 0.4); padding: 20px 22px; }
+.card.intro { max-width: 720px; margin: 12px auto; border-left: 4px solid #1f43c4; }
 .intro::backdrop { background: rgba(0, 0, 0, 0.35); }
 .intro h2 { margin-top: 0; }
 .intro .intro-step { color: inherit; opacity: 0.75; font-size: 0.85rem; margin: 0 0 6px; }
@@ -54,3 +54,6 @@ button.has-tip, a.has-tip, select.has-tip, .chip.has-tip, .badge.has-tip, .node.
 :root[data-theme="dark"] .chip-demo { background: #78350f; color: #fef3c7; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chip-demo { background: #78350f; color: #fef3c7; } }
 @media (forced-colors: active) { .chip-demo { border: 2px solid CanvasText; } }
+
+/* The start form line selector: long line names must not push the page wider than a phone. */
+#start-form select { min-width: 0; max-width: 100%; }

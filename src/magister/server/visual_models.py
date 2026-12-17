@@ -219,6 +219,8 @@ class UseCaseCard(BaseModel):
     humans: str
     simulated: str
     watch: str
+    # Per-station hints for tips and the coach, in the requested language (English if missing)
+    hints: dict[str, str] = {}
 
 
 class UseCases(BaseModel):
