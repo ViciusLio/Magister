@@ -1,0 +1,38 @@
+# OpenTelemetry Collector for the demo stack (deploy/compose.yaml).
+# Magister emits through the OTel API; the image's SDK sends OTLP/HTTP here. Traces go to
+# Jaeger; metrics are exposed in Prometheus text format on :8889 (http://127.0.0.1:8889/metrics).
+# Spans carry no prompt, answer, token or key (docs/observability.md).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch: {}
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true # inside the compose network only
+  prometheus:
+    endpoint: 0.0.0.0:8889
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/jaeger, debug]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus, debug]

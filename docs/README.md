@@ -15,6 +15,8 @@ Start here. Each page stands on its own; read in this order if you are new.
 | Give validators and managers a web page | [Control Room](control-room.md) |
 | Run a line on a real model with my own API key | [Real models](models.md) |
 | See what my lines cost and how much of their output people accepted | [FinOps](finops.md) |
+| See which use cases it covers today, in progress and planned | [Use cases](use-cases.md) · [Italiano](use-cases.it.md) |
+| Present it live: Windows for the data line, a Codespace for the SDLC line and traces | [Demo runbook](demo.md) · [Italiano](demo.it.md) |
 | Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
 | Know where the project is going | [Roadmap](ROADMAP.md) |
 
