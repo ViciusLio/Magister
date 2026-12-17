@@ -417,9 +417,13 @@ dei modelli del segmento 3; qui non è stato eseguito (nessuna chiave).
 **Codici di uscita** di `magister demo data`, `pm` e `spec`: 0 pubblicato, oppure (run simulati
 di data e pm) la storia della persona è finita come da copione; 1 fallito o respinto, oppure la
 catena di audit non si verifica; 2 il modello dal vivo non si è potuto configurare; 3 l'Andon ha
-fermato il run (budget, tetto del provider o una persona), niente pubblicato. Con `--live` e
-senza `--budget-usd` il budget è il caso peggiore della linea, stampato all'avvio
-(`worst case for this line: $X`).
+fermato il run (budget, tetto del provider o una persona), niente pubblicato. Le demo simulate
+escono con 0 quando è successo l'esito previsto dal copione della persona; spec e sdlc trattano
+il rubber-stamp come 1. Con `--live` e senza `--budget-usd` il budget è il caso peggiore della
+linea, stampato all'avvio (`worst case for this line: $X`). Per pm sono 1,80 USD con la
+configurazione senza prezzi qui sopra, più del suo tetto di 1,00: pm dal vivo richiede un tetto
+di almeno 1,80 USD, oppure una configurazione con i prezzi; altrimenti il tetto lo ferma
+(uscita 3), per progetto.
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
 cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per i pack ancora in
