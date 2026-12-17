@@ -31,6 +31,7 @@ _PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]{0,63})\}")
 # Placeholders are for account ids in URL paths (Cloudflare), never for hosts or secrets.
 _PLACEHOLDER_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,50}_ACCOUNT_ID")
 _PLACEHOLDER_VALUE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_MODEL_NAME = re.compile(r"[\x21-\x7e]{1,200}")  # always used with fullmatch
 _KEY_CHARS = re.compile(r"[\x21-\x7e]{8,4096}")  # printable ASCII, no spaces
 
 
@@ -100,8 +101,11 @@ class ModelsConfig(BaseModel):
 
     version: Literal[1] = 1
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
+    # Model tiers a line can name per station (ADR 0023): tier -> "provider" (its default
+    # model) or "provider/model". The line says `model: small`; this file says what small is.
+    tiers: dict[str, str] = Field(default_factory=dict)
 
-    @field_validator("providers", mode="before")
+    @field_validator("providers", "tiers", mode="before")
     @classmethod
     def _empty(cls, value: Any) -> Any:
         return {} if value is None else value  # every provider still commented out
@@ -186,7 +190,30 @@ def load_models_config(path: str | os.PathLike[str]) -> ModelsConfig:
         raise ModelsConfigError(f"models config {p}: nested too deeply") from None
     for name, entry in config.providers.items():
         _check_entry(name, entry)
+    for tier, target in config.tiers.items():
+        _check_tier(tier, target, config)
     return config
+
+
+def split_model_ref(ref: str) -> tuple[str, str | None]:
+    """`provider/model` -> (provider, model); `provider` -> (provider, None). The model part
+    may itself contain `/` (`openrouter/meta/llama`): only the first one splits."""
+    provider, _, model = ref.partition("/")
+    return provider, (model or None)
+
+
+def _check_tier(tier: str, target: str, config: ModelsConfig) -> None:
+    if not _NAME.fullmatch(tier):
+        raise ModelsConfigError(
+            "invalid tier name (use 1 to 32 of a-z, 0-9, - and _, starting with a letter)"
+        )
+    provider, model = split_model_ref(target)
+    if provider not in config.providers:
+        raise ModelsConfigError(
+            f"tier {tier}: its target must be a configured provider, or provider/model"
+        )
+    if model is not None and not _MODEL_NAME.fullmatch(model):
+        raise ModelsConfigError(f"tier {tier}: the model name must be printable ASCII")
 
 
 _KNOWN_FIELDS = (

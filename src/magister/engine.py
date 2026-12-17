@@ -38,7 +38,7 @@ from .errors import (
     UnboundedSpendError,
 )
 from .line import AI_KINDS, LineDef, StationDef, StationKind
-from .llm import BudgetAware, LLMAdapter, LLMResponse
+from .llm import BudgetAware, LLMAdapter, LLMResponse, ModelRouting
 from .principals import Permission, Principal, PrincipalKind
 
 log = logging.getLogger("magister.engine")
@@ -201,6 +201,7 @@ class _MeteredLLM:
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
+        adapter = station_adapter(adapter, run.line, st.id)
         if run.model_simulated and not declares_simulated(adapter):
             # the run was recorded with a simulated model: a real one may not be swapped in
             raise MagisterError(
@@ -414,6 +415,28 @@ def _clean_response(response: LLMResponse) -> LLMResponse:
         provider=fields["provider"],
         model=fields["model"],
         model_version=fields["model_version"],
+    )
+
+
+def station_adapter(adapter: LLMAdapter, line: LineDef, station_id: str) -> LLMAdapter:
+    """The adapter an AI station calls (ADR 0023). A station (or line) that names no model
+    or token limit uses `adapter` itself, exactly as before. One that does gets the router's
+    adapter for that choice; a real adapter that cannot route is refused, so a line never
+    runs silently on another model than the one it names (a simulator may ignore it)."""
+    model, max_tokens = line.station_model(station_id)
+    if model is None and max_tokens is None:
+        return adapter
+    if isinstance(adapter, ModelRouting):
+        routed = adapter.routed(model=model, max_tokens=max_tokens)
+        if routed is None:
+            raise MagisterError(f"the model router gave no adapter for station '{station_id}'")
+        return routed
+    if declares_simulated(adapter):
+        return adapter
+    raise MagisterError(
+        f"station '{station_id}' names a model or max_tokens, and model adapter "
+        f"'{_clean(str(getattr(adapter, 'provider', '?')), 60)}' cannot route per station: "
+        "give the run a model router (ModelRegistry.router)"
     )
 
 
@@ -674,6 +697,13 @@ class Engine:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
         if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
             _require_spend_bound(adapter, line)
+            # ADR 0023: each station's own model (another provider, perhaps without a cap)
+            # needs its own bound; an unknown model name is refused here, before any record.
+            for st in line.stations:
+                if st.kind in AI_KINDS:
+                    routed = station_adapter(adapter, line, st.id)  # type: ignore[arg-type]
+                    if routed is not adapter:
+                        _require_spend_bound(routed, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"

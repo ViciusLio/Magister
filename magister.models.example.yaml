@@ -133,3 +133,12 @@ providers:
 #     model: some-model
 #     assume_price: {input: 5, output: 15}
 #     # api_key: "only inline if you must, and chmod 600 this file"
+#
+# --- Model tiers (ADR 0023, docs/models.md "A model per station") ------------------------------
+# A line may ask for a tier per station (`model: small`); this section says what each tier is on
+# your account: a configured provider ("groq": its model) or provider/model. Without a tiers:
+# section, tier names run on the provider you start the line with (a warning is logged); with
+# one, every tier a line names must be here.
+# tiers:
+#   small: groq/llama-3.1-8b-instant
+#   large: anthropic

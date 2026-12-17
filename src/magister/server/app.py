@@ -619,6 +619,8 @@ def _bind_live_lines(
         try:
             provider = registry.provider(entry.provider)
             probe = registry.adapter(entry.provider, model=entry.model)  # key, URL, model
+            # ADR 0023: every model a station of the line names must resolve, at startup.
+            registry.router(entry.provider, model=entry.model).check_line(chosen_spec.line)
         except ModelsConfigError as exc:
             raise ConfigError(f"live_lines: line '{key}': {exc}") from None
         model = str(getattr(probe, "model", "") or entry.model or provider.model or "")
@@ -630,7 +632,7 @@ def _bind_live_lines(
             )
 
         def make(name: str = entry.provider, chosen: str | None = entry.model) -> Any:
-            return registry.adapter(name, model=chosen)
+            return registry.router(name, model=chosen)  # one adapter per station model
 
         live[key] = LiveBinding(
             provider=entry.provider,

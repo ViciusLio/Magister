@@ -134,6 +134,30 @@ Le soglie sono punti di partenza da tarare con i propri prezzi e volumi, non fat
 Un modello più economico è un'ipotesi: va validato su un golden set con gli stessi gate prima
 di sostituire qualcosa.
 
+### La patch di linea di `cheaper_model_candidate`
+
+Una linea può indicare un livello di modello (tier) per stazione
+([Modelli per stazione](models.it.md), ADR 0023), quindi `cheaper_model_candidate` arriva con la
+modifica da provare, in YAML per il file della linea. È un'**ipotesi**: Magister non la applica
+mai, e il JSON lo dice (`status: hypothesis`, `applied: false`).
+
+```text
+  line patch to try (a hypothesis, not applied):
+    # Hypothesis from `magister costs recommend` (cheaper_model_candidate): NOT applied.
+    ...
+    stations:
+      - id: profile
+        model: small
+```
+
+Con `--format json` la voce ha un oggetto `patch` (`line`, `station`, `set: {model: small}`,
+`yaml`, `status`, `applied`, `verify_with`); nessun'altra regola ce l'ha, quindi le altre voci
+non cambiano forma. Per verificarla: definire `small` nel file dei modelli (`tiers:`), eseguire
+la copia modificata della linea sugli stessi input passati, con gli stessi gate (una *shadow
+run*), e confrontare `first_pass_rate` e note di rifiuto delle due run con
+`magister costs report --by station`. Applicarla vuol dire modificare il file della linea, il
+che ne cambia l'impronta: nell'audit le run di prima e di dopo restano distinguibili.
+
 ## Limiti
 
 - **Le run simulate hanno costi simulati.** Il simulatore addebita 0,01 USD ogni 1000 token e

@@ -185,6 +185,64 @@ base64-encoded); other secrets in model output are not redacted.
 - **Custom adapters** must therefore implement `BudgetAware` (or be a free simulator declaring
   `simulated = True`). The call-time check stays as a second line of defence.
 
+## A model per station
+
+A line can ask for a different model, and a different output limit, per AI station
+([ADR 0023](adr/0023-per-station-model-selection.md), Proposed). Both fields are optional; a
+line without them runs exactly as before. *[Italiano](models.it.md)*
+
+```yaml
+# in the line file
+model: small              # optional default for every AI station of the line
+stations:
+  - id: generate_tests
+    kind: agent
+    handler: data.generate_tests
+    model: small          # a tier of your models config ...
+    max_tokens: 512       # ... and at most this many output tokens
+  - id: profile
+    kind: agent
+    handler: data.profile
+    model: anthropic/claude-sonnet-5-5   # ... or provider/model
+```
+
+```yaml
+# in magister.models.yaml: what each tier means on your account
+tiers:
+  small: groq/llama-3.1-8b-instant   # provider/model
+  large: anthropic                   # a provider alone: its configured model
+```
+
+- **Who decides.** For each agent or inspector: the station's own `model`, else the line's
+  `model`, else the host's (`--provider`/`--model` of a demo, the `live_lines` entry of the
+  Control Room). `max_tokens` follows the same order, then the provider's `max_tokens`. A station
+  that sets only `max_tokens` keeps the host's model. Tools and gates cannot set either.
+- **Budgets use the station's own model.** The worst case checked before each call is that
+  station's model price (or its `assume_price`, or the per-call cap) times that station's
+  `max_tokens`. Each provider's `budget_usd` cap counts every station that routes to it. A line
+  without its own `budget_usd` needs a cap on every provider its stations use, or the run is
+  refused before it starts.
+- **Unknown names are refused before any run.** Tiers are checked when the models file loads
+  (the target provider must be configured). The Control Room refuses to start when a live
+  line names a tier or provider the file does not have; a demo and `Engine.start` refuse
+  before the first record. A `model` that is not a tier name or `provider/model` is refused
+  when the line loads.
+- **A models file with no `tiers:` section** predates per-station models: tier names then run
+  on the host's model (one warning per tier in the log), with the station's `max_tokens`. Add a
+  `tiers:` section to choose; from then on every tier a line names must be in it.
+- **What is recorded.** Each `llm.call` names the provider and model that the station actually
+  called. The line fingerprint (`line_sha256` in `run.started`) covers the fields, so choosing
+  another tier makes another line; what a tier resolves to lives in your models file.
+- **In simulation** the simulator records a station that names `small` as `sim-1:small` at its
+  usual price, and fails a scripted answer longer than the station's `max_tokens` (in words).
+- The data pack's line asks for `small` and 512 tokens on `generate_tests` and `inspect`.
+  `magister costs recommend` proposes such a change for you as a hypothesis
+  ([FinOps](finops.md#recommendations)); it never applies it.
+- In Python, hosts pass `ModelRegistry.router(provider, model=...)` where they passed
+  `ModelRegistry.adapter(...)`: a router is an adapter (the host's default) that builds one
+  adapter per station choice on first use. A real adapter that cannot route is refused when a
+  station names a model.
+
 ## What a live run records
 
 Same audit chain as a simulated run. Each `llm.call` names the provider, model and the model

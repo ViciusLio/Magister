@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -680,9 +681,10 @@ class Recommendation:
     evidence: dict[str, Any]
     sufficient: bool  # enough evidence by the thresholds; otherwise a signal to watch
     simulated: bool  # based on simulated spend: rehearse the reasoning, do not act on it
+    patch: dict[str, Any] | None = None  # a line-file change to try, never applied (ADR 0023)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "rule": self.rule,
             "subject": self.subject,
             "advice": self.advice,
@@ -691,6 +693,41 @@ class Recommendation:
             "simulated_spend": self.simulated,
             "decided_by": "a human (Magister applies nothing)",
         }
+        if self.patch is not None:  # only on rules that have one: other items keep their shape
+            out["patch"] = self.patch
+        return out
+
+
+_STATION_ID = re.compile(r"[a-z][a-z0-9_-]{0,63}")  # always used with fullmatch
+CHEAPER_TIER = "small"  # the tier `cheaper_model_candidate` proposes (docs/models.md)
+
+
+def model_patch(subject: str, tier: str = CHEAPER_TIER) -> dict[str, Any] | None:
+    """The line-file change behind `cheaper_model_candidate`: a hypothesis to verify with a
+    shadow run on past inputs, written for a human to apply by hand (ADR 0023). None when the
+    recorded names cannot be written into a line file as they are."""
+    raw_line, _, station = subject.rpartition("/")
+    if not _STATION_ID.fullmatch(station) or not _STATION_ID.fullmatch(tier):
+        return None
+    line = "".join(ch if ch.isprintable() else "?" for ch in raw_line)[:80]
+    yaml_text = (
+        "# Hypothesis from `magister costs recommend` (cheaper_model_candidate): NOT applied.\n"
+        f"# Verify first: shadow-run '{station}' on the '{tier}' tier with past inputs and\n"
+        "# compare its approval with the current model (docs/finops.md). If it holds, edit\n"
+        f"# line '{line}' by hand. If the station already uses '{tier}', try a smaller tier.\n"
+        "stations:\n"
+        f"  - id: {station}\n"
+        f"    model: {tier}\n"
+    )
+    return {
+        "status": "hypothesis",
+        "verify_with": "a shadow run on past inputs, comparing first-pass approval",
+        "applied": False,
+        "line": line,
+        "station": station,
+        "set": {"model": tier},
+        "yaml": yaml_text,
+    }
 
 
 def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Recommendation]:
@@ -729,6 +766,7 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
                     },
                     sufficient=o.reviewed_attempts >= t.min_reviews,
                     simulated=sim,
+                    patch=model_patch(row.key),
                 )
             )
         if s.usd > 0 and o.rework_usd / s.usd >= t.rework_share:
@@ -1032,6 +1070,10 @@ def render_recommendations(
             out.write(f"* {i.rule}: {i.subject}{tag}\n  {i.advice}\n")
             numbers = ", ".join(f"{k}={_fmt(v)}" for k, v in i.evidence.items())
             out.write(f"  evidence: {numbers}\n")
+            if i.patch is not None:
+                out.write("  line patch to try (a hypothesis, not applied):\n")
+                for text in str(i.patch["yaml"]).splitlines():
+                    out.write(f"    {text}\n")
     return out.getvalue()
 
 

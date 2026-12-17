@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from .errors import SimulationError
-from .llm import LLMResponse
+from .llm import LLMAdapter, LLMResponse
 
 
 class SimClock:
@@ -164,20 +164,39 @@ class SimulatedLLM:
         self._latency = latency_ms
         self.cost_multiplier = 1.0  # chaos knob: raise it to simulate a cost spike
 
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter:
+        """The simulator for a station that names a model (ADR 0023): same script, same
+        prices, its answers recorded as `<model>:<choice>` (`sim-1:small`). A scripted answer
+        longer than the station's `max_tokens` (counted in words) fails the call, as a real
+        model would have cut it: a rehearsal shows a limit set too tight."""
+        if model is None and max_tokens is None:
+            return self
+        return _RoutedSimulatedLLM(self, model, max_tokens)
+
     def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        return self._answer(system, prompt, station_id, self._model, None)
+
+    def _answer(
+        self, system: str, prompt: str, station_id: str, model: str, max_tokens: int | None
+    ) -> LLMResponse:
         answers = self._script.get(station_id, [])
         n = self._used.get(station_id, 0)
         if n >= len(answers):
             raise SimulationError(f"no scripted answer #{n + 1} for station '{station_id}'")
         text = self._resolve(answers[n], prompt, station_id, n)
+        tokens_out = len(text.split())
+        if max_tokens is not None and tokens_out > max_tokens:
+            raise SimulationError(
+                f"scripted answer #{n + 1} for station '{station_id}' has {tokens_out} words, "
+                f"more than the station's max_tokens ({max_tokens})"
+            )
         self._used[station_id] = n + 1
         tokens_in = len((system + " " + prompt).split())
-        tokens_out = len(text.split())
         cost = round((tokens_in + tokens_out) / 1000 * self._cost * self.cost_multiplier, 8)
         return LLMResponse(
             text=text,
             provider=self.provider,
-            model=self._model,
+            model=model,
             model_version=self._version,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
@@ -195,3 +214,19 @@ class SimulatedLLM:
         raise SimulationError(
             f"scripted answer #{n + 1} for station '{station_id}' has no entry matching the prompt"
         )
+
+
+class _RoutedSimulatedLLM:
+    """One station's view of a `SimulatedLLM`: shares its script, its call counts and its
+    chaos knob, so routing never changes which scripted answer comes next."""
+
+    provider = "simulated"
+    simulated = True
+
+    def __init__(self, parent: SimulatedLLM, model: str | None, max_tokens: int | None) -> None:
+        self._parent = parent
+        self.model = parent._model if model is None else f"{parent._model}:{model}"
+        self._max_tokens = max_tokens
+
+    def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        return self._parent._answer(system, prompt, station_id, self.model, self._max_tokens)
