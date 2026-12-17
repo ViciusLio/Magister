@@ -344,26 +344,30 @@ linea simulata: la storia è la stessa.
 ### 4. FinOps: quanto è costato il lavoro, e cosa è stato buttato (3 minuti)
 
 `magister costs` legge il registro di audit, verifica prima ogni run e mette a confronto il
-costo con ciò che le persone hanno accettato ([FinOps](finops.it.md)). Aggiungi un altro run
+costo con ciò che la linea ha consegnato ([FinOps](finops.it.md)). Aggiungi un altro run
 simulato in cui il validator rimanda indietro il lavoro, poi confronta:
 
 ```powershell
 magister demo data --persona hasty --out demo\hasty
 magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by station
+magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by line
 magister costs recommend --db demo\careful\audit.db --db demo\hasty\audit.db
 magister costs report --db demo-data\magister.db --key-file demo-data\identities\audit.key --by run
 ```
 
-*Provato.* **Aspettati**: `2 verified run(s)`, una riga per stazione e, per
-`retail_sales_consolidation/propose_rules`, un `rework_share` di circa `0.31` (le regole
-rifiutate e il loro rifacimento). La riga TOTAL riporta `0.002607` USD per artefatto AI
-accettato. `recommend` elenca segnali come `high_rework` e `cheaper_model_candidate` sotto
-"Signals with too little evidence", ognuno con le sue evidenze e soglie. L'ultimo comando legge
+*Provato* (formato del rapporto `/2`, due run nuovi). **Aspettati**: `2 verified run(s)` e una
+riga per stazione; per `retail_sales_consolidation/propose_rules`, `rework_usd` `0.00311` su
+`spend_usd` `0.00992` (le regole rifiutate e il loro rifacimento). Nel rapporto `--by line` la
+riga TOTAL riporta `delivered_outputs` `1` e `cost_per_output_usd` `0.01825`: il run careful ha
+consegnato, il run hasty non ha consegnato nulla, quindi tutta la sua spesa conta come
+`no_output_usd`. `recommend` elenca `fix_process_first` (su `profile`) e `low_delivery` sotto
+"Recommendations", e `high_rework` su `propose_rules` (`rework_share=0.3135`) sotto "Signals
+with too little evidence", ognuno con le sue evidenze e soglie. L'ultimo comando legge
 il database della Control Room con la sua chiave; un run ancora fermo a un gate compare come
 `OPEN` (numeri fin qui).
 
 **Di'**: "il costo di una linea non è la bolletta del modello, è quanto hai pagato per ogni
-risultato che una persona ha accettato, e quanto per lavoro buttato. Ogni numero viene da una
+risultato uscito dalla linea, e quanto per lavoro buttato. Ogni numero viene da una
 catena verificata; una catena alterata non contribuisce nulla e fa uscire il comando con 2. I
 run simulati mostrano il metodo, non i prezzi. Le raccomandazioni sono consigli con le loro
 evidenze: decide una persona, Magister non applica nulla."
@@ -415,12 +419,11 @@ e "What would not". Leggi ad alta voce le ultime due: sono il limite onesto di q
 modello e numero di token. **Di'**: "nella telemetria non finiscono mai prompt, risposte, token
 o chiavi; la prova è la catena di audit."
 
-> **Spazio: SDLC con un modello reale.** Su `main` l'SDLC pack rifiuta i modelli
+> **Spazio: SDLC con un modello reale.** Di base l'SDLC pack rifiuta i modelli
 > reali, perché il suo check esegue codice scritto dal modello come il tuo utente
-> ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)). La PR #19 ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md),
-> Proposed: l'Architect ne ha deciso le questioni aperte; manca la revisione di sicurezza di un
-> secondo modello) aggiunge un'abilitazione esplicita per Linux. Usa questo spazio solo dopo
-> il suo merge; i link di questo riquadro funzionano da allora.
+> ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)). L'[ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md)
+> (Accepted il 17-12-2026, integrato con la PR #19) aggiunge un'abilitazione esplicita per
+> Linux.
 >
 > **Dillo chiaramente: è un confine di isolamento minimo.** I check girano come un utente del
 > sistema operativo separato e senza privilegi (`magister-check`), con una regola del firewall
@@ -506,11 +509,13 @@ di almeno 1,80 USD, oppure una configurazione con i prezzi; altrimenti il tetto 
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
 cosa si sta costruendo in questa beta, cosa è pianificato. Il PM pack (stato settimanale
-basato su un export in stile Jira) è su `main`: `magister demo pm`. Spazi per i pack ancora in
-costruzione:
+basato su un export in stile Jira) è su `main`: `magister demo pm`. Ce ne sono altri due, per
+uno spazio più lungo:
 
-> **Spazio: SDD pack** (#21, Codespace). **Spazio: HR pack** (#25, solo proposte, dati
-> sintetici). Usa solo quelli già su `main` il giorno della demo.
+> **SDD pack** (Codespace o Linux): `magister demo sdd --persona careful`, poi
+> `--persona rubberstamp` (la pubblicazione rifiuta). **HR pack** (solo proposte, candidati
+> sintetici, ogni sistema): `magister demo hr`, oppure `magister demo hr --lang it` per la storia
+> in italiano.
 
 **Di'** (da [Garanzie](guarantees.md)):
 

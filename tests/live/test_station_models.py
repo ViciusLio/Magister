@@ -191,6 +191,27 @@ def test_a_large_max_tokens_on_a_cheap_model_still_stops_before_the_call(
     assert andon["next_call_max_usd"] == pytest.approx(expected)
 
 
+def test_routed_adapters_of_one_provider_share_one_ledger(
+    tmp_path: Path, fake: FakeProvider, env: Any
+) -> None:
+    """The cap of a provider binds every station routed to it (PR #43 review): one ledger per
+    provider, whatever model or max_tokens a station names."""
+    reg = registry(tmp_path, fake, env, ai_cap="budget_usd: 1.0")
+    r = router(reg)
+    default = r.routed(model=None, max_tokens=None)
+    small = r.routed(model="small", max_tokens=None)  # fakeai/fake-small
+    other_tokens = r.routed(model="fakeai/fake-model", max_tokens=50)
+    large = r.routed(model="large", max_tokens=None)  # fakeclaude
+    assert len({id(default), id(small), id(other_tokens)}) == 3  # three adapters
+    shared = reg.ledger("fakeai")
+    assert default._ledger is shared and small._ledger is shared
+    assert other_tokens._ledger is shared
+    assert large._ledger is reg.ledger("fakeclaude") and large._ledger is not shared
+    held = small._ledger.reserve_attempt(0.75)  # seen by every fakeai adapter
+    assert default._ledger.remaining() == pytest.approx(0.25)
+    small._ledger.release_attempt(held)
+
+
 def test_each_provider_keeps_its_own_cap(tmp_path: Path, fake: FakeProvider, env: Any) -> None:
     reg = registry(tmp_path, fake, env, claude_cap="budget_usd: 0.0000001")
     store = MemoryAuditStore()

@@ -9,10 +9,7 @@ Questa pagina disegna il perimetro: per ogni caso d'uso, la forma della linea, c
 oggi, cosa è pianificato e cosa è fuori ambito.
 
 "Oggi" vuol dire **su `main`** quando questa pagina è stata scritta (17-12-2026), verificato sul
-codice e su [Garanzie](guarantees.md). I pack ancora in una pull request aperta sono indicati
-con "arriva con la PR #N": la loro descrizione è il mandato da cui vengono costruiti, non
-un'affermazione su codice presente su `main`. Questa pagina viene aggiornata man mano che quelle
-pull request vengono integrate. Le parole meno note sono nel [Glossario](glossary.it.md).
+codice e su [Garanzie](guarantees.md). Le parole meno note sono nel [Glossario](glossary.it.md).
 
 Notazione: `[gate]` è una decisione umana; `(tool)` è codice deterministico; le altre stazioni
 sono agenti o ispettori AI, che possono solo leggere.
@@ -22,12 +19,12 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Caso d'uso | Pack | Stato | Modello reale | Gira su |
 |---|---|---|---|---|
 | Consolidamento vendite retail (Data Factory) | `magister-data` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | rifiutato su `main`; abilitabile dietro un confine minimo con utente separato, in arrivo con la [PR #19](https://github.com/ViciusLio/Magister/pull/19) (ADR 0014) | Linux, macOS (check POSIX) |
+| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | abilitabile su Linux dietro un confine minimo con utente separato ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); altrimenti rifiutato | Linux, macOS (check POSIX) |
 | Dalla richiesta di modifica alla specifica approvata | `magister-spec` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
 | Stato settimanale e registro RAID | `magister-pm` | su `main`, ADR 0018 Proposed | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Sviluppo guidato dalle specifiche, governato | `packs/sdd` | arriva con la [PR #21](https://github.com/ViciusLio/Magister/pull/21) (ADR 0015) | da decidere | Linux, Codespace |
-| Selezione del personale, solo proposte | `packs/hr` | arriva con la [PR #25](https://github.com/ViciusLio/Magister/pull/25) (ADR 0017) | da decidere | |
-| Costo per artefatto accettato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
+| Sviluppo guidato dalle specifiche, governato | `magister-sdd` | su `main`, ADR 0015 Accepted | rifiutato (i check non sono ancora dietro un confine dimostrato) | Linux, macOS, Codespace |
+| Selezione del personale, solo proposte | `magister-hr` | su `main`, ADR 0017 Accepted; solo demo | sì, su abilitazione, con la tua chiave; solo candidati sintetici | Windows, macOS, Linux |
+| Costo per output consegnato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
 
 ## Consolidamento vendite retail (data pack)
@@ -69,16 +66,17 @@ esatto della PR e il suo hash, e `open_pr` lo ricostruisce e rifiuta ogni differ
 fallito. La PR viene scritta in una cartella locale al posto di Bitbucket. `magister demo sdlc`
 (personaggi careful e rubberstamp), solo modello simulato.
 
-**Non oggi.** Il check **non è una sandbox**: il codice approvato gira come il tuo utente e può
-leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo
-il pack **rifiuta i modelli reali**. Solo POSIX.
+**Di base** il check **non è una sandbox**: il codice approvato gira come il tuo utente e può
+leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo,
+di base, il pack **rifiuta i modelli reali**. Solo POSIX.
 
-**In arrivo con la [PR #19](https://github.com/ViciusLio/Magister/pull/19)** (ADR 0014, Proposed, non ancora su `main`): un'abilitazione esplicita per Linux in cui i check girano come
+**Abilitazione esplicita su Linux** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted il 17-12-2026): i check girano come
 un utente del sistema operativo separato, senza privilegi e senza rete, e allora un modello reale
 è ammesso. È un **confine minimo**, non un container, un namespace o una VM: il codice sotto
 check può ancora leggere i file leggibili da qualunque utente, scrivere in `/tmp`, vedere
 l'elenco dei processi e raggiungere i socket Unix astratti
-(l'ADR 0014 elenca cosa non ferma).
+([cosa non ferma](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not);
+come attivarla: [il README dell'SDLC pack](../packs/sdlc/README.md#run-it-with-a-real-model-linux-opt-in), in inglese).
 Il confine viene dimostrato prima di caricare qualsiasi chiave e di nuovo subito prima di
 `open_pr`. Senza la regola del firewall i run dal vivo vengono sempre rifiutati: non c'è nessun
 override.
@@ -110,20 +108,37 @@ modello reale (`--live`, la tua chiave, budget del run) su Windows, macOS e Linu
 **Fuori ambito.** Una specifica completa ma sbagliata: tutti i controlli verdi e la regola di
 business sbagliata. La ferma solo una persona che la legge.
 
-## Sviluppo guidato dalle specifiche, governato (SDD pack, arriva con la PR #21)
+## Sviluppo guidato dalle specifiche, governato (SDD pack)
 
-[PR #21](https://github.com/ViciusLio/Magister/pull/21), ADR 0015 Proposed, non ancora su `main`. Linea prevista: requisiti EARS → design → task →
-implementazione → check collegati ai criteri di accettazione → una matrice di tracciabilità
-revisionata al gate di rilascio, con un confronto con Kiro e Spec Kit in `docs/sdd.md`. Solo
-Linux o Codespace (esegue codice, come l'SDLC pack).
+```
+request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [gate_design] ─ tasks
+  ─ [gate_tasks] ─ implement ─ [gate_code] ─ checks ─ traceability ─ [gate_release] ─ publish
+```
 
-## Selezione del personale (HR pack, arriva con la PR #25)
+**Oggi.** Una richiesta di funzionalità diventa requisiti EARS, un design, task e codice, ognuno
+approvato da una persona, e viene pubblicata solo quando ogni criterio di accettazione ha un
+check che passa: `publish` ricalcola la matrice di tracciabilità e altrimenti rifiuta,
+qualunque cosa abbiano detto i gate. Si basa sull'SDLC pack (stesse regole sui percorsi, formato
+delle patch ed esecutore dei check). `magister demo sdd` (personaggi careful e rubberstamp),
+solo modello simulato, su Linux, macOS o in un Codespace
+([ADR 0015](adr/0015-governed-sdd-pack.md), Accepted; confronto con Kiro e Spec Kit in
+[docs/sdd.md](sdd.md); dettagli nel [README dell'SDD pack](../packs/sdd/README.md), in inglese).
 
-[PR #25](https://github.com/ViciusLio/Magister/pull/25), ADR 0017 Proposed, non ancora su `main`. Previsto: un giro di selezione su dati sintetici,
-solo proposte; gli agenti preparano il materiale, le persone decidono. **Niente classifiche e
-niente scarti automatici**, per scelta. Gli usi nel lavoro sono ad alto rischio secondo l'AI Act
-(Allegato III, punto 4(a)); la mappatura arriva con il pack ed è segnalata per una revisione
-legale. Vedi [AI Act](ai-act.md).
+**Non oggi.** `--live` è rifiutato: i check eseguono codice scritto dal modello come il tuo
+utente, quindi un modello reale aspetta che i check girino dietro il confine dell'ADR 0014.
+
+## Selezione del personale (HR pack)
+
+**Oggi.** Un giro di selezione, solo proposte, su candidati **sintetici e pseudonimizzati**: gli
+agenti scrivono la descrizione del ruolo e i suoi criteri, citano evidenze dai profili e
+preparano un kit di colloquio; le persone approvano i criteri, scrivono la rosa (che una
+seconda persona approva) e approvano il kit. **Niente classifiche, punteggi o scarti
+automatici**: la linea non ha modo di farli. `magister demo hr` (careful e rubberstamp,
+`--lang it` per i dati in italiano) su Windows, macOS e Linux; `--live` con la tua chiave
+([ADR 0017](adr/0017-hr-pack-hiring-round.md), Accepted). **Solo demo nella 0.1.0b1: da non
+usare su candidati veri.** Gli usi nel lavoro sono ad alto rischio secondo l'AI Act (Allegato
+III, punto 4(a)); la [mappatura AI Act e GDPR](../packs/hr/README.md#ai-act-and-gdpr-mapping)
+del pack va rivista da un legale. Vedi anche [AI Act](ai-act.md).
 
 **Fuori ambito.** Qualsiasi decisione automatica su una persona.
 
@@ -147,12 +162,13 @@ export JSON o CSV), e `--live` con la tua chiave
 
 **Fuori ambito.** Inviare il rapporto: la outbox sostituisce l'e-mail o una wiki.
 
-## Costo per artefatto accettato (FinOps)
+## Costo per output consegnato (FinOps)
 
 **Oggi.** `magister costs report|recommend` legge il registro di audit e nient'altro: spesa,
-token, chiamate fallite, quota di approvazioni al primo passaggio, costo per artefatto AI
-accettato, costo delle rilavorazioni (tentativi rifiutati o rifatti a un gate), per run, linea,
-stazione, provider o modello. Ogni run viene verificato prima di leggerne un numero; una catena
+token, chiamate fallite, quota di approvazioni al primo passaggio, quante run hanno consegnato
+un output, costo per output consegnato, e la spesa divisa in utile, rilavorazione (tentativi
+rifiutati o rifatti a un gate), prevenuta (un controllo ha fermato un lavoro sbagliato) e senza
+output, per run, linea, stazione, provider o modello (formato del rapporto `/2`). Ogni run viene verificato prima di leggerne un numero; una catena
 alterata non contribuisce nulla e fa uscire il comando con 2. Le raccomandazioni sono consigli
 con le loro evidenze e soglie; decide una persona, Magister non applica nulla. Vedi
 [FinOps](finops.it.md).

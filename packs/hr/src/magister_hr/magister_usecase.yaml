@@ -1,0 +1,71 @@
+# Use-case card for the Control Room's guided demo (/visual, docs/packs.md).
+# Demo only (ADR 0017, Architect decision 2026-12-17): synthetic data, not for real candidates.
+version: 1
+pack: hr
+lines: [hiring_round, hiring_round_live]
+demo: magister demo hr
+docs: docs/adr/0017-hr-pack-hiring-round.md
+en:
+  title: Hiring round (demo only)
+  problem: >-
+    A team must pick candidates for an interview. AI for recruitment is high-risk under the EU
+    AI Act (Annex III, 4(a)). This is a DEMO on synthetic, pseudonymised profiles, not a
+    compliant product, and its legal claims are flagged for review by a lawyer.
+  agents: >-
+    Agents draft the job criteria, quote evidence from each profile ("found" or "not found",
+    never a score or a ranking) and draft the interview questions. Deterministic checks refuse
+    criteria that were not approved, invented quotes and words about protected traits.
+  humans: >-
+    People approve the criteria, write the shortlist themselves with a reason for every
+    candidate (a second person approves it) and approve the interview questions. The line
+    cannot rank, score or reject anyone. Propose-only: the AI proposes, people decide everything.
+  simulated: >-
+    All candidates are synthetic. The model is simulated in hiring_round; hiring_round_live
+    uses a real model only if the server opts it in. Real candidates must never be used.
+  watch: >-
+    Approve the empty shortlist form without filling it in: the run stops, because only a
+    person can decide. Compare it with a careful run that removes criterion C5.
+  hints:
+    gate_criteria: >-
+      Criterion C5 asks for a top-ranked university: not needed for the job. Reject with a
+      note that names C5, and the agent drops it.
+    gate_shortlist: >-
+      Edit the form: set status to "decided" and put every candidate in shortlisted or
+      not_shortlisted, each with a reason citing an approved criterion. Another validator
+      approves your edit.
+    gate_kit: >-
+      Question Q2 asks about origin and mother tongue. Reject with a note that names Q2; the
+      publish step would refuse it anyway.
+it:
+  title: Selezione del personale (solo demo)
+  problem: >-
+    Un team deve scegliere chi chiamare a colloquio. Per l'AI Act l'IA usata per assumere è ad
+    alto rischio (allegato III, 4(a)). Questa è una DEMO su profili sintetici e
+    pseudonimizzati, non un prodotto conforme; i riferimenti normativi vanno verificati da un
+    legale.
+  agents: >-
+    Gli agenti scrivono i criteri, citano le evidenze da ogni profilo ("trovato" o "non
+    trovato", mai un punteggio o una classifica) e preparano le domande del colloquio. Controlli
+    deterministici rifiutano criteri non approvati, citazioni inventate e parole su tratti
+    protetti.
+  humans: >-
+    Le persone approvano i criteri, scrivono loro la shortlist con un motivo per ogni candidato
+    (una seconda persona la approva) e approvano le domande. La linea non può fare classifiche,
+    dare punteggi o scartare nessuno. Solo proposte: l'IA propone, le persone decidono tutto.
+  simulated: >-
+    Tutti i candidati sono sintetici. In hiring_round il modello è simulato; hiring_round_live
+    usa un modello reale solo se il server lo abilita. Mai usarla con candidati reali.
+  watch: >-
+    Approva il modulo di shortlist vuoto senza compilarlo: la run si ferma, perché decide solo
+    una persona. Confrontala con una run attenta che toglie il criterio C5.
+  hints:
+    gate_criteria: >-
+      Il criterio C5 chiede un ateneo di prestigio: non serve al lavoro. Rifiuta con una nota che
+      nomina C5 e l'agente lo toglie.
+    gate_shortlist: >-
+      Modifica il modulo: status "decided" e ogni candidato in shortlisted o not_shortlisted,
+      ciascuno con un motivo che cita un criterio approvato. Un altro validatore approva la
+      modifica.
+    gate_kit: >-
+      La domanda Q2 chiede dell'origine e della lingua madre. Rifiuta con una nota che nomina Q2;
+      la pubblicazione la rifiuterebbe comunque.

@@ -1,9 +1,14 @@
 # Releasing
 
+> **Status: ready, not published.** On 2026-12-17 the owner decided that Magister is not going
+> on PyPI for now; it may be published later. Until then, install from the repository
+> (`git clone`, then `pip install -e .` and the packs in `packs/*`), or open it in a Codespace or
+> the devcontainer. The release workflow and this page stay, so that publishing is one tag away
+> when the owner decides; do not push a `v*` tag before that decision.
+
 Magister ships its distributions together, all with the same version: `magister` (the core)
 and one distribution per reference pack under `packs/` (`magister-data`, `magister-spec`,
-`magister-pm`, `magister-sdlc`, and every pack added later: the SDD and HR packs join when their
-pull requests merge). A release starts when someone pushes a tag
+`magister-pm`, `magister-sdlc`, `magister-sdd`, `magister-hr`, and every pack added later). A release starts when someone pushes a tag
 `v<version>`. The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 then does the rest. No PyPI token or other secret is stored in the repository or in GitHub:
 uploads use [Trusted Publishing](https://docs.pypi.org/trusted-publishers/), where PyPI trusts
@@ -36,9 +41,8 @@ successful upload creates the project. A pending publisher does **not** reserve 
 that first upload, someone else can still register it.
 
 On **PyPI** (<https://pypi.org/manage/account/publishing/>, account with 2FA), add a pending
-GitHub publisher for every distribution in the release. Today those are these five (the SDD and HR
-packs add `magister-sdd` and `magister-hr` when they merge; for a new pack, see
-[Adding a pack](#adding-a-pack)). A name missing here is refused at upload, possibly after the
+GitHub publisher for every distribution in the release. Today those are these seven (for a new
+pack, see [Adding a pack](#adding-a-pack)). A name missing here is refused at upload, possibly after the
 others are already up:
 
 | PyPI project name | Owner | Repository | Workflow | Environment |
@@ -48,6 +52,8 @@ others are already up:
 | `magister-spec` | `ViciusLio` | `Magister` | `release.yml` | `pypi` |
 | `magister-pm` | `ViciusLio` | `Magister` | `release.yml` | `pypi` |
 | `magister-sdlc` | `ViciusLio` | `Magister` | `release.yml` | `pypi` |
+| `magister-sdd` | `ViciusLio` | `Magister` | `release.yml` | `pypi` |
+| `magister-hr` | `ViciusLio` | `Magister` | `release.yml` | `pypi` |
 
 On **TestPyPI** (<https://test.pypi.org/manage/account/publishing/>, a separate account), add
 the same ones, with the environment set to **`testpypi`**.

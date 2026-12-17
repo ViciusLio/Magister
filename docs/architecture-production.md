@@ -87,10 +87,10 @@ estimates.
   area 2).
 - **Interface**: `RunStateStore`, `src/magister/state.py:37` (`MemoryRunStateStore`,
   `SqliteRunStateStore`).
-- **Status**: partial: two implementations, no contract suite yet (an open item under ADR 0019
-  rule 7, on the pattern of `tests/contracts/`).
-- **Gap**: medium. The Protocol is designed; what remains is a Postgres implementation, the
-  contract suite, and leases for multi-replica execution.
+- **Status**: partial: two implementations pass one contract suite
+  (`tests/contracts/test_run_state_store.py`); no shared production store.
+- **Gap**: medium. The Protocol is designed; what remains is a Postgres implementation (added
+  to the suite) and leases for multi-replica execution.
 
 ### 2. Audit store
 
@@ -130,7 +130,10 @@ estimates.
   Recovery uses the database (leases or advisory locks), not file locks.
 - **Interface**: `Ledger` (per provider), `src/magister/live/ledger.py:63`. The store underneath
   (`SqliteLedgerStore`) is a concrete class with no Protocol.
-- **Status**: partial.
+- **Status**: partial. `Ledger` is under contract (`SpendLedger`, `SqliteSpendLedger`,
+  `tests/contracts/test_ledger.py`): the same rules within one process. Cross-process locking
+  and recovery of reservations left open by a dead process are SQLite's only, and the store
+  is not under contract.
 - **Gap**: medium. A store Protocol has to be extracted, and recovery redesigned without
   `flock`. Then a Postgres implementation, and a contract suite that includes the concurrency
   and crash cases already tested for SQLite (`tests/test_spend_ledger.py`).
@@ -227,8 +230,10 @@ estimates.
 
 ### 10. Distribution
 
-- **Beta**: wheels on PyPI through `.github/workflows/release.yml` (Trusted Publishing, PEP 740
-  attestations). A devcontainer for the Codespace demo (`.devcontainer/`). A demo image and
+- **Beta**: installed from the repository (`git clone`, `pip install -e .` and the packs in
+  `packs/*`), or in the Codespace or devcontainer. `.github/workflows/release.yml` is ready to
+  publish wheels to PyPI (Trusted Publishing, PEP 740 attestations), but nothing is published:
+  the owner decided on 2026-12-17 not to publish on PyPI for now. A devcontainer for the Codespace demo (`.devcontainer/`). A demo image and
   Compose stack (`deploy/Dockerfile`, `deploy/compose.yaml`). A production image
   (`deploy/prod/Dockerfile`) and a single-replica Helm chart (`deploy/helm/magister/`), built,
   scanned (SPDX SBOM, Trivy) and installed in kind by `.github/workflows/prod-image.yml`.

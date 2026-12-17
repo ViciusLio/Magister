@@ -1062,8 +1062,9 @@ class Engine:
         refused. The key `@initial` binds the run's initial data. `unseen_context` lists
         artifacts the page listed without showing them (too large); they must exist in the
         run. Both are recorded in `gate.decided` only when given.
-        `simulated_person` (demo servers only, ADR 0020): the decision was taken for
-        `principal` by a script on the request of `requested_by`, with a `behaviour`. Every
+        `simulated_person` (ADR 0020): the decision was taken for `principal` by a script on
+        the request of `requested_by`, with a `behaviour`. Refused unless the run itself was
+        started as a demo run with a simulated model (whatever server now hosts it). Every
         check above still applies to `principal`; `gate.decided` records the three facts.
         An edit does not approve: the edited artifact returns to the gate for a second person.
         """
@@ -1078,7 +1079,11 @@ class Engine:
                 raise MagisterError(f"no pending gate request '{request_id}' on run {run.id}")
 
             reason = None
-            if principal.kind is not PrincipalKind.HUMAN:
+            if simulated_person is not None and not (run.demo and run.model_simulated):
+                # ADR 0020: the run's own record decides, not the server it is on now; a run
+                # started outside demo mode, or with a real model, never takes a scripted person.
+                reason = "a simulated person decides only in a demo run with a simulated model"
+            elif principal.kind is not PrincipalKind.HUMAN:
                 reason = "only humans can decide gates"
             elif not principal.has(Permission.DECIDE_GATE):
                 reason = "role does not allow deciding gates"

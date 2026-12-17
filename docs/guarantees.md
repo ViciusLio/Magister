@@ -30,15 +30,15 @@ AI output from a station that no gate reviews is `released` and **can feed read-
 ## Not enforced today
 
 1. **Handlers are trusted code** that run in the engine's process. Untrusted tools must run out of process (planned).
-2. **Identity is supplied by the caller** unless you configure a directory of principals. The Control Room authenticates with tokens; OIDC/SSO is not there yet.
-3. **Truncation or rewrite of the audit database** needs an external anchor (store run heads elsewhere). Planned.
+2. **Identity is supplied by the caller** unless you configure a directory of principals. The Control Room authenticates with tokens by default; single sign-on works only through an OIDC-fronting proxy (`identity: {provider: trusted_header}`), and there is no native OIDC yet ([Identity and secrets](security/identity-and-secrets.md), ADR 0021).
+3. **Truncation or rewrite of the audit database** is detected only up to the last checkpoint that you anchored outside it. Signed checkpoints (Ed25519) and external anchors exist ([ADR 0022](adr/0022-signed-checkpoints-and-external-anchors.md), Accepted), but they are **opt-in and off by default**: you anchor with `magister audit anchor` and check with `magister audit verify --anchors --public-key`. The Control Room (`magister serve`) and the demos do not anchor yet. A `FileAnchorSink` is beta only and **not evidence** unless it lives where the audit writer cannot rewrite it; the S3 Object Lock and Azure immutable blob adapters are not included yet ([Signed checkpoints and anchors](audit-anchoring.md)).
 4. **Run state and the global Andon are in memory unless the host saves them.** Without a run-state store (the Control Room's `persist_runs`, off by default) a restart loses live runs (their audit chains stay, and so does what providers were charged, in the spend ledger). With it, a crash between a record and the next save ends the run as failed rather than resuming it; files in a run's workspace are not covered by the checks; one process per database. The provider ledger is per file: other software or machines using the same key are not counted; set the provider's own spend limit.
 5. **Waivers, gate timeouts and error-rate Andon** are designed but not implemented.
 6. **Provenance is declared by trusted code.** Whether the people are simulated is declared by the host (the Control Room says real people); whether the model is, by the adapter (`simulated = True`). Chains written before ADR 0008 by the Control Room or `--live` say `simulated: true` although real people decided or real money was spent ([Audit trail](audit.md#provenance-simulated-model-and-people)).
 7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
 8. **SDLC pack: running checks on model-written code is not sandboxed by default** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). An opt-in, proven separate-user boundary exists on Linux ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted). See below.
 9. **Some guarantees depend on the platform.** Linux and macOS are supported. On Windows the SDLC pack's checks refuse to run (they need POSIX process groups and rlimits) and the spend ledger does not recover reservations after a crash (they stay counted, so it over-counts, never under-counts). See [Supported platforms](getting-started.md#supported-platforms).
-10. **In demo mode separation of duties is by honour only.** `magister serve --demo
+10. **On a demo server separation of duties is shown, not provided.** `magister serve --demo
     --demo-tokens FILE` shows every demo person's token on the page to anyone on the same
     machine, so one presenter can act as anyone. The engine still checks every decision, but
     nothing stops the presenter from pasting another person's token. Every run started on a
@@ -47,9 +47,13 @@ AI output from a station that no gate reviews is `released` and **can feed read-
     approved. Its chain still says `people_simulated: false`, because real people clicked;
     the mark is read back from that record when a run is restored after a restart. Demo mode
     also refuses to start on anything but loopback or with an identity provider other than
-    tokens. A presenter alone may let a demo person decide (simulated): the engine checks that
-    person as usual and `gate.decided` records `simulated_person: true` and who asked
-    ([ADR 0020](adr/0020-control-room-visual-views.md), decisions 11-14, Accepted).
+    tokens. Any signed-in person may also let a demo person decide (simulated), so one person
+    can carry a run through every gate. The engine checks that demo person as usual (role,
+    separation of duties, edits) and `gate.decided` records `simulated_person: true` and who
+    asked; the engine refuses a simulated person unless the run itself was started as a demo
+    run with a simulated model, so a run started on an ordinary server, or with a real model,
+    never takes one even if the server is restarted with `--demo`
+    ([ADR 0020](adr/0020-control-room-visual-views.md), decisions 11-16, Accepted).
 
 ## SDLC pack (`magister-sdlc`)
 

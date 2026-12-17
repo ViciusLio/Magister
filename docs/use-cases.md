@@ -9,9 +9,7 @@ each use case, the shape of its line, what is real today, what is planned, and w
 scope.
 
 "Today" means **on `main`** when this page was written (2026-12-17), checked against the code
-and [Guarantees](guarantees.md). Packs still in an open pull request are marked "coming in PR
-#N": their description is the brief they are built from, not a claim about code on `main`. This
-page is updated as those pull requests merge. Words you may not know are in the
+and [Guarantees](guarantees.md). Words you may not know are in the
 [Glossary](glossary.md).
 
 Notation: `[gate]` is a human decision; `(tool)` is deterministic code; other stations are AI
@@ -22,12 +20,12 @@ agents or inspectors, which can only read.
 | Use case | Pack | Status | Real model | Runs on |
 |---|---|---|---|---|
 | Retail sales consolidation (Data Factory) | `magister-data` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
-| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | refused on `main`; opt-in behind a minimal separate-user boundary coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19) (ADR 0014) | Linux, macOS (POSIX checks) |
+| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | opt-in on Linux behind a minimal separate-user boundary ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); refused otherwise | Linux, macOS (POSIX checks) |
 | Change request to approved specification | `magister-spec` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
 | Weekly status and RAID log | `magister-pm` | on `main`, ADR 0018 Proposed | yes, opt-in, your key | Windows, macOS, Linux |
-| Governed spec-driven development | `packs/sdd` | coming in [PR #21](https://github.com/ViciusLio/Magister/pull/21) (ADR 0015) | to be decided | Linux, Codespace |
-| Hiring round, propose-only | `packs/hr` | coming in [PR #25](https://github.com/ViciusLio/Magister/pull/25) (ADR 0017) | to be decided | |
-| Cost per accepted artifact (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
+| Governed spec-driven development | `magister-sdd` | on `main`, ADR 0015 Accepted | refused (checks not yet behind a proven boundary) | Linux, macOS, Codespace |
+| Hiring round, propose-only | `magister-hr` | on `main`, ADR 0017 Accepted; demo only | yes, opt-in, your key; synthetic candidates only | Windows, macOS, Linux |
+| Cost per delivered output (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
 
 ## Retail sales consolidation (data pack)
@@ -67,15 +65,16 @@ and its hash, and `open_pr` rebuilds it and refuses any difference or a failed c
 written to a local outbox standing in for Bitbucket. `magister demo sdlc` (careful and
 rubberstamp personas), simulated model only.
 
-**Not today.** The check is **not a sandbox**: the approved code runs as your user and can read
+**By default** the check is **not a sandbox**: the approved code runs as your user and can read
 files, the environment and the network; only the person at `gate_code` stops a malicious patch.
-So the pack **refuses real models**. POSIX only.
+So, by default, the pack **refuses real models**. POSIX only.
 
-**Coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19)** (ADR 0014, Proposed, not on `main` yet): an opt-in for Linux in which the checks run as a separate, unprivileged OS
+**Opt-in on Linux** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted 2026-12-17): the checks run as a separate, unprivileged OS
 user with no network, and then a real model is allowed. It is a **minimal boundary**, not a
 container, a namespace or a VM: code under check can still read files any user may read, write
 in `/tmp`, see the process list and reach abstract Unix sockets
-(ADR 0014 lists what it does not stop).
+([what it does not stop](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not);
+how to set it up: [the SDLC pack README](../packs/sdlc/README.md#run-it-with-a-real-model-linux-opt-in)).
 The boundary is proven before any key is loaded and again right before `open_pr`. Without the
 firewall rule, live runs are always refused: there is no override.
 
@@ -104,19 +103,36 @@ an English and an Italian sample). Details: [the spec pack README](../packs/spec
 **Out of scope.** A complete but wrong spec: every check green and the wrong business rule.
 Only a person who reads it stops that.
 
-## Governed spec-driven development (SDD pack, coming in PR #21)
+## Governed spec-driven development (SDD pack)
 
-[PR #21](https://github.com/ViciusLio/Magister/pull/21), ADR 0015 Proposed, not on `main` yet. Intended line: EARS requirements → design → tasks →
-implement → checks linked to the acceptance criteria → a traceability matrix reviewed at the
-release gate, with a comparison to Kiro and Spec Kit in `docs/sdd.md`. Linux or Codespace only
-(it runs code, like the SDLC pack).
+```
+request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [gate_design] ─ tasks
+  ─ [gate_tasks] ─ implement ─ [gate_code] ─ checks ─ traceability ─ [gate_release] ─ publish
+```
 
-## Hiring round (HR pack, coming in PR #25)
+**Today.** A feature request becomes EARS requirements, a design, tasks and code, each approved
+by a person, and is published only when every acceptance criterion has a passing check:
+`publish` recomputes the traceability matrix and refuses otherwise, whatever the gates said.
+It builds on the SDLC pack (same path rules, patch format and check runner).
+`magister demo sdd` (careful and rubberstamp personas), simulated model only, Linux, macOS or
+a Codespace ([ADR 0015](adr/0015-governed-sdd-pack.md), Accepted; comparison with Kiro and Spec
+Kit in [docs/sdd.md](sdd.md); details in [the SDD pack README](../packs/sdd/README.md)).
 
-[PR #25](https://github.com/ViciusLio/Magister/pull/25), ADR 0017 Proposed, not on `main` yet. Intended: a propose-only hiring round on synthetic
-data; agents prepare material, people decide. **No ranking and no automatic rejection**, by
-design. Employment uses are high-risk under the EU AI Act (Annex III, point 4(a)); the mapping
-ships with the pack and is flagged for legal review. See [AI Act](ai-act.md).
+**Not today.** `--live` is refused: the checks run model-written code as your user, so a real
+model waits for the checks to run behind the ADR 0014 boundary.
+
+## Hiring round (HR pack)
+
+**Today.** A propose-only hiring round on **synthetic, pseudonymised** candidates: agents draft
+the job description and its criteria, quote evidence from profiles and draft an interview kit;
+people approve the criteria, write the shortlist (a second person approves it) and approve the
+kit. **No ranking, no score and no automatic rejection**: the line has no way to do them.
+`magister demo hr` (careful and rubberstamp, `--lang it` for Italian data) on Windows, macOS
+and Linux; `--live` with your key ([ADR 0017](adr/0017-hr-pack-hiring-round.md), Accepted).
+**Demo only in 0.1.0b1: not to be used on real candidates.** Employment uses are high-risk
+under the EU AI Act (Annex III, point 4(a)); the pack's
+[AI Act and GDPR mapping](../packs/hr/README.md#ai-act-and-gdpr-mapping) needs review by
+counsel. See also [AI Act](ai-act.md).
 
 **Out of scope.** Any automated decision about a person.
 
@@ -139,11 +155,13 @@ checks again before writing Markdown, HTML and JSON to a local outbox. `magister
 
 **Out of scope.** Sending the report: the outbox stands in for e-mail or a wiki.
 
-## Cost per accepted artifact (FinOps)
+## Cost per delivered output (FinOps)
 
 **Today.** `magister costs report|recommend` reads the audit trail and nothing else: spend,
-tokens, failed calls, first-pass approval rate, cost per accepted AI artifact, rework cost
-(attempts a gate rejected or redid), by run, line, station, provider or model. Every run is
+tokens, failed calls, first-pass approval rate, how many runs delivered an output, cost per
+delivered output, and spend split into useful, rework (attempts a gate rejected or redid),
+prevented (a check stopped bad work) and no output, by run, line, station, provider or model
+(report format `/2`). Every run is
 verified before a number is read from it; an altered chain contributes nothing and makes the
 command exit 2. Recommendations are advice with their evidence and thresholds; a person
 decides, Magister applies nothing. See [FinOps](finops.md).

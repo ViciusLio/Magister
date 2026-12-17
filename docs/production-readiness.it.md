@@ -71,8 +71,8 @@ unita e il suo criterio è verificato.
   sperimentale (`src/magister/postgres.py`, extra `magister[postgres]`, con una tabella della
   versione di schema), quest'ultimo solo in CI (`.github/workflows/store-contracts.yml`, Postgres
   14 e 17). Nessun host può ancora sceglierlo: la CLI e la Control Room costruiscono
-  direttamente `SqliteAuditStore`. Registro della spesa e stato delle run non hanno né un archivio
-  Postgres né una suite di contratto.
+  direttamente `SqliteAuditStore`. Stato delle run e registro della spesa hanno ciascuno una
+  suite di contratto su memoria e SQLite (`tests/contracts/`), ma nessun archivio Postgres.
 - **Requisito di produzione**: un database da server (Postgres, come deciso dall'ADR 0002) per
   audit, registro della spesa e stato delle esecuzioni, ciascuno dietro il suo Protocol; ogni
   formato archiviato ha una versione; i cambi di schema passano da migrazioni numerate, in avanti
@@ -269,8 +269,9 @@ unita e il suo criterio è verificato.
 ## 11. Catena di fornitura: SBOM, versioni bloccate, firma, immagini
 
 - **Beta oggi**: le dipendenze hanno solo limiti inferiori (`pyproject.toml`). Il workflow di
-  release (`.github/workflows/release.yml`) pubblica su PyPI con Trusted Publishing e attestazioni
-  PEP 740, ogni action bloccata a un commit SHA, e la CI controlla che i pack vincolino il core
+  release (`.github/workflows/release.yml`) è pronto a pubblicare su PyPI con Trusted Publishing e
+  attestazioni PEP 740 (pronto, non pubblicato: il proprietario ha deciso il 17-12-2026 di non
+  pubblicare per ora), ogni action bloccata a un commit SHA, e la CI controlla che i pack vincolino il core
   entro una minor. L'immagine di produzione (`deploy/prod/Dockerfile`) è costruita dalle wheel,
   blocca la base per digest e gira con un utente non root su un filesystem radice in sola
   lettura; la CI produce una SBOM SPDX, la analizza con Trivy e installa il chart in kind
@@ -294,8 +295,8 @@ unita e il suo criterio è verificato.
   attacchi, ogni correzione coperta da un test di regressione (`tests/test_security.py`,
   `tests/server/`, `tests/live/test_review_fixes.py`, `packs/sdlc/tests/test_review_fixes.py`;
   [threat model](security/threat-model.md)). Ruff esegue le regole `S` (sicurezza). Nessuna
-  scansione delle vulnerabilità delle dipendenze, nessun fuzzing, nessun test esterno. `SECURITY.md`
-  dice ancora "pre-alpha".
+  scansione delle vulnerabilità delle dipendenze dei pacchetti, nessun fuzzing, nessun test
+  esterno. `SECURITY.md` chiama il progetto una beta, non pronta per la produzione.
 - **Requisito di produzione**: una scansione delle dipendenze e statica in CI; fuzzing dei parser
   che ricevono input non fidato (YAML delle linee, output dei modelli, API HTTP); un penetration
   test esterno della Control Room prima della prima release di produzione; un processo di
@@ -355,7 +356,7 @@ Tutte queste affermazioni richiedono una revisione legale umana.
 ## 15. Politica di supporto
 
 - **Beta oggi**: `SECURITY.md` chiede segnalazioni private e punta a una presa in carico entro 5
-  giorni lavorativi, e chiama il progetto pre-alpha. Non c'è una dichiarazione delle versioni
+  giorni lavorativi, e chiama il progetto una beta (0.1.0b1), non pronta per la produzione. Non c'è una dichiarazione delle versioni
   supportate, delle versioni di Python per release, o di per quanto tempo una release riceve
   correzioni. La CI prova Python da 3.10 a 3.13 su Ubuntu (più Windows per alcuni pack);
   [getting started](getting-started.md) documenta i limiti di piattaforma (per esempio le parti

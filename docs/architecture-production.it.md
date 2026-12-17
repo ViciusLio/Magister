@@ -88,10 +88,10 @@ stime in giorni.
   (area 2 della checklist).
 - **Interfaccia**: `RunStateStore`, `src/magister/state.py:37` (`MemoryRunStateStore`,
   `SqliteRunStateStore`).
-- **Stato**: parziale: due implementazioni, ancora nessuna suite di contratto (un punto aperto
-  della regola 7 dell'ADR 0019, sullo schema di `tests/contracts/`).
-- **Distanza**: media. Il Protocol è progettato; restano un'implementazione Postgres, la suite di
-  contratto e i lease per l'esecuzione su più repliche.
+- **Stato**: parziale: due implementazioni passano un'unica suite di contratto
+  (`tests/contracts/test_run_state_store.py`); nessun archivio condiviso di produzione.
+- **Distanza**: media. Il Protocol è progettato; restano un'implementazione Postgres (aggiunta alla
+  suite) e i lease per l'esecuzione su più repliche.
 
 ### 2. Archivio dell'audit
 
@@ -133,7 +133,10 @@ stime in giorni.
   repliche. Il recupero usa il database (lease o advisory lock), non i lock su file.
 - **Interfaccia**: `Ledger` (per fornitore), `src/magister/live/ledger.py:63`. L'archivio
   sottostante (`SqliteLedgerStore`) è una classe concreta senza Protocol.
-- **Stato**: parziale.
+- **Stato**: parziale. `Ledger` è sotto contratto (`SpendLedger`, `SqliteSpendLedger`,
+  `tests/contracts/test_ledger.py`): le stesse regole dentro un processo. Il lock tra processi
+  e il recupero delle prenotazioni lasciate aperte da un processo terminato sono solo di
+  SQLite, e l'archivio non è sotto contratto.
 - **Distanza**: media. Bisogna estrarre un Protocol per l'archivio e riprogettare il recupero senza
   `flock`. Poi servono un'implementazione Postgres e una suite di contratto che includa i casi di
   concorrenza e di crash già provati per SQLite (`tests/test_spend_ledger.py`).
@@ -238,8 +241,10 @@ stime in giorni.
 
 ### 10. Distribuzione
 
-- **Beta**: wheel su PyPI tramite `.github/workflows/release.yml` (Trusted Publishing,
-  attestazioni PEP 740). Un devcontainer per la demo in Codespace (`.devcontainer/`).
+- **Beta**: installazione dal repository (`git clone`, `pip install -e .` e i pack in
+  `packs/*`), oppure nel Codespace o nel devcontainer. `.github/workflows/release.yml` è pronto
+  a pubblicare le wheel su PyPI (Trusted Publishing, attestazioni PEP 740), ma non è pubblicato
+  nulla: il proprietario ha deciso il 17-12-2026 di non pubblicare su PyPI per ora. Un devcontainer per la demo in Codespace (`.devcontainer/`).
   Un'immagine demo e uno stack Compose (`deploy/Dockerfile`, `deploy/compose.yaml`).
   Un'immagine di produzione (`deploy/prod/Dockerfile`) e un chart Helm a replica singola
   (`deploy/helm/magister/`), costruiti, analizzati (SBOM SPDX, Trivy) e installati in kind da
