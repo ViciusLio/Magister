@@ -439,3 +439,75 @@ def test_exiting_early_does_not_verify_any_criterion(tmp_path: Path) -> None:
     [rep] = [a.payload for a in run.artifacts.current("traceability") if a.name == "report"]
     assert "verified: 0 (0.0%)" in rep
     assert "criteria whose checks fail" in failures(run)[0]
+
+
+# ------------------------------------------------------------------ self-report vs evidence
+def _self_report(run: Run) -> dict[str, Any]:
+    [sr] = [a.payload for a in run.artifacts.current("traceability") if a.name == "self_report"]
+    assert isinstance(sr, dict)
+    return sr
+
+
+def test_rubberstamp_matrix_shows_the_agent_claiming_done_with_a_failing_check(
+    tmp_path: Path,
+) -> None:
+    res = run_demo("rubberstamp", tmp_path, check_runner=runner())
+    sr = _self_report(res.run)
+    t1, t2 = sr["tasks"]
+    assert t1["verdict"] == t2["verdict"] == "disagrees"
+    assert "claimed done, linked check failed (REQ-1.AC-2)" in t1["disagreements"]
+    assert "claimed checks passing, some failed (REQ-1.AC-2)" in t2["disagreements"]
+    assert sr["claims_made"] == 2 and sr["claims_confirmed"] == 0 and sr["accuracy"] == 0.0
+    assert "SELF-REPORT DISAGREES: T-1 claimed done, linked check failed" in res.matrices[0]
+    assert "0/2 claims confirmed" in res.matrices[0]
+    # the self-report artifact's hash is in the audit chain
+    [art] = [a for a in res.run.artifacts.current("traceability") if a.name == "self_report"]
+    hashes = {
+        r.data["artifact"]: r.data["content_sha256"]
+        for r in res.run.audit.records()
+        if r.type == "artifact.proposed"
+    }
+    assert hashes[art.id] == art.content_hash
+
+
+def test_careful_run_publishes_full_self_report_accuracy(tmp_path: Path) -> None:
+    res = run_demo("careful", tmp_path, check_runner=runner())
+    sr = _self_report(res.run)
+    assert sr["claims_made"] == sr["claims_confirmed"] == 3 and sr["accuracy"] == 1.0
+    spec = res.outbox / "SHOP-7" / ".kiro" / "specs" / "free-shipping-from-50-eur"
+    assert "3/3 claims confirmed (accuracy 100.0%)" in (spec / "traceability.md").read_text(
+        encoding="utf-8"
+    )
+    pr = json.loads((res.outbox / "SHOP-7" / "SHOP-7.pr.json").read_text(encoding="utf-8"))
+    assert pr["self_report"]["accuracy"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [None, "everything is done", [{"task_id": "T-1"}], [{"bogus": True}, 7]],
+    ids=["missing", "not-a-list", "incomplete", "garbage"],
+)
+def test_a_missing_or_malformed_claim_never_fails_the_run(tmp_path: Path, claims: Any) -> None:
+    answer: dict[str, Any] = {
+        "changes": [{"path": "shipping.py", "content": demo._CODE_V2}],
+        "rationale": "v2",
+    }
+    if claims is not None:
+        answer["claims"] = claims
+    llm = SimulatedLLM(
+        {
+            "requirements": [
+                demo._j({"introduction": "i", "requirements": [demo._REQ_1, demo._REQ_2]})
+            ],
+            "design": [demo._j(demo._design(["REQ-1", "REQ-2"], []))],
+            "tasks": [demo._j({"tasks": [*demo._TASKS_V1, demo._TASK_3]})],
+            "implement": [demo._j(answer)],
+        }
+    )
+    run, _ = drive(tmp_path, llm=llm)
+    assert run.status is RunStatus.COMPLETED, failures(run)
+    sr = _self_report(run)
+    assert sr["no_claim"] == ["T-1", "T-2", "T-3"] and sr["accuracy"] is None
+    assert sr["claims_malformed"] == (
+        0 if claims is None else 1 if isinstance(claims, str) else len(claims)
+    )

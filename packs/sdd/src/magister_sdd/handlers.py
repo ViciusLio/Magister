@@ -39,7 +39,12 @@ from magister import StationContext, compose_prompt
 from magister.audit import SIMULATED_PROVIDER, canonical_json, sha256_hex
 from magister.engine import Handler
 from magister.llm import LLMResponse
-from magister.structured import complete_structured, describe_validation_error, parse_json_model
+from magister.structured import (
+    complete_structured,
+    describe_validation_error,
+    extract_json_object,
+    parse_json_model,
+)
 from magister_sdlc.checks import CheckSpec, run_check
 from magister_sdlc.handlers import MAX_FILE_BYTES, Patch, patch_sha256, sanitise
 from magister_sdlc.paths import (
@@ -54,7 +59,15 @@ from magister_sdlc.paths import (
 from pydantic import BaseModel, ValidationError
 
 from .checkfile import MAX_CHECK_FILE_BYTES, parse_traced_check
-from .models import KEY_PATTERN, Design, FeatureRequest, Requirements, Tasks, expand
+from .models import (
+    KEY_PATTERN,
+    Design,
+    FeatureRequest,
+    Requirements,
+    Tasks,
+    expand,
+    parse_claims,
+)
 from .render import design_md, requirements_md, tasks_md, traceability_md
 from .trace import build_matrix, render_matrix
 
@@ -154,6 +167,8 @@ class Approved:
     changes: list[dict[str, str]]
     rationale: str
     patch_sha256: str
+    claims: list[dict[str, Any]]
+    claims_malformed: int
 
 
 def _requirements(inp: Mapping[str, Any]) -> Requirements:
@@ -214,8 +229,27 @@ def approved(inputs: Mapping[str, Mapping[str, Any]]) -> Approved:
     reqs = _requirements(inputs["requirements"])
     design = _design(tk, reqs, inputs["design"])
     tasks = _tasks(reqs, design, inputs["tasks"])
-    changes, rationale, digest = _patch(tasks, inputs["implement"])
-    return Approved(reqs, design, tasks, changes, rationale, digest)
+    impl = inputs["implement"]
+    changes, rationale, digest = _patch(tasks, impl)
+    # Re-read leniently: a person may have edited the claims at gate_code.
+    claims, malformed = parse_claims(impl.get("claims"), tasks)
+    earlier = impl.get("claims_malformed")
+    if isinstance(earlier, int) and not isinstance(earlier, bool) and 0 <= earlier <= 1_000:
+        malformed += earlier
+    return Approved(reqs, design, tasks, changes, rationale, digest, claims, malformed)
+
+
+def _parse_implementation(text: str) -> tuple[Patch, Any]:
+    """The patch, validated strictly, and the raw claims, set aside unvalidated: a missing or
+    malformed claim must never fail the station (it becomes "no claim")."""
+    data = extract_json_object(text)
+    raw_claims = data.pop("claims", None)
+    try:
+        return Patch.model_validate(data), raw_claims
+    except ValidationError as exc:
+        raise ValueError(f"Patch: {describe_validation_error(exc)}") from None
+    except RecursionError:
+        raise ValueError("Patch: the answer is nested too deeply") from None
 
 
 def _notes(*sources: Any) -> str:
@@ -373,15 +407,30 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             + _data("tasks", json.dumps(tks.model_dump()))
             + f"\nCurrent sources:\n{sources}\n"
             "Write one patch for all tasks; change only the files the tasks name; give the "
-            "whole new content of each file.\n"
-            'Answer with ```json {"changes": [{"path", "content"}], "rationale"}```',
+            "whole new content of each file. For each task, say whether you consider it done "
+            "and whether you expect its checks to pass.\n"
+            'Answer with ```json {"changes": [{"path", "content"}], "rationale", "claims": '
+            '[{"task_id", "claimed_status": "done"|"partial"|"not_done", '
+            '"claimed_checks_passing": true|false, "note"}]}```',
             feedback=_notes(rq.get("rework_notes"), ds.get("rework_notes"), ctx.feedback),
         )
-        result, reply = _ask(ctx, "You write minimal, correct code.", prompt, Patch)
+        (patch, raw_claims), reply = complete_structured(
+            ctx.llm,
+            system="You write minimal, correct code.",
+            prompt=prompt,
+            parse=_parse_implementation,
+        )
         _require_isolation(reply, ws)
-        changes, rationale, _ = _patch(tks, result.model_dump())
+        changes, rationale, _ = _patch(tks, patch.model_dump())
+        claims, malformed = parse_claims(raw_claims, tks)
         # No hash here: a person may edit the patch at gate_code; later steps recompute it.
-        return {"changes": changes, "rationale": rationale}
+        # The claims are the agent's self-report: data, never trusted (see trace.compare_claims).
+        return {
+            "changes": changes,
+            "rationale": rationale,
+            "claims": claims,
+            "claims_malformed": malformed,
+        }
 
     def checks(ctx: StationContext) -> Mapping[str, Any]:
         # Out of the engine's process, on a throw-away copy per check file, with limits.
@@ -435,12 +484,21 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
     def build_release(
         run_id: str, tk: Mapping[str, Any], ok: Approved, chk: Mapping[str, Any]
     ) -> dict[str, Any]:
-        matrix = build_matrix(ok.reqs, ok.tasks, [c["path"] for c in ok.changes], chk["results"])
+        matrix = build_matrix(
+            ok.reqs,
+            ok.tasks,
+            [c["path"] for c in ok.changes],
+            chk["results"],
+            ok.claims,
+            ok.claims_malformed,
+        )
         slug = _slug(tk["title"])
         cov = matrix["coverage"]
         footer = (
             f"\n\nSpec: .kiro/specs/{slug}/ (requirements, design, tasks). "
             f"Acceptance criteria verified: {cov['verified']}/{cov['criteria']}. "
+            f"Agent self-report confirmed by the checks: "
+            f"{matrix['self_report']['claims_confirmed']}/{matrix['self_report']['claims_made']}. "
             f"Base sha256 {tk['base_sha256'][:16]}. Patch sha256 {ok.patch_sha256[:16]}."
         )
         documents = {
@@ -462,6 +520,10 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
                 {k: r[k] for k in ("path", "sha256", "passed", "cases_passed", "cases_total")}
                 for r in chk["results"]
             ],
+            "self_report": {
+                k: matrix["self_report"][k]
+                for k in ("claims_made", "claims_confirmed", "accuracy", "no_claim")
+            },
             "run_id": run_id,
         }
         return {
@@ -482,6 +544,10 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             "release": release,
             "release_sha256": sha256_hex(release),
             "release_ready": release["matrix"]["release_ready"],
+            # Its own artifact, so its hash has its own record in the audit chain: the agent's
+            # self-report against the evidence, and the run's self-report accuracy (a trust
+            # signal for cost and quality reporting). It never changes a blocker.
+            "self_report": release["matrix"]["self_report"],
         }
 
     def publish(ctx: StationContext) -> Mapping[str, Any]:

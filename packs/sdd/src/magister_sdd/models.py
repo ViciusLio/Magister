@@ -9,10 +9,18 @@ Path rules and the patch format are the SDLC pack's (`magister_sdlc.paths`,
 from __future__ import annotations
 
 import re
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
 from magister_sdlc.paths import check_relpath, check_unique
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from .ears import Pattern, classify
 
@@ -185,3 +193,42 @@ def expand(refs: list[str], reqs: Requirements) -> set[str]:
             shown = "".join(c if c.isprintable() else "?" for c in ref[:20])
             raise ValueError(f"unknown requirement or criterion id {shown!r}")
     return out
+
+
+# ------------------------------------------------------------------ self-report
+MAX_CLAIMS = MAX_TASKS
+
+
+class Claim(_Strict):
+    """What the implement agent says about one task. Data only, never trusted: the
+    traceability station compares it with the check results."""
+
+    task_id: str = Field(pattern=r"^T-[1-9][0-9]?$")
+    claimed_status: Literal["done", "partial", "not_done"]
+    claimed_checks_passing: bool
+    note: Text = Field(default="", max_length=300)
+
+
+def parse_claims(raw: Any, tasks: Tasks) -> tuple[list[dict[str, Any]], int]:
+    """(valid claims for known tasks, number of malformed entries). Never raises: a missing or
+    malformed claim leaves the task with "no claim" and must not fail the run. A second claim
+    for the same task, or one for an unknown task, counts as malformed."""
+    if raw is None:
+        return [], 0
+    if not isinstance(raw, list):
+        return [], 1
+    known = {t.id for t in tasks.tasks}
+    valid: dict[str, dict[str, Any]] = {}
+    malformed = 0
+    for item in raw[: MAX_CLAIMS * 2]:
+        try:
+            claim = Claim.model_validate(item)
+        except (ValidationError, ValueError, TypeError, RecursionError):
+            malformed += 1
+            continue
+        if claim.task_id not in known or claim.task_id in valid:
+            malformed += 1
+            continue
+        valid[claim.task_id] = claim.model_dump()
+    malformed += max(len(raw) - MAX_CLAIMS * 2, 0)
+    return [valid[t.id] for t in tasks.tasks if t.id in valid], malformed

@@ -76,6 +76,18 @@ request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [ga
    message, even if the SDLC pack later ships a sandbox: this pack's checks must first run
    through it. The spec stations would accept a live model (they run no code), but no live path
    is offered until the whole line can run one.
+8. **Self-report against evidence.** `implement` also returns, per task, the agent's claim
+   (`task_id`, `claimed_status` done|partial|not_done, `claimed_checks_passing`, `note`). The
+   patch is validated strictly; the claims are set aside and validated one by one, so a missing
+   or malformed claim never fails the station (the task is `no claim`, malformed entries are
+   counted). `traceability` compares each claim with the evidence of the criteria the task
+   serves and names each disagreement (claimed done with a failing linked check, claimed
+   checks passing with a failure, claimed done with criteria without a check, and two
+   understatements). The result is shown in the matrix at `gate_release`, published in
+   `traceability.md`, and stored as its own artifact of the station (`self_report`), whose
+   hash is in the audit chain; no core record type is added. The run's self-report accuracy
+   (claims confirmed / claims made) is in the artifact and the PR payload, for later use as a
+   trust signal in cost and quality reporting. Claims never change a status or a blocker.
 
 ## Proposed core change (not implemented): reviewer-chosen rework target
 A reviewer at `gate_code` may find that the *design* is wrong, or that the *requirements* are;

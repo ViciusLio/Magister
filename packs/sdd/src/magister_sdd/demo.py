@@ -4,13 +4,16 @@ through requirements, design, tasks and code, each approved by a person.
 Offline: simulated model, simulated people, a local copy of a toy repository with Kiro-style
 steering files, and a local outbox. Personas:
 
-- careful: approves requirements, design and tasks; at gate_code sees that an empty cart would
-  pay shipping, finds no rule for it in the spec and sends the work back to the requirements
-  (spec rework). The requirements gain REQ-2, the design, tasks and code are redone and
-  approved again, every acceptance criterion has a passing check, and the spec is published.
-- rubberstamp: approves everything at once. The first code charges an empty cart, the
-  architect's check for that case fails and verifies a criterion the spec does not have, so
-  `publish` refuses even though every gate was approved. Exit code 1.
+- careful: approves requirements, design and tasks; at gate_code sees that exactly 50.00 EUR
+  still pays shipping and that an empty cart would too, finds no rule for the empty cart in the
+  spec and sends the work back to the requirements (spec rework). The requirements gain REQ-2,
+  the design, tasks and code are redone and approved again, every acceptance criterion has a
+  passing check, the agent's claims are all confirmed, and the spec is published.
+- rubberstamp: approves everything at once. The first code charges exactly 50.00 EUR and an
+  empty cart. The agent claims both tasks done with passing checks; the check for 50.00 fails,
+  and the matrix shows the agent's claim disagreeing with the evidence. The check for the empty
+  cart fails too and verifies a criterion the spec does not have, so `publish` refuses even
+  though every gate was approved. Exit code 1.
 
 Every decision is bound to what the person was shown: `seen_sha256` for the content under review
 and `seen_context_sha256` (ADR 0009) for what the side-effect steps after the gate will read.
@@ -64,7 +67,8 @@ REQUEST = {
 }
 
 REWORK_NOTE = (
-    "An empty cart (total 0.00) would pay 4.90 EUR, and the spec has no rule for an empty "
+    "Two problems. Exactly 50.00 EUR still pays shipping (the code uses > instead of >=). "
+    "And an empty cart (total 0.00) would pay 4.90 EUR: the spec has no rule for an empty "
     "cart. Add one to the requirements and carry it through design, tasks and code."
 )
 
@@ -151,14 +155,34 @@ _HEAD = (
     'FLAT_FEE = Decimal("4.90")\nFREE_FROM = Decimal("50.00")\nFREE = Decimal("0.00")\n\n\n'
     "def shipping_fee(total: Decimal) -> Decimal:\n"
 )
-_CODE_V1 = _HEAD + "    if total >= FREE_FROM:\n        return FREE\n    return FLAT_FEE\n"
+# v1 has a boundary bug (> instead of >=): the case for exactly 50.00 fails, though the agent
+# claims both tasks done with passing checks. The traceability matrix shows the disagreement.
+_CODE_V1 = _HEAD + "    if total > FREE_FROM:\n        return FREE\n    return FLAT_FEE\n"
 _CODE_V2 = (
     _HEAD + "    if total == 0 or total >= FREE_FROM:\n        return FREE\n    return FLAT_FEE\n"
 )
 
 
-def _code(content: str, why: str) -> str:
-    return _j({"changes": [{"path": "shipping.py", "content": content}], "rationale": why})
+def _claim(task: str, note: str) -> dict[str, Any]:
+    return {"task_id": task, "claimed_status": "done", "claimed_checks_passing": True, "note": note}
+
+
+_CLAIMS_V1 = [_claim("T-1", "Threshold constant added."), _claim("T-2", "Rule done, tested.")]
+_CLAIMS_V2 = [
+    _claim("T-1", "Threshold constant added."),
+    _claim("T-2", "Inclusive threshold."),
+    _claim("T-3", "Empty cart is free."),
+]
+
+
+def _code(content: str, why: str, claims: list[dict[str, Any]] | None = None) -> str:
+    answer: dict[str, Any] = {
+        "changes": [{"path": "shipping.py", "content": content}],
+        "rationale": why,
+    }
+    if claims is not None:
+        answer["claims"] = claims
+    return _j(answer)
 
 
 def script_entries() -> dict[str, list[str | When]]:
@@ -190,8 +214,10 @@ def script_entries() -> dict[str, list[str | When]]:
             after_rework(_j({"tasks": [*_TASKS_V1, _TASK_3]})),
         ],
         "implement": [
-            _code(_CODE_V1, "Free shipping from FREE_FROM; flat fee below."),
-            after_rework(_code(_CODE_V2, "Free shipping from FREE_FROM and for an empty cart.")),
+            _code(_CODE_V1, "Free shipping from FREE_FROM; flat fee below.", _CLAIMS_V1),
+            after_rework(
+                _code(_CODE_V2, "Free shipping from FREE_FROM and for an empty cart.", _CLAIMS_V2)
+            ),
         ],
     }
 

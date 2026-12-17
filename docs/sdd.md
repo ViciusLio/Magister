@@ -122,6 +122,8 @@ checks are only as good as the check cases the architect wrote (see "Limits").
   run, never because a model says it is done.
 - **Checks linked to criteria** (an addition): each case of an architect's check file says
   which criteria it verifies (`"verifies": ["REQ-1.AC-2"]`).
+- **Self-report against evidence** (an addition): the coding agent's own "done" is recorded
+  and compared with the checks, never used to tick a task (see below).
 
 Not adopted: hooks that run commands on file events (in Magister a side effect is a declared
 tool station behind a gate, never a trigger), the constitution as a prompt-level gate (the
@@ -174,6 +176,33 @@ agent, and the pack carries it in the approved artifact (`rework_notes`) to ever
 **Release rule.** `publish` refuses when any criterion has no check case, any case for a
 criterion fails, a check file did not pass, a check case verifies an id the approved
 requirements do not have, a task serves no requirement, or a requirement has no task.
+
+**The agent says done, the checks say no.** Coding agents report their own progress ("all
+tasks done, tests pass"), and tools that tick a task because the agent said so turn that claim
+into the record. Here the `implement` agent also states, per task, `claimed_status`
+(`done`, `partial`, `not_done`), `claimed_checks_passing` and a note. The claim is data and is
+never trusted:
+
+- it is parsed leniently: a missing or malformed claim never fails the run, the task is marked
+  `no claim`, and malformed entries are counted;
+- the deterministic `traceability` station compares each claim with the evidence (the check
+  results of the criteria the task serves) and names every disagreement: *claimed done, linked
+  check failed*; *claimed checks passing, some failed*; *claimed done, criteria without a
+  check*; and the understatements *claimed not done, evidence verified* and *claimed checks
+  failing, all passed*;
+- disagreements appear in the matrix shown at `gate_release` and in `traceability.md`, and
+  the comparison is its own artifact of the traceability station (`self_report`), so its hash
+  is in the audit chain and the release decision binds it (no new core record type);
+- the run gets a **self-report accuracy**, claims confirmed over claims made (none made: not
+  available), also in the PR payload, as a trust signal that cost and quality reporting can use
+  later;
+- a claim never changes a criterion's status or the release rule: evidence decides. A task box
+  in the published `tasks.md` is ticked from the evidence, never from the claim.
+
+In the demo, the first code has a boundary bug (`>` instead of `>=`) and the agent claims both
+tasks done with passing checks. The matrix shows `0/2 claims confirmed` and, for each task,
+*claimed done, linked check failed (REQ-1.AC-2)*. After the careful validator's rework, the
+three new claims are all confirmed.
 
 ## Try it
 

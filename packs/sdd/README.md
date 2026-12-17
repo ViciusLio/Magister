@@ -27,15 +27,18 @@ Kiro-style steering files (`.kiro/steering/product.md`, `tech.md`, `structure.md
 architect's check file whose cases name the criteria they verify.
 
 - **careful** approves the requirements, design and tasks. At `gate_code` the validator sees
-  that an empty cart would pay 4.90 EUR and that the spec has no rule for it, and rejects with
-  a note: the run goes back to `requirements`. The agent adds `REQ-2` (an EARS "unwanted
-  behaviour" criterion), the design, tasks and code are redone with the note and approved
-  again, the matrix shows 3/3 criteria verified, and the release is written to
+  that exactly 50.00 EUR still pays shipping (`>` instead of `>=`) and that an empty cart would
+  pay 4.90 EUR with no rule for it in the spec, and rejects with a note: the run goes back to
+  `requirements`. The agent adds `REQ-2` (an EARS "unwanted behaviour" criterion), the design,
+  tasks and code are redone with the note and approved again, the matrix shows 3/3 criteria
+  verified and 3/3 agent claims confirmed, and the release is written to
   `outbox/SHOP-7/`: `.kiro/specs/free-shipping-from-50-eur/{requirements,design,tasks,traceability}.md`
   and `SHOP-7.pr.json`.
-- **rubberstamp** approves everything at once. The first code charges an empty cart; the
-  architect's case for it fails and verifies `REQ-2.AC-1`, which the approved requirements do
-  not have. `publish` recomputes the matrix and refuses, though every gate said yes.
+- **rubberstamp** approves everything at once. The first code charges exactly 50.00 EUR and
+  an empty cart, while the agent claims both tasks done with passing checks. The matrix shows
+  the claims disagreeing with the evidence (below). The case for the empty cart verifies
+  `REQ-2.AC-1`, which the approved requirements do not have. `publish` recomputes the matrix
+  and refuses, though every gate said yes.
 
 The repository in the demo folder is never modified.
 
@@ -49,8 +52,28 @@ criterion    ears       tasks      files            checks   status
 REQ-1.AC-1   event      T-2        shipping.py      1/1      verified
 REQ-1.AC-2   event      T-1,T-2    shipping.py      2/2      verified
 REQ-2.AC-1   unwanted   T-3        shipping.py      1/1      verified
+Agent self-report vs evidence: 3/3 claims confirmed (accuracy 100.0%); no claim: none
 Release ready: every criterion has a passing check.
 ```
+
+## The agent says done, the checks say no
+
+The `implement` agent also claims, per task, `claimed_status` (done, partial, not_done),
+`claimed_checks_passing` and a note. The claim is data, never trusted. `traceability`
+compares it with the check results of the criteria the task serves, and the comparison is
+shown at `gate_release`, published in `traceability.md` and stored as the `self_report`
+artifact (its hash is in the audit chain). The rubberstamp run shows:
+
+```
+REQ-1.AC-2   event      T-1,T-2    shipping.py      1/2      failing
+Agent self-report vs evidence: 0/2 claims confirmed (accuracy 0.0%); no claim: none
+SELF-REPORT DISAGREES: T-1 claimed done, linked check failed (REQ-1.AC-2)
+SELF-REPORT DISAGREES: T-1 claimed checks passing, some failed (REQ-1.AC-2)
+```
+
+A missing or malformed claim never fails the run: the task is marked `no claim`. The run's
+self-report accuracy (claims confirmed / claims made) is also in the PR payload. Claims never
+change a status or the release rule; the evidence decides.
 
 `publish` refuses while any of these holds: a criterion with no check case; a failing case for a
 criterion; a check file that did not pass; a check case verifying an id the approved
