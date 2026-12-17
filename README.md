@@ -14,8 +14,13 @@ compliance (EU AI Act, audits).
 
 🇮🇹 [Leggi in italiano](README.it.md) · 🎞️ [Presentation for non-developers (EN/IT)](https://viciuslio.github.io/Magister/) · 📖 [Glossary](docs/glossary.md)
 
-> **Status: beta (0.1.0b1). It is not production-ready.** The packages are not on PyPI yet,
-> so you install from this repository. Real model providers are supported, but they have been
+**Evaluating Magister for your team?** Start with the [Guide for evaluators](docs/evaluate.md)
+([Italiano](docs/evaluate.it.md)): a 30-minute path through the demo, what to look for, and a
+[feedback form](https://github.com/ViciusLio/Magister/issues/new?template=evaluation-feedback.yml).
+
+> **Status: beta (0.1.0b1). It is not production-ready.** Magister is not published on PyPI:
+> install it from this repository, as below, or open the repository in a GitHub Codespace or
+> its devcontainer. Real model providers are supported, but they have been
 > tested only against a local fake server, not against a real provider. Every demo below runs
 > offline with a simulated model and simulated people. What the engine enforces today, and what
 > it does not, is in [Guarantees](docs/guarantees.md); what is missing before production is in
@@ -121,8 +126,8 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 | Weekly project status and RAID log | `packs/pm` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Change request to pull request (SDLC) | `packs/sdlc` | on `main`; Linux and macOS only | simulated model and people | Linux opt-in: checks run as a separate user with no network ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
 | Cost per delivered output (FinOps) | core: `magister costs` | on `main` | reads the audit trail | not applicable |
-| Governed spec-driven development | `packs/sdd` | coming in [PR #21](https://github.com/ViciusLio/Magister/pull/21) | | |
-| Hiring round, propose-only | `packs/hr` | coming in [PR #25](https://github.com/ViciusLio/Magister/pull/25) | | |
+| Governed spec-driven development (SDD) | `packs/sdd` | on `main`; Linux and macOS only | simulated model and people | refused today |
+| Hiring round, propose-only (HR) | `packs/hr` | on `main`; demo only, synthetic candidates | simulated model and people | opt-in with your key (`--live`); not for real candidates |
 | Request to quote to contract draft | commercial | planned, not started | | |
 
 "Opt-in with your key" means the code path exists and its tests run against a local fake

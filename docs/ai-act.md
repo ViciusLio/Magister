@@ -2,8 +2,8 @@
 
 > **This page is a mapping of features to obligations, not legal advice and not a certification.**
 > Whether a given deployment is compliant depends on its risk class, its operator and its
-> context. Have it reviewed by your legal counsel. The per-pack mapping documents are planned
-> and will be flagged for legal review.
+> context. Have it reviewed by your legal counsel. Per-pack mappings are planned and will be
+> flagged for legal review; the first one ships with the HR pack (below).
 
 ## Where the dates stand
 
@@ -36,5 +36,9 @@ and your adviser.
 
 - No software can make a person think. The design reduces reliance on attention alone ([Guarantees](guarantees.md)).
 - Magister does not classify your system's risk level.
-- Planned: `docs/ai-act/` mapping per pack, waivers, external head anchoring.
+- Planned: a mapping per pack, and waivers. External anchoring of audit heads exists but is
+  opt-in and off by default ([Signed checkpoints and anchors](audit-anchoring.md), ADR 0022).
+- The HR pack (hiring round, high-risk under Annex III, point 4(a)) carries its own
+  [AI Act and GDPR mapping](../packs/hr/README.md#ai-act-and-gdpr-mapping). It is a demo on
+  synthetic candidates, not a compliant product, and its mapping needs review by counsel.
 - Pending: the mapping above does not yet cover Control Room live lines ([ADR 0010](adr/0010-control-room-live-lines.md), Proposed): who may start a run with a real model, the persistent spend ledger, and prompts sent to an external provider. To be reviewed with legal counsel before relying on it.

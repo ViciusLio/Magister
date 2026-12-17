@@ -304,4 +304,4 @@ the refusal is written to the engine's control chain as `run.start_denied`. `mag
 | `no time left before deadline_s` | retries would pass `deadline_s` |
 | `only ${..._ACCOUNT_ID} placeholders are allowed` | base URL placeholders are only for account ids, in the path |
 | `the key must be 8 to 4096 printable ASCII characters` | re-copy the key without quotes or spaces |
-| `needs: pip install 'magister[live]'` | install the extra |
+| `needs: pip install 'magister[live]'` | install the extra from the repository root: `pip install -e ".[live]"` |

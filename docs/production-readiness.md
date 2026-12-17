@@ -254,8 +254,9 @@ merged and its criterion is checked.
 ## 11. Supply chain: SBOM, pinning, signing, images
 
 - **Beta today**: dependencies have lower bounds only (`pyproject.toml`). The release workflow
-  (`.github/workflows/release.yml`) publishes to PyPI with Trusted Publishing and PEP 740
-  attestations, every action pinned to a commit SHA, and CI checks that packs pin the core within
+  (`.github/workflows/release.yml`) is ready to publish to PyPI with Trusted Publishing and PEP
+  740 attestations (ready, not published: the owner decided on 2026-12-17 not to publish for
+  now), every action pinned to a commit SHA, and CI checks that packs pin the core within
   a minor range. The production image (`deploy/prod/Dockerfile`) is built from wheels, pins its
   base by digest and runs as a non-root user on a read-only root filesystem; CI produces an SPDX
   SBOM and scans it with Trivy, and installs the chart in kind (`prod-image.yml`). Keyless cosign

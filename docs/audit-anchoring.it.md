@@ -19,7 +19,7 @@ prima, e una versione precedente di Magister legge i database scritti con essa.
 ## Installazione
 
 ```bash
-pip install 'magister[signing]'   # Ed25519 tramite il pacchetto cryptography
+pip install -e ".[signing]"   # dalla radice del repository; Ed25519 tramite il pacchetto cryptography
 ```
 
 Senza l'extra tutto funziona come prima, e si possono comunque ancorare checkpoint non firmati;

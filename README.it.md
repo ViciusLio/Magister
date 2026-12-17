@@ -15,8 +15,13 @@ operations, e chi risponde della conformità (EU AI Act, audit).
 
 🇬🇧 [Read in English](README.md) · 🎞️ [Presentazione per chi non è sviluppatore (IT/EN)](https://viciuslio.github.io/Magister/) · 📖 [Glossario](docs/glossary.it.md)
 
-> **Stato: beta (0.1.0b1). Non è pronto per la produzione.** I pacchetti non sono ancora su
-> PyPI, quindi si installa da questo repository. I provider di modelli reali sono supportati,
+**Stai valutando Magister per il tuo team?** Parti dalla [Guida per chi valuta](docs/evaluate.it.md)
+([English](docs/evaluate.md)): un percorso di 30 minuti nella demo, cosa osservare, e un
+[modulo per il riscontro](https://github.com/ViciusLio/Magister/issues/new?template=evaluation-feedback.yml).
+
+> **Stato: beta (0.1.0b1). Non è pronto per la produzione.** Magister non è pubblicato su
+> PyPI: si installa da questo repository, come sotto, oppure si apre il repository in un GitHub
+> Codespace o nel suo devcontainer. I provider di modelli reali sono supportati,
 > ma sono stati provati solo contro un finto server locale, non contro un provider vero. Tutte
 > le demo qui sotto girano offline con un modello simulato e persone simulate. Cosa impone oggi
 > il motore, e cosa no, è nella [pagina delle garanzie](docs/guarantees.md) (in inglese); cosa
@@ -126,8 +131,8 @@ Il motore non conosce alcun dominio. Ogni caso d'uso è un **pack** con la sua l
 | Stato settimanale di progetto e registro RAID | `packs/pm` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Dalla richiesta di modifica alla pull request (SDLC) | `packs/sdlc` | su `main`; solo Linux e macOS | modello e persone simulati | opzione per Linux: i check girano come utente separato senza rete ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
 | Costo per output consegnato (FinOps) | core: `magister costs` | su `main` | legge il registro | non applicabile |
-| Sviluppo guidato dalle specifiche, governato | `packs/sdd` | arriva con la [PR #21](https://github.com/ViciusLio/Magister/pull/21) | | |
-| Selezione del personale, solo proposte | `packs/hr` | arriva con la [PR #25](https://github.com/ViciusLio/Magister/pull/25) | | |
+| Sviluppo guidato dalle specifiche, governato (SDD) | `packs/sdd` | su `main`; solo Linux e macOS | modello e persone simulati | rifiutato oggi |
+| Selezione del personale, solo proposte (HR) | `packs/hr` | su `main`; solo demo, candidati sintetici | modello e persone simulati | su richiesta, con la tua chiave (`--live`); non per candidati veri |
 | Dalla richiesta al preventivo alla bozza di contratto | commerciale | pianificato, non iniziato | | |
 
 "Su richiesta, con la tua chiave" vuol dire che il codice esiste e i suoi test girano contro un

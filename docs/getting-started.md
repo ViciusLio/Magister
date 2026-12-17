@@ -1,7 +1,8 @@
 # Getting started
 
-Magister needs Python 3.10 or later. Version 0.1.0b1 (beta, not production-ready) is not yet
-published on PyPI, so install from the repository. Unfamiliar words are in the
+Magister needs Python 3.10 or later. Version 0.1.0b1 (beta, not production-ready) is not
+published on PyPI: install it from the repository, as below, or open the repository in a GitHub
+Codespace or its devcontainer (`.devcontainer/`). Unfamiliar words are in the
 [Glossary](glossary.md).
 
 ## Supported platforms

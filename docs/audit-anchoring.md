@@ -17,7 +17,7 @@ older Magister reads databases written with it.
 ## Install
 
 ```bash
-pip install 'magister[signing]'   # Ed25519 via the cryptography package
+pip install -e ".[signing]"   # from the repository root; Ed25519 via the cryptography package
 ```
 
 Without the extra everything works as before, and unsigned checkpoints can still be anchored;

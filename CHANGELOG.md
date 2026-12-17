@@ -3,8 +3,8 @@
 All notable changes to Magister are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [PEP 440](https://peps.python.org/pep-0440/). One file covers every distribution released
-together: `magister` (core) and the packs `magister-data`, `magister-spec`, `magister-pm` and
-`magister-sdlc`. They share a version, and each pack depends on a compatible core
+together: `magister` (core) and the packs `magister-data`, `magister-spec`, `magister-pm`,
+`magister-sdlc`, `magister-sdd` and `magister-hr`. They share a version, and each pack depends on a compatible core
 (`magister>=0.1.0b1,<0.2`).
 
 While the version is below 1.0, any minor release (0.1 to 0.2) may change the Python API, the
@@ -13,14 +13,15 @@ stay verifiable.
 
 ## [Unreleased]
 
-Planned as **0.1.0b1**, the first beta. **Not tagged and not on PyPI yet**: until then, install
-from the repository (see the [README](README.md#quick-start-the-guided-demo-10-minutes-offline-no-api-key)).
-When the owner tags the release, this section becomes `## [0.1.0b1] - <date>`, as
-[docs/releasing.md](docs/releasing.md) describes; the release workflow checks for that heading.
-Before it, Magister was only available from source (0.0.x, pre-alpha). Once published, install
-with `pip install magister magister-data` (add `magister-spec`, `magister-pm` or
-`magister-sdlc` for their demos, `magister[server]` for the Control Room, `magister[live]` for
-real models).
+Planned as **0.1.0b1**, the first beta. **Not tagged, and not published on PyPI**: on
+2026-12-17 the owner decided that Magister does not go on PyPI for now (it may later). Install
+from the repository: `git clone`, then `pip install -e .` and the packs in `packs/*`, or open it
+in a Codespace or the devcontainer (see the
+[README](README.md#quick-start-the-guided-demo-10-minutes-offline-no-api-key)). The release
+workflow is ready, not used. If the owner tags a release, this section becomes
+`## [0.1.0b1] - <date>`, as [docs/releasing.md](docs/releasing.md) describes; the release
+workflow checks for that heading. Before this, Magister was only available from source (0.0.x,
+pre-alpha).
 
 ### Merged pull requests
 
@@ -42,11 +43,11 @@ real models).
   secrets (#35); spec live budget from the line's worst case (#36); signed audit checkpoints
   and external anchors (#37); FinOps format /2 (#38); alert on saved runs ended at restart
   (#39); cheaper CI (#40); data live budget from the line's worst case (#41); per-station model
-  selection (#44).
+  selection (#44); SDD pack (#21); HR pack (#25); presentation update with the guided demo
+  (#46).
 
-Still open, and not part of this release until they merge: the SDD pack (#21), the HR pack
-(#25), the RunStateStore and Ledger contract suites (#43) and line budgets that cover the worst
-case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
+Still open, and not part of this release until they merge: the RunStateStore and Ledger
+contract suites (#43) and line budgets that cover the worst case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Added
 
@@ -146,6 +147,18 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   Jira-like export to a status report and a RAID log. A deterministic grounding check recomputes
   every number and ticket key and stops the line if anything is not grounded, whatever the gate
   decided. Run by `magister demo pm`.
+- **SDD pack** (`magister-sdd`, ADR 0015, Accepted): governed spec-driven development. A
+  feature request becomes EARS requirements, a design, tasks and code, each approved by a
+  person, and is published only when every acceptance criterion has a passing check: `publish`
+  recomputes the traceability matrix and refuses otherwise. Builds on the SDLC pack (same path
+  rules, patch format and out-of-process check runner). Run by `magister demo sdd`; Linux and
+  macOS only; `--live` is refused until the checks run behind the ADR 0014 boundary.
+- **HR pack** (`magister-hr`, ADR 0017, Accepted): a propose-only *hiring round* on synthetic,
+  pseudonymised candidates. Agents draft, quote and suggest; people decide; the line has no way
+  to score, rank or reject a candidate. Ships as a demo only: not to be used on real
+  candidates, and its AI Act and GDPR mapping needs review by counsel. Run by
+  `magister demo hr` (`--lang it` for Italian data); the live variant `hiring_round_live` is
+  hidden unless a Control Room configuration opts it in.
 - **FinOps** (`magister costs report|recommend`): spend, usage, first-pass approval rate, cost
   per delivered output (outputs that left the line), and spend split into useful, rework,
   prevented (a check stopped bad work) and no-output; report and recommendations JSON format
@@ -157,9 +170,10 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   and anchors in every Markdown file.
 - **Packaging**: a wheel and an sdist for the core and for every pack under `packs/`, all at
   one version. Wheels include the line YAML, the demo scripts and fixtures, and the Control Room's
-  static files. A release workflow builds on a `v*` tag, attaches the files to the GitHub
-  release, and publishes to TestPyPI and then PyPI through Trusted Publishing, with the PyPI
-  step behind manual approval (see `docs/releasing.md`).
+  static files. A release workflow, ready but not used (no PyPI publication for now), would build
+  on a `v*` tag, attach the files to the GitHub release, and publish to TestPyPI and then PyPI
+  through Trusted Publishing, with the PyPI step behind manual approval (see
+  `docs/releasing.md`).
 
 ### Changed
 

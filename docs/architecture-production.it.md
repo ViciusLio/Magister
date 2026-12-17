@@ -238,8 +238,10 @@ stime in giorni.
 
 ### 10. Distribuzione
 
-- **Beta**: wheel su PyPI tramite `.github/workflows/release.yml` (Trusted Publishing,
-  attestazioni PEP 740). Un devcontainer per la demo in Codespace (`.devcontainer/`).
+- **Beta**: installazione dal repository (`git clone`, `pip install -e .` e i pack in
+  `packs/*`), oppure nel Codespace o nel devcontainer. `.github/workflows/release.yml` è pronto
+  a pubblicare le wheel su PyPI (Trusted Publishing, attestazioni PEP 740), ma non è pubblicato
+  nulla: il proprietario ha deciso il 17-12-2026 di non pubblicare su PyPI per ora. Un devcontainer per la demo in Codespace (`.devcontainer/`).
   Un'immagine demo e uno stack Compose (`deploy/Dockerfile`, `deploy/compose.yaml`).
   Un'immagine di produzione (`deploy/prod/Dockerfile`) e un chart Helm a replica singola
   (`deploy/helm/magister/`), costruiti, analizzati (SBOM SPDX, Trivy) e installati in kind da
