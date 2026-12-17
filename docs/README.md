@@ -4,6 +4,7 @@ Start here. Each page stands on its own; read in this order if you are new.
 
 | I want to… | Read |
 |---|---|
+| See Magister explained for non-developers, in English or Italian | [Presentation](presentation/index.html) (on [GitHub Pages](https://viciuslio.github.io/Magister/) once published) |
 | Understand what Magister is and the words it uses | [Concepts](concepts.md) |
 | Install it and see a factory run in a minute | [Getting started](getting-started.md) |
 | See how it is built and how a run flows | [Architecture](architecture.md) |
