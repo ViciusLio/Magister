@@ -230,9 +230,15 @@ tiers:
   line names a tier or provider the file does not have; a demo and `Engine.start` refuse
   before the first record. A `model` that is not a tier name or `provider/model` is refused
   when the line loads.
-- **A models file with no `tiers:` section** predates per-station models: tier names then run
-  on the host's model (one warning per tier in the log), with the station's `max_tokens`. Add a
-  `tiers:` section to choose; from then on every tier a line names must be in it.
+- **A models file with no `tiers:` section** predates per-station models: the cost tiers
+  `small`, `large` and `default` then run on the host's model (one warning per tier in the log),
+  with the station's `max_tokens`; any other tier (`local`, `eu`, ...) is refused, since it may
+  say where a model must run. Add a `tiers:` section to choose; from then on every tier a line
+  names must be in it.
+- **Output limits per model.** A provider entry may set `max_output_tokens: {model: N}`; a
+  `max_tokens` above it for that model is refused before the run starts.
+- **Restarts.** A restored run whose tiers now resolve to other models is ended, with the
+  reason in its chain.
 - **What is recorded.** Each `llm.call` names the provider and model that the station actually
   called, and `run.started` records the routing table resolved at start (`model_routing`:
   station → tier, max_tokens, provider, model). The line fingerprint (`line_sha256` in `run.started`) covers the fields, so choosing

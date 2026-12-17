@@ -475,7 +475,7 @@ def station_adapter(adapter: LLMAdapter, line: LineDef, station_id: str) -> LLMA
     )
 
 
-def _routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, dict[str, Any]]:
+def model_routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, dict[str, Any]]:
     """What each AI station that names a model or max_tokens resolved to at start (ADR 0023):
     the line's choice and the provider, model and output limit that will serve it, so a chain
     says what `small` meant that day without the models file. Empty (and not written) when no
@@ -780,7 +780,7 @@ class Engine:
                     routed = station_adapter(adapter, line, st.id)  # type: ignore[arg-type]
                     if routed is not adapter:
                         _require_spend_bound(routed, line)
-        routing = _routing_table(adapter, line)
+        routing = model_routing_table(adapter, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"

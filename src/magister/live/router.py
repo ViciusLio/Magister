@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("magister.live")
 
+# Cost tiers the packs ship: in a models file without `tiers:` they run on the host's model.
+FALLBACK_TIERS = frozenset({"small", "large", "default"})
+
 Target = tuple[str, str | None, int | None]  # provider, model (None: its default), max_tokens
 
 
@@ -59,9 +62,17 @@ class ModelRouter:
             return self.provider, self._model
         if "/" not in model:
             if not self._registry.has_tiers:
-                # A models file written before ADR 0023: it maps no tier at all, so the line
-                # runs as it did before it named one. Once the file has `tiers:`, every tier a
-                # line names must be in it.
+                # A models file written before ADR 0023 maps no tier. Only the cost tiers the
+                # packs ship fall back to the host's model (Architect decision A): a tier that
+                # may say *where* a model runs (local, eu, private) never silently runs
+                # elsewhere. Once the file has `tiers:`, every tier a line names must be in it.
+                if model not in FALLBACK_TIERS:
+                    raise ModelsConfigError(
+                        f"model tier {model[:40]!r} is not mapped: the models config has no "
+                        "tiers section, and only the cost tiers "
+                        f"{', '.join(sorted(FALLBACK_TIERS))} fall back to the host's model; "
+                        f"add tiers: {{{model[:40]}: provider/model}} to the models config"
+                    )
                 if model not in self._untiered:
                     self._untiered.add(model)
                     log.warning(

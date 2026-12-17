@@ -47,10 +47,15 @@ tiers:
   parte se una linea live indica un tier o un provider che il file non ha; una demo e
   `Engine.start` rifiutano prima del primo record. Un `model` che non è né un nome di tier né
   `provider/modello` è rifiutato quando si carica la linea.
-- **Un file dei modelli senza sezione `tiers:`** è precedente a questa funzione: i nomi di tier
-  girano allora sul modello dell'host (un avviso per tier nel log), con il `max_tokens` della
-  stazione. Aggiungendo `tiers:` si sceglie; da quel momento ogni tier indicato da una linea
-  deve esserci.
+- **Un file dei modelli senza sezione `tiers:`** è precedente a questa funzione: i tier di costo
+  `small`, `large` e `default` girano allora sul modello dell'host (un avviso per tier nel log),
+  con il `max_tokens` della stazione; ogni altro tier (`local`, `eu`, ...) è rifiutato, perché
+  può dire dove un modello deve girare. Aggiungendo `tiers:` si sceglie; da quel momento ogni
+  tier indicato da una linea deve esserci.
+- **Limiti di output per modello.** Un provider può indicare `max_output_tokens: {modello: N}`;
+  un `max_tokens` superiore per quel modello è rifiutato prima che la run parta.
+- **Riavvii.** Una run ripristinata i cui tier ora portano ad altri modelli viene chiusa, con il
+  motivo nella sua catena.
 - **Che cosa si registra.** Ogni `llm.call` indica il provider e il modello che la stazione ha
   davvero chiamato, e `run.started` registra la tabella di instradamento risolta alla partenza
   (`model_routing`: stazione → tier, max_tokens, provider, modello). L'impronta della linea

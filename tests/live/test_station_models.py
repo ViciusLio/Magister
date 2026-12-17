@@ -309,3 +309,32 @@ def test_the_routing_table_shows_a_fallback(tmp_path: Path, fake: FakeProvider, 
         "provider": "fakeai",
         "model": "fake-model",  # no tiers section: the host's model, and the record says so
     }
+
+
+# ------------------------------------------------- Architect decision A, max_output_tokens
+def test_without_tiers_only_cost_tiers_fall_back(
+    tmp_path: Path, fake: FakeProvider, env: Any
+) -> None:
+    rt = router(registry(tmp_path, fake, env, tiers=""))
+    rt.check_line(line("  - {id: a, kind: agent, handler: ask, model: small}\n"))  # falls back
+    placed = line("  - {id: a, kind: agent, handler: ask, model: local}\n")
+    with pytest.raises(ModelsConfigError, match=r"'local' is not mapped.*add tiers:"):
+        rt.check_line(placed)
+    store = MemoryAuditStore()
+    with pytest.raises(ModelsConfigError, match="local"):
+        Engine({"ask": ask}, llm=rt, audit_store=store).start(placed, triggered_by=BOB, run_id="r3")
+    assert store.records("r3") == [] and not fake.requests
+
+
+def test_max_output_tokens_caps_a_stations_max_tokens(
+    tmp_path: Path, fake: FakeProvider, env: Any
+) -> None:
+    reg = registry(
+        tmp_path, fake, env, ai_cap="max_output_tokens: {fake-small: 40, fake-model: 100}"
+    )
+    store = MemoryAuditStore()
+    with pytest.raises(ModelsConfigError, match="max_output_tokens of model 'fake-small' \(40\)"):
+        Engine({"ask": ask}, llm=router(reg), audit_store=store).start(
+            line(TWO), triggered_by=BOB, run_id="r4"
+        )
+    assert store.records("r4") == [] and not fake.requests

@@ -69,13 +69,20 @@ names is resolved **before any run**: the Control Room checks every live line at
 starts, and `Engine.start` resolves every AI station before the first record, so a run never
 starts with a name nothing can serve.
 
-**Backward compatibility of models files** (open for the Architect, see "Open questions"): a
-models file with **no `tiers:` section at all** was written before this ADR. A tier name a line
-uses then runs on the host's model, with one warning per tier in the log; the station's own
-`max_tokens` still applies. As soon as the file has a `tiers:` section, every tier a line names
-must be in it. `provider/model` references are always strict. Without this, the data pack's
-`--live` demo and every existing `live_lines` deployment of `retail_sales_live` would stop
-working on upgrade until their models file is edited.
+**Backward compatibility of models files** (Architect decisions 1 and A): a models file with
+**no `tiers:` section at all** was written before this ADR. In it, only the **cost tiers** the
+packs ship (`small`, `large`, `default`) run on the host's model, with one warning per tier in
+the log; the station's own `max_tokens` still applies. Any other tier name (`local`, `eu`,
+`private`, ...) may say *where* a model must run, so it is **refused** at `check_line` and at
+start, with a message naming the fix (`tiers: {local: provider/model}`): a line never runs
+silently on another model or in another place than the one it names. As soon as the file has a
+`tiers:` section, every tier a line names must be in it. `provider/model` references are always
+strict. Without the cost-tier fallback, the data pack's `--live` demo and every existing
+`live_lines` deployment of `retail_sales_live` would stop working on upgrade.
+
+**Output limits per model**: a provider entry may set `max_output_tokens: {model: N}`. A
+station (or line, or host) `max_tokens` above it for that model is refused when the adapter is
+built, which `Engine.start` does for every routed station before the first record.
 
 ### 4. One router, many adapters, the guarantees unchanged
 - New optional protocol `magister.llm.ModelRouting`: `routed(model=..., max_tokens=...) ->
@@ -104,7 +111,9 @@ working on upgrade until their models file is edited.
 
 ### 5. Fingerprint
 `LineDef.fingerprint()` covers the four fields when they are set: another model or another
-limit is another line, and the engine's live re-check of the fingerprint covers them. When
+limit is another line, and the engine's live re-check of the fingerprint covers them. It covers
+the **tier name**, not what the tier means in the models file: the routing table in
+`run.started` (section 6) is the evidence of what a tier resolved to. When
 they are unset they are left out of the hashed data, so every line written before this ADR
 keeps its fingerprint, and every chain its bytes (the data pack's six pinned rehearsal chains
 are reproduced byte for byte from the line without the fields). What a tier *resolves to* is
@@ -118,7 +127,14 @@ the routed adapter's, so the chain shows the actual model of each call per stati
 `model_routing: {station: {model_ref, max_tokens, provider, model}}` for each AI station that
 names a model or `max_tokens`, so a chain says what `small` meant that day (including a
 fallback to the host's model) without the models file. The field is written only when some
-station names one: chains of lines without the fields keep their bytes. The simulator honours the field: a station that
+station names one: chains of lines without the fields keep their bytes. Under the simulator the
+table records the simulator's provider and model (`simulated`, `sim-1:small`), not a real one.
+
+**Restore** (Architect decision B, ADR 0013): when a persisted run is restored, the routing
+table is computed again with the host's new adapter and compared with the recorded
+`model_routing`. If it differs (a tier now maps to another model or provider), or cannot be
+resolved, the run is ended, failed, with that reason in its chain: a restart never moves a
+run's calls to another model or place. The simulator honours the field: a station that
 names `small` is recorded as `sim-1:small`, at the simulator's usual price, and a scripted
 answer longer than the station's `max_tokens` (in words) fails the call, as a real model would
 have cut it, so a rehearsal shows a limit set too tight.
@@ -164,3 +180,30 @@ results the code computed) ask for `model: small` and `max_tokens: 512`. `profil
    the Control Room and the visual report show it as part of the record, no dedicated view.
 3. **Per-line tier overrides in the Control Room's `live_lines`**: a follow-up, not part of
    this ADR.
+
+After the second-model review (2026-12-17, accepted with changes, no budget bypass found):
+
+- **A. Placement fail-safe**: without `tiers:`, only the cost tiers `small`, `large` and
+  `default` fall back to the host's model; any other tier is refused (section 3).
+- **B. Restore**: a restored run whose recomputed routing table differs from the recorded one
+  is ended with a clear reason (section 6).
+- Minor: the fingerprint/routing-table distinction (section 5), `max_output_tokens` per model
+  (section 3), the simulator's entries in the routing table (section 6), and the production
+  gap below.
+
+## Production gap
+
+- **Area touched**: 7, Model providers ([production readiness](../production-readiness.md)).
+- **Closes**: nothing in the checklist by itself. It removes the format question (per-station
+  models) before the 0.1 line format is read as frozen, and lets FinOps' main saving be applied.
+- **Leaves missing for production**: per-line tier overrides in the Control Room's
+  `live_lines` (decision 3, follow-up); a real-provider check of tier targets (they are
+  verified only against the local fake server, like the adapters); no failover between tiers;
+  the PM and spec packs' live-budget helpers do not count per-station models (their lines name
+  none yet).
+- **ADR 0019 rules**: rule 1, no store schema changes; `run.started` gains an optional field
+  written only when used, so existing chains and readers are unchanged. Rule 2, the line format
+  change is additive and optional (old lines keep their fingerprint). Rule 3, public API is
+  additive (`ModelRouting`, `ModelRegistry.router`, `tiers:`, `max_output_tokens`), no
+  signature changes. Rule 4, secrets are untouched (adapters are still built by the registry).
+  Rules 5 and 7 do not apply.

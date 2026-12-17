@@ -13,7 +13,7 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -63,6 +63,11 @@ class ProviderConfig(BaseModel):
     api_key: SecretStr | None = None  # inline key: only in a file nobody else can read
     model: str | None = Field(default=None, min_length=1, max_length=200)
     max_tokens: int = Field(default=1024, ge=1, le=200_000)
+    # The most output tokens each model may be asked for (ADR 0023): a station's max_tokens
+    # above it is refused when its adapter is built, before any run.
+    max_output_tokens: dict[str, Annotated[int, Field(ge=1, le=200_000)]] = Field(
+        default_factory=dict
+    )
     max_tokens_field: TokensField | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     timeout_s: float = Field(default=60.0, gt=0, le=600)
