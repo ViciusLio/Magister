@@ -226,7 +226,7 @@ tests:
         values: '0 0 0 1 1 1'
       # a series that first appears already at 2, as after a fresh start
       - series: 'magister_runs_restored_total{outcome="ended",line="new"}'
-        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 2 2 2'
+        values: '_x59 2x5'
     alert_rule_test:
       - eval_time: 2m
         alertname: MagisterRestoredRunsEnded

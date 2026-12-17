@@ -189,4 +189,4 @@ groups:
         labels: {severity: notify, slo: run-success}
         annotations:
           summary: "Runs saved before a restart were ended instead of continued"
-          description: "{{ $value }} saved run(s) ended at restart in the last hour. Check the restart and the saved state."
+          description: "{{ $value | printf \"%.0f\" }} saved run(s) ended at restart in the last hour. Check the restart and the saved state."
