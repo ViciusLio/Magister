@@ -1,6 +1,6 @@
 """Magister: run factories of AI agents under human control."""
 
-__version__ = "0.0.1"
+__version__ = "0.1.0b1"  # the only place the version is written (pyproject reads it)
 
 from .artifacts import Artifact, ArtifactStatus
 from .audit import AuditLog, AuditRecord, MemoryAuditStore, SqliteAuditStore, verify_records

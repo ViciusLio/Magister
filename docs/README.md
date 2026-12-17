@@ -23,6 +23,8 @@ For contributors and reviewers:
   Proposed, 0005 is Deferred), and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md).
 - [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
+- [Releasing](releasing.md): how a tag becomes a GitHub release and a PyPI upload, and the
+  owner's one-time setup. What changed in each version: [CHANGELOG](../CHANGELOG.md).
 
-> Status: pre-alpha (0.0.x). Docs describe what exists today; planned work is marked as such and
+> Status: beta (0.1.0b1). Docs describe what exists today; planned work is marked as such and
 > lives in the [roadmap](ROADMAP.md).
