@@ -172,9 +172,8 @@ people who are not developers:
   text in `magister_usecase.yaml` ([Packs](packs.md#use-case-card-for-the-guided-demo)).
 - **Live story → Guide**: next to the line diagram, a coach says what is happening now and what
   to do next, for the person who is looking. For example: *"Gate `gate_profile` is waiting for
-  a person to decide on the work of `profile`. You started this run, so you cannot approve it
-  (separation of duties). Open the Control Room as hugo (validator) or vera (validator) to
-  decide."*, or the tip *"Reject with a note to see the agent redo the work (2 of 2 retries
+  a person to decide on the work of `profile`. You started this run, so someone else must decide
+  (separation of duties)... sign in as hugo (validator) or vera (validator)."*, or the tip *"Reject with a note to see the agent redo the work (2 of 2 retries
   left)."*
 - Every word with a **?** (gate, Andon, budget, audit chain, simulated or real, roles...) opens
   a two-line explanation with a link to its page. Press **P** for presenter mode.
@@ -221,8 +220,9 @@ drops every negative row, which overstates revenue.
 1. **Show** (anna): Runs → start `retail_sales`. Point at the "simulated model" chip. Then
    open the run in **Live story** and press **P**: this is the screen the audience follows.
    The guide says the gate is waiting and that anna, who started the run, cannot approve it
-   (separation of duties). *Optional*: approve as anna in the Control Room; the engine refuses,
-   the refusal is recorded, and the guide names it. The *Separation of duties* scenario ticks.
+   (separation of duties). *Optional*: open the gate as anna in the Control Room: Approve,
+   Reject and Edit are off and the page says why, before anyone clicks. The engine would refuse
+   an attempt anyway, and record it.
 2. **Show** (vera): Approvals → `gate_profile`. The data-quality report, who produced it, and
    two SHA-256 values: recorded by the engine, computed by the page. Approve.
    **Say**: "the approval is bound to these exact bytes; if they change, the engine refuses it."

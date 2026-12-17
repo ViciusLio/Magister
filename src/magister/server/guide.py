@@ -199,8 +199,9 @@ COACH: dict[str, dict[str, str]] = {
         "who": "Who can decide: {names}.",
         "who_nobody": "Nobody configured can decide this gate: add a validator to the server "
         "config.",
-        "you_sod": "You started this run, so you cannot approve it (separation of duties). "
-        "Open the Control Room as {names} to decide.",
+        "you_sod": "You started this run, so someone else must decide (separation of "
+        "duties): the buttons stay off for you. In the demo: open the Control Room in a "
+        "private window and sign in as {names}.",
         "you_sod_nobody": "You started this run, so you cannot approve it (separation of "
         "duties), and nobody else may decide it.",
         "you_edited": "You edited this work, so a second person must approve it.",
@@ -264,8 +265,9 @@ COACH: dict[str, dict[str, str]] = {
         "who": "Chi può decidere: {names}.",
         "who_nobody": "Nessuna persona configurata può decidere questo gate: aggiungi un "
         "validatore alla configurazione del server.",
-        "you_sod": "Hai avviato tu questa esecuzione, quindi non puoi approvarla (separazione "
-        "dei compiti). Apri il Control Room come {names} per decidere.",
+        "you_sod": "Hai avviato tu questa esecuzione, quindi deve decidere un'altra persona "
+        "(separazione dei compiti): per te i pulsanti restano spenti. Nella demo: apri il "
+        "Control Room in una finestra privata ed entra come {names}.",
         "you_sod_nobody": "Hai avviato tu questa esecuzione, quindi non puoi approvarla "
         "(separazione dei compiti), e nessun altro può deciderla.",
         "you_edited": "Hai modificato tu questo lavoro, quindi deve approvarlo una seconda "
@@ -511,7 +513,6 @@ def _waiting(inp: CoachInput, gate: StationState, lang: str, add: Any, names_vis
         if inp.sod and viewer.id == starter and viewer.has(Permission.DECIDE_GATE):
             if who:
                 add("next", "you_sod", "sod", names=_people(who, lang))
-                add("tip", "private_window", "personas")
             else:
                 add("next", "you_sod_nobody", "sod")
         elif viewer.id in inp.editors:
@@ -569,6 +570,9 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "happy": "Happy path",
         "happy_about": "Start a run and approve each gate: the line runs to the end and "
         "everything is recorded.",
+        "plan": "Who does what: start the run as {starters}; then open the Control Room in "
+        "a private window and decide as {deciders}. The person who starts a run cannot "
+        "approve it.",
         "happy_start": "Start a run of a line (Control Room, Runs).",
         "happy_first": "Approve the first gate as a validator.",
         "happy_end": "Approve every gate until the run completes.",
@@ -583,7 +587,8 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "sod": "Separation of duties",
         "sod_about": "The person who starts a run cannot approve it, even with the right role.",
         "sod_start": "Start a run as a person who may decide gates (anna, architect).",
-        "sod_refused": "Try to approve it as the same person: the engine refuses and records it.",
+        "sod_refused": "Open the gate as the same person: the buttons are off and the page "
+        "says why. (An attempt through the API is refused and recorded.)",
         "sod_other": "A different person (vera) decides the gate.",
         "andon": "Andon and budget stop",
         "andon_about": "Stop the line with the Andon and release it; with a real model the "
@@ -607,6 +612,9 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "happy": "Percorso felice",
         "happy_about": "Avvia un'esecuzione e approva ogni gate: la linea arriva in fondo e "
         "tutto viene registrato.",
+        "plan": "Chi fa cosa: avvia l'esecuzione come {starters}; poi apri il Control Room "
+        "in una finestra privata e decidi come {deciders}. Chi avvia un'esecuzione non può "
+        "approvarla.",
         "happy_start": "Avvia un'esecuzione di una linea (Control Room, Esecuzioni).",
         "happy_first": "Approva il primo gate come validatore.",
         "happy_end": "Approva ogni gate finché l'esecuzione si completa.",
@@ -622,8 +630,8 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "sod_about": "Chi avvia un'esecuzione non può approvarla, anche con il ruolo giusto.",
         "sod_start": "Avvia un'esecuzione come una persona che può decidere ai gate (anna, "
         "architetto).",
-        "sod_refused": "Prova ad approvarla come la stessa persona: il motore rifiuta e lo "
-        "registra.",
+        "sod_refused": "Apri il gate come la stessa persona: i pulsanti sono spenti e la "
+        "pagina dice perché. (Un tentativo dall'API viene rifiutato e registrato.)",
         "sod_other": "Una persona diversa (vera) decide il gate.",
         "andon": "Andon e stop di budget",
         "andon_about": "Ferma la linea con l'Andon e rilasciala; con un modello reale lo tira "
@@ -657,6 +665,23 @@ def _first(records: Sequence[AuditRecord], pred: Any, after: int = -1) -> AuditR
         if r.seq > after and pred(r):
             return r
     return None
+
+
+def _plan(directory: Mapping[str, Principal], lang: str) -> str | None:
+    """ "Start as X, decide as Y": the configured people, managers first as starters (they
+    cannot decide, so nobody is tempted), validators as deciders."""
+    people = _humans(directory)
+    order = {"manager": 0, "architect": 1}
+    starters = sorted(
+        (p for p in people if p.role is not None and p.role.value in order),
+        key=lambda p: (order[p.role.value if p.role else ""], p.id),
+    )
+    deciders = [p for p in people if p.role is not None and p.role.value == "validator"]
+    if not starters or not deciders:
+        return None
+    return SCENARIO_TEXT[lang]["plan"].format(
+        starters=_people(starters, lang), deciders=_people(deciders, lang)
+    )
 
 
 def scenario_progress(
@@ -724,7 +749,9 @@ def scenario_progress(
     other = _first(records, lambda r: r.type == "gate.decided" and r.actor != starter)
     sod = [
         step("sod_start", started is not None and can_decide),
-        step("sod_refused", can_decide and refused is not None),
+        # The page keeps the starter's buttons off, so this ticks on a recorded refusal (an
+        # API attempt) or once someone else has decided in their place.
+        step("sod_refused", can_decide and (refused is not None or other is not None)),
         step("sod_other", can_decide and other is not None),
     ]
     # Andon
@@ -762,6 +789,7 @@ def scenario_progress(
         step(s, False, auto=False)
         for s in ("tamper_run", "tamper_copy", "tamper_ok", "tamper_fail")
     ]
+    plan = _plan(directory, lang)
     out = []
     for sid, steps_ in (
         ("happy", happy),
@@ -775,7 +803,11 @@ def scenario_progress(
             Scenario(
                 id=sid,
                 title=tx[sid],
-                about=tx[f"{sid}_about"],
+                about=(
+                    f"{tx[f'{sid}_about']} {plan}"
+                    if plan and sid in ("happy", "rework")
+                    else tx[f"{sid}_about"]
+                ),
                 steps=steps_,
                 done=all(s.done for s in required) and all(s.auto for s in required),
                 run_id=run_id,

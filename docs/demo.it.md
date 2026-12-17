@@ -180,9 +180,9 @@ fatta per chi non è sviluppatore:
   ([Pacchetti](packs.md#use-case-card-for-the-guided-demo)).
 - **Storia dal vivo → Guida**: accanto al disegno della linea, una guida dice cosa succede ora e
   cosa fare dopo, per la persona che guarda. Per esempio: *"Il gate `gate_profile` aspetta che
-  una persona decida sul lavoro di `profile`. Hai avviato tu questa esecuzione, quindi non puoi
-  approvarla (separazione dei compiti). Apri il Control Room come hugo (validatore) o vera
-  (validatore) per decidere."*, oppure il suggerimento *"Rifiuta con una nota per vedere l'agente
+  una persona decida sul lavoro di `profile`. Hai avviato tu questa esecuzione, quindi deve
+  decidere un'altra persona (separazione dei compiti)... entra come hugo (validatore) o vera
+  (validatore)."*, oppure il suggerimento *"Rifiuta con una nota per vedere l'agente
   rifare il lavoro (2 tentativi su 2 rimasti)."*
 - Ogni parola con un **?** (gate, Andon, budget, catena di audit, simulato o reale, ruoli...)
   apre una spiegazione di due righe con il link alla sua pagina. Premi **P** per la modalità
@@ -232,9 +232,9 @@ errore: la regola R5 scarta tutte le righe negative, e così il fatturato risult
 1. **Mostra** (anna): Runs → avvia `retail_sales`. Indica il chip "simulated model". Poi apri
    il run in **Storia dal vivo** e premi **P**: è lo schermo che segue il pubblico. La guida
    dice che il gate aspetta e che anna, che ha avviato il run, non può approvarlo
-   (separazione dei compiti). *Facoltativo*: approva come anna nella Control Room; il motore
-   rifiuta, il rifiuto viene registrato e la guida lo nomina. Lo scenario *Separazione dei
-   compiti* si spunta.
+   (separazione dei compiti). *Facoltativo*: apri il gate come anna nella Control Room:
+   Approva, Respingi e Modifica sono spenti e la pagina dice perché, prima di ogni clic. Il
+   motore rifiuterebbe comunque un tentativo, e lo registrerebbe.
 2. **Mostra** (vera): Approvals → `gate_profile`. Il report di qualità dei dati, chi l'ha
    prodotto e due SHA-256: registrato dal motore, calcolato dalla pagina. Approva.
    **Di'**: "l'approvazione è legata a questi byte esatti; se cambiano, il motore la rifiuta."

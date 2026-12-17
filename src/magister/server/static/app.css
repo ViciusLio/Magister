@@ -743,3 +743,7 @@ dialog::backdrop {
 .timeline-controls select {
   flex: 1 1 10rem;
 }
+
+/* Gates the signed-in person cannot decide (separation of duties): said before a click. */
+.card.gate-blocked { border-style: dashed; }
+.blocked-note { border-left-color: var(--warn); }

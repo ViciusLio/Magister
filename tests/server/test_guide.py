@@ -175,9 +175,9 @@ def test_the_person_who_started_the_run_is_told_about_separation_of_duties(
     run = server.start(who="anna")  # an architect may decide gates, but not on her own run
     coach = _coach(server, run["id"], "anna")
     nxt = _texts(coach, "next")
-    assert "You started this run, so you cannot approve it (separation of duties)" in nxt
+    assert "You started this run, so someone else must decide (separation of duties)" in nxt
     assert "hugo (validator) or vera (validator)" in nxt
-    assert "private browser window" in _texts(coach, "tip")
+    assert "private window and sign in as" in nxt
     it = _coach(server, run["id"], "anna", lang="it")
     assert "separazione dei compiti" in _texts(it, "next")
     assert "hugo (validatore) o vera (validatore)" in _texts(it, "next")
@@ -331,6 +331,16 @@ def test_happy_path_ticks_itself(server: Server) -> None:
     assert not sc["rework"]["done"] and not sc["sod"]["done"]
 
 
+def test_the_happy_path_says_who_starts_and_who_decides(server: Server) -> None:
+    sc = _scenarios(server)
+    about = sc["happy"]["about"]
+    assert "start the run as marco (manager) or anna (architect)" in about
+    assert "decide as hugo (validator) or vera (validator)" in about
+    assert "private window" in about and "cannot approve it" in about
+    assert "Chi fa cosa" in _scenarios(server, lang="it")["happy"]["about"]
+    assert "Who does what" not in sc["sod"]["about"]
+
+
 def test_reject_and_rework_ticks_itself(server: Server) -> None:
     run = server.start(who="marco")
     assert server.decide(run["id"], "vera", "reject", note="too short").status_code == 200
@@ -347,6 +357,12 @@ def test_separation_of_duties_ticks_itself(server: Server) -> None:
     assert _ticks(_scenarios(server, run["id"])["sod"]) == [True, True, False]
     assert server.decide(run["id"], "vera", "approve").status_code == 200
     assert _scenarios(server, run["id"])["sod"]["done"]
+
+
+def test_separation_of_duties_ticks_without_an_attempt_too(server: Server) -> None:
+    run = server.start(who="anna")  # the page never invites anna to try
+    assert server.decide(run["id"], "vera", "approve").status_code == 200
+    assert _ticks(_scenarios(server, run["id"])["sod"]) == [True, True, True]
 
 
 def test_separation_of_duties_needs_a_starter_who_could_decide(server: Server) -> None:

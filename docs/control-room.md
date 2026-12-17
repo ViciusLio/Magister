@@ -285,8 +285,9 @@ For people who are not developers. Three parts, all read only
   configured roles. For example:
 
   > ▶ Gate `gate_clarify` is waiting for a person to decide on the work of `clarify`.
-  > ➜ You started this run, so you cannot approve it (separation of duties). Open the Control
-  > Room as hugo (validator) or vera (validator) to decide.
+  > ➜ You started this run, so someone else must decide (separation of duties): the buttons
+  > stay off for you. In the demo: open the Control Room in a private window and sign in as
+  > hugo (validator) or vera (validator).
   > 💡 Reject with a note to see the agent redo the work (2 of 2 retries left).
   > 📘 Edit the questions to answer them (Q1: start with 'The last 36 months'...). *(the pack's hint)*
   > ℹ Model simulated: no key, no cost. The people deciding are real.

@@ -91,7 +91,8 @@
         else if (key === "data") for (const [k, v] of Object.entries(value)) el.dataset[k] = String(v);
         else if (PROPS.has(key)) el[key] = value;
         else if (ATTRS.has(key)) {
-          if (key === "href" && !String(value).startsWith("#/")) throw new Error("only internal links");
+          // Internal routes, and the guided demo page (where the demo people are listed).
+          if (key === "href" && !String(value).startsWith("#/") && value !== "/visual#/guide") throw new Error("only internal links");
           el.setAttribute(key, value === true ? "" : String(value));
         } else throw new Error("refused attribute " + key);
       }
@@ -156,6 +157,60 @@
   }
   function alertBox(message) {
     return h("p", { class: "error", role: "alert" }, message);
+  }
+
+  // ------------------------------------------------- who may decide (UX only)
+  // Mirrors the engine's rules so the page can say "not you" before a click. The engine still
+  // checks every decision and records every refusal; nothing here relaxes it.
+  const ENGINE_REASONS = [
+    ["separation of duties", "why_sod_started"],
+    ["cannot approve their own edit", "why_sod_edited"],
+    ["role does not allow deciding gates", "why_role"],
+    ["only humans can decide gates", "why_not_human"],
+    ["the Andon is pulled", "why_andon"],
+  ];
+  /** A refusal in plain words, with the engine's own text kept in a details toggle. */
+  function refusalBox(err) {
+    const raw = String(err && err.message ? err.message : err);
+    const hit = ENGINE_REASONS.find(([needle]) => raw.includes(needle));
+    if (!hit) return alertBox(raw);
+    return h("div", { class: "error", role: "alert" },
+      h("p", null, t(hit[1])),
+      h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, raw)));
+  }
+  async function linesByKey() {
+    if (!state.sodLines) {
+      try {
+        const lines = await api("GET", "/lines");
+        state.sodLines = {};
+        for (const l of lines) state.sodLines[l.name] = state.sodLines[l.line_name] = l.separation_of_duties !== false;
+      } catch (_) {
+        return {};
+      }
+    }
+    return state.sodLines;
+  }
+  /** Why the signed-in person cannot decide this gate, or null. `gate` is a queue item or a
+   * gate detail (which also lists who edited each artifact). */
+  function blockedReason(gate, sod) {
+    const me = state.me && state.me.principal;
+    if (!me || !can("decide_gate")) return null;
+    if (sod[gate.line] !== false && gate.triggered_by === me.id) return "sod_started";
+    if ((gate.artifacts || []).some && gate.artifacts.some((a) => a.edited_by === me.id)) return "sod_edited";
+    return null;
+  }
+  async function demoDeciders(gate) {
+    // Demo mode only (magister serve --demo): names of people who could decide instead.
+    try {
+      const res = await fetch("/api/v1/visual/demo", { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store", redirect: "error" });
+      const flag = res.ok ? await res.json() : null;
+      if (!flag || flag.demo !== true) return null;
+      const people = await api("GET", "/visual/demo/personas");
+      const me = state.me.principal.id;
+      return people.personas.filter((p) => p.id !== me && p.id !== gate.triggered_by && p.can.includes("decide_gate")).map((p) => p.id);
+    } catch (_) {
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------------- API
@@ -360,9 +415,11 @@
     if (!state.me) return;
     try {
       const gates = await api("GET", "/gates");
+      const sod = await linesByKey();
+      const mine = gates.filter((g) => !blockedReason(g, sod)).length;
       const el = $("gate-count");
-      el.textContent = String(gates.length);
-      el.hidden = gates.length === 0;
+      el.textContent = String(mine);
+      el.hidden = mine === 0;
       const andon = await api("GET", "/andon");
       const banner = $("global-andon");
       banner.hidden = !andon.global_andon;
@@ -659,6 +716,7 @@
   // -------------------------------------------------------------------- gates
   async function renderGates() {
     const gates = await api("GET", "/gates");
+    const sod = await linesByKey();
     return h(
       "div",
       null,
@@ -666,11 +724,12 @@
       can("decide_gate") ? null : h("p", { class: "note" }, t("no_decide")),
       gates.length
         ? h("div", { class: "grid" }, gates.map((g) =>
-          h("article", { class: "card" },
+          h("article", { class: "card" + (blockedReason(g, sod) ? " gate-blocked" : "") },
             h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), h("span", { class: "chips" }, provenanceChips(g))),
             h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
             h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
-            h("div", { class: "actions" }, link(["gates", g.run_id], t("review"))))))
+            blockedReason(g, sod) ? h("p", { class: "chips" }, chip("👥 " + t("needs_other_person"), "wait")) : null,
+            h("div", { class: "actions" }, link(["gates", g.run_id], blockedReason(g, sod) ? t("view_only") : t("review"))))))
         : h("p", { class: "muted" }, t("no_gates"))
     );
   }
@@ -793,15 +852,23 @@
       wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
         gate.context.map((a) => artifactCard(a, { review: false }))));
     }
-    wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent));
+    const blocked = blockedReason(gate, await linesByKey());
+    const deciders = blocked ? await demoDeciders(gate) : null;
+    wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent && !blocked, { blocked, deciders }));
     return wrap;
   }
 
-  function decisionForm(gate, seen, seenContext, unseen, consistent) {
+  function decisionForm(gate, seen, seenContext, unseen, consistent, why) {
     const box = h("section", { class: "card decision", id: "decision" }, h("h2", null, t("decision_title")));
     if (!can("decide_gate")) {
       box.append(h("p", { class: "note" }, t("no_decide")));
       return box;
+    }
+    if (why && why.blocked) {
+      const names = why.deciders && why.deciders.length ? why.deciders.join(t("or_word")) : "";
+      box.append(h("div", { class: "note blocked-note", id: "blocked-why", role: "note" },
+        h("p", null, h("strong", null, "👥 " + t(why.blocked === "sod_started" ? "blocked_started" : "blocked_edited"))),
+        names ? h("p", null, t("blocked_demo") + " " + names + ". ", h("a", { href: "/visual#/guide" }, t("blocked_how"))) : null));
     }
     const note = h("textarea", { id: "note", rows: 3, maxLength: 4000, "aria-describedby": "note-hint" });
     const error = h("div", { "aria-live": "assertive" });
@@ -811,7 +878,7 @@
       editors.map((e) => h("div", null, h("p", { class: "mono small" }, e.id), e.area)));
     const buttons = [];
     const button = (label, cls, handler) => {
-      const b = h("button", { type: "button", class: cls, disabled: !consistent, on: { click: handler } }, label);
+      const b = h("button", { type: "button", class: cls, disabled: !consistent, "aria-describedby": why && why.blocked ? "blocked-why" : null, on: { click: handler } }, label);
       buttons.push(b);
       return b;
     };
@@ -826,7 +893,7 @@
         toast(t("decided"), "ok");
         location.hash = "#/runs/" + enc(gate.run_id);
       } catch (err) {
-        error.replaceChildren(alertBox(err.message));
+        error.replaceChildren(refusalBox(err));
         buttons.forEach((b) => (b.disabled = !consistent));
       } finally {
         state.busy = false;
