@@ -329,6 +329,11 @@ class AuditLog:
     def head(self) -> str:
         return self._head
 
+    @property
+    def length(self) -> int:
+        """Records in the chain as this log knows it (the next record's seq)."""
+        return self._seq
+
     def append(self, type: str, actor: str, **data: Any) -> AuditRecord:
         with self._lock:
             if self._sealed:

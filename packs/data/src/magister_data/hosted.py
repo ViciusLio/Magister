@@ -64,6 +64,21 @@ def build_live(workspace: Path, llm: LLMAdapter) -> RunBundle:
     )
 
 
+def resume(workspace: Path, llm: LLMAdapter | None) -> RunBundle:
+    """Bind a restored run to its existing workspace (ADR 0013): nothing is generated again.
+    The simulated line gets a fresh simulator (the engine skips the answers already given);
+    the live variant gets the host's adapter."""
+    if not workspace.is_dir():
+        raise MagisterError("the run's workspace is gone")
+    if llm is None:
+        return RunBundle(
+            handlers=make_handlers(workspace), llm=SimulatedLLM(load_script()), initial={}
+        )
+    return RunBundle(
+        handlers=make_handlers(workspace, json_repairs=LIVE_JSON_REPAIRS), llm=llm, initial={}
+    )
+
+
 def _needs_a_model(workspace: Path) -> RunBundle:
     raise MagisterError(f"{LIVE_NAME} needs a real model from the host (build_live)")
 
@@ -76,6 +91,7 @@ def retail_sales() -> LineSpec:
         line=load_line(),
         simulated=True,
         build=build,
+        resume=resume,
     )
 
 
@@ -89,4 +105,5 @@ def retail_sales_live() -> LineSpec:
         simulated=False,
         build=_needs_a_model,
         build_live=build_live,
+        resume=resume,
     )
