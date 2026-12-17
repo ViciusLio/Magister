@@ -13,8 +13,11 @@
   is opted in for that provider; the key is read by the server from the provider's environment
   variable, never written anywhere by this script.
 
-`magister-demo tokens` prints the tokens to paste in the page. Demo use only: real deployments
-hand each token to its owner and keep only the digest (docs/control-room.md).
+`magister-demo config` only writes the config and prints the `magister serve` command, for a
+run without Docker (`python deploy/magister_demo.py config`, with `MAGISTER_DEMO_DATA` set to a
+folder of yours). `magister-demo tokens` prints the tokens to paste in the page. Demo use
+only: real deployments hand each token to its owner and keep only the digest
+(docs/control-room.md).
 """
 
 from __future__ import annotations
@@ -83,8 +86,9 @@ def stored_tokens() -> dict[str, str]:
         tokens[pid] = secrets.token_urlsafe(32)
     if missing:
         _write_private(path, json.dumps(tokens, indent=2) + "\n")
-        print("Demo identities created in the data volume. To see the tokens:")
-        print("  docker compose exec controlroom magister-demo tokens")
+        print(f"Demo identities created in {IDENTITIES}. To see the tokens:")
+        print("  docker compose exec controlroom magister-demo tokens   (Docker stack)")
+        print("  python deploy/magister_demo.py tokens                  (without Docker)")
     return tokens
 
 
@@ -188,10 +192,17 @@ def tokens() -> None:
         print(f"  {pid:<6} {roles[pid]:<10} {token}   ({origin})")
 
 
+def config() -> None:
+    """Only write the config (no Docker needed: Windows, macOS, Linux, Codespaces)."""
+    path = prepare()
+    print(f"Config: {path}")
+    print(f"Start:  magister serve --config {path} --db {DATA / 'magister.db'}")
+
+
 def main(argv: list[str]) -> int:
-    commands = {"serve": serve, "tokens": tokens}
+    commands = {"serve": serve, "tokens": tokens, "config": config}
     if len(argv) != 1 or argv[0] not in commands:
-        print("usage: magister-demo serve|tokens", file=sys.stderr)
+        print("usage: magister-demo serve|config|tokens", file=sys.stderr)
         return 2
     commands[argv[0]]()
     return 0
