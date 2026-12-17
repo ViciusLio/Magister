@@ -14,6 +14,7 @@ Start here. Each page stands on its own; read in this order if you are new.
 | Use or write a domain pack | [Packs](packs.md) |
 | Give validators and managers a web page | [Control Room](control-room.md) |
 | Run a line on a real model with my own API key | [Real models](models.md) |
+| See what my lines cost and how much of their output people accepted | [FinOps](finops.md) |
 | Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
 | Know where the project is going | [Roadmap](ROADMAP.md) |
 
