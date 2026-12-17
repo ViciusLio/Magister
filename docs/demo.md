@@ -487,10 +487,11 @@ by design.
 
 **Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
 built in this beta, what is planned. The PM pack (weekly status grounded in a Jira-like
-export) is on `main`: `magister demo pm`. Slots for packs still in progress:
+export) is on `main`: `magister demo pm`. So are two more, for a longer slot:
 
-> **Slot: SDD pack** (#21, Codespace). **Slot: HR pack** (#25, propose-only, synthetic data).
-> Use only those merged on `main` on the day.
+> **SDD pack** (Codespace or Linux): `magister demo sdd --persona careful`, then
+> `--persona rubberstamp` (publish refuses). **HR pack** (propose-only, synthetic candidates,
+> any OS): `magister demo hr`, or `magister demo hr --lang it` for the Italian story.
 
 **Say** (from [Guarantees](guarantees.md)):
 

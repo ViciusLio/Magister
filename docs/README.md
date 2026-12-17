@@ -11,6 +11,7 @@ Pick the row that describes you. Each page stands on its own.
 
 | I want to… | Read |
 |---|---|
+| Evaluate Magister for my team and send feedback | [Guide for evaluators](evaluate.md) · [Guida per chi valuta](evaluate.it.md) |
 | Understand Magister without reading code (slides, EN/IT) | [Presentation](https://viciuslio.github.io/Magister/) ([source](presentation/index.html)) |
 | Try it in the browser, guided, in ten minutes | [README quick start](../README.md#quick-start-the-guided-demo-10-minutes-offline-no-api-key) · [Italiano](../README.it.md#avvio-rapido-la-demo-guidata-10-minuti-offline-senza-chiavi-api) |
 | Learn the words: gate, station, Andon, audit chain… | [Glossary](glossary.md) · [Glossario](glossary.it.md) · [Concepts](concepts.md) |
@@ -36,7 +37,7 @@ Pick the row that describes you. Each page stands on its own.
 |---|---|
 | Understand the building blocks | [Concepts](concepts.md) · [Architecture](architecture.md) |
 | Write a pack: line YAML, handlers, entry points, demo, use-case card | [Packs](packs.md) |
-| Copy from a working pack | [data](../packs/data/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) |
+| Copy from a working pack | [data](../packs/data/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) · [sdd](../packs/sdd/README.md) ([comparison with Kiro and Spec Kit](sdd.md)) · [hr](../packs/hr/README.md) |
 | Pick a model per station, with tiers | [Real models](models.md) · [Modelli per stazione](models.it.md) |
 | Know which rules the engine enforces on my line | [Guarantees](guarantees.md) |
 | Contribute back | [AGENTS.md](../AGENTS.md) · [CONTRIBUTING.md](../CONTRIBUTING.md) · [Architecture decisions](adr/) |
@@ -67,14 +68,14 @@ Pick the row that describes you. Each page stands on its own.
 | See trust boundaries and known limits | [Threat model](security/threat-model.md) |
 | Check how the audit chain works and what it cannot detect | [Audit trail](audit.md) · [Signed checkpoints and anchors](audit-anchoring.md) |
 | Review identity, single sign-on and secrets | [Identity and secrets](security/identity-and-secrets.md) |
-| See how features map to the EU AI Act (not legal advice; no legal review yet) | [AI Act](ai-act.md) |
+| See how features map to the EU AI Act (not legal advice; no legal review yet) | [AI Act](ai-act.md) · [HR pack mapping](../packs/hr/README.md#ai-act-and-gdpr-mapping) |
 | Know what the beta lacks for production, area by area | [Production readiness](production-readiness.md) |
 | Read why each design decision was taken | [Architecture decisions](adr/) and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md) |
 | Report a vulnerability | [SECURITY.md](../SECURITY.md) |
 
 ## Architecture decisions
 
-ADRs live in [adr/](adr/). On `main` today: 0001 to 0014 and 0018 to 0023. Their status is in
-each file and summarised in the [roadmap](ROADMAP.md#decisions): 0012, 0013, 0014 and 0019 to
-0023 were accepted on 2026-12-17; 0010, 0011 and 0018 are Proposed; 0005 is Deferred. ADR 0015
-(SDD pack) and 0017 (HR pack) are in open pull requests #21 and #25. Number 0016 is not used.
+ADRs live in [adr/](adr/). On `main` today: 0001 to 0015 and 0017 to 0023. Their status is in
+each file and summarised in the [roadmap](ROADMAP.md#decisions): 0012 to 0015, 0017 and 0019 to
+0023 were accepted on 2026-12-17; 0010, 0011 and 0018 are Proposed; 0005 is Deferred. Number
+0016 is not used.

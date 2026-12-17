@@ -508,11 +508,13 @@ di almeno 1,80 USD, oppure una configurazione con i prezzi; altrimenti il tetto 
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
 cosa si sta costruendo in questa beta, cosa è pianificato. Il PM pack (stato settimanale
-basato su un export in stile Jira) è su `main`: `magister demo pm`. Spazi per i pack ancora in
-costruzione:
+basato su un export in stile Jira) è su `main`: `magister demo pm`. Ce ne sono altri due, per
+uno spazio più lungo:
 
-> **Spazio: SDD pack** (#21, Codespace). **Spazio: HR pack** (#25, solo proposte, dati
-> sintetici). Usa solo quelli già su `main` il giorno della demo.
+> **SDD pack** (Codespace o Linux): `magister demo sdd --persona careful`, poi
+> `--persona rubberstamp` (la pubblicazione rifiuta). **HR pack** (solo proposte, candidati
+> sintetici, ogni sistema): `magister demo hr`, oppure `magister demo hr --lang it` per la storia
+> in italiano.
 
 **Di'** (da [Garanzie](guarantees.md)):
 

@@ -43,11 +43,12 @@ pre-alpha).
   secrets (#35); spec live budget from the line's worst case (#36); signed audit checkpoints
   and external anchors (#37); FinOps format /2 (#38); alert on saved runs ended at restart
   (#39); cheaper CI (#40); data live budget from the line's worst case (#41); per-station model
-  selection (#44); SDD pack (#21); HR pack (#25); presentation update with the guided demo
-  (#46).
+  selection (#44); SDD pack (#21); HR pack (#25); RunStateStore and Ledger contract suites
+  (#43); presentation update with the guided demo (#46).
 
-Still open, and not part of this release until they merge: the RunStateStore and Ledger
-contract suites (#43) and line budgets that cover the worst case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
+Still open, and not part of this release until they merge: line budgets that cover the worst
+case of a real run (#45), a test for the HR card in the guided demo (#47), and a simulated
+person deciding only in a demo run with a simulated model (#49). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Added
 
@@ -159,6 +160,8 @@ contract suites (#43) and line budgets that cover the worst case of a real run (
   candidates, and its AI Act and GDPR mapping needs review by counsel. Run by
   `magister demo hr` (`--lang it` for Italian data); the live variant `hiring_round_live` is
   hidden unless a Control Room configuration opts it in.
+- **Contract suites for `RunStateStore` and the spend `Ledger`**: every implementation of the
+  run-state store and of the spend ledger must pass the same tests.
 - **FinOps** (`magister costs report|recommend`): spend, usage, first-pass approval rate, cost
   per delivered output (outputs that left the line), and spend split into useful, rework,
   prevented (a check stopped bad work) and no-output; report and recommendations JSON format
@@ -188,6 +191,11 @@ contract suites (#43) and line budgets that cover the worst case of a real run (
 - `magister serve` refuses a busy port with `error: port N is in use: try --port N+1` (exit 2).
 - CI: concurrency cancels superseded PR runs; docs-only changes run only the link check; PRs
   test Python 3.10 and 3.13, main and a nightly run test 3.10-3.13; pip and Playwright caches.
+
+### Fixed
+
+- Spend ledgers settle a reservation once, by id, for the amount they recorded; an unknown
+  reservation is charged what it cost (never silently nothing).
 
 ### Known limitations
 
