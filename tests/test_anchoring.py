@@ -315,9 +315,9 @@ def test_keys_load_from_pem_hex_and_a_secrets_provider(signer: Ed25519Signer) ->
         def get(self, name: str) -> Secret | None:
             return Secret(pem.decode()) if name == "audit-signing" else None
 
-    assert Ed25519Signer.from_key_source(Provider(), "audit-signing").key_id == signer.key_id
+    assert Ed25519Signer.from_secrets_provider(Provider(), "audit-signing").key_id == signer.key_id
     with pytest.raises(AnchorError, match="not found"):
-        Ed25519Signer.from_key_source(Provider(), "other")
+        Ed25519Signer.from_secrets_provider(Provider(), "other")
     with pytest.raises(AnchorError):
         Ed25519Signer.from_bytes(b"garbage")
     with pytest.raises(AnchorError):

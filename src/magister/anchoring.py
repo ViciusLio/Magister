@@ -126,11 +126,12 @@ class _Revealable(Protocol):
     def reveal(self) -> str: ...
 
 
-class KeySource(Protocol):
-    """Where the private signing key comes from. Deliberately small and structural, so that the
-    `SecretsProvider` of ADR 0021 (`get(name) -> Secret | None`, `Secret.reveal() -> str`)
-    satisfies it without this module importing it. The secret holds a PKCS#8 PEM private key
-    or the 32-byte Ed25519 seed as 64 hex characters."""
+class SecretsProvider(Protocol):
+    """Where the private signing key comes from: the subset of ADR 0021's `SecretsProvider`
+    (`get(name) -> Secret | None`, `Secret.reveal() -> str`) this module needs, named the same
+    and structural, so that provider satisfies it without being imported here; replace this
+    with an import of `magister.secrets.SecretsProvider` once ADR 0021 lands. The secret holds
+    a PKCS#8 PEM private key or the 32-byte Ed25519 seed as 64 hex characters."""
 
     def get(self, name: str) -> _Revealable | None: ...
 
@@ -207,7 +208,7 @@ class Ed25519Signer:
         return cls(key)
 
     @classmethod
-    def from_key_source(cls, source: KeySource, name: str) -> Ed25519Signer:
+    def from_secrets_provider(cls, source: SecretsProvider, name: str) -> Ed25519Signer:
         secret = source.get(name)
         if secret is None:
             raise AnchorError(f"signing key {name!r} not found")

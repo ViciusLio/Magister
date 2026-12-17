@@ -94,10 +94,12 @@ other open work touches.
 ### 3. Keys: a small local interface, wired to `SecretsProvider` later
 
 Signing goes through a `CheckpointSigner` protocol (`key_id`, `algorithm`, `sign(payload)`),
-implemented by `Ed25519Signer`. The private key comes from a `KeySource`: a two-line structural
-protocol, `get(name) -> object with reveal() -> str | None`, which is exactly the shape of ADR
-0021's `SecretsProvider`, so that provider plugs in without this module importing it
-(`Ed25519Signer.from_key_source(provider, "audit-signing")`). The secret holds a PKCS#8 PEM or
+implemented by `Ed25519Signer`. The private key comes from a `SecretsProvider`: a local,
+structural protocol with only `get(name) -> object with reveal() -> str, or None`. It is named
+the same as ADR 0021's `SecretsProvider` and has the same shape on purpose, so there is one
+secrets abstraction: that provider plugs in without this module importing it
+(`Ed25519Signer.from_secrets_provider(provider, "audit-signing")`), and once ADR 0021 lands the
+local protocol is replaced by an import. The secret holds a PKCS#8 PEM or
 the 32-byte seed in hex. A KMS or HSM signer implements `CheckpointSigner` itself and never
 exposes the key. `Ed25519Signer` never prints or pickles its key.
 

@@ -51,7 +51,7 @@ from magister import Engine, SqliteAuditStore
 from magister.anchoring import AnchoredAuditStore, DirectoryAnchorSink, Ed25519Signer
 
 signer = Ed25519Signer.from_bytes(open("audit-signing.pem", "rb").read())
-# oppure, con un provider di segreti (ADR 0021): Ed25519Signer.from_key_source(provider, "audit-signing")
+# oppure, con un provider di segreti (ADR 0021): Ed25519Signer.from_secrets_provider(provider, "audit-signing")
 store = AnchoredAuditStore(
     SqliteAuditStore("audit.db"), DirectoryAnchorSink("/mnt/worm/anchors"), signer=signer, every=50
 )
