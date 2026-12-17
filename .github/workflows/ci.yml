@@ -119,6 +119,8 @@ jobs:
           magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
 
   sdlc-isolation:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # The opt-in check boundary of the SDLC pack (ADR 0014): a separate unprivileged OS user
     # with no network. Sets the boundary up on the runner, then proves it and attacks it.
     # No provider is contacted and no key is used.
@@ -129,7 +131,7 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the live extra
