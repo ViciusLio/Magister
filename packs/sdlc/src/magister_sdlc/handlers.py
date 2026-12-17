@@ -172,8 +172,9 @@ def _refuse(why: str) -> ValueError:
 
 def _require_model_allowed(reply: LLMResponse, proof: Any, boundary: Boundary | None) -> None:
     """A real model's answer is accepted only when the run proved the configured check
-    boundary: a passing proof that names that boundary's kind and claims isolation. No
-    boundary kind is named here, so a new boundary needs no change to this check."""
+    boundary: a passing proof that names that boundary's kind, claims isolation and probed at
+    least one secret path (Architect decision, 2026-12-17). No boundary kind is named here,
+    so a new boundary needs no change to this check."""
     if reply.provider == SIMULATED_PROVIDER:
         return
     if boundary is None or not isinstance(proof, Mapping):
@@ -189,6 +190,12 @@ def _require_model_allowed(reply: LLMResponse, proof: Any, boundary: Boundary | 
         or proof.get("boundary") != boundary.kind
     ):
         raise _refuse("the check isolation boundary was not proven; a live model is refused")
+    probed = proof.get("secrets_probed")
+    if not isinstance(probed, list) or not probed:
+        raise _refuse(
+            "a live run needs at least one existing secret path probed by the boundary proof "
+            "(SeparateUser(secret_paths=...): the models file holding the key, ADR 0014)"
+        )
 
 
 _DATA_RULE = (

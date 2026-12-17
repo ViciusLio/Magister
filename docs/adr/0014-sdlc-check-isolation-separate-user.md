@@ -1,8 +1,7 @@
 # ADR 0014 — SDLC checks behind a proven separate-user boundary on Linux
 
-- Status: **Proposed** (2026-12-17). The Architect decided its open questions on 2026-12-17
-  (see "Decisions"); it stays Proposed until the second-model adversarial review that
-  security-related changes need (AGENTS.md) is done.
+- Status: **Accepted** (Architect, 2026-12-17), after the second-model adversarial review
+  (Sonnet, 2026-12-17) that security-related changes need (AGENTS.md). Decisions below.
 - Date: 2026-12-17
 - Depends on: ADR 0007 (live adapters, budget), ADR 0011 (SDLC pack, Proposed), ADR 0012
   (implementation language and process boundaries, Proposed, branch
@@ -107,10 +106,18 @@ lists below.
    `Workspace.isolation` accepts any implementation; the live-model check accepts a real
    model's answer only next to a proof where `passed` and `isolating` are true and `boundary`
    equals the configured boundary's `kind`, and `prove()` re-checks those fields around the
-   implementation's own self-test. `SeparateUser` is one implementation (through
-   `ProcessBoundary`, a command-prefix boundary that also gives the probe-based proof); a
-   container, `bwrap` or VM boundary can be added without editing the stations or the check.
-   Every proof records the boundary's `does_not_stop` list. Whoever writes a boundary is
+   implementation's own self-test. `SeparateUser` is one implementation, through
+   `ProcessBoundary` (a command-prefix boundary that also gives the probe-based proof).
+   **What a future boundary needs.** The probe-based proof refuses a check process that runs
+   as root or as the engine's uid (`isolation.py`, `_judge_probe`), because the same uid can
+   read the engine's `/proc/<pid>/environ`. So a `bwrap` or `podman` prefix that keeps the
+   engine's uid **cannot** reuse `ProcessBoundary` and pass. A future boundary must either run
+   the check under a **distinct uid** (then the probe-based proof applies unchanged), or use a
+   **user namespace** (a rootless container, `bwrap --unshare-user`), in which case it brings
+   its own fail-closed `prove()` that shows, from the engine's side, that the namespace hides
+   the engine's processes, files and network. Either way, the stations and the live-model
+   check need no edit. The Protocol does not declare a "distinct uid" property for now
+   (decision e). Every proof records the boundary's `does_not_stop` list. Whoever writes a boundary is
    trusted: the pack cannot verify that `isolating: True` is honest, only that the proof says so.
 10. **A public API for other packs.** `magister_sdlc.api` (`__all__`) lists what other packs
    may reuse (schemas, path rules, the check runner, the Boundary Protocol, the PR payload
@@ -213,3 +220,17 @@ b. **No network override.** The first draft's `allow_network` / `--allow-check-n
 c. **Prove again right before the pull request.** `open_pr` runs the proof immediately before
    writing the PR, stores it as an `isolation` artifact (hash in the chain) and refuses the PR,
    recorded as `station.failed`, if it fails.
+
+After the second-model review (Sonnet), the Architect decided on 2026-12-17:
+
+d. **Every live run must probe at least one secret.** Not only the demo: the live-model check
+   accepts a real model's answer only next to a proof whose `secrets_probed` list is not
+   empty (at least one configured `secret_paths` entry exists and was probed; the demo passes
+   the models file). A secret file readable by others (or a secret folder others may enter)
+   fails the proof on its mode alone, whatever the probe saw; the check user's own access is
+   what the probe tests.
+e. **Point 9 reworded, not extended.** The first wording claimed that a same-uid `bwrap` or
+   container boundary could be added through `ProcessBoundary`; that is false (see point 9).
+   Point 9 now says what a future boundary needs (a distinct uid or a user namespace with its
+   own proof). No `distinct_uid` member is added to the Protocol now.
+f. **This ADR is Accepted** (Architect, 2026-12-17).

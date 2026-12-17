@@ -97,7 +97,7 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     the expected text in a process that did not know them, nothing more; a malicious patch is
     stopped only by the person at `gate_code`.
 
-    **Opt-in separate-user boundary (ADR 0014, Proposed), Linux only.** With
+    **Opt-in separate-user boundary (ADR 0014, Accepted), Linux only.** With
     `Workspace.isolation = SeparateUser(...)` (`magister demo sdlc --check-user magister-check`)
     the runner runs as a dedicated unprivileged user through `sudo -n -u`, with an empty
     environment, on a copy it owns, with no IP network (a per-user `iptables`/`ip6tables` reject
@@ -107,8 +107,9 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     before the pull request (a probe through the same launcher must fail to read the engine's
     `/proc/<pid>/environ`, a private sentinel and the configured secret files, to create files in
     engine folders and to open sockets; the engine checks its own listeners and positive
-    controls) and stores each proof as an `isolation` artifact (hash in the chain). Only then
-    does the pack accept a live model. Still open with the boundary: files readable by others
+    controls) and stores each proof as an `isolation` artifact (hash in the chain). Only then,
+    and only if the proof probed at least one secret path (the models file) and found no secret
+    readable by others, does the pack accept a live model. Still open with the boundary: files readable by others
     (a default repository checkout, `/etc`) and world-writable folders (`/tmp`), the process list,
     abstract Unix sockets and the shared kernel. Without the firewall rule the proof fails and live
     runs are refused, with no override. The engine's user can run anything as the check user; one engine

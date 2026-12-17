@@ -19,6 +19,7 @@ import os
 import shutil
 import socket
 import sys
+import tempfile
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -78,10 +79,27 @@ def attempt(action: str) -> str:
     )
 
 
-def check_user() -> SeparateUser:
+_SECRETS: list[str] = []
+
+
+def private_secret() -> str:
+    """A stand-in for the models file: 0600 inside a 0700 folder of the engine's user."""
+    if not _SECRETS:
+        folder = tempfile.mkdtemp(prefix="magister-test-secret-")
+        path = os.path.join(folder, "magister.models.yaml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("providers: {}\n")
+        os.chmod(path, 0o600)
+        _SECRETS.append(path)
+    return _SECRETS[0]
+
+
+def check_user(*, secrets: bool = True) -> SeparateUser:
+    """The configured check user. With `secrets` (needed by every live run), a private file
+    the proof must find unreadable."""
     user = os.environ.get("MAGISTER_SDLC_CHECK_USER")
     if user:
-        return SeparateUser(user=user)
+        return SeparateUser(user=user, secret_paths=(private_secret(),) if secrets else ())
     if os.environ.get("MAGISTER_SDLC_REQUIRE_ISOLATION") == "1":
         pytest.fail("MAGISTER_SDLC_REQUIRE_ISOLATION=1 but MAGISTER_SDLC_CHECK_USER is not set")
     pytest.skip("needs the check user (scripts/setup-check-user.sh, MAGISTER_SDLC_CHECK_USER)")
@@ -429,6 +447,7 @@ class FakeContainer:
             "boundary": self.proof_kind,
             "isolating": self.claims,
             "does_not_stop": list(self.does_not_stop),
+            "secrets_probed": ["/fake/magister.models.yaml"],
             "passed": True,
             "failures": [],
         }
@@ -476,7 +495,12 @@ def test_a_live_answer_needs_the_configured_boundary_kind() -> None:
         cost_usd=0.0,
         latency_ms=1,
     )
-    proof = {"passed": True, "isolating": True, "boundary": "fake_container"}
+    proof = {
+        "passed": True,
+        "isolating": True,
+        "boundary": "fake_container",
+        "secrets_probed": ["/m.yaml"],
+    }
     handlers._require_model_allowed(reply, proof, FakeContainer())
     for bad_proof, boundary in [
         ({**proof, "boundary": "separate_user"}, FakeContainer()),
@@ -485,6 +509,8 @@ def test_a_live_answer_needs_the_configured_boundary_kind() -> None:
         (proof, FakeContainer(claims=False)),
         (proof, None),
         (None, FakeContainer()),
+        ({**proof, "secrets_probed": []}, FakeContainer()),
+        ({k: v for k, v in proof.items() if k != "secrets_probed"}, FakeContainer()),
     ]:
         with pytest.raises(ValueError, match="refused"):
             handlers._require_model_allowed(reply, bad_proof, boundary)
@@ -516,3 +542,69 @@ def test_the_public_api_is_declared_and_importable() -> None:
         "MAX_FILE_BYTES",
     ):
         assert needed in api.__all__
+
+
+# ------------------------------------------------------------------ secrets (decision 2026-12-17)
+@linux
+@pytest.mark.parametrize(("mode", "refused"), [(0o644, True), (0o640, False), (0o600, False)])
+def test_a_secret_readable_by_others_fails_the_proof(
+    tmp_path: Path, mode: int, refused: bool
+) -> None:
+    secret = tmp_path / "magister.models.yaml"
+    secret.write_text("providers: {}\n")
+    os.chmod(secret, mode)
+    proof = prove(NoBoundary(secret_paths=(str(secret),)))
+    assert proof["secrets_probed"] == [str(secret)]
+    flagged = any("readable by others" in f for f in proof["failures"])
+    assert flagged is refused
+
+
+@linux
+def test_a_live_run_without_secret_paths_is_refused(tmp_path: Path) -> None:
+    run, ws, llm = go(tmp_path, GOOD, isolation=check_user(secrets=False), live=True)
+    rec = failed(run)
+    assert rec[0]["station"] == "spec" and "secret path" in rec[0]["error"]
+    assert llm.calls == 1 and not ws.outbox.exists()
+
+
+@linux
+def test_a_private_models_file_in_an_open_folder_is_still_refused_if_others_can_read_it(
+    tmp_path: Path,
+) -> None:
+    """The probe may be denied (the folder is closed to the check user) and the proof still
+    fails: a secret readable by others is refused on its mode alone."""
+    folder = Path(tempfile.mkdtemp(prefix="magister-test-open-"))
+    try:
+        secret = folder / "magister.models.yaml"
+        secret.write_text("providers: {}\n")
+        os.chmod(secret, 0o644)
+        os.chmod(folder, 0o700)
+        boundary = SeparateUser(user=check_user().user, secret_paths=(str(secret),))
+        proof = prove(boundary)
+        assert proof["observed"]["read"][f"secret:{secret}"].startswith("denied")
+        assert proof["passed"] is False
+        assert any("readable by others" in f for f in proof["failures"])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@linux
+def test_demo_live_without_a_models_file_is_refused_before_any_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = demo.main(
+        [
+            "--live",
+            "--provider",
+            "groq",
+            "--models",
+            str(tmp_path / "missing.yaml"),
+            "--check-user",
+            check_user().user,
+            "--workdir",
+            str(tmp_path / "w"),
+        ]
+    )
+    assert code == 2
+    assert "no models file" in capsys.readouterr().err
+    assert not (tmp_path / "w").exists()

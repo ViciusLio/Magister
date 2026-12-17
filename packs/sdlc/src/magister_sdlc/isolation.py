@@ -22,9 +22,11 @@ Linux only. Residual risks are listed in ADR 0014.
 
 Extending: the pack's stations and its live-model check depend only on the `Boundary`
 Protocol (kind, `isolating`, `does_not_stop`, `launch`, `prove`), never on `SeparateUser`. A
-container or namespace boundary implements that Protocol (or subclasses `ProcessBoundary` if it
-is a command prefix such as `bwrap …` or `podman run …`) and is plugged in through
-`Workspace.isolation`, without editing the security check. Its `prove()` must fail closed.
+new boundary is plugged in through `Workspace.isolation` without editing the security check,
+but it must either run the check under a distinct uid (then it may subclass `ProcessBoundary`
+and reuse the probe-based proof) or use a user namespace and bring its own fail-closed
+`prove()`: the probe-based proof refuses the engine's uid, so a same-uid `bwrap`/`podman`
+prefix cannot pass it (ADR 0014, point 9).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import platform
 import secrets
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -112,8 +115,9 @@ class Boundary(Protocol):
 
 
 class ProcessBoundary(ABC):
-    """A boundary that is a command prefix in front of the runner (`sudo -n -u USER --`, and
-    later `bwrap …` or a container runtime). Gives `launch` and the probe-based `prove`."""
+    """A boundary that is a command prefix in front of the runner (`sudo -n -u USER --`).
+    Gives `launch` and the probe-based `prove`, which requires the check to run under a uid
+    that is neither root nor the engine's: a same-uid prefix can never pass it."""
 
     kind: str
     isolating: bool
@@ -360,6 +364,16 @@ def _secret_targets(paths: Iterable[str]) -> dict[str, str]:
     return {f"secret:{p}": p for p in paths if os.path.lexists(p)}
 
 
+def _open_to_others(path: str) -> bool:
+    """A secret file or folder that any user may read (or enter): refused for a live run
+    whatever the probe saw (Architect decision, 2026-12-17)."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return False
+    return bool(mode & (stat.S_IROTH | stat.S_IXOTH if stat.S_ISDIR(mode) else stat.S_IROTH))
+
+
 def prove(boundary: Boundary) -> dict[str, Any]:
     """The boundary's self-test, with the fields every proof must carry checked here, so a
     proof that does not name its boundary or does not claim isolation never passes."""
@@ -431,7 +445,7 @@ def prove_by_probe(
             request = {
                 "nonce": nonce,
                 "mode": "probe",
-                "limits": _limits(),
+                "limits": _limits(),  # the same limits as a check run
                 "probe": {
                     "read": {
                         "engine_environ": f"/proc/{os.getpid()}/environ",
@@ -443,6 +457,11 @@ def prove_by_probe(
                     "unix": {f"unix:{p}": p for p in RUNTIME_SOCKETS if os.path.exists(p)},
                 },
             }
+            secrets_probed = sorted(_secret_targets(boundary.secret_paths).values())
+            proof["secrets_probed"] = secrets_probed
+            for p in secrets_probed:
+                if _open_to_others(p):
+                    failures.append(f"secret {p} is readable by others (chmod 600, or 700)")
             try:
                 run = boundary.launch(request, repo=None, timeout_s=timeout_s)
             except BoundaryError as exc:

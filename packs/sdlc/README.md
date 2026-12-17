@@ -53,7 +53,7 @@ line fingerprint.
 By default the pack refuses live models, because the check runs model-written code as your
 user. On a disposable Linux machine (a GitHub Codespace, a devcontainer, a CI runner) you can
 let checks run as a separate, unprivileged OS user with no network, and then use a real model
-([ADR 0014](../../docs/adr/0014-sdlc-check-isolation-separate-user.md), Proposed).
+([ADR 0014](../../docs/adr/0014-sdlc-check-isolation-separate-user.md), Accepted).
 
 > **This is a minimal boundary**: one separate OS user and a firewall rule, **not a container,
 > a namespace or a VM**. It keeps the checked code away from your keys, your private files and
@@ -91,7 +91,8 @@ magister demo sdlc --live --provider anthropic --check-user magister-check   # b
 Before loading any key, the demo proves the boundary: a probe started exactly like a check must
 fail to read the engine's environment, a private file and your models file, to write into the
 engine's folders and to open any socket. If one of those succeeds, the demo prints why and exits
-2: no call is made. The run proves it again at its first station, before every check and right
+2: no call is made. A live run always needs the models file to exist and to be readable only by
+you (`chmod 600`): the proof must have probed it, and a file others can read fails the proof. The run proves it again at its first station, before every check and right
 before it writes the pull request (a failure there refuses the PR), and stores each proof as an
 `isolation` artifact; `gate_release` shows a one-line summary. The gates are the same:
 `rubberstamp` still cannot open a PR for a failing patch.

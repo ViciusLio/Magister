@@ -279,6 +279,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 print("error: checks refused: the boundary is not proven.", file=sys.stderr)
             return 2
+        if args.live and not proof.get("secrets_probed"):
+            print(
+                "error: live model refused: no models file was found to probe; a live run "
+                "needs the file that holds the key (--models), chmod 600.",
+                file=sys.stderr,
+            )
+            return 2
 
     adapter = None
     registry = None
