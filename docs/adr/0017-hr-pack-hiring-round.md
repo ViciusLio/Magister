@@ -1,7 +1,7 @@
 # ADR 0017 — HR pack: a propose-only hiring round
 
-- Status: **Proposed** (2026-12-17), awaiting Architect approval. No second-model review yet
-  (required by AGENTS.md: the pack makes claims about human oversight and the AI Act).
+- Status: **Accepted** (2026-12-17) by the Architect, after a second-model review (Sonnet) of
+  PR #25. Proposed 2026-12-17. Decisions recorded below.
 - Date: 2026-12-17
 - Depends on: ADR 0002 (gates, audit), ADR 0003 (simulator, personas), ADR 0004 (advisory AI
   outputs), ADR 0007 (live adapters, budget), ADR 0008 (provenance), ADR 0009 (gates bind what
@@ -61,6 +61,24 @@ job_brief ─ job_description ─ [gate_criteria] ─ criteria_lock ─ candidat
    re-checks it. A separate tool-made summary station and a fourth gate were judged
    disproportionate for v1; revisit if the outbox becomes a real ATS.
 
+## Architect decisions (2026-12-17)
+1. **Demo only in 0.1.0b1.** The pack ships as a demonstration. `hiring_round_live` stays
+   hidden unless a Control Room configuration opts it in through `live_lines` (ADR 0010); the
+   README says so plainly. Not for real candidates.
+2. **Legal review first.** A lawyer reviews the pack before it is mentioned in the root
+   README. Until then it is not listed there, and every legal statement keeps its
+   "needs legal review" flag.
+3. **Dates only where verified.** The README cites AI Act articles (Regulation (EU) 2024/1689).
+   The application date of the Annex III obligations after Regulation (EU) 2026/1744 could not
+   be read from the operative text here: it is marked "to be confirmed by legal review".
+4. **"Synthetic only" is a declaration.** The pool's `synthetic: true` is self-declared, not
+   detected; the README says so. A cheap heuristic was added: profiles with an e-mail address,
+   a phone number or a web link are refused (real CVs usually carry them). Real data without
+   them would still pass.
+5. Published files carry versioned format ids (`magister-hr/decision-record/v1`,
+   `magister-hr/interview-kit/v1`) and the pack pins `magister>=0.1.0b1,<0.2` (review of
+   ADR 0019).
+
 ## Alternatives considered
 - *Score and rank, a person confirms*: rejected (automation bias, Art. 22 risk).
 - *A gate on the evidence*: it would make the evidence an approved input and invite people to
@@ -74,8 +92,9 @@ job_brief ─ job_description ─ [gate_criteria] ─ criteria_lock ─ candidat
 - The pack demonstrates oversight properties, not compliance. README and demo say so.
 - Lexicon false positives stop a run; the fix is an edit at a gate, never a switch.
 - Proposed follow-ups: a per-pack AI Act page under `docs/ai-act/` (and a link from
-  `docs/ai-act.md`); a redaction step for real CVs; bias-testing guidance; the root README and
-  ROADMAP mention of the HR pack (owned by other sessions).
+  `docs/ai-act.md`); a redaction step for real CVs; bias-testing guidance; the ROADMAP entry (owned
+  by another session). The root README mentions the pack only after the legal review
+  (decision 2).
 
 ## Tests that must exist (packs/hr/tests)
 1. careful (en, it): completed; only C1-C4 in the record; the kit has no origin question; the

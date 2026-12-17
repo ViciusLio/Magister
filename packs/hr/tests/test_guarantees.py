@@ -322,3 +322,35 @@ def test_failed_round_is_failed_not_rejected(tmp_path: Path) -> None:
     res = run_demo("rubberstamp", tmp_path)
     res.close()
     assert res.run.status is RunStatus.FAILED
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Contact: anna.rossi@example.com",
+        "Tel. +39 347 123 4567",
+        "Portfolio at https://example.com/cv",
+        "www.example.org/me",
+    ],
+)
+def test_profiles_with_contact_details_are_refused(tmp_path: Path, line: str) -> None:
+    """A heuristic: the synthetic flag is a declaration, contact details betray real CVs."""
+    data = generator.build("en", 7)
+    pool = data.pool.model_dump()
+    pool["candidates"][0]["experience"].append(line)
+    from magister_hr.handlers import Workspace, make_handlers
+
+    (tmp_path / "in").mkdir()
+    (tmp_path / "in" / generator.CANDIDATES_FILE).write_text(json.dumps(pool), encoding="utf-8")
+    handler = make_handlers(Workspace(incoming=tmp_path / "in", outbox=tmp_path / "out"))
+    with pytest.raises(ValueError, match="contact details"):
+        handler["hr.candidates"](None)  # type: ignore[arg-type]  # the tool reads no context
+
+
+@pytest.mark.parametrize(
+    "line", ["Italian (C1)", "Built pipelines 2019-2024", "Led 12 of 30 jobs", "SQL"]
+)
+def test_ordinary_profile_lines_are_not_contact_details(line: str) -> None:
+    from magister_hr.handlers import _CONTACT
+
+    assert _CONTACT.search(line) is None

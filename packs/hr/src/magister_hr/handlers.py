@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,6 +106,25 @@ def _no_protected_terms(texts: Mapping[str, str], what: str) -> None:
     if bad:
         detail = "; ".join(f"{w}: {', '.join(t)}" for w, t in sorted(bad.items())[:5])
         raise refuse(f"{what} mention protected traits or proxies ({detail})")
+
+
+# Contact details: real CVs usually carry them, synthetic profiles must not. A heuristic that
+# makes the synthetic-only rule a little more than a declaration; it detects nothing else.
+_CONTACT = re.compile(
+    r"[\w.+-]+@[\w-]+\.[\w.-]+"  # e-mail address
+    r"|(?:\+|\b00)?\d(?:[ .()/-]{0,2}\d){8,}"  # 9+ digits, maybe separated: a phone
+    r"|\b(?:https?://|www\.)\S+",  # web link
+    re.IGNORECASE,
+)
+
+
+def _no_contact_details(texts: Mapping[str, str]) -> None:
+    bad = sorted(where for where, text in texts.items() if _CONTACT.search(text))
+    if bad:
+        raise refuse(
+            f"candidate profiles carry contact details ({', '.join(bad[:5])}); this pack "
+            "accepts synthetic, pseudonymised profiles only"
+        )
 
 
 def _read_json(path: Path) -> object:
@@ -296,10 +316,9 @@ def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]
             CandidatePool, _read_json(ws.incoming / CANDIDATES_FILE), "the candidate pool"
         )
         for c in pool.candidates:
-            _no_protected_terms(
-                {f"{c.candidate_id} line {n + 1}": t for n, t in enumerate(c.lines())},
-                "candidate profiles",
-            )
+            lines = {f"{c.candidate_id} line {n + 1}": t for n, t in enumerate(c.lines())}
+            _no_contact_details(lines)
+            _no_protected_terms(lines, "candidate profiles")
         ordered = sorted(pool.candidates, key=lambda c: c.candidate_id)
         payload = CandidatePool(candidates=ordered, synthetic=True).model_dump()
         return {"candidates": {"pool": payload, "pool_sha256": sha256_hex(payload)}}

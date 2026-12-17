@@ -5,7 +5,14 @@
 > make the human decision structural; it does not make anyone's use of it lawful. **Every legal
 > statement below needs review by qualified counsel before any real use**, and real use needs
 > far more than this pack (see [What a real deployment would still need](#what-a-real-deployment-would-still-need)).
-> It runs on synthetic, pseudonymised candidates only, and refuses any other data.
+> It is meant for synthetic, pseudonymised candidates only. The pool must *declare*
+> `synthetic: true`: that is a declaration by whoever wrote the file, not a detection. The line
+> cannot tell synthetic from real data; it only refuses pools without the flag and profiles
+> that carry contact details or protected-trait words (see point 6 below).
+>
+> **Status (Architect decision, 2026-12-17): ships in 0.1.0b1 as a demo only.** The live variant
+> `hiring_round_live` is hidden unless a Control Room configuration opts it in through
+> `live_lines`. Not to be used on real candidates.
 
 Propose-only: agents draft, quote and suggest; **people decide**. The line has no way to score,
 rank or reject a candidate.
@@ -87,7 +94,11 @@ Enforced by code (tests in `tests/`), whoever approves:
 5. **No protected-trait words** in the role request, criteria, profiles, quotes, decision
    reasons or interview questions ([`lexicon.py`](src/magister_hr/lexicon.py), English and
    Italian). Criteria still flagged by the agent are refused until a person edits them.
-6. **Synthetic data only.** The pool must say `synthetic: true`.
+6. **Synthetic data only, by declaration.** The pool must say `synthetic: true`, which is a
+   self-declaration, not a detection. As a cheap heuristic, profiles that contain an e-mail
+   address, a phone number or a web link are refused (real CVs usually do); so are identity
+   fields and protected-trait words. Real data without those would still pass: keeping real
+   data out is the operator's responsibility.
 7. **Everything the engine already guarantees** (ADR 0002-0010): gates cannot be skipped,
    AI output never reaches a write step without a gate, budget and Andon, tamper-evident audit.
 
@@ -107,8 +118,11 @@ Enforced by code (tests in `tests/`), whoever approves:
 ## AI Act and GDPR mapping
 
 > **Needs legal review.** How we read the texts, to show what the line contributes. Not legal
-> advice. Dates: the omnibus Regulation (EU) 2026/1744 moved the Annex III obligations to
-> **2 December 2027** (see [docs/ai-act.md](../../docs/ai-act.md); verify the current text).
+> advice. Article numbers refer to Regulation (EU) 2024/1689 (the AI Act). **Dates of
+> application are to be confirmed by legal review.** EUR-Lex lists Regulation (EU) 2026/1744
+> ("Digital Omnibus on AI", 8 July 2026) amending the AI Act, and
+> [docs/ai-act.md](../../docs/ai-act.md) and secondary sources say it moves the Annex III
+> obligations to 2 December 2027; we could not read its operative text to confirm that date.
 
 | Provision | What it asks (our reading) | What this pack contributes | What stays with you |
 |---|---|---|---|
@@ -182,7 +196,14 @@ Another validator then approves your edit.
 > selezionare persone è **ad alto rischio** per l'AI Act (allegato III, punto 4(a)). Il pack
 > mostra come rendere strutturale la decisione umana; non rende lecito l'uso di nessuno.
 > **Ogni affermazione giuridica va verificata da un legale prima di qualsiasi uso reale.**
-> Funziona solo su candidati sintetici e pseudonimizzati e rifiuta altri dati.
+> È pensato solo per candidati sintetici e pseudonimizzati: il file deve *dichiarare*
+> `synthetic: true`, una dichiarazione e non un rilevamento. La linea rifiuta i pool senza il
+> flag e i profili con contatti (e-mail, telefono, link) o parole legate a tratti protetti, ma
+> non sa distinguere dati reali da dati sintetici.
+>
+> **Stato (decisione dell'Architect, 17/12/2026): in 0.1.0b1 solo come demo.** La variante live
+> `hiring_round_live` resta nascosta salvo opt-in esplicito in `live_lines`. Da non usare su
+> candidati reali. Le date di applicazione dell'AI Act citate sono da confermare con un legale.
 
 Gli agenti propongono, **le persone decidono**. La linea non ha modo di dare punteggi, stilare
 classifiche o scartare candidati.
