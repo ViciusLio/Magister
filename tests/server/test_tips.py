@@ -216,8 +216,8 @@ def test_the_strip_says_what_to_do_now_for_each_person(tip_server: str) -> None:
         _sign_in(page, tip_server, "vera")
         strip.wait_for(state="visible")
         # (The page's CSP forbids evaluating strings, so wait on locators, not functions.)
-        strip.filter(has_text="wait for you").wait_for()
-        assert "1 gate(s) wait for you" in strip.inner_text()
+        strip.filter(has_text=re.compile("waits? for you")).wait_for()
+        assert "1 gate waits for you" in strip.inner_text()
         href = strip.locator("a").get_attribute("href", timeout=2000) or ""
         assert href.startswith("#/gates/")
         page.click("#logout")
