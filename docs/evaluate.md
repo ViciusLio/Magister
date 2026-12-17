@@ -127,14 +127,14 @@ copy magister.models.example.yaml magister.models.yaml   # Linux and macOS: cp; 
 $env:GROQ_API_KEY = "..."
 .venv\Scripts\magister models list                        # is the key there? (never prints it)
 .venv\Scripts\magister models check --provider groq       # one tiny real call: ok or fail, latency, cost
-.venv\Scripts\magister demo data --live --provider groq --budget-usd 0.10
+.venv\Scripts\magister demo data --live --provider groq   # run budget: the line's worst case
 ```
 
 Two caps protect you: `budget_usd` per provider in the models file, and `--budget-usd` per run.
 Before every call the engine computes the call's worst case and pulls the Andon instead of
 exceeding the budget, so a run budget below what the line needs stops the run early, by design.
 Without `--budget-usd`, the run budget is the line's worst case with that model, printed at
-start. A model without a price in your file is never treated as free. Details:
+start; a lower `--budget-usd` is refused unless you pass `--allow-low-budget`. A model without a price in your file is never treated as free. Details:
 [Real models](models.md).
 
 ## What is beta, and what is not

@@ -129,14 +129,15 @@ copy magister.models.example.yaml magister.models.yaml   # Linux e macOS: cp; il
 $env:GROQ_API_KEY = "..."
 .venv\Scripts\magister models list                        # la chiave c'è? (non la stampa mai)
 .venv\Scripts\magister models check --provider groq       # una piccola chiamata vera: ok o errore, latenza, costo
-.venv\Scripts\magister demo data --live --provider groq --budget-usd 0.10
+.venv\Scripts\magister demo data --live --provider groq   # budget del run: il caso peggiore della linea
 ```
 
 Ti proteggono due tetti: `budget_usd` per provider nel file dei modelli e `--budget-usd` per
 esecuzione. Prima di ogni chiamata il motore calcola il caso peggiore della chiamata e tira
 l'Andon invece di superare il budget: un budget di esecuzione più basso di quanto serve alla
 linea la ferma prima, per scelta. Senza `--budget-usd`, il budget è il caso peggiore della linea
-con quel modello, stampato all'avvio. Un modello senza prezzo nel tuo file non viene mai
+con quel modello, stampato all'avvio; un `--budget-usd` più basso viene rifiutato a meno di
+`--allow-low-budget`. Un modello senza prezzo nel tuo file non viene mai
 considerato gratuito. Dettagli: [Real models](models.md) · [Modelli per stazione](models.it.md).
 
 ## Che cosa è beta, e che cosa no
