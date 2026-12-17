@@ -14,6 +14,7 @@ Start here. Each page stands on its own; read in this order if you are new.
 | Use or write a domain pack | [Packs](packs.md) |
 | Give validators and managers a web page | [Control Room](control-room.md) |
 | Run a line on a real model with my own API key | [Real models](models.md) |
+| Run the whole demo (Control Room, traces, both use cases) from one Docker Compose stack | [Demo runbook](demo.md) · [Italiano](demo.it.md) |
 | Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
 | Know where the project is going | [Roadmap](ROADMAP.md) |
 
