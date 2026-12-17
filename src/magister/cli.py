@@ -195,8 +195,20 @@ def _serve(args: argparse.Namespace) -> int:
         print("error: the server needs: pip install 'magister[server]'", file=sys.stderr)
         return 2
     db = Path(args.db) if args.db else (config.db or Path("magister.db"))
+    # Behind the TLS proxy, trust its X-Forwarded-* headers (from 127.0.0.1 only, uvicorn's
+    # default): remote mode is a remote bind or a non-loopback public origin. Never with a
+    # trusted-header identity (ADR 0021): it must see the proxy's own address.
+    proxy_headers = (args.allow_remote or config.remote) and (
+        config.identity.provider != "trusted_header"
+    )
     try:
-        app = app_from_config(config, db=db, remote=args.allow_remote, bind_host=args.host)
+        app = app_from_config(
+            config,
+            db=db,
+            remote=args.allow_remote,
+            bind_host=args.host,
+            peer_is_direct=not proxy_headers,
+        )
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -215,11 +227,7 @@ def _serve(args: argparse.Namespace) -> int:
         port=args.port,
         workers=1,  # run state lives in this process
         server_header=False,
-        # Behind the TLS proxy, trust its X-Forwarded-* headers (from 127.0.0.1 only, uvicorn's
-        # default): remote mode is a remote bind or a non-loopback public origin.
-        # Not with a trusted-header identity (ADR 0021): it must see the proxy's own address.
-        proxy_headers=(args.allow_remote or config.remote)
-        and config.identity.provider != "trusted_header",
+        proxy_headers=proxy_headers,
         log_level="info",
     )
     return 0

@@ -1,8 +1,9 @@
 # ADR 0021 — Identity and secrets behind pluggable providers
 
-- Status: **Proposed** (2026-12-17), awaiting the Architect's decision. It changes how the
-  Control Room authenticates people and where model keys come from (AGENTS.md: security
-  changes get a second-model review; see "Review").
+- Status: **Accepted** by the Architect, 2026-12-17, with decisions A to D below ("Architect
+  decisions"). It changes how the Control Room authenticates people and where model keys
+  come from (AGENTS.md: security changes get a second-model review; two were done, see
+  "Review").
 - Date: 2026-12-17
 - Depends on: ADR 0006 (Control Room), ADR 0007 (live adapters, keys by env var), ADR 0010
   (live lines in the Control Room). Applies rule 4 of ADR 0019 (beta-to-production
@@ -95,14 +96,20 @@ Implementations:
     untrusted address): it gets 401 and never falls back to the session cookie.
   - With this provider, `magister serve` does not turn on uvicorn's proxy-header rewriting:
     the provider must see the proxy's own address, not the one the proxy forwards.
-    `magister serve` is the only supported launcher in this mode: started another way (uvicorn
-    defaults to proxy headers on; with `FORWARDED_ALLOW_IPS=*` any client can claim the
-    proxy's address in `X-Forwarded-For`), the peer check can be fooled.
+    The app cannot see whether the ASGI server rewrote the client address, so this mode
+    **fails closed** (decision D): it starts only when the launcher states that the client
+    address is the real peer (`app_from_config(..., peer_is_direct=True)`, which
+    `magister serve` passes because it turns proxy headers off), and never while
+    `FORWARDED_ALLOW_IPS` is set (uvicorn and gunicorn rewrite the address then). Without the
+    statement, for example uvicorn started by hand with its default proxy headers, the
+    server refuses to start.
   - Warnings that any client can trigger (untrusted address, header sent twice, unlisted
     person) are logged at most once a minute each, with a count, and never with the value.
   - It must not be combined with the loopback demo mode of ADR 0020 (PR #28, `--demo`, which
     shows tokens to signed-in loopback clients): a proxy on the same host makes every remote
-    user a loopback client. The refusal is added when that mode lands (both sides check).
+    user a loopback client (decision A). `identity_provider_kind(config)` and
+    `DEMO_REFUSAL` in `magister.server.identity_config` are what `--demo`'s check calls; the
+    refusal itself lands with that mode.
 
 **Threat: header spoofing.** Anything that can open a connection to the server without
 passing through the proxy can send the header and be anyone listed in the config. The
@@ -146,8 +153,9 @@ Implementations:
   checked: they must not be writable by others either (documented). Links are followed (as
   Kubernetes mounts use them) and the file actually opened is the one checked. Files are capped
   at 64 KiB and must be UTF-8. **On Windows** mode bits do not describe access (NTFS ACLs do),
-  so no permission check is made; a warning says so once per folder and process, and the docs
-  say to protect the folder with ACLs.
+  so the checks cannot be made and the provider **refuses** the folder (decision B), unless
+  the models config sets `secrets: {allow_unchecked_permissions: true}`, an explicit
+  statement that the folder is protected with ACLs; it then warns once per folder.
 
 ### 3. Selection by configuration, current behaviour by default
 
@@ -192,7 +200,8 @@ Implementations:
 - Still missing for production: a native OIDC provider and a vault client (section 4); the
   audit HMAC key is still read by `load_audit_key` (env var or key file) and not yet through
   `SecretsProvider`, and has no key id for rotation (ADR 0019 rule 4); no group-to-role
-  mapping from the identity provider (roles stay in the config); no ACL check on Windows.
+  mapping from the identity provider (roles stay in the config); no ACL check on Windows (the
+  file provider refuses there unless told the folder is protected).
 - Follows ADR 0019 rules 1 to 4: both mechanisms are Protocols with the beta implementation
   first, selected in one place per host, with contract tests run against two independent
   implementations each. The configuration keys are additive and optional (rule 3).
@@ -210,6 +219,21 @@ Implementations:
   verified claims.
 - **A `MAGISTER_SECRETS_DIR` environment variable instead of a config section.** Simpler, but
   an ambient switch that changes where keys come from without a trace in the config. Refused.
+
+## Architect decisions (2026-12-17)
+
+- **A.** `trusted_header` and the loopback demo mode (`--demo`, ADR 0020) are refused
+  together, in code. This side exposes `identity_provider_kind` and `DEMO_REFUSAL` (tested);
+  the check in `--demo` is added by PR #28, or by this branch if #28 merges first.
+- **B.** The file secrets provider refuses folders whose permissions cannot be checked
+  (Windows) unless `allow_unchecked_permissions: true` is set, which logs a warning.
+- **C.** Existing `api_key_env` names keep working (no N-1 break, ADR 0019 rule 3).
+  Checked: 0.1.0b1 already accepted only upper-case names (`[A-Z][A-Z0-9_]{0,63}`, the same
+  rule as `SECRET_NAME`) and refused a lower-case one at load with "api_key_env must be an
+  env var NAME"; every preset uses upper case. Behaviour is unchanged and a test pins it, so
+  no mapping was needed.
+- **D.** (From the second review, rated critical.) The trusted-header peer check must not
+  depend on the launcher: it fails closed as described in section 1.
 
 ## Review
 
@@ -237,6 +261,9 @@ Findings and what was done:
    unverified or mutable e-mail claims). Added to the guide.
 9. Nits: client-triggerable warnings throttled; the Windows warning once per folder; read
    errors wrapped in `SecretsError`.
+
+A second review (Sonnet, on d80fc88, "accept with changes") raised the launcher dependency
+as critical, which became decision D, and asked for decisions A to C, recorded above.
 
 Also from the project supervisor: `trusted_proxies` is now required (no implicit loopback
 trust), and ids with capitals in the config match headers in any case (tested with "Anna").

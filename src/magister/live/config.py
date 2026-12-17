@@ -86,6 +86,9 @@ class SecretsConfig(BaseModel):
 
     provider: Literal["env", "file"] = "env"
     dir: Path | None = None
+    # file only: accept a folder whose permissions cannot be checked (Windows). Off by
+    # default: such a folder is refused (ADR 0021, decision B).
+    allow_unchecked_permissions: bool = False
 
 
 class ModelsConfig(BaseModel):
@@ -199,7 +202,10 @@ def secrets_provider(config: ModelsConfig, env: Mapping[str, str]) -> SecretsPro
     """The secrets provider the config selects (environment variables by default)."""
     try:
         return build_secrets_provider(
-            config.secrets.provider, directory=config.secrets.dir, environ=env
+            config.secrets.provider,
+            directory=config.secrets.dir,
+            environ=env,
+            allow_unchecked=config.secrets.allow_unchecked_permissions,
         )
     except SecretsError as exc:
         raise ModelsConfigError(str(exc)) from None

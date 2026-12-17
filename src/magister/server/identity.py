@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -219,13 +220,28 @@ class IdentityConfigError(ValueError):
     """The identity section cannot be used as configured (never contains a secret)."""
 
 
+FORWARDED_ENV = "FORWARDED_ALLOW_IPS"  # uvicorn and gunicorn: whose X-Forwarded-For to trust
+
+
 def build_identity(
-    config: IdentityConfig, entries: Sequence[PrincipalConfig], *, bind_host: str | None
+    config: IdentityConfig,
+    entries: Sequence[PrincipalConfig],
+    *,
+    bind_host: str | None,
+    peer_is_direct: bool = False,
+    environ: Mapping[str, str] | None = None,
 ) -> IdentityProvider:
-    """The provider the config selects. The trusted-header provider refuses to start without
-    an explicit, non-empty `trusted_proxies`: loopback is never trusted implicitly, since a
-    proxy on the same host turns every remote user into a loopback client. `bind_host` (the
-    address the server listens on, None when not known) is only used in error messages."""
+    """The provider the config selects. The trusted-header provider refuses to start (fails
+    closed) unless:
+    - `trusted_proxies` is explicit and non-empty: loopback is never trusted implicitly,
+      since a proxy on the same host turns every remote user into a loopback client;
+    - `peer_is_direct`: the launcher states that the ASGI server will not rewrite the client
+      address from forwarding headers. `magister serve` does (it turns proxy headers off in
+      this mode); any other launcher must say so explicitly, or the header is not trusted;
+    - `FORWARDED_ALLOW_IPS` is not set in `environ` (default: the process environment), since
+      it tells uvicorn and gunicorn to rewrite the client address.
+    `bind_host` (the address the server listens on, None when not known) is only used in
+    error messages."""
     tokens = TokenDigestIdentity(entries)
     if config.provider == "tokens":
         if config.header is not None or config.trusted_proxies:
@@ -242,6 +258,18 @@ def build_identity(
             f"identity: trusted_header needs trusted_proxies{where}: the proxy's own address, "
             "for example [127.0.0.1] when it runs on this host. Without it, anyone who can "
             "reach the server could claim to be anyone"
+        )
+    if not peer_is_direct:
+        raise IdentityConfigError(
+            "identity: trusted_header needs the real address of the proxy, and this server "
+            "may take it from X-Forwarded-For: start it with magister serve (which turns "
+            "proxy headers off in this mode)"
+        )
+    env = os.environ if environ is None else environ
+    if env.get(FORWARDED_ENV) is not None:
+        raise IdentityConfigError(
+            f"identity: trusted_header is refused while {FORWARDED_ENV} is set: it makes the "
+            "server take the client address from X-Forwarded-For. Unset it"
         )
     return TrustedHeaderIdentity(
         header=config.header,

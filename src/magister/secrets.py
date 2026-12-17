@@ -107,6 +107,11 @@ class EnvSecretsProvider:
         return _secret(self._env.get(check_name(name), ""))
 
 
+def permissions_checkable() -> bool:
+    """Whether file mode bits say who can read a file here (POSIX), so the checks apply."""
+    return os.name == "posix"
+
+
 class FileSecretsProvider:
     """Secrets from files: secret `NAME` is the file `<directory>/NAME`.
 
@@ -118,12 +123,14 @@ class FileSecretsProvider:
       swap the file).
     The folder itself is checked the same way when the provider is built.
 
-    On Windows the POSIX mode bits do not describe who can read a file (NTFS ACLs do), so
-    these checks are not made: the folder must be protected with ACLs, and a warning says so
-    once when the provider is built. See docs/security/identity-and-secrets.md.
+    Where these checks cannot be made (Windows: NTFS ACLs, not mode bits, say who can read a
+    file), the provider refuses to start unless `allow_unchecked=True` (the models config's
+    `secrets: {allow_unchecked_permissions: true}`), an explicit decision that the folder is
+    protected some other way; it then warns once per folder (Architect decision B, ADR 0021).
+    See docs/security/identity-and-secrets.md.
     """
 
-    def __init__(self, directory: str | os.PathLike[str]) -> None:
+    def __init__(self, directory: str | os.PathLike[str], *, allow_unchecked: bool = False) -> None:
         self._dir = Path(directory)
         try:
             info = os.stat(self._dir)
@@ -131,8 +138,14 @@ class FileSecretsProvider:
             raise SecretsError(f"cannot open secrets folder {self._dir}: {exc.strerror}") from None
         if not stat.S_ISDIR(info.st_mode):
             raise SecretsError(f"secrets folder {self._dir} is not a folder")
-        if os.name == "posix":
+        if permissions_checkable():
             self._check_folder(self._dir, info, what="secrets folder")
+        elif not allow_unchecked:
+            raise SecretsError(
+                f"secrets folder {self._dir}: file permissions cannot be checked on this "
+                "platform, so secret files are refused. Protect the folder with ACLs, then set "
+                "secrets: {allow_unchecked_permissions: true} in the models config"
+            )
         elif str(self._dir) not in _WARNED:
             _WARNED.add(str(self._dir))
             log.warning(
@@ -162,8 +175,8 @@ class FileSecretsProvider:
     def _check_file(self, path: Path, info: os.stat_result) -> None:
         if not stat.S_ISREG(info.st_mode):
             raise SecretsError(f"secret file {path} is not a regular file")
-        if os.name != "posix":
-            return
+        if not permissions_checkable():
+            return  # only reachable with allow_unchecked (see __init__)
         mode = stat.S_IMODE(info.st_mode)
         if mode & 0o027:
             raise SecretsError(
@@ -218,14 +231,17 @@ def build_secrets_provider(
     *,
     directory: str | os.PathLike[str] | None = None,
     environ: Mapping[str, str] | None = None,
+    allow_unchecked: bool = False,
 ) -> SecretsProvider:
     """The configured provider: "env" (default) or "file" (needs `directory`)."""
     if kind == "env":
-        if directory is not None:
-            raise SecretsError("secrets: dir is only used with provider: file")
+        if directory is not None or allow_unchecked:
+            raise SecretsError(
+                "secrets: dir and allow_unchecked_permissions are only used with provider: file"
+            )
         return EnvSecretsProvider(environ)
     if kind == "file":
         if directory is None:
             raise SecretsError("secrets: provider file needs dir: <folder of secret files>")
-        return FileSecretsProvider(directory)
+        return FileSecretsProvider(directory, allow_unchecked=allow_unchecked)
     raise SecretsError(f"secrets: unknown provider (known: {', '.join(SECRETS_PROVIDERS)})")

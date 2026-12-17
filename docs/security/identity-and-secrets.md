@@ -1,7 +1,7 @@
 # Identity and secrets: providers, and how to plug in SSO and a vault today
 
 Who is making a request, and where keys come from, are each behind one interface
-([ADR 0021](../adr/0021-pluggable-identity-and-secrets.md), Proposed). The beta mechanisms are
+([ADR 0021](../adr/0021-pluggable-identity-and-secrets.md), Accepted 2026-12-17). The beta mechanisms are
 the defaults; production services plug in through the same interfaces.
 
 | | Default (beta) | Also available | Later (native) |
@@ -53,10 +53,11 @@ browser ──HTTPS──> TLS proxy ──> oauth2-proxy ──(X-Forwarded-Ema
      change their e-mail or do not verify it. Use `X-Forwarded-User` (the subject) as the id
      in that case, or require verified e-mail at the proxy.
 3. Start the Control Room with `magister serve --config server.yaml` (default
-   `127.0.0.1:8000`). This is the only supported launcher in this mode: it keeps uvicorn
-   from rewriting the client address from `X-Forwarded-For`. Started another way (uvicorn
-   turns proxy headers on by default, and `FORWARDED_ALLOW_IPS=*` is common in containers)
-   any client could claim the proxy's address. With `--allow-remote` on another address,
+   `127.0.0.1:8000`). It keeps uvicorn from rewriting the client address from
+   `X-Forwarded-For`, which the check depends on. Other launchers are refused: the app
+   starts in this mode only when told the client address is the real peer
+   (`app_from_config(..., peer_is_direct=True)`, which `magister serve` passes), and never
+   while `FORWARDED_ALLOW_IPS` is set. With `--allow-remote` on another address,
    `trusted_proxies` must list only the proxy's address.
 4. Open the public URL: the proxy signs you in, the page calls `GET /api/v1/session`, which
    opens a normal Magister session (HTTP-only cookie and CSRF token). To sign out, also sign
@@ -93,7 +94,7 @@ address; they cannot tell the proxy from another process on that address. So:
 - the server logs a warning (without the value, at most once a minute each) when the header
   comes from an untrusted address, is sent twice, or names someone not in the config: watch
   for it;
-- do not combine this mode with the loopback demo mode (`--demo`), which shows tokens to
+- this mode cannot be combined with the loopback demo mode (`--demo`), which shows tokens to
   signed-in loopback clients.
 
 In this mode `magister serve` does not apply uvicorn's `X-Forwarded-For` rewriting (the check
@@ -134,10 +135,12 @@ and the file actually opened is the one checked. Folders above that one are not 
 keep them unwritable by others too. Files are at
 most 64 KiB of UTF-8; surrounding whitespace is stripped.
 
-**On Windows** these checks are not made: mode bits do not describe who can read a file there
-(NTFS ACLs do). Magister logs a warning when the provider starts. Put the folder under your
-profile and remove inherited access for other users
-(`icacls <dir> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`).
+**On Windows** these checks cannot be made: mode bits do not describe who can read a file
+there (NTFS ACLs do). So the folder is **refused** unless you state that you protected it.
+Put the folder under your profile, remove inherited access for other users
+(`icacls <dir> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`), then add
+`allow_unchecked_permissions: true` to the `secrets:` section. Magister logs a warning when
+the provider starts.
 
 **Env bridge.** Keep `provider: env` (the default) and let the secret manager set the
 variables: `vault agent` with `exec`, `envconsul`, `aws-vault exec`, `op run`, a Kubernetes

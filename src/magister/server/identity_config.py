@@ -6,7 +6,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -42,6 +42,20 @@ def header_allowed(name: str) -> bool:
 
 def networks(values: Iterable[str]) -> tuple[Network, ...]:
     return tuple(ipaddress.ip_network(v.strip(), strict=True) for v in values)
+
+
+def identity_provider_kind(config: HasIdentity) -> str:
+    """The identity provider a server config selects ("tokens" or "trusted_header"). For
+    checks that must refuse a combination, such as the loopback demo mode of ADR 0020, which
+    shows tokens to loopback clients and so cannot run behind a header-trusting proxy
+    (Architect decision A, ADR 0021)."""
+    return config.identity.provider
+
+
+DEMO_REFUSAL = (
+    "--demo cannot be used with identity provider trusted_header: behind a proxy on the same "
+    "host every remote user is a loopback client, and the demo shows tokens to those"
+)
 
 
 class IdentityConfig(BaseModel):
@@ -84,3 +98,10 @@ class IdentityConfig(BaseModel):
         if not header_allowed(name):
             raise ValueError("header must be a custom x- header that the proxy sets")
         return name
+
+
+class HasIdentity(Protocol):
+    """Anything with an `identity` section: the server config."""
+
+    @property
+    def identity(self) -> IdentityConfig: ...

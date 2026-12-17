@@ -585,11 +585,20 @@ def app_from_config(
     environ: Mapping[str, str] | None = None,
     remote: bool,
     bind_host: str | None = None,
+    peer_is_direct: bool = False,
 ) -> FastAPI:
     """Assemble the app from a config file's settings: key, audit store, installed lines.
-    `bind_host`: the address the server listens on, which the identity provider checks."""
+    `bind_host`: the address the server listens on. `peer_is_direct`: the launcher states
+    that the ASGI server will not rewrite the client address from X-Forwarded-For (needed
+    by the trusted-header identity, ADR 0021; `magister serve` sets it)."""
     try:
-        identity = build_identity(config.identity, config.principals, bind_host=bind_host)
+        identity = build_identity(
+            config.identity,
+            config.principals,
+            bind_host=bind_host,
+            peer_is_direct=peer_is_direct,
+            environ=environ,
+        )
     except (IdentityConfigError, ValueError) as exc:
         raise ConfigError(str(exc)) from None
     key = load_audit_key(config, environ)

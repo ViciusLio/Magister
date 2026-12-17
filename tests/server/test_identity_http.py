@@ -47,7 +47,9 @@ def make_client(tmp_path: Path) -> Iterator[MakeClient]:
         cfg = ServerConfig.model_validate(config_data(**extra))
         store = SqliteAuditStore(tmp_path / "audit.db")
         stores.append(store)
-        identity = build_identity(cfg.identity, cfg.principals, bind_host="127.0.0.1")
+        identity = build_identity(
+            cfg.identity, cfg.principals, bind_host="127.0.0.1", peer_is_direct=True, environ={}
+        )
         app = create_app(
             cfg,
             audit_key=AUDIT_KEY,
@@ -235,7 +237,9 @@ def test_whoami_via_header_with_persist_runs(tmp_path: Path) -> None:
             lines=toy_lines(),
             workspace_dir=workspace,
             state_store=state,
-            identity=build_identity(cfg.identity, cfg.principals, bind_host="127.0.0.1"),
+            identity=build_identity(
+                cfg.identity, cfg.principals, bind_host="127.0.0.1", peer_is_direct=True, environ={}
+            ),
         )
         client = TestClient(app, base_url=BASE, client=PROXY)
         res = client.get("/api/v1/session", headers={HEADER: "vera"})
@@ -250,3 +254,19 @@ def test_whoami_via_header_with_persist_runs(tmp_path: Path) -> None:
     finally:
         store.close()
         state.close()
+
+
+def test_app_from_config_fails_closed_without_the_launcher_statement(tmp_path: Path) -> None:
+    identity = {"provider": "trusted_header", "header": HEADER, "trusted_proxies": ["::1"]}
+    cfg = ServerConfig.model_validate(config_data(identity=identity))
+    with pytest.raises(ConfigError, match="magister serve"):
+        app_from_config(cfg, db=tmp_path / "a.db", remote=False, bind_host="127.0.0.1")
+    with pytest.raises(ConfigError, match="FORWARDED_ALLOW_IPS"):
+        app_from_config(
+            cfg,
+            db=tmp_path / "a.db",
+            remote=False,
+            bind_host="127.0.0.1",
+            peer_is_direct=True,
+            environ={"FORWARDED_ALLOW_IPS": "*"},
+        )

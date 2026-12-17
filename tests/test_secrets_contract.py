@@ -60,7 +60,7 @@ def _file(tmp: Path) -> Factory:
         folder = _private_dir(tmp / "secrets")
         for name, value in secrets.items():
             _write(folder, name, value)
-        return FileSecretsProvider(folder)
+        return FileSecretsProvider(folder, allow_unchecked=not POSIX)  # decision B opt-in
 
     return make
 
@@ -155,14 +155,14 @@ def test_file_provider_refuses_a_folder_entry(tmp_path: Path) -> None:
     folder = _private_dir(tmp_path / "s")
     (folder / "SUBDIR").mkdir()
     with pytest.raises(SecretsError):
-        FileSecretsProvider(folder).get("SUBDIR")
+        FileSecretsProvider(folder, allow_unchecked=not POSIX).get("SUBDIR")
 
 
 def test_file_provider_refuses_a_huge_file(tmp_path: Path) -> None:
     folder = _private_dir(tmp_path / "s")
     _write(folder, "BIG", "x" * (64 * 1024 + 1))
     with pytest.raises(SecretsError, match="larger"):
-        FileSecretsProvider(folder).get("BIG")
+        FileSecretsProvider(folder, allow_unchecked=not POSIX).get("BIG")
 
 
 def test_file_provider_refuses_non_utf8(tmp_path: Path) -> None:
@@ -171,7 +171,7 @@ def test_file_provider_refuses_non_utf8(tmp_path: Path) -> None:
     if POSIX:
         (folder / "BIN").chmod(0o600)
     with pytest.raises(SecretsError, match="UTF-8"):
-        FileSecretsProvider(folder).get("BIN")
+        FileSecretsProvider(folder, allow_unchecked=not POSIX).get("BIN")
 
 
 @pytest.mark.skipif(not POSIX, reason="POSIX permission bits")
@@ -180,7 +180,7 @@ def test_file_provider_refuses_files_others_can_reach(tmp_path: Path, mode: int)
     folder = _private_dir(tmp_path / "s")
     path = _write(folder, "KEY", VALUE, mode)
     with pytest.raises(SecretsError, match="chmod 600") as caught:
-        FileSecretsProvider(folder).get("KEY")
+        FileSecretsProvider(folder, allow_unchecked=not POSIX).get("KEY")
     assert VALUE not in str(caught.value) and str(path) in str(caught.value)
 
 
@@ -189,7 +189,7 @@ def test_file_provider_refuses_files_others_can_reach(tmp_path: Path, mode: int)
 def test_file_provider_accepts_private_files(tmp_path: Path, mode: int) -> None:
     folder = _private_dir(tmp_path / "s")
     _write(folder, "KEY", VALUE, mode)
-    found = FileSecretsProvider(folder).get("KEY")
+    found = FileSecretsProvider(folder, allow_unchecked=not POSIX).get("KEY")
     assert found is not None and found.reveal() == VALUE
 
 
@@ -201,7 +201,7 @@ def test_file_provider_refuses_a_folder_others_can_write(tmp_path: Path) -> None
     with pytest.raises(SecretsError, match="written by group or others"):
         FileSecretsProvider(folder)
     folder.chmod(0o1777)  # sticky, like /tmp: others cannot swap our files
-    assert FileSecretsProvider(folder).get("NONE") is None
+    assert FileSecretsProvider(folder, allow_unchecked=not POSIX).get("NONE") is None
 
 
 @pytest.mark.skipif(not POSIX, reason="POSIX permission bits")
@@ -213,7 +213,7 @@ def test_file_provider_refuses_a_group_writable_parent_of_a_linked_file(tmp_path
     folder = _private_dir(tmp_path / "s")
     (folder / "KEY").symlink_to(target)
     with pytest.raises(SecretsError, match="replace"):
-        FileSecretsProvider(folder).get("KEY")
+        FileSecretsProvider(folder, allow_unchecked=not POSIX).get("KEY")
 
 
 @pytest.mark.skipif(not POSIX, reason="POSIX permission bits")
@@ -223,23 +223,45 @@ def test_file_provider_follows_links_to_private_files(tmp_path: Path) -> None:
     data = _private_dir(folder / "..data")
     _write(data, "KEY", VALUE)
     (folder / "KEY").symlink_to(data / "KEY")
-    found = FileSecretsProvider(folder).get("KEY")
+    found = FileSecretsProvider(folder, allow_unchecked=not POSIX).get("KEY")
     assert found is not None and found.reveal() == VALUE
 
 
-@pytest.mark.skipif(POSIX, reason="the Windows behaviour")
-def test_file_provider_warns_that_windows_permissions_are_not_checked(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_unchecked_platforms_refuse_files_unless_opted_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # Architect decision B: where permissions cannot be checked (Windows), refuse by default.
+    monkeypatch.setattr("magister.secrets.permissions_checkable", lambda: False)
+    folder = _private_dir(tmp_path / "s")
+    _write(folder, "KEY", VALUE)
+    with pytest.raises(SecretsError, match="allow_unchecked_permissions"):
+        FileSecretsProvider(folder)
+    with pytest.raises(SecretsError, match="allow_unchecked_permissions"):
+        build_secrets_provider("file", directory=folder)
     caplog.set_level(logging.WARNING)
-    FileSecretsProvider(_private_dir(tmp_path / "s"))
+    provider = build_secrets_provider("file", directory=folder, allow_unchecked=True)
     assert "not checked" in caplog.text and "ACL" in caplog.text
+    found = provider.get("KEY")
+    assert found is not None and found.reveal() == VALUE
+
+
+def test_the_opt_in_is_only_for_the_file_provider() -> None:
+    with pytest.raises(SecretsError, match="only used with provider: file"):
+        build_secrets_provider("env", allow_unchecked=True)
+
+
+@pytest.mark.skipif(POSIX, reason="the real Windows behaviour")
+def test_windows_refuses_by_default(tmp_path: Path) -> None:
+    with pytest.raises(SecretsError, match="cannot be checked"):
+        FileSecretsProvider(_private_dir(tmp_path / "s"))
 
 
 def test_build_selects_and_validates(tmp_path: Path) -> None:
     assert build_secrets_provider().name == "env"
     folder = _private_dir(tmp_path / "s")
-    assert build_secrets_provider("file", directory=folder).name == "file"
+    assert (
+        build_secrets_provider("file", directory=folder, allow_unchecked=not POSIX).name == "file"
+    )
     with pytest.raises(SecretsError, match="needs dir"):
         build_secrets_provider("file")
     with pytest.raises(SecretsError, match="only used"):
@@ -273,10 +295,15 @@ def test_models_default_to_env_as_before(tmp_path: Path) -> None:
     assert resolve(config, {})["groq"].key is None
 
 
+OPT_IN = "" if POSIX else "  allow_unchecked_permissions: true\n"
+
+
 def test_models_read_keys_from_a_file_folder(tmp_path: Path) -> None:
     folder = _private_dir(tmp_path / "keys")
     _write(folder, "GROQ_API_KEY", VALUE + "\n")
-    config = load_models_config(_models(tmp_path, "secrets:\n  provider: file\n  dir: keys\n"))
+    config = load_models_config(
+        _models(tmp_path, "secrets:\n  provider: file\n  dir: keys\n" + OPT_IN)
+    )
     assert config.secrets.dir == folder.resolve()
     provider = resolve(config, {"GROQ_API_KEY": "from-env-not-used"})["groq"]
     assert provider.key is not None and provider.key.reveal() == VALUE
@@ -301,3 +328,32 @@ def test_models_refuse_unknown_secrets_settings(tmp_path: Path) -> None:
         load_models_config(_models(tmp_path, "secrets:\n  provider: vault\n"))
     with pytest.raises(ModelsConfigError):
         load_models_config(_models(tmp_path, "secrets:\n  path: /x\n"))
+
+
+def test_models_on_windows_need_the_explicit_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("magister.secrets.permissions_checkable", lambda: False)
+    _private_dir(tmp_path / "keys")
+    config = load_models_config(_models(tmp_path, "secrets:\n  provider: file\n  dir: keys\n"))
+    with pytest.raises(ModelsConfigError, match="allow_unchecked_permissions"):
+        resolve(config, {})
+    opted = load_models_config(
+        _models(
+            tmp_path,
+            "secrets:\n  provider: file\n  dir: keys\n  allow_unchecked_permissions: true\n",
+        )
+    )
+    assert resolve(opted, {})["groq"].key is None
+
+
+def test_lower_case_env_names_behave_as_in_the_beta(tmp_path: Path) -> None:
+    # Architect decision C (no N-1 break): 0.1.0b1 already refused a lower-case api_key_env
+    # when loading the models config ("must be an env var NAME"); that answer is unchanged,
+    # so no existing config that loaded before stops loading now.
+    path = tmp_path / "magister.models.yaml"
+    path.write_text("version: 1\nproviders:\n  groq:\n    api_key_env: my_key\n", encoding="utf-8")
+    with pytest.raises(ModelsConfigError, match="api_key_env must be an env var NAME"):
+        load_models_config(path)
+    upper = _models(tmp_path)  # GROQ_API_KEY, as every preset and documented example
+    assert resolve(load_models_config(upper), {"GROQ_API_KEY": VALUE})["groq"].key is not None

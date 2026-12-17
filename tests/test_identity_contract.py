@@ -24,7 +24,11 @@ from magister.server.identity import (
     TrustedHeaderIdentity,
     build_identity,
 )
-from magister.server.identity_config import IdentityConfig
+from magister.server.identity_config import (
+    DEMO_REFUSAL,
+    IdentityConfig,
+    identity_provider_kind,
+)
 
 TOKENS = {  # obviously fake
     "anna": "fake-token-anna-architect-0000000000",
@@ -37,6 +41,7 @@ ENTRIES = (
     PrincipalConfig(id="bot", kind="agent", token_sha256=hash_token(TOKENS["bot"])),
 )
 HEADER = "x-forwarded-email"
+DIRECT: dict[str, Any] = {"peer_is_direct": True, "environ": {}}  # magister serve
 PROXY = "127.0.0.1"
 PEOPLE = ("anna", "vera")
 
@@ -293,7 +298,7 @@ def test_build_with_loopback_listed_trusts_only_loopback() -> None:
     config = IdentityConfig(
         provider="trusted_header", header=HEADER, trusted_proxies=("127.0.0.1", "::1")
     )
-    provider = build_identity(config, ENTRIES, bind_host="127.0.0.1")
+    provider = build_identity(config, ENTRIES, bind_host="127.0.0.1", **DIRECT)
     assert provider.name == "trusted_header"
     ok = provider.authenticate(Credentials(headers={HEADER: ("anna",)}, peer="::1"))
     assert ok is not None and ok.id == "anna"
@@ -307,7 +312,7 @@ def test_config_ids_with_capitals_match_headers_in_any_case() -> None:
         PrincipalConfig(id="Vera.Rossi@Example.org", role="validator", token_sha256="0" * 64),
     )
     config = IdentityConfig(provider="trusted_header", header=HEADER, trusted_proxies=(PROXY,))
-    provider = build_identity(config, entries, bind_host="127.0.0.1")
+    provider = build_identity(config, entries, bind_host="127.0.0.1", **DIRECT)
     for sent, expected in [
         ("Anna", "anna"),
         ("anna", "anna"),
@@ -325,7 +330,7 @@ def test_config_ids_with_capitals_match_headers_in_any_case() -> None:
 
 def test_build_with_a_proxy_list_allows_a_remote_bind() -> None:
     config = IdentityConfig(provider="trusted_header", header=HEADER, trusted_proxies=("10.0.0.5",))
-    provider = build_identity(config, ENTRIES, bind_host="0.0.0.0")
+    provider = build_identity(config, ENTRIES, bind_host="0.0.0.0", **DIRECT)
     ok = provider.authenticate(Credentials(headers={HEADER: ("vera",)}, peer="10.0.0.5"))
     assert ok is not None and ok.id == "vera"
     # With an explicit list, loopback is no longer trusted by default.
@@ -393,3 +398,53 @@ def test_warnings_any_client_can_trigger_are_throttled(caplog: pytest.LogCapture
     for _ in range(50):
         provider.authenticate(Credentials(headers={HEADER: ("x",)}, peer="10.0.0.7"))
     assert caplog.text.count("untrusted address") == 1
+
+
+# ------------------------------------------------------------------ Architect decisions (ADR 0021)
+
+
+def _header_config() -> IdentityConfig:
+    return IdentityConfig(provider="trusted_header", header=HEADER, trusted_proxies=(PROXY,))
+
+
+def test_header_mode_fails_closed_without_a_direct_peer() -> None:
+    # Decision 2: a launcher that may rewrite the client address from X-Forwarded-For must
+    # not run a header identity; only an explicit statement (magister serve) allows it.
+    with pytest.raises(IdentityConfigError, match="magister serve"):
+        build_identity(_header_config(), ENTRIES, bind_host="127.0.0.1", environ={})
+    with pytest.raises(IdentityConfigError, match="magister serve"):
+        build_identity(_header_config(), ENTRIES, bind_host="127.0.0.1", peer_is_direct=False)
+
+
+@pytest.mark.parametrize("value", ["*", "127.0.0.1", ""])
+def test_header_mode_is_refused_while_forwarded_allow_ips_is_set(value: str) -> None:
+    env = {"FORWARDED_ALLOW_IPS": value}
+    with pytest.raises(IdentityConfigError, match="FORWARDED_ALLOW_IPS"):
+        build_identity(
+            _header_config(), ENTRIES, bind_host="127.0.0.1", peer_is_direct=True, environ=env
+        )
+
+
+def test_header_mode_reads_the_process_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    with pytest.raises(IdentityConfigError, match="FORWARDED_ALLOW_IPS"):
+        build_identity(_header_config(), ENTRIES, bind_host="127.0.0.1", peer_is_direct=True)
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS")
+    provider = build_identity(_header_config(), ENTRIES, bind_host="127.0.0.1", peer_is_direct=True)
+    assert provider.name == "trusted_header"
+
+
+def test_tokens_mode_needs_no_launcher_statement() -> None:
+    provider = build_identity(
+        IdentityConfig(), ENTRIES, bind_host="0.0.0.0", environ={"FORWARDED_ALLOW_IPS": "*"}
+    )
+    assert provider.name == "tokens"  # unchanged default behaviour
+
+
+def test_demo_mode_can_ask_which_identity_provider_runs() -> None:
+    # Decision A: the --demo check of ADR 0020 (PR #28) refuses trusted_header with this.
+    plain = ServerConfig.model_validate({"principals": [e.model_dump() for e in ENTRIES]})
+    assert identity_provider_kind(plain) == "tokens"
+    header = plain.model_copy(update={"identity": _header_config()})
+    assert identity_provider_kind(header) == "trusted_header"
+    assert "--demo" in DEMO_REFUSAL and "trusted_header" in DEMO_REFUSAL
