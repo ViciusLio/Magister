@@ -267,10 +267,23 @@
     if (state.useCases && state.useCases.lang === state.lang) return;
     try {
       const data = await api("GET", "/visual/usecases?lang=" + enc(state.lang));
-      state.useCases = { lang: state.lang, cards: data.items || [] };
+      state.useCases = { lang: state.lang, cards: data.cards || [] };
     } catch (_) {
       state.useCases = { lang: state.lang, cards: [] };
     }
+  }
+  /** The pack's suggested rejection note for this gate (use-case card `notes`), or "". */
+  function suggestedNote(lineKey, gateId) {
+    const cards = state.useCases ? state.useCases.cards : [];
+    const card = cards.find((c) => (!lineKey || c.lines.includes(lineKey)) && c.notes && c.notes[gateId]);
+    return card ? card.notes[gateId] : "";
+  }
+  /** "Use the suggested note": fills the note on request, never by itself (a note is also
+   * recorded with an approval). */
+  function suggestButton(gate, area) {
+    const text = suggestedNote(gate.line, gate.gate_id);
+    if (!text) return null;
+    return h("p", { class: "small" }, h("button", { type: "button", class: "link-btn suggest-note", on: { click: () => { area.value = text; area.focus(); } } }, "💡 " + t("use_suggested")), " ", h("span", { class: "muted" }, "“" + text + "”"));
   }
   function packHint(lineKey, station) {
     const cards = state.useCases ? state.useCases.cards : [];
@@ -1026,6 +1039,7 @@
       wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
         gate.context.map((a) => artifactCard(a, { review: false }))));
     }
+    await loadUseCases();
     const blocked = blockedReason(gate, await linesByKey());
     const gateCoach = await coachFor(gate.run_id);
     if (gateCoach && gateCoach.check_warning) {
@@ -1055,7 +1069,8 @@
     const how = h("select", { id: "sim-behaviour" },
       ["careful", "rubber_stamp", "reject"].map((b) => h("option", { value: b }, t("sim_" + b))));
     const note = h("textarea", { id: "sim-note", rows: 2, maxLength: 2000, placeholder: t("sim_note_ph") });
-    const noteRow = h("div", { hidden: true }, h("label", { for: "sim-note" }, t("note")), note);
+    note.value = suggestedNote(gate.line, gate.gate_id); // only ever sent with "reject"
+    const noteRow = h("div", { hidden: true }, h("label", { for: "sim-note" }, t("note")), note, suggestButton(gate, note));
     const error = h("div", { "aria-live": "assertive" });
     const button = h("button", { type: "button", class: "primary", id: "sim-go" });
     const label = () => button.replaceChildren(tf("sim_go", { person: who.value }));
@@ -1178,6 +1193,7 @@
       h("label", { for: "note" }, t("note")),
       note,
       h("p", { id: "note-hint", class: "hint" }, t("note_hint")),
+      suggestButton(gate, note),
       editBox,
       error,
       h("div", { class: "actions decision-actions" }, approve, reject, editToggle, submitEdit)

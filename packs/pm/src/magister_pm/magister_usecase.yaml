@@ -23,9 +23,11 @@ en:
     Reject it with a note saying the statements are not grounded, or approve it and watch the
     grounding check stop the line.
   hints:
-    gate_report: "Compare the draft with the grounding preview. To see the rework, reject with a note containing the word: grounded."
+    gate_report: "Compare the draft with the grounding preview. To see the rework, reject it with a note saying the statements are not grounded in the export (the suggested note)."
     grounding_check: A deterministic tool re-checks every number and ticket key against the export and stops the line if anything is invented.
     gate_send: This is what stakeholders will receive. After this gate the line writes the report to the outbox.
+  notes:
+    gate_report: "These statements are not grounded in the export: use only figures and ticket keys from the export."
 it:
   title: Stato settimanale del progetto
   problem: >-
@@ -46,6 +48,8 @@ it:
     una nota che dice che le affermazioni non sono fondate, oppure approvala e guarda il
     controllo di fondatezza fermare la linea.
   hints:
-    gate_report: "Confronta la bozza con l'anteprima del controllo. Per vedere la rilavorazione rifiuta con una nota che contenga la parola inglese: grounded."
+    gate_report: "Confronta la bozza con l'anteprima del controllo. Per vedere la rilavorazione respingila con una nota che dice che le affermazioni non sono fondate sull'export (la nota suggerita)."
     grounding_check: Uno strumento deterministico ricontrolla ogni numero e ticket rispetto all'export e ferma la linea se qualcosa è inventato.
     gate_send: Questo è ciò che riceveranno gli stakeholder. Dopo questo gate la linea scrive il report nella cartella di uscita.
+  notes:
+    gate_report: "Queste affermazioni non sono fondate sull'export: usa solo numeri e ticket presenti nell'export."

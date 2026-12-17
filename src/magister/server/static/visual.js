@@ -508,7 +508,7 @@
     return tip(node, nodeTip);
   }
   function packHint(lineKey, station) {
-    const cards = state.useCases && state.useCases.data ? state.useCases.data.items || [] : [];
+    const cards = state.useCases && state.useCases.data ? state.useCases.data.cards || [] : [];
     const card = cards.find((c) => (!lineKey || c.lines.includes(lineKey)) && c.hints && c.hints[station]);
     return card ? card.hints[station] : "";
   }

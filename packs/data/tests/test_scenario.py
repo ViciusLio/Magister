@@ -396,6 +396,8 @@ def test_audit_failure_gives_exit_code_1(
 def test_careful_rejects_publication_when_checks_fail(tmp_path: Path) -> None:
     script = load_script()
     revised = script["propose_rules"][1]
+    if isinstance(revised, tuple):  # alternatives (EN/IT notes): the same answer in each
+        revised = revised[0]
     assert isinstance(revised, When)
     r4 = '{"id": "R4", "op": "drop_exact_duplicates", "why": "Exact repeats are export glitches."},'
     assert r4 in revised.answer

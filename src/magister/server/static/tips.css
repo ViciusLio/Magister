@@ -57,3 +57,6 @@ button.has-tip, a.has-tip, select.has-tip, .chip.has-tip, .badge.has-tip, .node.
 
 /* The start form line selector: long line names must not push the page wider than a phone. */
 #start-form select { min-width: 0; max-width: 100%; }
+
+/* "Use the suggested note": a button that looks like a link */
+.link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }

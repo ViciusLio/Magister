@@ -61,6 +61,8 @@ class UseCase:
     docs: str | None
     text: Mapping[str, Mapping[str, str]]  # lang -> field -> text
     hints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)  # lang -> station
+    # lang -> gate -> a suggested rejection note (what the pack's simulated script waits for)
+    notes: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
     def card(self, lang: str, hosted: Iterable[str]) -> UseCaseCard:
         text = self.text.get(lang) or self.text["en"]
@@ -72,6 +74,7 @@ class UseCase:
             demo=self.demo,
             docs_url=DOCS + (self.docs or "docs/use-cases.md"),
             hints={**(self.hints.get("en") or {}), **(self.hints.get(lang) or {})},
+            notes={**(self.notes.get("en") or {}), **(self.notes.get(lang) or {})},
             **{f: text[f] for f in FIELDS},
         )
 
@@ -112,6 +115,7 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
         raise ValueError(f"{source}: docs must be a path under docs/")
     text: dict[str, dict[str, str]] = {}
     hints: dict[str, dict[str, str]] = {}
+    notes: dict[str, dict[str, str]] = {}
     for lang in LANGS:
         block = raw.get(lang)
         if not isinstance(block, dict):
@@ -125,7 +129,17 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
             if not isinstance(sid, str) or not _ID.match(sid):
                 raise ValueError(f"{source}: {lang}.hints has an invalid station id")
             hints[lang][sid] = _text(hint, f"{source}: {lang}.hints.{sid}")
-    return UseCase(pack=pack, lines=tuple(lines), demo=demo, docs=docs, text=text, hints=hints)
+        given = block.get("notes") or {}
+        if not isinstance(given, dict) or len(given) > MAX_HINTS:
+            raise ValueError(f"{source}: {lang}.notes must be a mapping of gate ids")
+        notes[lang] = {}
+        for gid, note in given.items():
+            if not isinstance(gid, str) or not _ID.match(gid):
+                raise ValueError(f"{source}: {lang}.notes has an invalid gate id")
+            notes[lang][gid] = _text(note, f"{source}: {lang}.notes.{gid}")
+    return UseCase(
+        pack=pack, lines=tuple(lines), demo=demo, docs=docs, text=text, hints=hints, notes=notes
+    )
 
 
 def load_use_case_file(path: Path) -> UseCase:
@@ -240,6 +254,9 @@ COACH: dict[str, dict[str, str]] = {
         "sim_decided": "{person} (simulated person) {verb} at `{gate}`{note}. The engine "
         "checked {person} as if they had clicked; the record says the person was simulated.",
         "sim_someone": "a demo person",
+        "sim_unmatched": "The simulated model has only scripted answers, and this note did not "
+        "match the one it expects. Start again and use the suggested note at the gate (it says "
+        "what the script waits for). With a real model any note works.",
         "sim_approve": "approved",
         "sim_reject": "rejected",
         "sim_edit": "edited",
@@ -325,6 +342,9 @@ COACH: dict[str, dict[str, str]] = {
         "controllato {person} come se avesse cliccato; il record dice che la persona era "
         "simulata.",
         "sim_someone": "una persona della demo",
+        "sim_unmatched": "Il modello simulato ha solo risposte scritte in anticipo, e questa nota "
+        "non corrisponde a quella che si aspetta. Ricomincia e usa la nota suggerita al gate "
+        "(dice cosa aspetta il copione). Con un modello reale va bene qualsiasi nota.",
         "sim_approve": "approvato",
         "sim_reject": "respinto",
         "sim_edit": "modificato",
@@ -599,6 +619,10 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
             approved = any(r.decision == "approve" for g in story.gates for r in g.rounds)
             if approved:
                 add("why", "rubber_lesson", "gate")
+        elif "has no entry matching the prompt" in (inp.failed_error or ""):
+            # SimulationError: a scripted model got a note it has no answer for (ADR 0003)
+            reason = _t(lang, "sim_unmatched")
+            items.append(CoachItem(kind="now", text=reason, concept="provenance"))
         elif st is not None and st.kind == "tool":
             add("now", "failed_check", "tool")
         elif st is not None and st.kind in ("agent", "inspector"):

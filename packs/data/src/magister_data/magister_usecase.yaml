@@ -23,9 +23,11 @@ en:
     a note saying the negative rows are refunds and watch the agent fix the rule.
   hints:
     gate_profile: Look at who produced the report and the two fingerprints (SHA-256) of the content you approve.
-    gate_rules: "Find rule R5. To see the rework, reject with a note containing: the negative rows are refunds."
+    gate_rules: "Find rule R5. To see the rework, reject it with a note saying the negative rows are refunds (the suggested note)."
     gate_publish: The inspector's verdict is AI-generated and advisory. After this gate the line writes the published table.
     reconcile: A deterministic check compares the clean data with the source files; it stops the line if they disagree, whatever people approved.
+  notes:
+    gate_rules: "R5 drops the negative rows, but they are refunds: keep them and flag them as refunds."
 it:
   title: Consolidamento delle vendite giornaliere
   problem: >-
@@ -45,6 +47,8 @@ it:
     una nota che dice che le righe negative sono resi e guarda l'agente correggere la regola.
   hints:
     gate_profile: Guarda chi ha prodotto il report e le due impronte (SHA-256) del contenuto che approvi.
-    gate_rules: "Trova la regola R5. Per vedere la rilavorazione rifiuta con una nota in inglese che contenga: the negative rows are refunds."
+    gate_rules: "Trova la regola R5. Per vedere la rilavorazione respingila con una nota che dice che le righe negative sono resi (la nota suggerita)."
     gate_publish: Il giudizio dell'ispettore è generato dall'IA ed è solo un parere. Dopo questo gate la linea scrive la tabella pubblicata.
     reconcile: Un controllo deterministico confronta i dati puliti con i file di origine; se non tornano ferma la linea, qualunque cosa abbiano approvato le persone.
+  notes:
+    gate_rules: "R5 scarta le righe negative, ma sono resi: tienili e segnalali come resi."

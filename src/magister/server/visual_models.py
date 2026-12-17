@@ -222,6 +222,8 @@ class UseCaseCard(BaseModel):
     watch: str
     # Per-station hints for tips and the coach, in the requested language (English if missing)
     hints: dict[str, str] = {}
+    # Suggested rejection notes per gate (what a simulated script waits for), same language rule
+    notes: dict[str, str] = {}
 
 
 class UseCases(BaseModel):

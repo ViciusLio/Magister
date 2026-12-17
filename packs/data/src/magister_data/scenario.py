@@ -53,14 +53,27 @@ def load_line() -> LineDef:
 
 
 def _entry(raw: object) -> ScriptEntry:
+    """A script entry: text; `when_prompt_contains` (every fragment must be in the prompt);
+    or `when_prompt_contains_any` (any one fragment is enough: one alternative per fragment,
+    for example the same reviewer's note written in English or Italian)."""
     if isinstance(raw, str):
         return raw
-    if isinstance(raw, dict) and {"when_prompt_contains", "answer"} <= set(raw) <= {
+    keys = set(raw) if isinstance(raw, dict) else set()
+    if isinstance(raw, dict) and {"when_prompt_contains", "answer"} <= keys <= {
         "when_prompt_contains",
         "answer",
         "section",
     }:
         return When(raw["answer"], raw["when_prompt_contains"], section=raw.get("section"))
+    if isinstance(raw, dict) and {"when_prompt_contains_any", "answer"} <= keys <= {
+        "when_prompt_contains_any",
+        "answer",
+        "section",
+    }:
+        fragments = raw["when_prompt_contains_any"]
+        if not isinstance(fragments, list) or not fragments:
+            raise ValueError("when_prompt_contains_any needs a non-empty list of fragments")
+        return tuple(When(raw["answer"], [f], section=raw.get("section")) for f in fragments)
     raise ValueError(f"invalid script entry: {raw!r}")
 
 

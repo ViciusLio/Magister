@@ -62,7 +62,10 @@ class FakeModel:
         generate(tmp / "probe")
         script = build_script(tmp / "probe")
         self.answers: dict[str, list[str]] = {
-            station: [e.answer if isinstance(e, When) else str(e) for e in entries]
+            station: [
+                e.answer if isinstance(e, When) else e[0].answer if isinstance(e, tuple) else str(e)
+                for e in entries
+            ]
             for station, entries in script.items()
         }
         self.invalid_first = set(invalid_first)
