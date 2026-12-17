@@ -32,7 +32,9 @@ is deleted). Symbolic links in the folder are refused. The audit chain does not 
 folder: the same seed and persona give the same chain head anywhere. The exit code is 0 when the run ends the way the persona's story expects (with `--live`:
 completed, or waiting at a gate), 1 if it does not or if the audit chain fails verification,
 2 if the live model cannot be set up, and 3 if the Andon stopped the run (a budget or provider
-cap, or a person): nothing was published and the run waits for a manager.
+cap, or a person): nothing was published and the run waits for a manager. With `--live` and no
+`--budget-usd`, the run budget is the line's worst case with your model, printed at start
+(`worst case for this line: $X`; 12 calls, $0.60 for a provider without prices).
 
 ## The data
 
