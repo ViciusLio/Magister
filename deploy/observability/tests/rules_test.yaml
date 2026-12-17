@@ -216,3 +216,33 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 2
+
+  - name: runs ended at restart notify, restored ones do not
+    interval: 1m
+    input_series:
+      - series: 'magister_runs_restored_total{outcome="restored"}'
+        values: '0 1 2 3 4 5'
+      - series: 'magister_runs_restored_total{outcome="ended"}'
+        values: '0 0 0 1 1 1'
+      # a series that first appears already at 2, as after a fresh start
+      - series: 'magister_runs_restored_total{outcome="ended",line="new"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 2 2 2'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MagisterRestoredRunsEnded
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MagisterRestoredRunsEnded
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: run-success}
+            exp_annotations:
+              summary: "Runs saved before a restart were ended instead of continued"
+              description: "1 saved run(s) ended at restart in the last hour. Check the restart and the saved state."
+      # at 62m: the first series is old and flat (no increase), the new one counts 2
+      - eval_time: 62m
+        alertname: MagisterRestoredRunsEnded
+        exp_alerts:
+          - exp_labels: {severity: notify, slo: run-success}
+            exp_annotations:
+              summary: "Runs saved before a restart were ended instead of continued"
+              description: "2 saved run(s) ended at restart in the last hour. Check the restart and the saved state."
