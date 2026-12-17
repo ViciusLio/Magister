@@ -41,6 +41,10 @@ path = "src/magister_pm/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/magister_pm"]
 
+[tool.hatch.build.targets.sdist]
+# An explicit list: untracked files in the folder must never reach an sdist.
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
+
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
