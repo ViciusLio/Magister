@@ -398,27 +398,99 @@ def test_a_rolled_back_state_is_refused(site: Site, line: LineDef) -> None:
     assert "does not reflect" in _ended_reason(site, world, run.id)
 
 
-def test_without_a_key_the_chain_still_checks_the_artifacts(tmp_path: Path, line: LineDef) -> None:
+def test_restore_is_refused_without_an_audit_key(tmp_path: Path, line: LineDef) -> None:
+    """Architect's decision (2026-12-17): without a key nothing authenticates the saved state."""
     site = Site(tmp_path / "nokey.db", key=None)
     world = World()
     try:
-        first, _, state = site.engine()
-        run = _start(first, line, world)
-
-        def swap_payload(doc: dict[str, Any]) -> None:
-            import hashlib
-
-            text = json.dumps(
-                {"feedback_seen": [], "text": "something else"}, separators=(",", ":")
-            )
-            doc["artifacts"][0]["json"] = text
-            doc["artifacts"][0]["content_hash"] = hashlib.sha256(text.encode()).hexdigest()
-
-        _tamper(state, run.id, swap_payload)
-        assert "audit chain recorded" in _ended_reason(site, world, run.id)
+        first, _, _ = site.engine()
+        _start(first, line, world)
+        second, _, state = site.engine()
+        with pytest.raises(Exception, match="needs an audit key"):
+            second.restore(world.rebind)
+        assert len(state.items()) == 1  # nothing ended, nothing restored
     finally:
         for close in site.closers:
             close()
+
+
+def _tamper_signed(state: Any, run_id: str, change: Callable[[dict[str, Any]], None]) -> None:
+    """Change the document and sign it again with the right key (a bug, or someone holding
+    the key): the cross-checks with the chain must still catch it."""
+    ((_, blob),) = state.items()
+    doc = json.loads(blob)["state"]
+    change(doc)
+    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    state.put(run_id, json.dumps({"mac": state_mac(KEY, raw), "state": doc}))
+
+
+def test_a_signed_state_with_less_spend_than_the_chain_is_refused(
+    site: Site, line: LineDef
+) -> None:
+    world = World()
+    first, _, state = site.engine()
+    run = _start(first, line, world)
+    assert run.cost_usd > 0
+    _tamper_signed(state, run.id, lambda doc: doc.update(cost_usd=0.0))
+    assert "lower than what the audit chain recorded" in _ended_reason(site, world, run.id)
+
+
+def test_a_signed_state_without_the_run_andon_is_refused(site: Site, line: LineDef) -> None:
+    world = World()
+    first, _, state = site.engine()
+    run = _start(first, line, world)
+    first.pull_andon(run, BOB, "stop it")
+    _tamper_signed(state, run.id, lambda doc: doc.update(andon=None))
+    assert "saved Andon" in _ended_reason(site, world, run.id)
+
+
+def test_a_signed_state_with_another_budget_is_refused(site: Site, line: LineDef) -> None:
+    world = World()
+    first, _, state = site.engine()
+    run = _start(first, line, world)
+    _tamper_signed(state, run.id, lambda doc: doc.update(budget_usd=1000.0))
+    assert "saved budget" in _ended_reason(site, world, run.id)
+
+
+def test_a_deleted_control_chain_record_keeps_the_andon_pulled(site: Site, line: LineDef) -> None:
+    import sqlite3
+
+    world = World()
+    first, _, _ = site.engine()
+    _start(first, line, world)
+    first.pull_global_andon(BOB, "incident")
+    conn = sqlite3.connect(site.path)
+    with conn:
+        conn.execute("DELETE FROM engine_state WHERE name = ?", (CONTROL_CHAIN_KEY,))
+    conn.close()
+    second, _, _ = site.engine()
+    assert second.restore(world.rebind).global_andon
+    andon = second.global_andon
+    assert andon is not None and andon.reason == "control_chain_unverifiable"
+    assert _status(_only(second)) is RunStatus.STOPPED
+
+
+def test_a_record_naming_an_older_control_chain_keeps_the_andon_pulled(
+    site: Site, line: LineDef
+) -> None:
+    world = World()
+    first, _, state = site.engine()
+    first.pull_global_andon(BOB, "old")
+    first.release_global_andon(BOB, "old done")
+    old = first.control_chain_id
+    assert old is not None
+    second, _, _ = site.engine()
+    second.restore(world.rebind)  # continues the same chain
+    third_chain = MemoryRunStateStore()  # a later process with its own, newer chain
+    third, _, _ = site.engine(third_chain)
+    third.pull_global_andon(BOB, "current incident")
+    assert third.control_chain_id != old
+    # Someone points the record back at the older chain, where the Andon was released.
+    state.set_value(CONTROL_CHAIN_KEY, old)
+    fourth, _, _ = site.engine()
+    fourth.restore(world.rebind)
+    andon = fourth.global_andon
+    assert andon is not None and andon.reason == "control_chain_unverifiable"
 
 
 def test_a_mac_from_another_key_is_refused(site: Site, line: LineDef) -> None:

@@ -136,6 +136,12 @@ def restore_engine(engine: Engine, rebind: Rebind) -> RestoreReport:
         raise MagisterError("this engine has no run-state store")
     if engine._runs:
         raise MagisterError("restore runs before starting any")
+    if engine._audit_key is None:
+        # Without a key a saved document cannot be authenticated (ADR 0013, decision 10).
+        raise MagisterError(
+            "restoring runs needs an audit key: without one the saved state cannot be "
+            "authenticated (configure audit_key)"
+        )
     report = RestoreReport()
     had_control = _restore_global_andon(engine)
     report.global_andon = engine._global_andon is not None
@@ -166,20 +172,51 @@ def restore_engine(engine: Engine, rebind: Rebind) -> RestoreReport:
 
 
 def _restore_global_andon(engine: Engine) -> bool:
-    """Rebuild the global Andon from the control chain, which is reopened and continued. A
-    control chain that does not verify means the Andon is pulled. Returns whether one existed."""
+    """Rebuild the global Andon from the control chains (ADR 0013, decision 6). The last global
+    pull or release across every verifying control chain, by time, decides. The recorded current
+    chain is reopened and continued. Fail closed: if the record of the current chain is missing,
+    names a chain that is missing or not the latest, or any control chain does not verify, the
+    Andon is pulled, in a new control chain. Returns whether any control chain existed."""
     store = engine._state
     assert store is not None  # noqa: S101
     chain_id = store.get_value(CONTROL_CHAIN_KEY)
-    if not chain_id:
+    chains = [rid for rid in engine._store.run_ids() if rid.startswith("control-")]
+    if not chain_id and not chains:
         return False
-    records = engine._store.records(chain_id)
-    try:
-        verify_records(records, key=engine._audit_key)
-        if records[0].data.get("line") != CONTROL_LINE:
-            raise AuditIntegrityError("not a control chain")
-    except (AuditIntegrityError, AttributeError, TypeError, ValueError) as exc:
-        log.error("control chain %s does not verify (%s): global Andon pulled", chain_id, exc)
+    problems: list[str] = []
+    last_ts: dict[str, str] = {}
+    events: list[tuple[str, str, int, AndonState | None]] = []
+    first_records: dict[str, AuditRecord] = {}
+    for cid in chains:
+        records = engine._store.records(cid)
+        try:
+            verify_records(records, key=engine._audit_key)
+            if records[0].data.get("line") != CONTROL_LINE:
+                raise AuditIntegrityError("not a control chain")
+        except (AuditIntegrityError, AttributeError, TypeError, ValueError):
+            problems.append(f"control chain {cid[:40]} does not verify")
+            continue
+        first_records[cid] = records[0]
+        last_ts[cid] = records[-1].ts
+        for r in records:
+            if r.type in ("andon.pulled", "andon.released") and r.data.get("scope") == "global":
+                state = (
+                    AndonState(
+                        str(r.data.get("reason", "")), r.actor, r.data.get("automatic") is True
+                    )
+                    if r.type == "andon.pulled"
+                    else None
+                )
+                events.append((r.ts, cid, r.seq, state))
+    if not chain_id:
+        problems.append("the record of the current control chain is missing")
+    elif chain_id not in last_ts:
+        problems.append("the recorded control chain is missing or does not verify")
+    elif last_ts[chain_id] < max(last_ts.values()):
+        problems.append("the recorded control chain is not the latest one")
+    if problems:
+        for problem in problems:
+            log.error("global Andon pulled at restore: %s", problem)
         new = engine.control_log()  # a new control chain, recorded as the current one
         new.append(
             "andon.pulled",
@@ -187,28 +224,23 @@ def _restore_global_andon(engine: Engine) -> bool:
             scope="global",
             automatic=True,
             reason=UNVERIFIABLE_CONTROL,
-            previous_control_chain=chain_id[:80],
+            problems=[p[:120] for p in problems[:5]],
+            previous_control_chain=(chain_id or "")[:80],
         )
         engine._global_andon = AndonState(UNVERIFIABLE_CONTROL, SYSTEM.id, True)
         telemetry.andon_pulled.add(1, {"automatic": True, "reason": UNVERIFIABLE_CONTROL})
         return True
-    state: AndonState | None = None
-    for r in records:
-        if r.type in ("andon.pulled", "andon.released") and r.data.get("scope") == "global":
-            state = (
-                AndonState(str(r.data.get("reason", "")), r.actor, r.data.get("automatic") is True)
-                if r.type == "andon.pulled"
-                else None
-            )
+    assert chain_id is not None  # noqa: S101  (checked above)
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
     with engine._control_lock:
         engine._control = AuditLog(
             chain_id,
             engine._store,
             clock=engine._clock,
-            simulated=records[0].simulated,
+            simulated=first_records[chain_id].simulated,
             key=engine._audit_key,
         )
-    engine._global_andon = state
+    engine._global_andon = events[-1][3] if events else None
     return True
 
 
@@ -418,6 +450,7 @@ def _rebuild_from(
     if saved != recorded:
         raise _Refused("the saved artifacts are not the ones the audit chain recorded")
 
+    _check_money_and_andon(doc, known)
     status = RunStatus(doc["status"])
     if status in (RunStatus.COMPLETED, RunStatus.REJECTED, RunStatus.FAILED):
         raise _Refused("the saved run state says the run ended but its chain is open")
@@ -475,6 +508,37 @@ def _rebuild_from(
         people_simulated=people_simulated,
         host_data=dict(host_data),
     )
+
+
+def _check_money_and_andon(doc: Mapping[str, Any], known: Sequence[AuditRecord]) -> None:
+    """The state may not claim less spend, another budget or another Andon than the chain
+    records (ADR 0013, decision 10)."""
+    cost = doc["cost_usd"]
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        raise _Refused("the saved cost is invalid")
+    if float(cost) < _chain_cost(known) - 1e-6:  # rounding of the running total
+        raise _Refused("the saved cost is lower than what the audit chain recorded")
+    budget = known[0].data.get("budget_usd")
+    andon: dict[str, Any] | None = None
+    for r in known:
+        if r.data.get("scope") == "global":
+            continue  # the global Andon is not the run's own
+        if r.type == "andon.pulled":
+            andon = {
+                "reason": r.data.get("reason"),
+                "by": r.actor,
+                "automatic": r.data.get("automatic") is True,
+            }
+        elif r.type == "andon.released":
+            andon = None
+            budget = r.data.get("budget_usd")
+    saved_budget = doc["budget_usd"]
+    if (saved_budget is None) != (budget is None) or (
+        budget is not None and round(float(saved_budget), 8) != round(float(budget), 8)
+    ):
+        raise _Refused("the saved budget is not the one the audit chain recorded")
+    if doc["andon"] != andon:
+        raise _Refused("the saved Andon is not the one the audit chain recorded")
 
 
 def _gate(item: Any) -> GateRequest | None:

@@ -47,7 +47,7 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
    database (a separate system, WORM storage). External anchoring is planned.
 4. **Global Andon and run state are in memory by default.** A restart loses them, and the Control
    Room shows the persisted chains of lost runs as "interrupted", verified without an anchor. With
-   `persist_runs` (ADR 0013, Proposed) they are saved in the database: see "Run-state persistence"
+   `persist_runs` (ADR 0013, Accepted, off by default) they are saved in the database: see "Run-state persistence"
    below for what that does and does not protect.
 5. **Gate timeouts, waivers and error-rate Andon triggers** (ADR 0002) are not implemented yet.
 6. Magister helps operators meet AI Act duties; it does not make a deployment compliant by itself.
@@ -99,7 +99,7 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     expected text in a process that did not know them, nothing more; a malicious patch is stopped
     only by the person at `gate_code`.
 
-## Run-state persistence (ADR 0013, Proposed, 2026-12-17)
+## Run-state persistence (ADR 0013, Accepted 2026-12-17)
 New asset: the saved state of live runs (artifact payloads, statuses, cursor, pending gate,
 Andon) in the `run_state` table, which an attacker could use to skip a gate (mark an artifact
 approved, move the cursor) or to replay a step. Considered:
@@ -109,9 +109,14 @@ approved, move the cursor) or to replay a step. Considered:
 - **Rolling back to an older, correctly signed state** (to decide a gate twice or re-run a
   step): the document records its position in the chain; records after it other than refusals
   end the run. Tested.
-- **Swapping payloads without the key** (Python API with no `audit_key`): the artifact ids and
-  hashes must equal those the chain recorded, and `run.started` must match the line fingerprint
-  and initial data. Tested.
+- **Forging state without the key** (Python API with no `audit_key`): restore is refused
+  without a key (Architect, 2026-12-17). Tested.
+- **A correctly signed but wrong document** (a bug, or someone holding the key): artifact ids and
+  hashes, `run.started`, the run's Andon and budget must match the chain, and the saved spend may
+  not be lower than the chain's charges. Tested (zero cost, released Andon, other budget).
+- **Deleting or redirecting the record of the current control chain** (second-model review,
+  critical): it released a pulled global Andon; now a missing record, or one naming a chain that
+  is not the latest, pulls it. Tested.
 - **A step re-executed after a crash** (a second publication or e-mail): a marker is saved before
   each step's first record; a step that recorded anything after it is never run again
   (`station.interrupted`, run failed). Tested with a `write` step.
@@ -124,7 +129,7 @@ Not addressed: someone holding both database write access and the key (as for th
 3); two servers on one database; files in the run's workspace changed while the server was down
 (only packs that bind file hashes, like the data pack's `catalogue`, notice); a crash between a
 state-changing record and the next save ends the run (fail closed, never resumed wrongly).
-Needs a second-model review before acceptance.
+Second-model review done (Sonnet, 2026-12-17); findings fixed as above.
 
 ## SDLC pack review (2026-12-04)
 A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without

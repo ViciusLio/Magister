@@ -14,7 +14,7 @@ browser, switch in the header).
 > **Limits of v0, read first.** By default run state lives in the server's memory:
 > **restarting the server loses the runs in progress**. Their audit chains are kept in SQLite
 > and stay verifiable, and the page lists them as "interrupted". With `persist_runs: true`
-> live runs survive a restart (see [Restarts](#restarts-persist_runs), ADR 0013, Proposed).
+> live runs survive a restart (see [Restarts](#restarts-persist_runs), ADR 0013, Accepted; off by default).
 > Run the server with a single worker.
 
 ## Run it
@@ -320,7 +320,7 @@ Andon).
 
 ## Restarts (`persist_runs`)
 
-[ADR 0013](adr/0013-persistent-run-state.md) (Proposed). With `persist_runs: true` (and an
+[ADR 0013](adr/0013-persistent-run-state.md) (Accepted; off by default). With `persist_runs: true` (and an
 explicit `workspace_dir`, which must stay the same between restarts) the server saves the
 state of every run that has not ended in its database (`--db`), next to the audit chain, and
 restores it when it starts:
@@ -335,8 +335,16 @@ restores it when it starts:
 - A run whose **step was executing** when the server stopped is **not run again**: it ends as
   `failed`, with `station.interrupted` (which step, its side effect) in its chain. Start a new
   run if needed.
+- A run whose chain moved past its last save (a crash in the short window between an audit
+  record and the save that follows) also ends as `failed`; it is not retried automatically
+  (accepted by the Architect). Start a new run if needed.
+- The global Andon is pulled at start if a control chain does not verify, or if the record of
+  the current control chain is missing or points at an older chain. A database used before
+  without `persist_runs` therefore comes up with the Andon pulled once: a manager releases it.
 - Every saved document is signed with the audit key and checked against the run's audit chain
-  (line fingerprint, initial data, position in the chain, artifact hashes, pending gate). A run
+  (line fingerprint, initial data, position in the chain, artifact hashes, pending gate, the run's
+  Andon and budget, and spend not lower than the chain records). Nothing is restored without the
+  audit key (the Control Room always has one). A run
   whose state fails a check ends as `failed` with the reason in its chain. Restored runs carry a
   `run.restored` record.
 - A line must support resuming (`LineSpec.resume`; `retail_sales` and `retail_sales_live` do).

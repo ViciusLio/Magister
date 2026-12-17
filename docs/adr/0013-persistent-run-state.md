@@ -1,7 +1,7 @@
 # ADR 0013 — Run state, pending gates and the Andon survive a restart
 
-- Status: **Proposed** (2026-12-17). Touches gates, audit records and the Andon: needs a
-  second-model review and the Architect's approval (AGENTS.md).
+- Status: **Accepted** (2026-12-17) by the Architect, after a second-model review (see
+  "Review and decisions of 2026-12-17", decision 10). Proposed the same day.
 - Date: 2026-12-17
 - Depends on: ADR 0002 (engine, gates, Andon, audit), ADR 0006 (Control Room), ADR 0008
   (provenance), ADR 0009 (what gates bind), ADR 0010 (live lines)
@@ -40,7 +40,7 @@ keeps its exact bytes.
 |---|---|
 | Line definition, initial data, artifacts with payloads and statuses, cursor, attempts, executions, feedback notes, gate sequence, budget and cost, per-run Andon, status, pending gate request, provenance, host data (line key, workspace) | **stored** (one JSON document per live run, replaced at each save) |
 | The station that was executing, if any | **stored** as a marker written *before* the station's first record |
-| Global Andon | **rebuilt from the engine's control chain** (last global `andon.pulled`/`andon.released`); the store only remembers which chain is the control chain |
+| Global Andon | **rebuilt from the engine's control chains** (the last global `andon.pulled`/`andon.released` by time); the store only remembers which chain is the current one |
 | Cost of a run that is ended at restore | **rebuilt from the chain** (`llm.call.cost_usd` + `llm.call_failed.charged_usd`) |
 | Calls already answered by a simulated model | **rebuilt from the chain** (`llm.call` per station), so a stateful simulator continues where it was |
 | Handlers and model adapter | **re-bound by the host** (`LineSpec.resume(workspace, adapter)`); never stored |
@@ -51,10 +51,11 @@ record is written. Ended runs are history, read from their chains as before.
 ### 3. A restored run proves it is the same run
 Each stored document carries the chain position it reflects (`seq`, `head`) and, when the engine
 has an audit key (the Control Room always does), an **HMAC** over the document with that key and
-a domain-separation prefix, so it cannot be swapped with an audit MAC or edited. At restore, for
+a domain-separation prefix, so it cannot be swapped with an audit MAC or edited. **Restoring
+needs the key** (decision 10): an engine without one refuses to restore. At restore, for
 every stored run, the engine requires all of the following, or the run is **ended, failed, with
 the reason recorded in its chain** (fail closed):
-1. the document's MAC verifies (with a key);
+1. the document's MAC verifies with the key;
 2. the chain verifies with the key and is not sealed (a sealed chain means the run ended: the
    document is just removed);
 3. `run.started` matches the document: the line fingerprint (recomputed from the stored
@@ -64,7 +65,9 @@ the reason recorded in its chain** (fail closed):
    station was executing (point 4 below);
 5. every stored artifact is intact and its content hash is the one the chain recorded for it
    (`artifact.proposed`/`released`/`edited`); a pending gate request is the chain's last
-   `gate.requested`;
+   `gate.requested`; the run's own Andon and budget are those the chain's last run-scope
+   `andon.pulled`/`andon.released` (or `run.started`) record, and the saved cost is not lower
+   than the chain's `llm.call` and `llm.call_failed` charges (decision 10);
 6. the host can re-bind the line (the line is still hosted, the workspace still exists under the
    server's workspace folder, a live run's provider and model are still configured) and the
    re-bound adapter is simulated exactly when the run's model was (ADR 0008).
@@ -95,11 +98,15 @@ The marker is saved before `station.started` is written. At restore:
   would also be the wrong default for a service that is just coming up.
 
 ### 6. The Andon across restarts
-A pulled Andon stays pulled. The per-run Andon is in the stored document. The global Andon is
-rebuilt from the control chain, which is reopened and continued (one control chain across
-restarts). If the control chain does not verify, the engine starts with the **global Andon
-pulled** (reason `control_chain_unverifiable`), recorded in a new control chain: an unreadable
-stop cord is treated as pulled, never as released. Because the global pull and release write
+A pulled Andon stays pulled. The per-run Andon is in the stored document (checked against the
+run's chain). The global Andon is rebuilt from **every** control chain in the audit store: the
+last global pull or release, by time, decides; the current chain (recorded in `engine_state`) is
+reopened and continued. The engine starts with the **global Andon pulled** (reason
+`control_chain_unverifiable`), recorded in a new control chain, when any control chain does not
+verify, when the record of the current chain is **missing** while control chains exist, or when
+it names a chain that is missing or not the latest: an unreadable or tampered stop cord is
+treated as pulled, never as released. (A database used without `persist_runs` before has control
+chains but no record: its first persistent start comes up with the Andon pulled, once.) Because the global pull and release write
 their control record before they change state (ADR 0006), the chain is never behind the flag.
 
 ### 7. Opt-in in the Control Room
@@ -138,6 +145,20 @@ An upgrade must not end every live run. Two versions, both checked at start:
 Supported upgrade path: from the previous release (N-1). Skipping a release works when every
 step in between is present, which this rule guarantees as long as no migration is removed.
 
+### 10. Review and decisions of 2026-12-17
+A second model (Sonnet) reviewed the branch. The Architect decided on 2026-12-17:
+1. **Critical, fixed**: deleting the `control_chain` row from `engine_state` released a pulled
+   global Andon. Now the missing or inconsistent record pulls it (decision 6). Tested.
+2. **Restore only with an audit key.** Without a key the saved document is not authenticated
+   and its cost and Andon were not compared with the chain; `Engine.restore` now refuses with a
+   clear message. With a key, the cost, budget and run Andon are also cross-checked with the
+   chain (decision 3, point 5), so a correctly signed but wrong document (a bug, or someone
+   holding the key) cannot restore zero spend or a released Andon. Tested.
+3. **`persist_runs` stays off by default** in the beta (decision 7).
+4. **The crash-in-save window is accepted**: a run whose chain moved past its last save is ended
+   as failed at restore, never retried automatically; a person starts it again (Risks).
+5. ADR status: Accepted.
+
 ## Alternatives considered
 - **Rebuild everything from the chain (event sourcing)**: replay records to recompute status and
   cursor. Rejected for now: the chain has no payloads (privacy, ADR 0002), so payloads must be
@@ -159,12 +180,13 @@ step in between is present, which this rule guarantees as long as no migration i
 - **Window between a record and the next save**: if the process dies after a state-changing
   record and before the save (for example after `gate.requested` or `gate.decided`, or after a
   per-run Andon pull), the chain is ahead of the state and the run is ended as failed at restore.
-  Nothing is lost silently; a person may have to start the run again.
+  Nothing is lost silently; a person may have to start the run again. **Accepted by the
+  Architect (2026-12-17)**: no automatic retry.
 - **A crash before the first save** (between `run.started` and the first station marker) leaves
   no document: the run shows as interrupted history, as today.
 - **Someone with write access to the database and the key** can forge state, as they can forge
-  the chain (threat model item 3). Without a key (Python API without `audit_key`) the document is
-  not authenticated; only the cross-checks with the chain protect it.
+  the chain (threat model item 3); the cross-checks still refuse a document that disagrees with
+  the chain. Without a key nothing is restored (decision 10).
 - **Workspace files are not covered**: files a tool wrote before the crash are what the next
   station reads after restore. A pack that binds file hashes (the data pack's `catalogue` checks
   the staged file hash) still catches a change; others do not.
@@ -192,3 +214,5 @@ step in between is present, which this rule guarantees as long as no migration i
    decidable through the API, and the global Andon pulled.
 8. A run saved in the previous format is migrated and completes; a format without a migration,
    or a newer one, is refused; tables of a newer schema are refused.
+9. Restore without a key is refused; signed documents with lower cost, another budget or no
+   Andon are refused; a deleted or redirected control-chain record keeps the Andon pulled.
