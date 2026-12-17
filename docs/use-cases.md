@@ -22,11 +22,11 @@ agents or inspectors, which can only read.
 |---|---|---|---|---|
 | Retail sales consolidation (Data Factory) | `magister-data` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
 | Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | refused on `main`; opt-in behind a minimal separate-user boundary in PR #19 (ADR 0014) | Linux, macOS (POSIX checks) |
-| Request to specification | `packs/spec` | in progress, branch `feat/spec-pack` | intended | Windows (intended) |
+| Change request to approved specification | `magister-spec` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
 | Governed spec-driven development | `packs/sdd` | in progress, branch `feat/sdd-pack` | to be decided | Linux, Codespace |
 | Hiring round, propose-only | `packs/hr` | in progress, branch `feat/hr-pack` | to be decided | |
 | Weekly status and RAID log | `packs/pm` | in progress, branch `feat/pm-pack` | to be decided | |
-| Cost per accepted artifact (FinOps) | core command | in progress, branch `feat/finops` | n/a | any |
+| Cost per accepted artifact (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
 
 ## Retail sales consolidation (data pack)
@@ -85,10 +85,24 @@ tracker, code host, CI), real models and a hosted line ([Roadmap](ROADMAP.md)).
 **Out of scope.** Merging or deploying: the line ends at a PR that people review in their own
 code host.
 
-## Request to specification (spec pack, in progress)
+## Change request to approved specification (spec pack)
 
-Branch `feat/spec-pack`, not on `main` yet. Intended line: request → clarifications → spec →
-acceptance criteria → `[gate]`, on a real model, on Windows. The demo has a slot for it.
+```
+request (tool) ─ clarify ─ [gate_clarify] ─ spec ─ [gate_requirements] ─ acceptance
+  ─ [gate_criteria] ─ consistency (tool) ─ [gate_spec] ─ publish (tool, write)
+```
+
+**Today.** A change request (Jira-like JSON, Markdown or text) becomes a spec with numbered
+requirements and Given/When/Then acceptance criteria. The product owner answers each open
+question by editing it, and a second person approves the edit. `consistency` checks
+deterministically that every question is resolved, ids are unique, every requirement has a
+criterion and no `TODO`/`TBD` marker is left; `publish` re-checks and refuses any difference.
+**No model-written code is ever executed**, so it runs on a real model today (`--live`, your
+key, run budget) on Windows, macOS and Linux. `magister demo spec` (careful and rubberstamp,
+an English and an Italian sample). Details: [the spec pack README](../packs/spec/README.md).
+
+**Out of scope.** A complete but wrong spec: every check green and the wrong business rule.
+Only a person who reads it stops that.
 
 ## Governed spec-driven development (SDD pack, in progress)
 
@@ -112,12 +126,14 @@ Branch `feat/pm-pack`, not on `main` yet. Intended: a weekly status report and a
 (risks, assumptions, issues, dependencies) from a ticket export, with a deterministic check
 that every statement is grounded in the export, and a person approving before it is sent.
 
-## Cost per accepted artifact (FinOps, in progress)
+## Cost per accepted artifact (FinOps)
 
-Branch `feat/finops`, not on `main` yet. Intended: `magister costs report|recommend`, reading
-the audit trail to report cost per accepted artifact, the cost of rework (work sent back at a
-gate) and savings backed by evidence. Today the same facts are in the audit chain and in each
-run's cost per station and model (Control Room run detail, HTML report).
+**Today.** `magister costs report|recommend` reads the audit trail and nothing else: spend,
+tokens, failed calls, first-pass approval rate, cost per accepted AI artifact, rework cost
+(attempts a gate rejected or redid), by run, line, station, provider or model. Every run is
+verified before a number is read from it; an altered chain contributes nothing and makes the
+command exit 2. Recommendations are advice with their evidence and thresholds; a person
+decides, Magister applies nothing. See [FinOps](finops.md).
 
 ## Commercial (planned)
 

@@ -144,10 +144,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install build twine
-      - run: python -m build && twine check dist/*
-      - run: python -m build packs/data && twine check packs/data/dist/*
-      - run: python -m build packs/sdlc && twine check packs/sdlc/dist/*
+      - run: python -m pip install build twine packaging
+      # The same steps as the release workflow, minus the tag: a pack added under packs/ is
+      # built, checked and smoke-tested here with no workflow edit.
+      - name: Build the core and every pack (packs/*/pyproject.toml)
+        run: bash .github/scripts/build-all.sh dist
+      - name: One wheel and one sdist per project, one version, pins, package data
+        run: python .github/scripts/check_dists.py dist
+      - run: twine check --strict dist/*
+      - name: Wheels install together and the two reference demos run from them
+        run: bash .github/scripts/smoke-wheels.sh dist
 
   demo-stack:
     # The Docker Compose demo (docs/demo.md): build the image, run both use cases in it with
@@ -271,11 +277,11 @@ jobs:
         run: |
           python -m venv .venv
           .venv\Scripts\Activate.ps1
-          pip install -e ".[server,live]" -e packs/data -e packs/sdlc
+          pip install -e ".[server,live]" -e packs/data -e packs/sdlc -e packs/spec
           if ($LASTEXITCODE) { throw "install failed" }
           $out = magister demo
           $out
-          if (-not ($out -match "installed demos: data, sdlc")) { throw "demos not installed" }
+          if (-not ($out -match "installed demos: data, sdlc, spec")) { throw "demos not installed" }
       - name: Use case 1, simulated, and the audit
         run: |
           .venv\Scripts\Activate.ps1
@@ -287,6 +293,20 @@ jobs:
           if ($out -notmatch "published\s+no") { throw "rubberstamp published" }
           magister audit verify --db demo\careful\audit.db --require-sealed
           if ($LASTEXITCODE) { throw "audit verify failed" }
+      - name: FinOps segment and the spec line
+        run: |
+          .venv\Scripts\Activate.ps1
+          magister demo data --persona hasty --out demo\hasty | Out-Null
+          $out = magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by station | Out-String
+          $out
+          if ($LASTEXITCODE -or $out -notmatch "2 verified run") { throw "costs report failed" }
+          magister costs recommend --db demo\careful\audit.db --db demo\hasty\audit.db
+          if ($LASTEXITCODE) { throw "costs recommend failed" }
+          $out = magister demo spec --workdir demo\spec | Out-String
+          if ($LASTEXITCODE -or -not (Test-Path demo\spec\outbox\SHOP-311.spec.md)) { throw "spec careful failed" }
+          magister demo spec --persona rubberstamp --workdir demo\spec-rs | Out-Null
+          if ($LASTEXITCODE -ne 1) { throw "spec rubberstamp should exit 1" }
+          exit 0
       - name: Budget stop before the first call (no key, nothing sent)
         run: |
           .venv\Scripts\Activate.ps1

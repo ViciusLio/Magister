@@ -2,7 +2,7 @@
 
 [English](demo.md)
 
-Il copione di chi presenta, per una sessione dal vivo di 25 minuti. Mostra:
+Il copione di chi presenta, per una sessione dal vivo di 26 minuti, più le domande. Mostra:
 
 1. **come funziona Magister**: gli agenti fanno girare una linea, le persone decidono ai gate,
    tutto viene registrato;
@@ -10,8 +10,9 @@ Il copione di chi presenta, per una sessione dal vivo di 25 minuti. Mostra:
 3. **il suo potenziale**: budget e Andon, approvazioni legate agli hash, un registro di audit
    verificabile, OpenTelemetry;
 4. **l'ampiezza dei casi d'uso**: vedi [Casi d'uso](use-cases.it.md);
-5. **casi d'uso che girano davvero**: la linea dei dati su un modello reale con la tua chiave, e
-   la linea SDLC (oggi simulata, con uno spazio pronto per un run reale).
+5. **casi d'uso che girano davvero**: la linea dei dati e quella delle specifiche su un modello
+   reale con la tua chiave, e la linea SDLC (simulata su `main`, con uno spazio pronto per un
+   run reale).
 
 I percorsi sono due e servono entrambi:
 
@@ -35,11 +36,11 @@ git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -e ".[server,live]" -e packs/data -e packs/sdlc
+pip install -e ".[server,live]" -e packs/data -e packs/sdlc -e packs/spec
 magister demo
 ```
 
-*Provato.* L'ultima riga stampa `installed demos: data, sdlc`. Se `Activate.ps1` è bloccato,
+*Provato.* L'ultima riga stampa `installed demos: data, sdlc, spec`. Se `Activate.ps1` è bloccato,
 esegui prima `Set-ExecutionPolicy -Scope Process RemoteSigned` (vale solo per questa finestra).
 
 Primo run, simulato (nessuna chiave, circa 2 secondi):
@@ -150,17 +151,17 @@ Il Codespace non ha chiavi di modelli a meno che tu ne aggiunga una come secret 
 La demo SDLC non ne ha bisogno, e non deve vederne: i suoi check eseguono codice che può leggere
 l'ambiente. Se hai aggiunto un secret, lanciala come sotto, con `env -i`.
 
-## Il copione (25 minuti)
+## Il copione (26 minuti)
 
 | Ora | Segmento | Percorso |
 |---|---|---|
 | 0:00 | 1. Come funziona | Windows |
 | 0:03 | 2. Caso d'uso 1, simulato: validator attento contro chi approva tutto, l'audit | Windows |
 | 0:10 | 3. Caso d'uso 1 con un modello reale: budget, registro della spesa, audit | Windows |
-| 0:15 | 4. FinOps: quanto è costato il lavoro (spazio) | Windows |
+| 0:15 | 4. FinOps: quanto è costato il lavoro, e cosa è stato buttato | Windows |
 | 0:18 | 5. Caso d'uso 2: dal ticket alla PR, e una traccia | Codespace |
-| 0:23 | 6. L'ampiezza dei casi d'uso, e i limiti | slide o [Casi d'uso](use-cases.it.md) |
-| 0:25 | Domande | |
+| 0:23 | 6. Una terza linea (specifiche), l'ampiezza dei casi d'uso, i limiti | Windows, [Casi d'uso](use-cases.it.md) |
+| 0:26 | Domande | |
 
 ### 1. Come funziona (3 minuti)
 
@@ -268,15 +269,32 @@ extra. vera non può avviarlo (il motore rifiuta i validator: HTTP 403, registra
 limite di frequenza; un provider lento rende lenta la pagina (`timeout_s` lo limita). Torna alla
 linea simulata: la storia è la stessa.
 
-### 4. FinOps: quanto è costato il lavoro (3 minuti, spazio)
+### 4. FinOps: quanto è costato il lavoro, e cosa è stato buttato (3 minuti)
 
-> **Spazio.** `magister costs report|recommend` (costo per artefatto accettato, costo delle
-> rilavorazioni, risparmi basati su evidenze) è in costruzione sul branch `feat/finops` e non è
-> ancora su `main`. Quando arriva, eseguilo qui su `demo\` e `demo-data\magister.db`. Fino ad
-> allora mostra il costo per stazione e modello nel dettaglio del run della Control Room, e la
-> riga `model cost` di ogni run da riga di comando (simulato: `$0.0110 over 5 calls`;
-> rubberstamp: `$0.0073 over 4 calls`), e di' quanto è costata la rilavorazione: le regole
-> rifiutate sono costate una chiamata al modello in più.
+`magister costs` legge il registro di audit, verifica prima ogni run e mette a confronto il
+costo con ciò che le persone hanno accettato ([FinOps](finops.it.md)). Aggiungi un altro run
+simulato in cui il validator rimanda indietro il lavoro, poi confronta:
+
+```powershell
+magister demo data --persona hasty --out demo\hasty
+magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by station
+magister costs recommend --db demo\careful\audit.db --db demo\hasty\audit.db
+magister costs report --db demo-data\magister.db --key-file demo-data\identities\audit.key --by run
+```
+
+*Provato.* **Aspettati**: `2 verified run(s)`, una riga per stazione e, per
+`retail_sales_consolidation/propose_rules`, un `rework_share` di circa `0.31` (le regole
+rifiutate e il loro rifacimento). La riga TOTAL riporta `0.002607` USD per artefatto AI
+accettato. `recommend` elenca segnali come `high_rework` e `cheaper_model_candidate` sotto
+"Signals with too little evidence", ognuno con le sue evidenze e soglie. L'ultimo comando legge
+il database della Control Room con la sua chiave; un run ancora fermo a un gate compare come
+`OPEN` (numeri fin qui).
+
+**Di'**: "il costo di una linea non è la bolletta del modello, è quanto hai pagato per ogni
+risultato che una persona ha accettato, e quanto per lavoro buttato. Ogni numero viene da una
+catena verificata; una catena alterata non contribuisce nulla e fa uscire il comando con 2. I
+run simulati mostrano il metodo, non i prezzi. Le raccomandazioni sono consigli con le loro
+evidenze: decide una persona, Magister non applica nulla."
 
 ### 5. Caso d'uso 2: dal ticket alla pull request (5 minuti, Codespace)
 
@@ -370,17 +388,33 @@ Codespace. Un secondo run nella stessa `--workdir` viene rifiutato di proposito 
 SHOP-142 is already in the outbox"; la demo stampa anche il percorso della PR precedente): usa
 una cartella nuova.
 
-### 6. L'ampiezza dei casi d'uso, e i limiti (2 minuti)
+### 6. Una terza linea, l'ampiezza dei casi d'uso e i limiti (3 minuti)
+
+**Mostra** la linea delle specifiche ([README dello spec pack](../packs/spec/README.md)): una
+richiesta di modifica diventa una specifica con requisiti numerati e criteri Given/When/Then; un
+controllo deterministico rifiuta di pubblicarne una incompleta. Il codice scritto dal modello non
+viene mai eseguito, quindi oggi gira su un modello reale anche su Windows.
+
+```powershell
+magister demo spec --workdir demo\spec
+magister demo spec --persona rubberstamp --workdir demo\spec-rs
+magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # non eseguito
+magister demo spec --sample CRM-58 --workdir demo\spec-it                              # la stessa storia in italiano
+```
+
+*I primi due provati.* **Aspettati**: `final status   completed`, la specifica pubblicata in
+`demo\spec\outbox\SHOP-311.spec.md`, `model cost     $0.0177 over 4 calls`. Il run rubberstamp
+esce con 1 e stampa il suo "What stopped it" (i controlli deterministici in `publish`) e "What
+would not" (una specifica completa ma sbagliata). Il run dal vivo usa la stessa configurazione
+dei modelli del segmento 3; qui non è stato eseguito (nessuna chiave).
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
-cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per le demo dal vivo dei pack
-in costruzione:
+cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per i pack ancora in
+costruzione:
 
-> **Spazio: spec pack** (`feat/spec-pack`: richiesta → chiarimenti → specifica → criteri di
-> accettazione → gate, modello reale, Windows). **Spazio: SDD pack** (`feat/sdd-pack`,
-> Codespace). **Spazio: HR pack** (`feat/hr-pack`, solo proposte, dati sintetici). **Spazio:
-> PM pack** (`feat/pm-pack`, stato settimanale e registro RAID). Usa solo quelli già su `main`
-> il giorno della demo.
+> **Spazio: SDD pack** (`feat/sdd-pack`, Codespace). **Spazio: HR pack** (`feat/hr-pack`, solo
+> proposte, dati sintetici). **Spazio: PM pack** (`feat/pm-pack`, stato settimanale e registro
+> RAID). Usa solo quelli già su `main` il giorno della demo.
 
 **Di'** (da [Garanzie](guarantees.md)):
 

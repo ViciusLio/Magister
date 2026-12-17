@@ -2,15 +2,15 @@
 
 [Italiano](demo.it.md)
 
-A presenter's script for a 25-minute live session. It shows:
+A presenter's script for a 26-minute live session, plus questions. It shows:
 
 1. **how Magister works**: agents run a line, people decide at gates, everything is recorded;
 2. **how easily it is configured**: one YAML file for a model, one for the server;
 3. **its potential**: budgets and the Andon, hash-bound approvals, a verifiable audit trail,
    OpenTelemetry;
 4. **the range of use cases**: see [Use cases](use-cases.md);
-5. **use cases that run for real**: the data line on a real model with your own key, and the
-   SDLC line (simulated today, with a slot for a real run).
+5. **use cases that run for real**: the data line and the spec line on a real model with your
+   own key, and the SDLC line (simulated on `main`, with a slot for a real run).
 
 There are two paths and you need both:
 
@@ -34,11 +34,11 @@ git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -e ".[server,live]" -e packs/data -e packs/sdlc
+pip install -e ".[server,live]" -e packs/data -e packs/sdlc -e packs/spec
 magister demo
 ```
 
-*Tested.* The last line prints `installed demos: data, sdlc`. If `Activate.ps1` is blocked,
+*Tested.* The last line prints `installed demos: data, sdlc, spec`. If `Activate.ps1` is blocked,
 run `Set-ExecutionPolicy -Scope Process RemoteSigned` first (this window only).
 
 First run, simulated (no key, about 2 seconds):
@@ -146,17 +146,17 @@ The Codespace has no model key unless you add one as a Codespaces secret. The SD
 none, and it should not see one: its checks run code that can read the environment. Run it as
 shown below, with `env -i`, if you added a secret.
 
-## The script (25 minutes)
+## The script (26 minutes)
 
 | Time | Segment | Path |
 |---|---|---|
 | 0:00 | 1. How it works | Windows |
 | 0:03 | 2. Use case 1, simulated: careful vs rubberstamp, the audit | Windows |
 | 0:10 | 3. Use case 1 with a real model: budget, ledger, audit | Windows |
-| 0:15 | 4. FinOps: what the work cost (slot) | Windows |
+| 0:15 | 4. FinOps: what the work cost, and what was thrown away | Windows |
 | 0:18 | 5. Use case 2: ticket to PR, and a trace | Codespace |
-| 0:23 | 6. The range of use cases, and the limits | slides or [Use cases](use-cases.md) |
-| 0:25 | Questions | |
+| 0:23 | 6. A third line (spec), the range of use cases, the limits | Windows, [Use cases](use-cases.md) |
+| 0:26 | Questions | |
 
 ### 1. How it works (3 minutes)
 
@@ -261,14 +261,31 @@ vera cannot start it (the engine refuses validators: HTTP 403, recorded as
 limit; a slow provider makes the page slow (`timeout_s` bounds it). Go back to the simulated
 line: the story is the same.
 
-### 4. FinOps: what the work cost (3 minutes, slot)
+### 4. FinOps: what the work cost, and what was thrown away (3 minutes)
 
-> **Slot.** `magister costs report|recommend` (cost per accepted artifact, rework cost,
-> evidence-based savings) is being built on branch `feat/finops` and is not on `main` yet.
-> When it lands, run it on `demo\` and `demo-data\magister.db` here. Until then, show the
-> run's cost per station and model in the Control Room's run detail, and the `model cost`
-> line of each command-line run (simulated: `$0.0110 over 5 calls`; rubberstamp: `$0.0073 over
-> 4 calls`), and say what the rework cost was: the rejected rules cost one extra model call.
+`magister costs` reads the audit trail, verifies every run first, and reports cost against what
+people accepted ([FinOps](finops.md)). Add one more simulated run in which the validator sends
+work back, then compare:
+
+```powershell
+magister demo data --persona hasty --out demo\hasty
+magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by station
+magister costs recommend --db demo\careful\audit.db --db demo\hasty\audit.db
+magister costs report --db demo-data\magister.db --key-file demo-data\identities\audit.key --by run
+```
+
+*Tested.* **Expect**: `2 verified run(s)`, a row per station, and for
+`retail_sales_consolidation/propose_rules` a `rework_share` of about `0.31` (the rejected rules
+and their redo). The TOTAL row reads `0.002607` USD per accepted AI artifact. `recommend` lists
+signals such as `high_rework` and `cheaper_model_candidate` under "Signals with too little
+evidence", each with its evidence and thresholds. The last command reads the Control Room's
+database with its key; a run still waiting at a gate is listed as `OPEN` (numbers so far).
+
+**Say**: "the cost of a line is not its model bill, it is what you paid per result a person
+accepted, and what you paid for work that was thrown away. Every number comes from a verified
+chain; an altered chain contributes nothing and makes the command exit 2. Simulated runs show
+the method, not prices. The recommendations are advice with their evidence: a person decides,
+Magister applies nothing."
 
 ### 5. Use case 2: ticket to pull request (5 minutes, Codespace)
 
@@ -358,15 +375,31 @@ audit chain is the record."
 Codespace. A second run in the same `--workdir` is refused on purpose ("a PR for SHOP-142 is
 already in the outbox"; the demo also prints the earlier PR's path): use a new folder.
 
-### 6. The range of use cases, and the limits (2 minutes)
+### 6. A third line, the range of use cases, and the limits (3 minutes)
+
+**Show** the spec line ([spec pack README](../packs/spec/README.md)): a change request becomes a
+spec with numbered requirements and Given/When/Then criteria; a deterministic check refuses to
+publish an incomplete one. No model-written code is executed, so it runs on a real model on
+Windows today.
+
+```powershell
+magister demo spec --workdir demo\spec
+magister demo spec --persona rubberstamp --workdir demo\spec-rs
+magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # not run
+```
+
+*First two tested.* **Expect**: `final status   completed`, the spec published to
+`demo\spec\outbox\SHOP-311.spec.md`, `model cost     $0.0177 over 4 calls`. The rubberstamp
+run exits 1 and prints its own "What stopped it" (the deterministic checks in `publish`) and
+"What would not" (a complete but wrong spec). The live run uses the same models config as
+segment 3; it was not run here (no key).
 
 **Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
-built in this beta, what is planned. Slots for live demos of the packs in progress:
+built in this beta, what is planned. Slots for packs still in progress:
 
-> **Slot: spec pack** (`feat/spec-pack`: request → clarifications → spec → acceptance
-> criteria → gate, real model, Windows). **Slot: SDD pack** (`feat/sdd-pack`, Codespace).
-> **Slot: HR pack** (`feat/hr-pack`, propose-only, synthetic data). **Slot: PM pack**
-> (`feat/pm-pack`, weekly status and RAID log). Use only those merged on `main` on the day.
+> **Slot: SDD pack** (`feat/sdd-pack`, Codespace). **Slot: HR pack** (`feat/hr-pack`,
+> propose-only, synthetic data). **Slot: PM pack** (`feat/pm-pack`, weekly status and RAID
+> log). Use only those merged on `main` on the day.
 
 **Say** (from [Guarantees](guarantees.md)):
 

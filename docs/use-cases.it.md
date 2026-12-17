@@ -23,11 +23,11 @@ sono agenti o ispettori AI, che possono solo leggere.
 |---|---|---|---|---|
 | Consolidamento vendite retail (Data Factory) | `magister-data` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
 | Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | rifiutato su `main`; abilitabile dietro un confine minimo con utente separato nella PR #19 (ADR 0014) | Linux, macOS (check POSIX) |
-| Dalla richiesta alla specifica | `packs/spec` | in corso, branch `feat/spec-pack` | previsto | Windows (previsto) |
+| Dalla richiesta di modifica alla specifica approvata | `magister-spec` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
 | Sviluppo guidato dalle specifiche, governato | `packs/sdd` | in corso, branch `feat/sdd-pack` | da decidere | Linux, Codespace |
 | Selezione del personale, solo proposte | `packs/hr` | in corso, branch `feat/hr-pack` | da decidere | |
 | Stato settimanale e registro RAID | `packs/pm` | in corso, branch `feat/pm-pack` | da decidere | |
-| Costo per artefatto accettato (FinOps) | comando del core | in corso, branch `feat/finops` | n/a | ovunque |
+| Costo per artefatto accettato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
 
 ## Consolidamento vendite retail (data pack)
@@ -91,11 +91,25 @@ override.
 **Fuori ambito.** Merge e deploy: la linea finisce con una PR che le persone revisionano nel loro
 sistema di hosting del codice.
 
-## Dalla richiesta alla specifica (spec pack, in corso)
+## Dalla richiesta di modifica alla specifica approvata (spec pack)
 
-Branch `feat/spec-pack`, non ancora su `main`. Linea prevista: richiesta → chiarimenti →
-specifica → criteri di accettazione → `[gate]`, su un modello reale, su Windows. La demo ha uno
-spazio pronto.
+```
+request (tool) ─ clarify ─ [gate_clarify] ─ spec ─ [gate_requirements] ─ acceptance
+  ─ [gate_criteria] ─ consistency (tool) ─ [gate_spec] ─ publish (tool, write)
+```
+
+**Oggi.** Una richiesta di modifica (JSON in stile Jira, Markdown o testo) diventa una specifica
+con requisiti numerati e criteri di accettazione Given/When/Then. Il product owner risponde a
+ogni domanda aperta modificandola, e una seconda persona approva la modifica. `consistency`
+controlla in modo deterministico che ogni domanda sia risolta, che gli id siano unici, che ogni
+requisito abbia un criterio e che non resti nessun `TODO`/`TBD`; `publish` ricontrolla e rifiuta
+ogni differenza. **Il codice scritto dal modello non viene mai eseguito**, quindi oggi gira su un
+modello reale (`--live`, la tua chiave, budget del run) su Windows, macOS e Linux.
+`magister demo spec` (careful e rubberstamp, un esempio in inglese e uno in italiano). Dettagli:
+[il README dello spec pack](../packs/spec/README.md).
+
+**Fuori ambito.** Una specifica completa ma sbagliata: tutti i controlli verdi e la regola di
+business sbagliata. La ferma solo una persona che la legge.
 
 ## Sviluppo guidato dalle specifiche, governato (SDD pack, in corso)
 
@@ -121,13 +135,15 @@ registro RAID (rischi, ipotesi, problemi, dipendenze) da un export di ticket, co
 deterministico che ogni affermazione sia fondata sull'export, e una persona che approva prima
 dell'invio.
 
-## Costo per artefatto accettato (FinOps, in corso)
+## Costo per artefatto accettato (FinOps)
 
-Branch `feat/finops`, non ancora su `main`. Previsto: `magister costs report|recommend`, che
-legge il registro di audit per riportare il costo per artefatto accettato, il costo delle
-rilavorazioni (lavoro rimandato indietro a un gate) e risparmi supportati da evidenze. Oggi gli
-stessi fatti sono nella catena di audit e nel costo per stazione e modello di ogni run (dettaglio
-del run nella Control Room, report HTML).
+**Oggi.** `magister costs report|recommend` legge il registro di audit e nient'altro: spesa,
+token, chiamate fallite, quota di approvazioni al primo passaggio, costo per artefatto AI
+accettato, costo delle rilavorazioni (tentativi rifiutati o rifatti a un gate), per run, linea,
+stazione, provider o modello. Ogni run viene verificato prima di leggerne un numero; una catena
+alterata non contribuisce nulla e fa uscire il comando con 2. Le raccomandazioni sono consigli
+con le loro evidenze e soglie; decide una persona, Magister non applica nulla. Vedi
+[FinOps](finops.it.md).
 
 ## Commerciale (pianificato)
 

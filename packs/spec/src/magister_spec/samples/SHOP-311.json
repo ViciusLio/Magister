@@ -1,0 +1,10 @@
+{
+  "key": "SHOP-311",
+  "fields": {
+    "summary": "Customers can download their order history",
+    "description": "As a customer I want to download my past orders as a CSV file from the My orders page, so that I can keep my own records and send them to my accountant.\n\nNotes from the support team: customers ask for this every week, especially at the end of the tax year. Some customers used guest checkout for older orders. The file should open in Excel without problems.",
+    "issuetype": {"name": "Story"},
+    "priority": {"name": "High"},
+    "labels": ["self-service", "orders"]
+  }
+}
