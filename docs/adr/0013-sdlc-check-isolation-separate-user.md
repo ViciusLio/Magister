@@ -1,0 +1,177 @@
+# ADR 0013 — SDLC checks behind a proven separate-user boundary on Linux
+
+- Status: **Proposed** (2026-12-17), awaiting the Architect's decision. Security-related: it
+  needs a second-model adversarial review before acceptance (AGENTS.md).
+- Date: 2026-12-17
+- Depends on: ADR 0007 (live adapters, budget), ADR 0011 (SDLC pack, Proposed), ADR 0012
+  (implementation language and process boundaries, Proposed, branch
+  `docs/adr-0012-language`; its migration step 1 is "isolated runner for the SDLC check only")
+- Number: 0013 was the next free number on `main` and the open branches on 2026-12-17; other
+  sessions working in parallel may take it too, so this ADR may be renumbered at merge.
+
+## Context
+ADR 0011 refuses live models in the SDLC pack because `sandbox_test` runs model-written code
+as the engine's user. That code can read the engine's environment through
+`/proc/<ppid>/environ` (provider keys), and read and write everything the engine's user can
+(the original repository, the outbox, a models file with inline keys), and use the network.
+Running the engine inside a GitHub Codespace or a devcontainer does not change this: same
+user, same keys. The goal of the beta is a working demo with real models, so the pack needs a
+real boundary, not a disposable machine.
+
+ADR 0012 proposes a container per handler in the long run. A container needs a runtime the
+engine can drive: on this project's development hosts there is none (no Docker on the
+Architect's Windows PC), and a Codespace already *is* a container in which nested containers
+need privileges. The smallest boundary the Linux kernel enforces without new software is
+**another user id**.
+
+## Decision
+1. **Opt-in, Linux only.** `Workspace.isolation = SeparateUser(user="magister-check")` (or
+   `magister demo sdlc --check-user magister-check`). Default: `None`, which is ADR 0011's
+   behaviour unchanged (checks as the engine's user, live models refused). The line definition
+   and its fingerprint do not change; simulated demos produce the same outcomes.
+2. **The check runs as a dedicated unprivileged OS user.** The engine starts the same runner
+   (`_runner.py`, standard library only) through
+   `sudo -n -u magister-check -- /usr/bin/env -i PATH=… LC_ALL=… MAGISTER_SDLC_CHECK=<nonce>
+   <base python> -I -S -B runner.py --isolated STAGE`:
+   - another uid: the kernel refuses `/proc/<engine pid>/environ` and `/proc/<pid>/mem` across
+     users (ptrace access mode), and every engine file without "other" permission;
+   - an empty environment (only the three variables above);
+   - the request arrives on stdin (then replaced by `/dev/null`), the report leaves on a
+     duplicate of stdout, the code's own output goes to stderr; all three are files the engine
+     opened, so the check user needs no access to the engine's folders;
+   - the repository copy is staged read-only (`0755`/`0644` inside a `0711` folder) and the
+     check user copies it into a `0700` folder **it owns**, and runs there;
+   - the rlimits of ADR 0011 are now per-uid meaningful: `RLIMIT_NPROC=0` stops every fork,
+     because the uid already has a process;
+   - after every run, in success and timeout alike, the engine runs
+     `runner.py --cleanup` as the check user: `kill(-1, SIGKILL)` (every process of that user,
+     daemons that left the process group included) and removal of its work folders. Isolated
+     check runs are serialised in the engine process, because this cleanup is per user.
+   The engine refuses a check user that is root or its own user before launching anything.
+3. **No network for the check user**, installed once by root: an `iptables` and `ip6tables`
+   `OUTPUT` rule rejecting every packet whose owner is the check user (loopback included).
+   Where the rule cannot be installed (a container without `CAP_NET_ADMIN`), the proof fails;
+   an operator may accept that explicitly (`allow_network=True`, `--allow-check-network`),
+   and every proof then records `network_isolated: false` and the accepted risk. Never the
+   default.
+4. **One-time setup** (`packs/sdlc/scripts/setup-check-user.sh ENGINE_USER`, run as root,
+   idempotent, re-run after every restart because the firewall rule is not persistent):
+   creates the system user (no home, no shell, no supplementary groups), a sudoers drop-in that
+   lets the engine's user run commands **as the check user only** (never as root), the firewall
+   rule, and in a Codespace removes "other" access to `/workspaces/.codespaces` (it holds the
+   Codespace's tokens).
+5. **Nothing is assumed: the engine proves the boundary, and fails closed.** `prove()`
+   launches the same runner through the same launcher in probe mode (no repository code is
+   ever present in that process) and the probe tries to:
+   - read `/proc/<engine pid>/environ`, a random sentinel the engine wrote `0600` into a
+     `0700` folder, and each configured secret path (the models file of a live run, the
+     Codespace's token folder);
+   - create a file in an engine folder others may read (`0755`) and in a private one;
+   - open TCP to the engine's IPv4 and IPv6 loopback listeners, send UDP to its loopback
+     socket, open TCP to a public address, and connect to container-runtime sockets
+     (`/var/run/docker.sock` and similar) if they exist.
+   The engine then checks its own side: nothing reached its listeners, no file appeared, the
+   probe ran under the configured uid (not root, not the engine's), shares no group with the
+   engine or a privileged group (`root`, `sudo`, `wheel`, `admin`, `docker`, `lxd`, `adm`), had
+   only the three allowed variables, and had the process limit applied. Positive controls (the
+   engine can read its sentinel and open the listeners) make a failure meaningful. Any doubt
+   (no user, no sudo, a password prompt, a timeout, a missing report, one allowed probe) fails
+   the proof, and the reasons are listed.
+6. **When it is proven, and where it is recorded.** `ticket` (the first station, before any
+   model call) proves the boundary and refuses the run if the proof fails; `sandbox_test`
+   proves it again immediately before every check run. Each proof is stored as an `isolation`
+   artifact of that station, so its content hash is in the audit chain
+   (`artifact.released`); a failed proof is a `station.failed` record whose error lists the
+   failed probes. `change_summary` shows a one-line summary to the person at `gate_release`.
+   The demo also proves the boundary before it loads any key and exits 2 if it fails.
+7. **Live models need the proof.** Each AI station accepts a non-simulated answer only if the
+   input it reads carries a passing `separate_user` proof (`ticket` for `spec` and `patch`,
+   `sandbox_test` for `review`); otherwise it refuses exactly as ADR 0011 decision 7 does.
+   Gates, separation of duties, budget and every refusal of `open_pr` are unchanged: a
+   rubberstamp validator still cannot open a PR for a failing patch.
+8. **The live demo** (`magister demo sdlc --live --provider NAME --check-user magister-check`)
+   uses the user's own key from `magister.models.yaml` (ADR 0007), a run budget of 0.05 USD by
+   default (`--budget-usd`, at most 1), and refuses `--live` without `--check-user`.
+
+## What this guarantees, and what it does not
+Guaranteed when the proof passes, on the host and at the moment it ran:
+- the check process cannot read the engine's environment (provider keys in environment
+  variables), files the engine's user keeps private (`0600`/`0700`, including a `0600` models
+  file), or the configured secret paths;
+- it cannot create or change files in the engine's folders (the original repository, the
+  outbox, the audit database) unless they are writable by others;
+- it cannot send IP packets (unless the operator accepted an open network, which is recorded);
+- it cannot fork, and none of its processes survives the run.
+
+Residual risks, honestly:
+- **Files readable by others stay readable.** A repository checkout with default permissions,
+  `/etc`, world-readable files in the user's home (a `0644` `~/.netrc`, a models file the user
+  left `0644` that was not passed to the proof): the check user can read them. The proof only
+  covers the paths it is given. The demo runs on a `0700` copy of its repository.
+- **World-writable places stay writable**: `/tmp`, `/var/tmp`, `/dev/shm`. The engine never
+  reads from them by a predictable name; the cleanup removes the check user's work folders but
+  not other files it left there.
+- **Abstract Unix sockets and the kernel.** A user id is not a namespace: the check can see the
+  process list (command lines, not environments), connect to abstract-namespace Unix sockets
+  (no permissions apply to them, and the firewall rule does not cover Unix sockets), and use any
+  kernel interface an unprivileged user can, so a kernel bug is a way out. A Codespace or CI
+  runner is disposable, which limits the damage; a shared server is not.
+- **The engine's user can run anything as the check user**, by design. It must already be
+  trusted; it also cannot become root through this rule. On Codespaces and GitHub runners
+  the engine's user has unrestricted `sudo` anyway, so the boundary protects the engine *from
+  the check*, not the host from the engine.
+- **One engine per check user.** The cleanup kills every process of that user; two engines
+  sharing it would kill each other's checks. Runs are serialised inside one engine process
+  only.
+- **The proof is a point in time.** It runs at the start of the run and before every check;
+  an administrator who removes the firewall rule in between is not detected until the next
+  proof.
+- **What the check proves does not change**: ADR 0011's limits on "correct" stand. A patch can
+  still hard-code the cases, and it can still read the check file if the original repository is
+  readable by others; only the person at `gate_code` stops that. The boundary removes the
+  *key theft and host tampering* path, not the *cheating* path.
+- **Untested on hosts other than GitHub's Ubuntu runners** at the time of writing. The setup
+  needs `useradd`, `sudo` and `iptables`; a Codespace container may lack `CAP_NET_ADMIN`
+  (the proof then fails on the network unless the risk is accepted). The proof, not this text,
+  decides on each host.
+
+## Alternatives considered
+- **A container per check** (ADR 0012's long-run boundary): stronger (own mount, PID and
+  network namespaces, an image with nothing but the runner) but needs a container runtime the
+  engine can drive; Docker's group is root-equivalent, nested containers in a Codespace need
+  privileges, and the Architect's host has no Docker. Kept as the next profile behind the same
+  `prove()` contract.
+- **bubblewrap / `unshare` user namespaces**: no daemon, and a private mount and PID namespace
+  would also hide `/tmp`, the process list and other users' readable files. Not chosen as the
+  first step because Ubuntu 23.10+ restricts unprivileged user namespaces by AppArmor policy
+  and container hosts often forbid them, so it would work on fewer of the target hosts; when it
+  is available it is a stronger layer and can be added inside the same launcher, proven by the
+  same probe.
+- **gVisor or a micro-VM** (Firecracker, Kata): the strongest isolation from the kernel, but
+  needs installation and privileges that a Codespace does not give. A later profile for a
+  hosted line that runs hostile code.
+- **Landlock and seccomp inside the runner**: unprivileged and useful as extra layers (Landlock
+  can deny file access, and TCP on kernels ≥ 6.7), but they do not by themselves hide
+  `/proc/<pid>/environ` from the same uid and depend on the kernel version. Possible layers on
+  top of this boundary, not instead of it.
+- **Run the engine in the Codespace and trust it**: rejected (Context): the same user holds the
+  keys.
+- **Move the keys out of the engine (a model gateway process)**: helps every pack, but does
+  not stop host tampering; ADR 0012 lists it as an alternative.
+
+## Consequences
+- The SDLC pack can run with a real model on a Linux host where the one-time setup was done and
+  the proof passes; elsewhere it behaves exactly as before.
+- New CI job `sdlc-isolation` (GitHub's Ubuntu runner): runs the setup, the boundary tests
+  (which fail instead of skipping there), the isolated demo with both personas, and checks that
+  a readable models file refuses the live demo before any call.
+- Threat model item 12 and `docs/guarantees.md` describe both modes.
+- The station name `sandbox_test` is still historical (ADR 0011); with the boundary it is
+  closer to a sandbox, but the rename question stays the Architect's.
+- AI Act classification of this pack is still not assessed (ADR 0011).
+
+## Open questions for the Architect
+1. Is a separate uid enough for the beta demo, given the residual risks above, or must the
+   first live demo wait for a namespace or container profile?
+2. Should `allow_network` exist at all, or should a missing network rule always refuse?
+3. Should the proof also run at `open_pr`, or is "start of run and before each check" enough?

@@ -93,9 +93,25 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     file. It is not an isolation boundary: the code can still read the engine's environment through
     `/proc/<ppid>/environ`, read and write the user's files (the original repository, the outbox),
     and use the network; as root the process limit does not apply. The pack refuses live models
-    until checks run in a container or VM. The check result proves that the listed inputs gave the
-    expected text in a process that did not know them, nothing more; a malicious patch is stopped
-    only by the person at `gate_code`.
+    unless the opt-in boundary below is proven. The check result proves that the listed inputs gave
+    the expected text in a process that did not know them, nothing more; a malicious patch is
+    stopped only by the person at `gate_code`.
+
+    **Opt-in separate-user boundary (ADR 0013, Proposed), Linux only.** With
+    `Workspace.isolation = SeparateUser(...)` (`magister demo sdlc --check-user magister-check`)
+    the runner runs as a dedicated unprivileged user through `sudo -n -u`, with an empty
+    environment, on a copy it owns, with no IP network (a per-user `iptables`/`ip6tables` reject
+    rule installed once by `packs/sdlc/scripts/setup-check-user.sh`), and every process of that
+    user is killed after the run. The engine *proves* the boundary at the start of the run and
+    before every check (a probe through the same launcher must fail to read the engine's
+    `/proc/<pid>/environ`, a private sentinel and the configured secret files, to create files in
+    engine folders and to open sockets; the engine checks its own listeners and positive
+    controls) and stores each proof as an `isolation` artifact (hash in the chain). Only then
+    does the pack accept a live model. Still open with the boundary: files readable by others
+    (a default repository checkout, `/etc`) and world-writable folders (`/tmp`), the process list,
+    abstract Unix sockets, the shared kernel, and a network left open if the operator accepted it
+    (recorded in every proof). The engine's user can run anything as the check user; one engine
+    per check user. Tested on GitHub's Ubuntu runners only.
 
 ## SDLC pack review (2026-12-04)
 A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without

@@ -48,11 +48,64 @@ The station name `sandbox_test` is historical: it is not a sandbox, and the Arch
 decide to rename it (`run_checks`) before ADR 0011 is accepted, because a rename changes the
 line fingerprint.
 
-## What is not guaranteed
+## Run it with a real model (Linux, opt-in)
+
+By default the pack refuses live models, because the check runs model-written code as your
+user. On a disposable Linux machine (a GitHub Codespace, a devcontainer, a CI runner) you can
+let checks run as a separate, unprivileged OS user with no network, and then use a real model
+([ADR 0013](../../docs/adr/0013-sdlc-check-isolation-separate-user.md), Proposed).
+
+**One-time setup** (as root; re-run after every restart, the firewall rule is not persistent):
+
+```bash
+sudo bash packs/sdlc/scripts/setup-check-user.sh "$(id -un)"
+```
+
+It creates the user `magister-check` (no home, no shell, no groups, no sudo), lets your user
+run commands *as that user only*, rejects every IP packet that user sends, and in a Codespace
+removes other users' access to `/workspaces/.codespaces` (it holds the Codespace's tokens).
+
+**Prove it and run the simulated demo behind it** (same outcomes as without it):
+
+```bash
+magister demo sdlc --persona careful --check-user magister-check
+magister demo sdlc --persona rubberstamp --check-user magister-check   # still exit 1, no PR
+```
+
+**Live** (your key, from `magister.models.yaml` or its environment variable, see
+[models](../../docs/models.md); needs `pip install -e ".[live]"`):
+
+```bash
+chmod 600 magister.models.yaml
+magister demo sdlc --live --provider anthropic --check-user magister-check   # budget 0.05 USD
+```
+
+Before loading any key, the demo proves the boundary: a probe started exactly like a check must
+fail to read the engine's environment, a private file and your models file, to write into the
+engine's folders and to open any socket. If one of those succeeds, the demo prints why and exits
+2: no call is made. The run proves it again at its first station and before every check, and
+stores each proof as an `isolation` artifact; `gate_release` shows a one-line summary. The gates
+are the same: `rubberstamp` still cannot open a PR for a failing patch.
+
+Where the firewall rule cannot be installed (a container without `CAP_NET_ADMIN`), the proof
+fails on the network. `--allow-check-network` accepts that risk explicitly and records it in
+every proof; it is never the default.
+
+**Devcontainer / Codespace.** Run the setup from the container's lifecycle, for example
+`"postStartCommand": "sudo bash packs/sdlc/scripts/setup-check-user.sh $(id -un)"` (after the
+packages are installed), and give the container `"runArgs": ["--cap-add=NET_ADMIN"]` so the
+firewall rule can be installed. Whether Codespaces honours that capability was not tested when
+this was written: the proof will say.
+
+What the boundary does not cover: files any user may read (a repository checkout with default
+permissions, so a patch can still read the check file there), world-writable folders like
+`/tmp`, the process list, abstract Unix sockets and the shared kernel. Use a disposable machine.
+
+## What is not guaranteed (default mode)
 **The check is not a sandbox.** The approved code runs as your user with resource limits, a
 closed stdin, its own process group and a stripped environment, but it can still read your files,
 the engine's environment (`/proc/<ppid>/environ`, so API keys) and the network. A passing check
 shows only that the listed inputs produced the expected text; a malicious patch can cheat from
 outside the process (read the expected values from the repository, write a fake PR file) and is
-stopped only by the person at `gate_code`. The pack therefore **refuses live models** until an
-out-of-process sandbox exists. Run it only where running the approved code is acceptable.
+stopped only by the person at `gate_code`. The pack therefore **refuses live models** unless the
+opt-in boundary above is proven. Run it only where running the approved code is acceptable.
