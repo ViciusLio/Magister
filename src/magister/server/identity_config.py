@@ -18,16 +18,30 @@ RESERVED_HEADERS = frozenset(
     {
         "x-csrf-token",
         "x-magister-poll",
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-forwarded-proto",
         "x-real-ip",
+        "x-requested-with",
+        "x-original-url",
+        "x-original-uri",
+        "x-rewrite-url",
+        "x-http-method-override",
     }
 )
+# Of the x-forwarded-* family only these name a person; the others describe the connection.
+FORWARDED_IDENTITY = frozenset(
+    {"x-forwarded-email", "x-forwarded-user", "x-forwarded-preferred-username"}
+)
+MIN_PREFIX = {4: 16, 6: 48}  # narrowest allowed trusted_proxies networks: /16 and /48
+
+
+def header_allowed(name: str) -> bool:
+    """A custom x- header that names a person, not one with another meaning."""
+    if not re.fullmatch(HEADER_NAME, name) or name in RESERVED_HEADERS:
+        return False
+    return not name.startswith("x-forwarded-") or name in FORWARDED_IDENTITY
 
 
 def networks(values: Iterable[str]) -> tuple[Network, ...]:
-    return tuple(ipaddress.ip_network(v.strip(), strict=False) for v in values)
+    return tuple(ipaddress.ip_network(v.strip(), strict=True) for v in values)
 
 
 class IdentityConfig(BaseModel):
@@ -39,8 +53,8 @@ class IdentityConfig(BaseModel):
     # trusted_header only: the header the proxy sets (oauth2-proxy: X-Forwarded-Email with
     # --pass-user-headers, or X-Auth-Request-Email with --set-xauthrequest).
     header: str | None = Field(default=None, max_length=64)
-    # trusted_header only: addresses or networks of the proxy. Default: loopback, and only
-    # when the server itself is bound to loopback.
+    # trusted_header only, and required with it: addresses or networks of the proxy. Never
+    # implied: loopback is not trusted unless listed.
     trusted_proxies: tuple[str, ...] = Field(default=(), max_length=64)
 
     @field_validator("trusted_proxies")
@@ -49,10 +63,16 @@ class IdentityConfig(BaseModel):
         try:
             nets = networks(values)
         except ValueError:
-            raise ValueError("trusted_proxies: addresses or CIDR networks only") from None
+            raise ValueError(
+                "trusted_proxies: addresses or CIDR networks only, with no host bits set "
+                "(10.0.0.0/8, not 10.0.0.5/8)"
+            ) from None
         for net in nets:
-            if net.prefixlen == 0:
-                raise ValueError("trusted_proxies: a network covering every address is refused")
+            if net.prefixlen < MIN_PREFIX[net.version]:
+                raise ValueError(
+                    "trusted_proxies: networks wider than /16 (IPv4) or /48 (IPv6) are refused; "
+                    "list the proxy's own address"
+                )
         return tuple(str(n) for n in nets)
 
     @field_validator("header")
@@ -61,6 +81,6 @@ class IdentityConfig(BaseModel):
         if value is None:
             return None
         name = value.strip().lower()
-        if not re.fullmatch(HEADER_NAME, name) or name in RESERVED_HEADERS:
+        if not header_allowed(name):
             raise ValueError("header must be a custom x- header that the proxy sets")
         return name

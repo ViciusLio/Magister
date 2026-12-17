@@ -12,17 +12,6 @@ stay verifiable.
 
 ## [Unreleased]
 
-### Added
-
-- **Pluggable identity and secrets** (ADR 0021, Proposed). The Control Room asks an
-  `IdentityProvider` who is making a request, and model keys come from a `SecretsProvider`.
-  The defaults are the beta mechanisms (token digests, environment variables), unchanged.
-  New and off by default: `identity: {provider: trusted_header}` for single sign-on through a
-  proxy such as oauth2-proxy (refuses to start on an open address without `trusted_proxies`),
-  and `secrets: {provider: file, dir: ...}` in the models config for secret files written by
-  Kubernetes, Vault Agent or a CSI driver (refused when others can read them, on POSIX). See
-  docs/security/identity-and-secrets.md.
-
 ## [0.1.0b1] - 2026-12-17
 
 First beta, and the first release published to PyPI. Before it, Magister was only available

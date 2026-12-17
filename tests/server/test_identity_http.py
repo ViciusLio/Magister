@@ -34,7 +34,15 @@ def make_client(tmp_path: Path) -> Iterator[MakeClient]:
 
     def make(*, client: tuple[str, int] = PROXY, header_mode: bool = True) -> TestClient:
         extra = (
-            {"identity": {"provider": "trusted_header", "header": HEADER}} if header_mode else {}
+            {
+                "identity": {
+                    "provider": "trusted_header",
+                    "header": HEADER,
+                    "trusted_proxies": ["127.0.0.1"],
+                }
+            }
+            if header_mode
+            else {}
         )
         cfg = ServerConfig.model_validate(config_data(**extra))
         store = SqliteAuditStore(tmp_path / "audit.db")
@@ -134,11 +142,11 @@ def test_a_token_with_a_lone_surrogate_never_reaches_the_provider(make_client: M
         assert res.status_code == 422, res.text
 
 
-def test_app_from_config_refuses_header_mode_on_an_open_bind(tmp_path: Path) -> None:
+def test_app_from_config_refuses_header_mode_without_a_proxy_list(tmp_path: Path) -> None:
     cfg = ServerConfig.model_validate(
         config_data(identity={"provider": "trusted_header", "header": HEADER})
     )
-    for host in ("0.0.0.0", None):
+    for host in ("127.0.0.1", "0.0.0.0", None):  # loopback is never implied
         with pytest.raises(ConfigError, match="trusted_proxies"):
             app_from_config(cfg, db=tmp_path / "a.db", remote=True, bind_host=host)
 
@@ -147,3 +155,55 @@ def test_identity_section_is_off_by_default() -> None:
     assert ServerConfig.model_validate(config_data()).identity == IdentityConfig()
     with pytest.raises(ValueError):
         ServerConfig.model_validate(config_data(identity={"provider": "oidc"}))
+
+
+def test_a_failed_header_claim_ends_the_session(make_client: MakeClient) -> None:
+    # Review finding 1: an unlisted person (or a header sent twice) at the proxy must not be
+    # served as the session's previous owner.
+    for bad in ([(HEADER, "mallory@example.org")], [(HEADER, "marco"), (HEADER, "marco")]):
+        client = make_client()
+        csrf = client.get("/api/v1/session", headers={HEADER: "marco"}).json()["csrf_token"]
+        res = client.get("/api/v1/session", headers=bad)
+        assert res.status_code == 401, res.text
+        res = client.post(
+            "/api/v1/andon",
+            json={"reason": "x", "confirm": True},
+            headers=[*bad, ("X-CSRF-Token", csrf)],
+        )
+        assert res.status_code == 401
+        # The old session is gone, not just skipped: without a header it is not accepted.
+        assert client.get("/api/v1/session").status_code == 401
+
+
+def test_a_cross_site_navigation_cannot_replace_the_session(make_client: MakeClient) -> None:
+    client = make_client()
+    res = client.get("/api/v1/session", headers={HEADER: "vera", "Sec-Fetch-Site": "cross-site"})
+    assert res.status_code == 403 and res.json()["error"]["code"] == "cross_origin"
+    for site in ("same-origin", "none"):
+        res = client.get("/api/v1/session", headers={HEADER: "vera", "Sec-Fetch-Site": site})
+        assert res.status_code == 200, res.text
+
+
+def test_serve_does_not_rewrite_the_peer_in_header_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uvicorn
+    import yaml
+
+    from magister.cli import main as cli
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw, app=app))
+    monkeypatch.setenv("MAGISTER_AUDIT_KEY", "g" * 40)
+    data = config_data(
+        workspace_dir=str(tmp_path / "ws"),
+        public_origin="https://example.org",
+        identity={"provider": "trusted_header", "header": HEADER, "trusted_proxies": ["::1"]},
+    )
+    path = tmp_path / "server.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert cli(["serve", "--config", str(path), "--db", str(tmp_path / "a.db")]) == 0
+    # Remote origin would turn proxy headers on; the trusted-header check needs the real peer.
+    assert seen["proxy_headers"] is False
+    app = seen["app"]
+    app.state.magister.room.store.close()  # type: ignore[attr-defined]

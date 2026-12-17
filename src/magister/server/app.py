@@ -173,7 +173,14 @@ def authenticate(request: Request) -> AuthContext:
     session = state.sessions.get(session_id, touch=not polling)
     # A trusted proxy may name the person (ADR 0021). The token provider never does, so
     # with the default configuration this is always None.
-    ambient = state.identity.authenticate(_credentials(request, None))
+    credentials = _credentials(request, None)
+    ambient = state.identity.authenticate(credentials)
+    if ambient is None and state.identity.asserts_identity(credentials):
+        # A header claim that fails (unlisted person, untrusted address, sent twice) never
+        # falls back to the cookie: whoever had the session is not the one asking now.
+        if session is not None:
+            state.sessions.delete(session_id)
+        raise ApiError(401, "unauthenticated", "not signed in")
     if ambient is not None and (session is None or session.principal != ambient):
         if session is not None:  # someone else signed in at the proxy: drop the old session
             state.sessions.delete(session_id)
@@ -309,6 +316,10 @@ def _api_router() -> APIRouter:
     @api.get("/session", tags=["session"])
     def whoami(ctx: Auth, request: Request, response: Response) -> SessionOut:
         if ctx.via == "header":  # named by the trusted proxy: open a session (and CSRF token)
+            site = request.headers.get("sec-fetch-site")
+            if site is not None and site not in ("same-origin", "none"):
+                # A cross-site navigation must not replace the person's session.
+                raise ApiError(403, "cross_origin", "open the Control Room from its own page")
             return _session_out(_open_session(_state(request), request, response, ctx.principal))
         return _session_out(ctx)
 

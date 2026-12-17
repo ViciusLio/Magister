@@ -27,28 +27,42 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-import re
-from collections.abc import Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from ..principals import Principal, PrincipalKind
-from .config import PrincipalConfig, TokenDirectory, is_loopback
-from .identity_config import (
-    HEADER_NAME,
-    RESERVED_HEADERS,
-    IdentityConfig,
-    Network,
-    networks,
-)
+from .config import PrincipalConfig, TokenDirectory
+from .identity_config import IdentityConfig, Network, header_allowed, networks
 
 log = logging.getLogger("magister.server.identity")
 
 MAX_HEADER_VALUE = 256
-LOOPBACK_NETWORKS: tuple[Network, ...] = (
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-)
+WARN_EVERY_SECONDS = 60.0
+
+
+class _Throttled:
+    """One warning per message per minute: any client can trigger these, so they must not
+    flood the log. The count of repeats goes with the next line."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: dict[str, float] = {}
+        self._skipped: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def warning(self, message: str) -> None:
+        now = self._clock()
+        with self._lock:
+            last = self._last.get(message)
+            if last is not None and now - last < WARN_EVERY_SECONDS:
+                self._skipped[message] = self._skipped.get(message, 0) + 1
+                return
+            self._last[message] = now
+            skipped = self._skipped.pop(message, 0)
+        log.warning("%s (%d more since the last report)", message, skipped)
 
 
 @dataclass(frozen=True)
@@ -75,6 +89,12 @@ class IdentityProvider(Protocol):
         """The principal these credentials prove, or None."""
         ...
 
+    def asserts_identity(self, credentials: Credentials) -> bool:
+        """True when the request itself claims an identity this provider reads (a header, not
+        a token), valid or not. The Control Room then never falls back to a session cookie:
+        a claim that fails ends the session instead of being ignored."""
+        ...
+
 
 class TokenDigestIdentity:
     """Bearer tokens checked against SHA-256 digests in the server config (the default)."""
@@ -98,6 +118,9 @@ class TokenDigestIdentity:
             return self._directory.lookup(token)
         except UnicodeError:  # a lone surrogate sent as a JSON escape cannot be hashed
             return None
+
+    def asserts_identity(self, credentials: Credentials) -> bool:
+        return False  # only tokens, which the caller presents explicitly
 
 
 def _peer_address(peer: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -133,7 +156,7 @@ class TrustedHeaderIdentity:
         tokens: IdentityProvider | None = None,
     ) -> None:
         name = header.strip().lower()
-        if not re.fullmatch(HEADER_NAME, name) or name in RESERVED_HEADERS:
+        if not header_allowed(name):
             raise ValueError("the identity header must be a custom x- header set by the proxy")
         if not trusted_proxies:
             raise ValueError("a trusted-header identity needs at least one trusted proxy")
@@ -142,10 +165,13 @@ class TrustedHeaderIdentity:
             networks([n])[0] if isinstance(n, str) else n for n in trusted_proxies
         )
         self._people = {
-            p.id: p for p in principals if p.kind is PrincipalKind.HUMAN and p.role is not None
+            p.id.casefold(): p
+            for p in principals
+            if p.kind is PrincipalKind.HUMAN and p.role is not None
         }
         self._all = tuple(principals)
         self._tokens = tokens
+        self._warn = _Throttled()
 
     @property
     def name(self) -> str:
@@ -158,29 +184,34 @@ class TrustedHeaderIdentity:
         address = _peer_address(peer)
         return address is not None and any(address in n for n in self._trusted)
 
+    def _values(self, credentials: Credentials) -> tuple[str, ...]:
+        try:
+            values = credentials.headers.get(self._header, ())
+            return tuple(values) if values else ()
+        except Exception:  # a hostile mapping: treated as a claim that fails
+            return ("",)
+
+    def asserts_identity(self, credentials: Credentials) -> bool:
+        return credentials.token is None and bool(self._values(credentials))
+
     def authenticate(self, credentials: Credentials) -> Principal | None:
         if credentials.token is not None:
             return self._tokens.authenticate(credentials) if self._tokens else None
-        try:
-            values = credentials.headers.get(self._header, ())
-        except Exception:  # a hostile mapping: no identity, not an error page
-            return None
+        values = self._values(credentials)
         if not values:
             return None
         if not self._trusted_peer(credentials.peer):
-            log.warning(
-                "identity header from an untrusted address ignored: %.64s", credentials.peer
-            )
+            self._warn.warning("identity header from an untrusted address ignored")
             return None
         if len(values) != 1 or not isinstance(values[0], str):
-            log.warning("identity header sent more than once: request refused")
+            self._warn.warning("identity header sent more than once: request refused")
             return None
         value = values[0].strip()
         if not value or len(value) > MAX_HEADER_VALUE or not value.isprintable():
             return None
         found = self._people.get(value.casefold())
-        if found is None:
-            log.warning("identity header names a person not in the server config")  # no value
+        if found is None:  # never the value: it is personal data
+            self._warn.warning("identity header names a person not in the server config")
         return found
 
 
@@ -191,9 +222,10 @@ class IdentityConfigError(ValueError):
 def build_identity(
     config: IdentityConfig, entries: Sequence[PrincipalConfig], *, bind_host: str | None
 ) -> IdentityProvider:
-    """The provider the config selects. `bind_host`: the address the server listens on
-    (None when not known, which counts as not loopback). The trusted-header provider refuses
-    to start unless the server listens on loopback only or `trusted_proxies` is set."""
+    """The provider the config selects. The trusted-header provider refuses to start without
+    an explicit, non-empty `trusted_proxies`: loopback is never trusted implicitly, since a
+    proxy on the same host turns every remote user into a loopback client. `bind_host` (the
+    address the server listens on, None when not known) is only used in error messages."""
     tokens = TokenDigestIdentity(entries)
     if config.provider == "tokens":
         if config.header is not None or config.trusted_proxies:
@@ -205,13 +237,12 @@ def build_identity(
         raise IdentityConfigError("identity: provider trusted_header needs header: X-...")
     trusted: Sequence[str | Network] = config.trusted_proxies
     if not trusted:
-        if bind_host is None or not is_loopback(bind_host):
-            raise IdentityConfigError(
-                "identity: trusted_header on a non-loopback address needs trusted_proxies "
-                "(the proxy's address): otherwise anyone who can reach the server can claim "
-                "to be anyone"
-            )
-        trusted = LOOPBACK_NETWORKS
+        where = f" (listening on {bind_host})" if bind_host else ""
+        raise IdentityConfigError(
+            f"identity: trusted_header needs trusted_proxies{where}: the proxy's own address, "
+            "for example [127.0.0.1] when it runs on this host. Without it, anyone who can "
+            "reach the server could claim to be anyone"
+        )
     return TrustedHeaderIdentity(
         header=config.header,
         trusted_proxies=trusted,

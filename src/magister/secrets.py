@@ -132,10 +132,9 @@ class FileSecretsProvider:
         if not stat.S_ISDIR(info.st_mode):
             raise SecretsError(f"secrets folder {self._dir} is not a folder")
         if os.name == "posix":
-            self._check_owner(self._dir, info, what="secrets folder")
-            if info.st_mode & 0o002 and not info.st_mode & stat.S_ISVTX:
-                raise SecretsError(f"secrets folder {self._dir} can be written by others")
-        else:
+            self._check_folder(self._dir, info, what="secrets folder")
+        elif str(self._dir) not in _WARNED:
+            _WARNED.add(str(self._dir))
             log.warning(
                 "secrets folder %s: file permissions are not checked on this platform; "
                 "protect it with ACLs so only this account can read it",
@@ -151,6 +150,15 @@ class FileSecretsProvider:
         if info.st_uid not in (os.geteuid(), 0):  # type: ignore[attr-defined,unused-ignore]
             raise SecretsError(f"{what} {path} belongs to another user")
 
+    @classmethod
+    def _check_folder(cls, path: Path, info: os.stat_result, *, what: str) -> None:
+        cls._check_owner(path, info, what=what)
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise SecretsError(
+                f"{what} {path} can be written by group or others (they could replace a "
+                "secret); chmod 700 it"
+            )
+
     def _check_file(self, path: Path, info: os.stat_result) -> None:
         if not stat.S_ISREG(info.st_mode):
             raise SecretsError(f"secret file {path} is not a regular file")
@@ -163,7 +171,12 @@ class FileSecretsProvider:
                 f"(mode {mode:o}); run: chmod 600 {path}"
             )
         self._check_owner(path, info, what="secret file")
-        parent = os.stat(path.resolve().parent)
+        real = path.resolve().parent  # after links: the folder the file really sits in
+        try:
+            parent = os.stat(real)
+        except OSError:
+            raise SecretsError(f"cannot check the folder of secret file {path}") from None
+        self._check_owner(real, parent, what=f"the folder of secret file {path},")
         if parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX:
             raise SecretsError(
                 f"secret file {path} is in a folder group or others can write to "
@@ -181,8 +194,11 @@ class FileSecretsProvider:
             raise SecretsError(f"cannot open secret file {path}: {exc.strerror}") from None
         try:
             self._check_file(path, os.fstat(fd))  # the file actually opened: no race
-            with os.fdopen(fd, "rb", closefd=False) as fh:
-                data = fh.read(MAX_SECRET_BYTES + 1)
+            try:
+                with os.fdopen(fd, "rb", closefd=False) as fh:
+                    data = fh.read(MAX_SECRET_BYTES + 1)
+            except OSError as exc:
+                raise SecretsError(f"cannot read secret file {path}: {exc.strerror}") from None
         finally:
             os.close(fd)
         if len(data) > MAX_SECRET_BYTES:
@@ -194,6 +210,7 @@ class FileSecretsProvider:
 
 
 SECRETS_PROVIDERS = ("env", "file")
+_WARNED: set[str] = set()  # folders already warned about (Windows), once per process
 
 
 def build_secrets_provider(

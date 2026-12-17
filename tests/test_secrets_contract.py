@@ -198,7 +198,7 @@ def test_file_provider_refuses_a_folder_others_can_write(tmp_path: Path) -> None
     folder = tmp_path / "open"
     folder.mkdir()
     folder.chmod(0o777)
-    with pytest.raises(SecretsError, match="written by others"):
+    with pytest.raises(SecretsError, match="written by group or others"):
         FileSecretsProvider(folder)
     folder.chmod(0o1777)  # sticky, like /tmp: others cannot swap our files
     assert FileSecretsProvider(folder).get("NONE") is None

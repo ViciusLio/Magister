@@ -69,6 +69,7 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 # identity:                          # default: provider: tokens (the digests above)
 #   provider: trusted_header         # SSO through a proxy: docs/security/identity-and-secrets.md
 #   header: X-Forwarded-Email
+#   trusted_proxies: [127.0.0.1]     # required: the proxy's own address
 ```
 
 Quote the digests: YAML would read a digest made only of digits as a number.

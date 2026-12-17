@@ -33,6 +33,7 @@ class IdentityProvider(Protocol):
     name: str
     def principals(self) -> Sequence[Principal]: ...       # the engine's directory
     def authenticate(self, credentials: Credentials) -> Principal | None: ...
+    def asserts_identity(self, credentials: Credentials) -> bool: ...  # a header claim, valid or not
 
 @dataclass(frozen=True)
 class Credentials:
@@ -44,7 +45,8 @@ class Credentials:
 The contract (tested against every implementation): the answer is a principal from
 `principals()` or None; nothing a client sends makes it raise; no credentials and unknown
 credentials give None; the same credentials give the same answer; no token and no header
-value is ever logged. Authorisation does not move: the principal's role is still checked by
+value is ever logged; `asserts_identity` is True whenever the request itself (not a token)
+proved someone, and False whenever a token is presented. Authorisation does not move: the principal's role is still checked by
 the engine (ADR 0006).
 
 The Control Room builds `Credentials` from the request and asks the configured provider, both
@@ -62,12 +64,16 @@ Implementations:
 - **`TrustedHeaderIdentity`** (`provider: trusted_header`, off by default): a reverse proxy
   that has already signed the person in (oauth2-proxy in front of an OIDC provider is the
   usual set-up) names them in a header such as `X-Forwarded-Email`. Rules:
-  - The header is believed only when the connection comes from `trusted_proxies`. Without
-    that list, the server refuses to start unless it listens on loopback only, and then trusts
-    loopback only. A list covering every address (`0.0.0.0/0`, `::/0`) is refused.
-  - The header must be a custom `X-` header, not one with another meaning (`Authorization`,
-    `Cookie`, `X-Forwarded-For`, `X-CSRF-Token`, ...). It must arrive exactly once, with at
-    most 256 printable characters.
+  - The header is believed only when the connection comes from `trusted_proxies`, which is
+    **required**: the server refuses to start without it, even when it listens on loopback.
+    Loopback is never trusted implicitly, because a proxy on the same host makes every remote
+    user a loopback client. Entries are addresses or networks written without host bits
+    (`10.0.0.5/8` is a typo and refused), no wider than /16 (IPv4) or /48 (IPv6).
+  - The header must be a custom `X-` header that names a person, not one with another meaning
+    (`Authorization`, `Cookie`, `X-CSRF-Token`, `X-Requested-With`, `X-Original-URL`, and of
+    the `X-Forwarded-*` family everything except `-Email`, `-User` and
+    `-Preferred-Username`). It must arrive exactly once, with at most 256 printable
+    characters.
   - The value must be the id (ignoring case) of a **human with a role** in the server config's
     `principals`. A person the proxy admits but the config does not list gets nothing: the
     config stays the list of who may act and with which role. Agents and systems cannot be
@@ -77,16 +83,28 @@ Implementations:
   - In the browser, `GET /api/v1/session` with the header opens a normal Magister session
     (HTTP-only cookie and CSRF token), so the page works unchanged and every state-changing
     request still needs the CSRF token. Read-only requests are accepted on the header alone.
-    A request whose header names someone else than the session's principal ends that
+    A session is opened this way only for a same-origin request (`Sec-Fetch-Site`
+    `same-origin` or `none`, or absent), so a cross-site link cannot replace the person's
     session.
+  - A request whose header names someone else than the session's principal ends that
+    session. So does a header claim that fails (an unlisted person, a header sent twice, an
+    untrusted address): it gets 401 and never falls back to the session cookie.
   - With this provider, `magister serve` does not turn on uvicorn's proxy-header rewriting:
     the provider must see the proxy's own address, not the one the proxy forwards.
+    `magister serve` is the only supported launcher in this mode: started another way (uvicorn
+    defaults to proxy headers on; with `FORWARDED_ALLOW_IPS=*` any client can claim the
+    proxy's address in `X-Forwarded-For`), the peer check can be fooled.
+  - Warnings that any client can trigger (untrusted address, header sent twice, unlisted
+    person) are logged at most once a minute each, with a count, and never with the value.
+  - It must not be combined with the loopback demo mode of ADR 0020 (PR #28, `--demo`, which
+    shows tokens to signed-in loopback clients): a proxy on the same host makes every remote
+    user a loopback client. The refusal is added when that mode lands (both sides check).
 
 **Threat: header spoofing.** Anything that can open a connection to the server without
 passing through the proxy can send the header and be anyone listed in the config. The
-mitigations above (peer allowlist, loopback default, refusal to start on an open bind without
-an allowlist, single header, listed humans only) narrow who can do that to the proxy and to
-processes on the proxy's own address; they do not remove it. On a shared host every local
+mitigations above (a required peer allowlist, single header, listed humans only, failed
+claims ending the session) narrow who can do that to the proxy and to processes on the
+proxy's own address; they do not remove it. On a shared host every local
 user can reach a loopback port: run the server and the proxy on a host (or in a pod) where no
 untrusted local process runs. The proxy must overwrite the header on every request, never pass
 a client's own copy through. See [identity and secrets](../security/identity-and-secrets.md).
@@ -117,12 +135,14 @@ Implementations:
   layout Docker and Kubernetes secrets, Vault Agent templates and secret-manager CSI drivers
   write. On POSIX a file is refused when others have any access to it or its group can write
   it (so `600`, `400`, `640` and `440` are accepted), when it belongs to someone other than
-  the current user or root, or when its folder can be written by group or others without the
-  sticky bit; the folder itself is checked when the provider is built. Links are followed (as
+  the current user or root, or when the folder it really sits in (after links) belongs to
+  someone else or can be written by group or others without the sticky bit; the configured
+  folder is checked the same way when the provider is built. Folders above those are not
+  checked: they must not be writable by others either (documented). Links are followed (as
   Kubernetes mounts use them) and the file actually opened is the one checked. Files are capped
   at 64 KiB and must be UTF-8. **On Windows** mode bits do not describe access (NTFS ACLs do),
-  so no permission check is made; a warning says so once, and the docs say to protect the
-  folder with ACLs.
+  so no permission check is made; a warning says so once per folder and process, and the docs
+  say to protect the folder with ACLs.
 
 ### 3. Selection by configuration, current behaviour by default
 
@@ -188,5 +208,34 @@ Implementations:
 
 ## Review
 
-Second-model review: pending (AGENTS.md requires one for security changes). The PR asks for
-it; findings and fixes will be recorded here.
+Second-model review (2026-12-17, a different model than the author, read-only, with probes).
+Findings and what was done:
+
+1. Medium: a header claim that failed (unlisted person, sent twice) fell back to the existing
+   session cookie, so the previous person stayed signed in. Fixed: `asserts_identity` in the
+   Protocol; a failed claim ends the session with a 401. Regression tests in
+   `tests/server/test_identity_http.py` and the contract suite.
+2. Medium (docs): the Kubernetes recipe was wrong (`runAsUser` does not change the owner of
+   secret files). Fixed: `fsGroup` with `defaultMode: 0440`; Swarm and Compose caveats added.
+3. Low: `trusted_proxies` accepted `10.0.0.5/8` as `10.0.0.0/8` and halves of the address
+   space. Fixed: host bits refused, networks no wider than /16 and /48.
+4. Low: the peer check holds only under `magister serve`. Documented as the only supported
+   launcher in this mode; the CLI switch is now tested.
+5. Low: connection headers (`X-Forwarded-Port`, `X-Requested-With`, ...) were accepted as the
+   identity header. Fixed: refused.
+6. Low: a cross-site navigation to `/api/v1/session` could replace a person's session.
+   Fixed: a session is opened from the header only for same-origin requests.
+7. Low: the file provider did not check the owner of the folder a linked file really sits in,
+   and checked the configured folder for other-write only. Fixed (owner and 0o022); ancestors
+   are documented as the operator's job.
+8. Low (docs): oauth2-proxy caveats (skip-auth routes, `--pass-authorization-header`,
+   unverified or mutable e-mail claims). Added to the guide.
+9. Nits: client-triggerable warnings throttled; the Windows warning once per folder; read
+   errors wrapped in `SecretsError`.
+
+Also from the project supervisor: `trusted_proxies` is now required (no implicit loopback
+trust), and ids with capitals in the config match headers in any case (tested with "Anna").
+
+The review's claims about Kubernetes and oauth2-proxy come from the reviewer's knowledge and
+were not checked on a cluster or a running proxy; the POSIX permission tests run in CI on
+Linux only (this PC is Windows).

@@ -140,6 +140,16 @@ def test_never_logs_credentials(harness: Harness, caplog: pytest.LogCaptureFixtu
         assert f"'{who}'" not in caplog.text and f" {who}" not in caplog.text
 
 
+def test_asserts_identity_is_consistent_with_authenticate(harness: Harness) -> None:
+    for creds in [*JUNK, *(harness.valid(w) for w in PEOPLE)]:
+        found = harness.provider.authenticate(creds)
+        claimed = harness.provider.asserts_identity(creds)
+        if creds.token is not None:
+            assert not claimed  # a token is presented, never asserted by the request itself
+        elif found is not None:
+            assert claimed  # an identity read from the request is a claim
+
+
 def test_a_hostile_headers_mapping_is_no_identity(harness: Harness) -> None:
     class Hostile(dict[str, tuple[str, ...]]):
         def get(self, *_: Any, **__: Any) -> Any:
@@ -270,21 +280,47 @@ def test_config_refuses_a_proxy_list_covering_everyone() -> None:
         IdentityConfig(provider="trusted_header", header=HEADER, trusted_proxies=("nope",))
 
 
-def test_build_refuses_a_non_loopback_bind_without_a_proxy_list() -> None:
+def test_build_refuses_without_an_explicit_proxy_list_even_on_loopback() -> None:
+    # A proxy on the same host makes every remote user a loopback client: loopback is never
+    # trusted unless listed.
     config = IdentityConfig(provider="trusted_header", header=HEADER)
-    for host in ("0.0.0.0", "192.168.1.5", "::", None):
+    for host in ("127.0.0.1", "::1", "localhost", "0.0.0.0", "192.168.1.5", "::", None):
         with pytest.raises(IdentityConfigError, match="trusted_proxies"):
             build_identity(config, ENTRIES, bind_host=host)
 
 
-def test_build_on_loopback_trusts_only_loopback() -> None:
-    config = IdentityConfig(provider="trusted_header", header=HEADER)
+def test_build_with_loopback_listed_trusts_only_loopback() -> None:
+    config = IdentityConfig(
+        provider="trusted_header", header=HEADER, trusted_proxies=("127.0.0.1", "::1")
+    )
     provider = build_identity(config, ENTRIES, bind_host="127.0.0.1")
     assert provider.name == "trusted_header"
     ok = provider.authenticate(Credentials(headers={HEADER: ("anna",)}, peer="::1"))
     assert ok is not None and ok.id == "anna"
     far = provider.authenticate(Credentials(headers={HEADER: ("anna",)}, peer="10.0.0.1"))
     assert far is None
+
+
+def test_config_ids_with_capitals_match_headers_in_any_case() -> None:
+    entries = (
+        PrincipalConfig(id="Anna", role="architect", token_sha256=hash_token(TOKENS["anna"])),
+        PrincipalConfig(id="Vera.Rossi@Example.org", role="validator", token_sha256="0" * 64),
+    )
+    config = IdentityConfig(provider="trusted_header", header=HEADER, trusted_proxies=(PROXY,))
+    provider = build_identity(config, entries, bind_host="127.0.0.1")
+    for sent, expected in [
+        ("Anna", "anna"),
+        ("anna", "anna"),
+        ("ANNA", "anna"),
+        ("vera.rossi@example.org", "vera.rossi@example.org"),
+        ("VERA.ROSSI@EXAMPLE.ORG", "vera.rossi@example.org"),
+    ]:
+        found = provider.authenticate(Credentials(headers={HEADER: (sent,)}, peer=PROXY))
+        assert found is not None and found.id == expected, sent
+    direct = TrustedHeaderIdentity(
+        header=HEADER, trusted_proxies=[PROXY], principals=[Principal.human("Anna", None)]
+    )
+    assert direct.authenticate(Credentials(headers={HEADER: ("anna",)}, peer=PROXY)) is None
 
 
 def test_build_with_a_proxy_list_allows_a_remote_bind() -> None:
@@ -305,3 +341,55 @@ def test_build_refuses_header_settings_with_tokens() -> None:
         )
     with pytest.raises(IdentityConfigError, match="header"):
         build_identity(IdentityConfig(provider="trusted_header"), ENTRIES, bind_host="::1")
+
+
+def test_a_failed_header_is_still_a_claim() -> None:
+    provider = _header_provider()
+    for creds in (
+        Credentials(headers={HEADER: ("mallory",)}, peer=PROXY),
+        Credentials(headers={HEADER: ("anna", "anna")}, peer=PROXY),
+        Credentials(headers={HEADER: ("anna",)}, peer="10.0.0.7"),
+    ):
+        assert provider.authenticate(creds) is None and provider.asserts_identity(creds)
+    assert not provider.asserts_identity(Credentials(peer=PROXY))
+    assert not TokenDigestIdentity(ENTRIES).asserts_identity(
+        Credentials(headers={HEADER: ("anna",)}, peer=PROXY)
+    )
+
+
+@pytest.mark.parametrize("value", ["10.0.0.5/8", "0.0.0.0/1", "10.0.0.0/15", "fd00::/47"])
+def test_config_refuses_typos_and_wide_proxy_networks(value: str) -> None:
+    with pytest.raises(ValueError, match="trusted_proxies"):
+        IdentityConfig(provider="trusted_header", header=HEADER, trusted_proxies=(value,))
+
+
+def test_config_accepts_narrow_proxy_networks() -> None:
+    config = IdentityConfig(
+        provider="trusted_header",
+        header=HEADER,
+        trusted_proxies=("10.244.0.0/16", "10.0.0.5", "fd00:1::/48", "::1"),
+    )
+    assert config.trusted_proxies == ("10.244.0.0/16", "10.0.0.5/32", "fd00:1::/48", "::1/128")
+
+
+@pytest.mark.parametrize(
+    "header", ["x-forwarded-port", "x-forwarded-prefix", "x-requested-with", "x-original-url"]
+)
+def test_connection_headers_cannot_carry_identity(header: str) -> None:
+    with pytest.raises(ValueError):
+        IdentityConfig(provider="trusted_header", header=header)
+
+
+@pytest.mark.parametrize(
+    "header", ["x-forwarded-email", "x-forwarded-user", "x-auth-request-email", "x-remote-user"]
+)
+def test_identity_headers_are_accepted(header: str) -> None:
+    assert IdentityConfig(provider="trusted_header", header=header).header == header
+
+
+def test_warnings_any_client_can_trigger_are_throttled(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING)
+    provider = _header_provider()
+    for _ in range(50):
+        provider.authenticate(Credentials(headers={HEADER: ("x",)}, peer="10.0.0.7"))
+    assert caplog.text.count("untrusted address") == 1

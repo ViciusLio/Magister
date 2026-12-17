@@ -36,32 +36,46 @@ browser ──HTTPS──> TLS proxy ──> oauth2-proxy ──(X-Forwarded-Ema
    identity:
      provider: trusted_header
      header: X-Forwarded-Email
-     # trusted_proxies: [10.0.0.5]   # needed only if magister serve is not on loopback
+     trusted_proxies: [127.0.0.1]   # required: the proxy's own address, never implied
    ```
 
 2. Run oauth2-proxy on the same host, forwarding to `http://127.0.0.1:8000`, with
    `--pass-user-headers=true` (it sets `X-Forwarded-Email` and `X-Forwarded-User`, replacing
    anything the browser sent) and `--email-domain` or an allowed-groups setting for who may
    pass. With `--set-xauthrequest` behind nginx `auth_request`, use `X-Auth-Request-Email`
-   and make nginx set it with `proxy_set_header` (which replaces a client's copy).
-3. Start the Control Room on loopback: `magister serve --config server.yaml` (default
-   `127.0.0.1:8000`). With `--allow-remote` on another address, `trusted_proxies` is
-   required and must list only the proxy's address.
+   and make nginx set it with `proxy_set_header` (which replaces a client's copy). Caveats:
+   - routes oauth2-proxy lets through without sign-in (`--skip-auth-route`) pass the
+     client's own headers unless `--skip-auth-strip-headers` is on: check that it is on
+     for your version, or have no such routes in front of the Control Room;
+   - do not use `--pass-authorization-header`: every request would carry a Bearer ID token,
+     which the Control Room checks as one of its own tokens and refuses (401 for everyone);
+   - prefer an identity the provider verifies and nobody can edit: some providers let users
+     change their e-mail or do not verify it. Use `X-Forwarded-User` (the subject) as the id
+     in that case, or require verified e-mail at the proxy.
+3. Start the Control Room with `magister serve --config server.yaml` (default
+   `127.0.0.1:8000`). This is the only supported launcher in this mode: it keeps uvicorn
+   from rewriting the client address from `X-Forwarded-For`. Started another way (uvicorn
+   turns proxy headers on by default, and `FORWARDED_ALLOW_IPS=*` is common in containers)
+   any client could claim the proxy's address. With `--allow-remote` on another address,
+   `trusted_proxies` must list only the proxy's address.
 4. Open the public URL: the proxy signs you in, the page calls `GET /api/v1/session`, which
    opens a normal Magister session (HTTP-only cookie and CSRF token). To sign out, also sign
    out at the proxy (`/oauth2/sign_out`), or the next page load signs you in again.
 
 What the server checks, whatever the proxy does:
 
-- the header is believed only from `trusted_proxies` (loopback by default, and then only when
-  the server itself listens on loopback); it refuses to start on an open address without the
-  list, and refuses a list covering every address;
+- the header is believed only from `trusted_proxies`, which is required (loopback is never
+  trusted unless listed: a proxy on the same host makes every remote user a loopback
+  client); entries must be written without host bits and be no wider than /16 or /48;
 - the header must be sent exactly once, at most 256 printable characters, and name a **human
   with a role** in `principals` (ignoring case). Someone the proxy admits but the config does
   not list gets 401; agents and systems cannot be named by a header;
 - a bearer token, if present, decides alone (scripts and agents keep using tokens);
-- every state-changing request still needs the session's CSRF token; a header naming someone
-  else than the session's owner ends that session.
+- every state-changing request still needs the session's CSRF token; a session is opened
+  from the header only for a same-origin request;
+- a header naming someone else than the session's owner ends that session, and so does a
+  header that fails (unlisted person, sent twice, untrusted address): 401, no fallback to the
+  cookie.
 
 ### The threat: header spoofing
 
@@ -76,8 +90,11 @@ address; they cannot tell the proxy from another process on that address. So:
 - configure the proxy to **set** the header on every request, never to pass a client's copy
   through; test it by sending the header yourself through the public URL and checking that
   you are not that person;
-- the server logs a warning (without the value) when the header comes from an untrusted
-  address, is sent twice, or names someone not in the config: watch for it.
+- the server logs a warning (without the value, at most once a minute each) when the header
+  comes from an untrusted address, is sent twice, or names someone not in the config: watch
+  for it;
+- do not combine this mode with the loopback demo mode (`--demo`), which shows tokens to
+  signed-in loopback clients.
 
 In this mode `magister serve` does not apply uvicorn's `X-Forwarded-For` rewriting (the check
 needs the proxy's own address), so the auth-failure limiter counts failures per proxy address.
@@ -100,16 +117,21 @@ providers:
 
 **File bridge.** Any secret manager that can write files works:
 
-- Kubernetes secrets mounted as a volume (`defaultMode: 0400`, and `runAsUser` so the files
-  belong to the server's user; the default `0644` is refused);
+- Kubernetes secrets mounted as a volume: the files belong to root whatever `runAsUser` says,
+  so set the pod's `fsGroup` and `defaultMode: 0440` (group-readable, accepted); the default
+  `0644` is refused, and `0400` cannot be read by a non-root server (it fails closed);
 - Vault Agent with a template per key into a `0700` folder (`perms = "0600"`);
 - the Secrets Store CSI driver (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager);
-- Docker / Compose secrets (`/run/secrets`).
+- Docker secrets (`/run/secrets`): Swarm mounts them `0444` by default, which is refused (set
+  `mode: 0400` and the server's `uid`); Compose file secrets keep the host file's owner and
+  mode, so the host file must belong to the server's user and be `600`.
 
 On POSIX a secret file is refused when others have any access to it or its group can write to
 it (`600`, `400`, `640` and `440` are accepted), when it belongs to someone other than you or
-root, or when its folder can be written by group or others without the sticky bit. Links are
-followed (Kubernetes uses them) and the file actually opened is the one checked. Files are at
+root, or when the folder it really sits in (after links) belongs to someone else or can be
+written by group or others without the sticky bit. Links are followed (Kubernetes uses them)
+and the file actually opened is the one checked. Folders above that one are not checked:
+keep them unwritable by others too. Files are at
 most 64 KiB of UTF-8; surrounding whitespace is stripped.
 
 **On Windows** these checks are not made: mode bits do not describe who can read a file there
