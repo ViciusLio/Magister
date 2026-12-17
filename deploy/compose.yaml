@@ -1,0 +1,126 @@
+# Magister demo stack: the Control Room, an OpenTelemetry Collector and Jaeger (docs/demo.md).
+#
+#   docker compose -f deploy/compose.yaml up --build -d
+#   docker compose -f deploy/compose.yaml exec controlroom magister-demo tokens
+#   open http://127.0.0.1:8000  (Control Room)   http://127.0.0.1:16686  (Jaeger)
+#
+# Command-line demos run in the same image:
+#   docker compose -f deploy/compose.yaml run --rm cli demo data --out /data/demos/careful
+#   docker compose -f deploy/compose.yaml run --rm cli demo sdlc --workdir /data/demos/sdlc-1
+#
+# Every port is published on 127.0.0.1 only. Optional settings: copy .env.example to .env
+# (git-ignored). Model keys are never read from a file here: export them in your shell.
+
+name: magister-demo
+
+x-image: &image
+  image: magister-demo:local
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: none
+  OTEL_METRIC_EXPORT_INTERVAL: "10000"
+
+services:
+  controlroom:
+    <<: [*image, *hardening]
+    # Prepares the config in the volume (tokens, audit key, live opt-in), then runs
+    # `magister serve` bound to 127.0.0.1:8000 inside the container (deploy/magister_demo.py).
+    entrypoint: ["python", "/usr/local/bin/magister-demo", "serve"]
+    command: []
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: magister-control-room
+      # Optional fixed tokens from .env; empty = generated at the first start.
+      MAGISTER_DEMO_TOKEN_ANNA: ${MAGISTER_DEMO_TOKEN_ANNA:-}
+      MAGISTER_DEMO_TOKEN_VERA: ${MAGISTER_DEMO_TOKEN_VERA:-}
+      MAGISTER_DEMO_TOKEN_HUGO: ${MAGISTER_DEMO_TOKEN_HUGO:-}
+      MAGISTER_DEMO_TOKEN_MARCO: ${MAGISTER_DEMO_TOKEN_MARCO:-}
+      # Live model opt-in (ADR 0010). Empty = off: only simulated lines are hosted.
+      MAGISTER_DEMO_LIVE_PROVIDER: ${MAGISTER_DEMO_LIVE_PROVIDER:-}
+      MAGISTER_DEMO_LIVE_MODEL: ${MAGISTER_DEMO_LIVE_MODEL:-}
+      MAGISTER_DEMO_LIVE_BUDGET_USD: ${MAGISTER_DEMO_LIVE_BUDGET_USD:-0.50}
+      MAGISTER_DEMO_PROVIDER_CAP_USD: ${MAGISTER_DEMO_PROVIDER_CAP_USD:-1.00}
+      # Provider keys pass through from your shell only when set there (docs/models.md).
+      OPENAI_API_KEY:
+      ANTHROPIC_API_KEY:
+      GEMINI_API_KEY:
+      GROQ_API_KEY:
+      OPENROUTER_API_KEY:
+      MISTRAL_API_KEY:
+      CLOUDFLARE_API_KEY:
+      CLOUDFLARE_ACCOUNT_ID:
+      NVIDIA_API_KEY:
+      CO_API_KEY:
+      SAMBANOVA_API_KEY:
+    volumes:
+      - magister-data:/data # audit database, spend ledger, tokens, audit key, demo output
+    ports:
+      # Published on the host's loopback only. The server inside binds 127.0.0.1 (it refuses
+      # any other address without a TLS proxy); controlroom-port forwards 8080 to it.
+      - "127.0.0.1:${MAGISTER_PORT:-8000}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    depends_on: [otel-collector]
+
+  controlroom-port:
+    <<: [*image, *hardening]
+    # Shares the Control Room's network namespace: forwards the published port 8080 to the
+    # server on 127.0.0.1:8000. The page must be opened as http://127.0.0.1 or localhost: the
+    # server answers 400 to any other Host, and the browser hashes only in a secure context.
+    network_mode: service:controlroom
+    entrypoint: ["socat", "TCP-LISTEN:8080,fork,reuseaddr", "TCP:127.0.0.1:8000"]
+    command: []
+    depends_on:
+      controlroom:
+        condition: service_healthy
+
+  cli:
+    <<: [*image, *hardening]
+    # Command-line demos and audit checks; started only by `docker compose run --rm cli ...`.
+    # It gets no model key: the SDLC checks run approved code that can read its environment.
+    profiles: [cli]
+    entrypoint: ["opentelemetry-instrument", "magister"]
+    command: ["demo"]
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: magister-cli
+    volumes:
+      - magister-data:/data
+    depends_on: [otel-collector]
+
+  otel-collector:
+    # otel/opentelemetry-collector-contrib:0.167.0 (contrib: it has the Prometheus exporter)
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318" # OTLP/HTTP, for magister run on the host
+      - "127.0.0.1:${METRICS_PORT:-8889}:8889" # Prometheus text: /metrics
+    depends_on: [jaeger]
+
+  jaeger:
+    # jaegertracing/jaeger:2.23.0 all-in-one, in-memory storage (traces are lost on restart)
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    ports:
+      - "127.0.0.1:${JAEGER_PORT:-16686}:16686" # UI
+
+volumes:
+  magister-data:
