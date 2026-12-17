@@ -107,12 +107,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--anchors", required=True, help="anchor: an existing directory, else a JSON Lines file"
     )
     anchor.add_argument("--run", help="run id (default: every run in the database)")
+    anchor.add_argument("--key-file", help="HMAC key the chain must verify with before anchoring")
     anchor.add_argument(
         "--signing-key",
         help="Ed25519 private key file (PEM or hex seed); omit for unsigned checkpoints",
     )
     keygen = audit.add_parser("keygen", help="create an Ed25519 key pair for checkpoints")
-    keygen.add_argument("--private", required=True, help="new private key file (PEM, mode 600)")
+    keygen.add_argument(
+        "--private", required=True, help="new private key file (PEM; mode 600 on POSIX)"
+    )
     keygen.add_argument("--public", required=True, help="new public key file (PEM)")
     _add_costs_parser(sub)
     args = parser.parse_args(argv)
@@ -173,6 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     key=key,
                     expect_head=args.expect_head,
                     require_sealed=args.require_sealed,
+                    run_id=run_id,
                 )
                 head, anchoring = report.head, f"  {report.label()}"
             provenance = run_provenance(records).label()  # ADR 0008
@@ -223,15 +227,28 @@ def _audit_anchor(args: argparse.Namespace) -> int:
         except (SigningUnavailable, AnchorError, OSError) as exc:
             print(f"--signing-key: {exc}", file=sys.stderr)
             return 1
-    store = AnchoredAuditStore(
-        SqliteAuditStore(args.db), open_anchor_sink(args.anchors), signer=signer
-    )
+    key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+    sink = open_anchor_sink(args.anchors)
+    store = AnchoredAuditStore(SqliteAuditStore(args.db), sink, signer=signer)
     run_ids = [args.run] if args.run else store.run_ids()
     status = 0 if run_ids else 1
     for run_id in run_ids:
         try:
             records = store.records(run_id)
-            verify_records(records)  # never anchor a chain that does not verify
+            if records and records[0].run_id != run_id:
+                raise AuditIntegrityError(
+                    f"the records stored as run {run_id} belong to another run"
+                )
+            # Never anchor a chain that does not verify, nor one its earlier checkpoints disown.
+            verify_records(records, key=key)
+            earlier = sink.checkpoints(run_id)
+            if earlier:
+                tail = verify_with_anchors(
+                    records, earlier, key=key, run_id=run_id, allow_unanchored_seal=True
+                )
+                if tail.unanchored_tail == 0:
+                    print(f"ANCHORED  {run_id}  already, seq {tail.anchored_seq}")
+                    continue
             cp = store.checkpoint_now(run_id)
             print(f"ANCHORED  {run_id}  seq {cp.seq}  head {cp.head[:16]}  {cp.alg}")
         except Exception as exc:
@@ -253,14 +270,21 @@ def _audit_keygen(args: argparse.Namespace) -> int:
         if Path(path).exists():
             print(f"refusing to overwrite {path}", file=sys.stderr)
             return 1
+    written: list[str] = []
     try:
-        with open(args.private, "xb") as fh:
-            os.chmod(args.private, 0o600)
-            fh.write(signer.private_key_pem())
-        with open(args.public, "xb") as fh:
-            fh.write(signer.public_key_pem())
-    except FileExistsError as exc:
-        print(f"refusing to overwrite {exc.filename}", file=sys.stderr)
+        for path, data, mode in (
+            (args.private, signer.private_key_pem(), 0o600),
+            (args.public, signer.public_key_pem(), 0o644),
+        ):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            fd = os.open(path, flags, mode)
+            written.append(path)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+    except OSError as exc:
+        for path in written:  # never leave half a key pair, least of all a lone private key
+            Path(path).unlink(missing_ok=True)
+        print(f"cannot write the key pair: {exc.strerror or type(exc).__name__}", file=sys.stderr)
         return 1
     print(f"key id {signer.key_id}: keep {args.private} secret, publish {args.public}")
     return 0

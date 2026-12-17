@@ -36,7 +36,8 @@ magister audit verify --db audit.db --anchors anchors --public-key audit-signing
 ```
 
 `audit anchor` publishes the current head of every run (or `--run <id>`); it refuses a chain
-that does not verify. Anchoring an existing chain proves its head from that moment on, not
+that does not verify (with `--key-file`, also its HMAC) or that disagrees with the run's
+earlier checkpoints, and skips a run whose head is already anchored. Anchoring an existing chain proves its head from that moment on, not
 before. An existing directory is a directory anchor; any other path is a JSON Lines file.
 
 ## Anchoring every run automatically
@@ -55,11 +56,12 @@ store = AnchoredAuditStore(
 engine = Engine(handlers, llm=llm, audit_store=store)
 ```
 
-A checkpoint is published when a run ends (always) and every `every` records. If the anchor is
-unavailable the run goes on: the failure is logged, counted in the metric
-`magister.audit.checkpoints` (`outcome=failed`) and retried with the run's next record. A run
-whose final checkpoint was never published fails `verify --anchors --require-sealed` until you
-run `magister audit anchor` for it.
+A checkpoint is published when a run ends (always, up to `seal_attempts` tries) and every
+`every` records. If the anchor is unavailable the run goes on: the failure is logged, counted in
+the metric `magister.audit.checkpoints` (`outcome=failed`) and retried with the run's next
+record. A sealed run whose final checkpoint was never published fails `verify --anchors` until
+you run `magister audit anchor` for it. A live run with no checkpoint yet fails too: verify live
+databases against anchors only with `every` set, or after runs end.
 
 The Control Room and the demos do not anchor yet (follow-up work).
 
@@ -70,22 +72,24 @@ run it fails when:
 
 | Message | Meaning |
 |---|---|
+| `the records stored as run X belong to another run` | another run's rows were copied under this id |
 | `no anchored checkpoint for this run` | nothing was anchored for it |
 | `record N differs from its anchored head (chain rewritten)` | the chain was rebuilt |
 | `seq N was anchored but the chain ends at seq M (truncated)` | records were cut off |
 | `anchored but missing from the database` | a whole run was deleted (only without `--run`) |
 | `checkpoint at seq N is not signed` / `... signed by key K, not a given key` / `... has no valid signature` | with `--public-key`: unsigned, unknown key or forged signature |
-| `the end of the run is not anchored` | with `--require-sealed`: records after the last checkpoint |
+| `the run is sealed but its end is not anchored` | the seal was never anchored: run `audit anchor` |
 | `FAIL  anchors  ...` | the anchor holds something that is not a checkpoint: nothing is trusted |
 
 An `OK` line ends with, for example, `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
 and, when some records come after the last checkpoint, how many: cutting those off would not be
-detected. `--anchors` and `--public-key` can be repeated (several anchors, rotated keys).
+detected. Without `--public-key` it says `signatures not checked`. `--anchors` and `--public-key` can be repeated (several anchors, rotated keys).
 
 ## Keys
 
 - Private key: PKCS#8 PEM, or the 32-byte seed as 64 hex characters. Keep it in a secrets
-  manager; the signer never prints or pickles it.
+  manager; the signer never prints or pickles it. `keygen` creates it with mode 600 on POSIX; on
+  Windows restrict the file's ACL yourself.
 - Public key: PEM, or 64 hex characters. Its **key id** is the first 16 hex characters of the
   SHA-256 of the raw key, printed by `keygen` and written in every checkpoint.
 - **Rotation**: create a new pair, switch the signer, keep the old public key for verification
@@ -97,8 +101,8 @@ detected. `--anchors` and `--public-key` can be repeated (several anchors, rotat
 
 | Anchor | Use | What makes it immutable |
 |---|---|---|
-| `FileAnchorSink` (a `.jsonl` file) | beta | only where it lives: another host or user, `chattr +a`, a write-once volume. On the same disk as the database, with the same permissions, it adds nothing against that writer |
-| `DirectoryAnchorSink` (a directory) | conformance, tests, a WORM mount | each checkpoint is a new read-only file, never overwritten: `run-<id>/<seq>-<head>-<content hash>.json` |
+| `FileAnchorSink` (a `.jsonl` file) | beta | only where it lives: another host or user, `chattr +a`, a write-once volume. On the same disk as the database, with the same permissions, it adds nothing against that writer. A torn last line (a crash mid-write) makes reading fail: move the file aside, keep it as evidence, start a new one, and pass both to `--anchors` once the torn line has been examined |
+| `DirectoryAnchorSink` (a directory) | conformance, tests, a WORM mount | each checkpoint is a new read-only file, written to a temporary name and linked under its final name, never overwritten: `run-<id>/<seq>-<head>-<content hash>.json`. Create the directory first: a path that is not an existing directory is taken as a file anchor |
 | S3 Object Lock / Azure immutable blob | production | the storage's retention policy (adapter not included yet) |
 
 ### Plugging in object storage

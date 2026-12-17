@@ -238,15 +238,75 @@ def test_failed_publish_never_breaks_the_chain_and_is_retried() -> None:
     assert [c.seq for c in sink.published] == [2, 3, 5]  # seq 1 failed, retried at seq 2
 
 
-def test_a_seal_that_was_not_anchored_fails_require_sealed_until_reanchored() -> None:
-    sink = FlakySink(fail=1)
-    store = AnchoredAuditStore(MemoryAuditStore(), sink)  # seal only
+def test_a_seal_is_retried_before_giving_up() -> None:
+    sink = FlakySink(fail=2)
+    store = AnchoredAuditStore(MemoryAuditStore(), sink)  # seal only, 3 attempts
     write_run(store)
+    assert store.failed_publishes == 2
+    assert [c.seq for c in sink.published] == [5]
+
+
+def test_a_seal_that_was_not_anchored_fails_until_reanchored() -> None:
+    class SealOutage(FlakySink):
+        def publish(self, checkpoint: Checkpoint) -> None:
+            if checkpoint.sealed and self.fail:
+                self.fail -= 1
+                raise OSError("anchor storage unavailable")
+            self.published.append(checkpoint)
+
+    sink = SealOutage(fail=3)
+    store = AnchoredAuditStore(MemoryAuditStore(), sink, every=3)
+    write_run(store)  # seq 2 anchored, the seal (seq 5) not
     records = store.records("r1")
-    with pytest.raises(AuditIntegrityError, match="no anchored checkpoint"):
-        verify_with_anchors(records, sink.published, require_sealed=True)
+    # Failing even without require_sealed: a sealed run must have its seal anchored.
+    with pytest.raises(AuditIntegrityError, match="sealed but its end is not anchored"):
+        verify_with_anchors(records, sink.published)
     store.checkpoint_now("r1")
     verify_with_anchors(records, sink.published, require_sealed=True)
+
+
+def test_an_interrupt_from_the_sink_keeps_the_run_pending() -> None:
+    class Interrupting(FlakySink):
+        def publish(self, checkpoint: Checkpoint) -> None:
+            if not self.published and checkpoint.seq == 1:
+                self.published.append(checkpoint)  # mark that we interrupted once
+                raise KeyboardInterrupt
+            super().publish(checkpoint)
+
+    sink = Interrupting(0)
+    store = AnchoredAuditStore(MemoryAuditStore(), sink, every=2)
+    log = AuditLog("r1", store, clock=SimClock())
+    log.append("run.started", "bob", line="x")
+    with pytest.raises(KeyboardInterrupt):
+        log.append("station.started", "agent:a", station="s")
+    log = AuditLog("r1", store, clock=SimClock())  # a host resumes from the store
+    log.append("station.started", "agent:a", station="t")  # pending: published now
+    assert [c.seq for c in sink.published] == [1, 2]
+
+
+def test_a_checkpoint_that_misstates_the_seal_fails() -> None:
+    store = MemoryAuditStore()
+    write_run(store)
+    records = store.records("r1")
+    lie = replace(make_checkpoint(records[-1]), sealed=False)
+    with pytest.raises(AuditIntegrityError, match="misstates the seal"):
+        verify_with_anchors(records, [lie])
+
+
+def test_records_of_another_run_under_a_run_id_fail() -> None:
+    store = MemoryAuditStore()
+    write_run(store, "r2")
+    records = store.records("r2")
+    with pytest.raises(AuditIntegrityError, match="belong to another run"):
+        verify_with_anchors(records, [make_checkpoint(records[-1])], run_id="r1")
+
+
+def test_directory_sink_ignores_interrupted_temporary_files(tmp_path: Path) -> None:
+    sink = DirectoryAnchorSink(tmp_path)
+    sink.publish(cp("r1", 0))
+    (tmp_path / "run-r1" / ".tmp-1-2-x.partial").write_text("", encoding="utf-8")
+    assert sink.checkpoints() == [cp("r1", 0)]
+    assert not next(iter(tmp_path.rglob("*.partial"))).read_text()
 
 
 def test_engine_runs_unchanged_on_an_anchored_store(tmp_path: Path) -> None:
@@ -444,6 +504,24 @@ def test_tamper_rewrite_the_whole_chain_with_a_valid_hmac(
     assert out.count("FAIL") == 2 and ("truncated" in out or "rewritten" in out)
 
 
+def test_tamper_rewrite_same_length_with_a_valid_hmac(
+    anchored_db: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    db: Path = anchored_db["db"]
+    db.unlink()
+    forged = SqliteAuditStore(db)
+    for run_id in ("r1", "r2"):
+        log = AuditLog(run_id, forged, clock=SimClock(), key=HMAC_KEY)
+        log.append("run.started", "mallory", line="x")
+        for i in range(4):
+            log.append("station.started", "agent:a", station=f"forged{i}")
+        log.append("run.completed", "magister", status="completed")
+    forged.close()
+    assert verify(anchored_db, "--require-sealed") == 2
+    out = capsys.readouterr().out
+    assert out.count("FAIL") == 2 and "chain rewritten" in out
+
+
 def test_tamper_rewrite_and_anchor_the_forgery_with_another_key(
     anchored_db: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -556,3 +634,84 @@ def test_cli_refuses_bad_anchor_arguments(
     bad.write_text("garbage\n", encoding="utf-8")
     assert main([*base, "--anchors", str(bad)]) == 2
     assert "FAIL  anchors" in capsys.readouterr().out
+
+
+def test_tamper_a_deleted_run_replaced_by_a_copy_of_another(
+    anchored_db: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    db: Path = anchored_db["db"]
+    conn = sqlite3.connect(db)
+    conn.executescript("DROP TRIGGER audit_no_delete; DROP TRIGGER audit_sequence;")
+    conn.execute("DELETE FROM audit WHERE run_id = 'r1'")
+    conn.execute("INSERT INTO audit SELECT 'r1', seq, record FROM audit WHERE run_id = 'r2'")
+    conn.commit()
+    conn.close()
+    assert verify(anchored_db, "--require-sealed") == 2
+    assert "FAIL  r1  the records stored as run r1 belong to another run" in capsys.readouterr().out
+
+
+def test_label_says_when_signatures_were_not_checked(anchored_db: dict[str, Any]) -> None:
+    store = SqliteAuditStore(anchored_db["db"])
+    records = store.records("r1")
+    store.close()
+    report = verify_with_anchors(records, anchored_db["sink"].checkpoints("r1"))
+    assert "signatures not checked" in report.label()
+
+
+def test_cli_anchor_refuses_what_it_should_not_vouch_for(
+    tmp_path: Path, signer: Ed25519Signer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "audit.db"
+    store = SqliteAuditStore(db)
+    write_run(store, "r1", key=b"another-key")
+    store.close()
+    (tmp_path / "hmac.key").write_bytes(HMAC_KEY)
+    (tmp_path / "k.pem").write_bytes(signer.private_key_pem())
+    anchors = tmp_path / "a.jsonl"
+    argv = ["audit", "anchor", "--db", str(db), "--anchors", str(anchors)]
+    argv += ["--signing-key", str(tmp_path / "k.pem")]
+    assert main([*argv, "--key-file", str(tmp_path / "hmac.key")]) == 2  # wrong HMAC
+    assert "no valid signature" in capsys.readouterr().out
+    assert main(argv) == 0  # no key given: anchored
+    assert main(argv) == 0
+    assert "already" in capsys.readouterr().out
+    # a rewritten chain is disowned by its earlier checkpoint: never re-anchored
+    raw_sql(db, "DELETE FROM audit WHERE seq >= 3")
+    conn = sqlite3.connect(db)
+    conn.close()
+    store = SqliteAuditStore(db)
+    log = AuditLog("r1", store, clock=SimClock(), key=b"another-key")
+    for i in range(3):
+        log.append("station.started", "agent:a", station=f"other{i}")
+    store.close()
+    assert main(argv) == 2
+    assert "rewritten" in capsys.readouterr().out
+
+
+def test_cli_keygen_leaves_no_lone_private_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("cryptography")
+    priv = tmp_path / "k.pem"
+    argv = ["audit", "keygen", "--private", str(priv), "--public", str(tmp_path / "no" / "k.pub")]
+    assert main(argv) == 1
+    assert not priv.exists()
+    assert "cannot write the key pair" in capsys.readouterr().err
+
+
+def test_non_ed25519_keys_are_refused_cleanly(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    pub = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    with pytest.raises(AnchorError, match="not an Ed25519"):
+        Ed25519Signer.from_bytes(pem)
+    with pytest.raises(AnchorError, match="not an Ed25519"):
+        CheckpointKey.from_bytes(pub)

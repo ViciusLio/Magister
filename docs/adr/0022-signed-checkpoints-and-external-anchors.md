@@ -57,8 +57,12 @@ Why not a signature in every record:
   process or a KMS without the engine holding a private key at all.
 
 The cost is a **window**: records after the last checkpoint are not anchored, and cutting them
-off is not detectable. The window is at most N records, and closes at the seal; `--require-sealed`
-with anchors fails when the seal itself is not anchored.
+off is not detectable. With `every=N` and a working anchor the window is under N records while a
+run is live; with the default `every=0` it is the whole run until the seal; failed publishes
+widen it. Once a run is sealed the window must be closed: verification with anchors fails for a
+sealed run whose seal is not anchored, with or without `--require-sealed`. A live run with no
+checkpoint yet fails verification with anchors ("no anchored checkpoint").
+
 
 ### 2. Anchors: the `AnchorSink` protocol
 
@@ -86,8 +90,15 @@ Implementations:
 checkpoint when one is due. The engine needs no change (it takes a store). A failed publish
 never fails the append (the record is already stored, and failing there would leave the
 engine's chain state behind the store); it is logged, counted (`magister.audit.checkpoints`,
-`outcome=failed`) and retried with the run's next record. A run whose seal could not be
-anchored fails `audit verify --anchors --require-sealed` until it is re-anchored. Wiring into the
+`outcome=failed`) and retried with the run's next record. The seal has no next record, so it is
+tried `seal_attempts` times (default 3); the retry state is in memory, and a sealed run whose
+seal could not be anchored fails `audit verify --anchors` until it is re-anchored
+(`magister audit anchor`, which first checks the chain, with `--key-file` its HMAC, and that the
+run's earlier checkpoints agree with it). An interrupt (`BaseException`) from the sink is
+re-raised after the record is stored, with the run left pending. A sink must bound its own time:
+a sink that hangs holds up the run. The directory sink writes a temporary file and links it under
+its final name, so a crash never leaves a partial checkpoint; a torn line in the file sink makes
+reading fail until an operator moves the file aside (kept as evidence) and starts a new one. Wiring into the
 Control Room config and the demos is left for a follow-up, so this change stays out of files
 other open work touches.
 
@@ -141,7 +152,7 @@ the hash. Keeping signatures out of the records is what keeps every N-1 reader w
 
 `magister audit verify --anchors PATH [--anchors PATH] [--public-key FILE ...]` runs the
 existing checks (chain, HMAC with `--key-file`, `--expect-head`, `--require-sealed`), then for
-each run: it fails when the run has no checkpoint, when any checkpoint's head differs from the
+each run: it fails when the records stored under the run id belong to another run, when the run has no checkpoint, when the run is sealed but the seal is not anchored, when any checkpoint's head differs from the
 record at its seq ("rewritten"), when a checkpoint points past the end of the chain
 ("truncated"), when a checkpoint misstates the seal and, with `--public-key`, when any
 checkpoint of the run is unsigned, signed by a key not given, or not validly signed. Without
@@ -161,12 +172,13 @@ CI checks both: the core without the package, then `tests/test_anchoring.py` and
 | Edit one record | detected (hash) | detected |
 | Whole-chain rewrite by someone with DB write access **and** the HMAC key | not detected | detected up to the last checkpoint |
 | Truncation of the tail | detected only by `--require-sealed` or a hand-kept head | detected up to the last checkpoint; after it, not detected (the window) |
-| Deleting a whole run | not detected | detected when verifying the whole database against the anchors |
+| Deleting a whole run | not detected | detected when verifying the whole database against the anchors, if the run had at least one checkpoint (also when another run's rows are copied under its id) |
 | Third-party verification | needs the HMAC key, which also forges | public key only |
 | Stolen signing key | n/a | can add checkpoints, not remove them; forged chains still disagree with genuine checkpoints; continuations of uncheckpointed runs are possible until revocation exists |
 | Anchor store writable by the writer (beta file sink on the same host) | n/a | no gain against that writer; beta only |
-| Anchor unavailable | n/a | writes continue (logged, counted, retried); detected at verification of sealed runs |
+| Anchor unavailable | n/a | writes continue (logged, counted, retried; the seal a few times); a sealed run whose seal was never anchored fails verification; records after the last checkpoint of a run that never reached its seal stay in the window |
 | Junk appended to the anchor | n/a | verification fails (fail closed: a denial of service, never a false OK) |
+| Checkpoints read without `--public-key` | n/a | only consistency is checked; the result says "signatures not checked" |
 | Checkpoint `ts` | n/a | writer's clock, not evidence; use the storage's timestamps |
 
 Unchanged: handlers are trusted code; the HMAC is still useful against people without the key;
@@ -193,3 +205,17 @@ none of this proves a record was *true*, only that it was not changed after the 
   one anchor for all runs), and a natural next step; too much machinery for the first step.
 - **Failing the append when anchoring fails.** Would stop the line on a storage outage and leave
   the engine's chain state behind the store; detected at verification instead.
+
+## Second-model review (2026-12-17)
+
+An independent model tried to break the change before the PR. Fixed, with regression tests in
+`tests/test_anchoring.py`: a deleted run hidden by copying another run's rows under its id
+(blocker: now refused by `audit verify --anchors`; plain `audit verify` is unchanged, since
+without anchors a deleted run cannot be detected anyway); a sealed run whose seal was not
+anchored passing without `--require-sealed` (now always fails; the seal is retried); `audit
+anchor` vouching for a chain with the wrong HMAC or one its earlier checkpoints disown; the
+"unsigned" label on checkpoints whose signatures were simply not checked; non-atomic directory
+publishes; an interrupt from the sink leaving the run unmarked; `keygen` leaving a lone private
+key behind; non-Ed25519 keys raising a traceback. Not changed, and stated above instead: the
+window after the last checkpoint, deleted runs that never had a checkpoint, the file sink's
+per-process lock, and that a hanging sink holds up the run.

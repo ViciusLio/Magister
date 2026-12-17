@@ -205,6 +205,8 @@ class Ed25519Signer:
             raise AnchorError("not an Ed25519 private key (PEM or 64 hex chars)") from None
         except Exception as exc:  # cryptography raises its own types for unsupported keys
             raise AnchorError(f"unreadable private key ({type(exc).__name__})") from None
+        if not isinstance(key, ed25519.Ed25519PrivateKey):
+            raise AnchorError("not an Ed25519 private key")
         return cls(key)
 
     @classmethod
@@ -266,6 +268,8 @@ class CheckpointKey:
             raise AnchorError("not an Ed25519 public key (PEM or 64 hex chars)") from None
         except Exception as exc:
             raise AnchorError(f"unreadable public key ({type(exc).__name__})") from None
+        if not isinstance(key, ed25519.Ed25519PublicKey):
+            raise AnchorError("not an Ed25519 public key")
         return cls(key)
 
     def verify(self, checkpoint: Checkpoint) -> bool:
@@ -391,18 +395,28 @@ class DirectoryAnchorSink:
         content = checkpoint.to_json().encode("utf-8")
         path = self.root / self.object_name(checkpoint)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Write a temporary file, then link it under its final name: the link never replaces an
+        # existing name, and a crash never leaves a partial object under a checkpoint name.
+        tmp = path.parent / f".tmp-{os.getpid()}-{threading.get_ident()}-{path.stem}.partial"
+        linked = False
         try:
-            with open(path, "xb") as fh:
+            with open(tmp, "wb") as fh:
                 fh.write(content)
                 fh.flush()
                 os.fsync(fh.fileno())
-        except FileExistsError:
-            if path.read_bytes() != content:
-                raise AnchorError(
-                    f"{path} exists with other content; anchors are never overwritten"
-                ) from None
-            return
-        os.chmod(path, 0o444)
+            try:
+                os.link(tmp, path)  # same inode as tmp: permissions are set after unlinking tmp
+                linked = True
+            except FileExistsError:
+                if path.read_bytes() != content:
+                    raise AnchorError(
+                        f"{path} exists with other content; anchors are never overwritten"
+                    ) from None
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        if linked:
+            os.chmod(path, 0o444)
 
     def checkpoints(self, run_id: str | None = None) -> list[Checkpoint]:
         if not self.root.exists():
@@ -416,6 +430,8 @@ class DirectoryAnchorSink:
             if not folder.is_dir():
                 continue
             for path in sorted(folder.iterdir()):
+                if path.name.startswith(".tmp-") and path.name.endswith(".partial"):
+                    continue  # a publish in progress, or one a crash interrupted
                 try:
                     cp = Checkpoint.from_json(path.read_text(encoding="utf-8"))
                 except (AnchorError, UnicodeDecodeError, OSError) as exc:
@@ -448,8 +464,10 @@ class AnchoredAuditStore:
     Anchoring never breaks the chain: a checkpoint is published after the record is stored, and
     a failed publish is logged, counted (`failed_publishes`, metric `magister.audit.checkpoints`
     with `outcome=failed`) and retried with the run's next record; the next checkpoint covers
-    everything before it. A seal whose checkpoint failed shows up at verification
-    (`--require-sealed --anchors`), and `checkpoint_now` re-anchors a run's current head."""
+    everything before it. A seal is tried `seal_attempts` times; a sealed run whose seal was
+    never anchored fails `verify --anchors` until `checkpoint_now` (or `magister audit anchor`)
+    re-anchors it. The sink bounds its own time: a sink that hangs holds up the run.
+    A `BaseException` (an interrupt) from the sink is re-raised after the record is stored."""
 
     def __init__(
         self,
@@ -458,10 +476,12 @@ class AnchoredAuditStore:
         *,
         signer: CheckpointSigner | None = None,
         every: int = 0,
+        seal_attempts: int = 3,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
-        if every < 0:
-            raise ValueError("every must be >= 0")
+        if every < 0 or seal_attempts < 1:
+            raise ValueError("every must be >= 0 and seal_attempts >= 1")
+        self.seal_attempts = seal_attempts
         self.inner = inner
         self.sink = sink
         self.signer = signer
@@ -479,13 +499,22 @@ class AnchoredAuditStore:
                 or (self.every > 0 and (record.seq + 1) % self.every == 0)
                 or record.run_id in self._pending
             )
-        if due:
-            self._publish(record)
+        if not due:
+            return
+        # A seal has no next record to retry with: try it a few times now.
+        attempts = self.seal_attempts if record.type in SEALING_TYPES else 1
+        for _ in range(attempts):
+            if self._publish(record):
+                return
 
-    def _publish(self, record: AuditRecord) -> None:
+    def _publish(self, record: AuditRecord) -> bool:
         try:
             self.sink.publish(make_checkpoint(record, self.signer, clock=self._clock))
-        except Exception as exc:  # anchoring must never cost the run its audit records
+        except BaseException as exc:  # anchoring must never cost the run its audit records
+            if not isinstance(exc, Exception):  # an interrupt: keep it pending, let it through
+                with self._lock:
+                    self._pending.add(record.run_id)
+                raise
             with self._lock:
                 self.failed_publishes += 1
                 self._pending.add(record.run_id)
@@ -497,10 +526,11 @@ class AnchoredAuditStore:
                 record.seq,
                 type(exc).__name__,
             )
-            return
+            return False
         with self._lock:
             self._pending.discard(record.run_id)
         _checkpoints.add(1, {"outcome": "published"})
+        return True
 
     def checkpoint_now(self, run_id: str) -> Checkpoint:
         """Publish the current head of `run_id` now; errors propagate."""
@@ -536,10 +566,16 @@ class AnchorReport:
     anchored_seq: int  # the last seq a checkpoint covers
     unanchored_tail: int  # records after it: truncating them is not detectable
     signed_by: tuple[str, ...]  # key ids whose signatures were checked; empty if none were
+    signed: bool = False  # some checkpoint carries a signature (checked or not)
 
     def label(self) -> str:
         text = f"anchored to seq {self.anchored_seq} ({self.checkpoints} checkpoints"
-        text += f", signed by {', '.join(self.signed_by)})" if self.signed_by else ", unsigned)"
+        if self.signed_by:
+            text += f", signed by {', '.join(self.signed_by)})"
+        elif self.signed:
+            text += ", signatures not checked: no public key given)"
+        else:
+            text += ", unsigned)"
         if self.unanchored_tail:
             text += f", {self.unanchored_tail} records after the last checkpoint"
         return text
@@ -553,16 +589,23 @@ def verify_with_anchors(
     key: bytes | None = None,
     expect_head: str | None = None,
     require_sealed: bool = False,
+    run_id: str | None = None,
+    allow_unanchored_seal: bool = False,
 ) -> AnchorReport:
     """`verify_records`, then the chain against the run's anchored checkpoints.
 
     Fails when the run has no checkpoint; when any checkpoint of the run disagrees with the
     chain (rewritten) or points past its end (truncated); with `public_keys`, when any of the
     run's checkpoints is unsigned, signed by a key not given, or not validly signed (several
-    keys may be given, for rotation); with `require_sealed`, when the seal is not anchored.
-    Checkpoints of other runs are ignored.
+    keys may be given, for rotation); when the run is sealed but its seal is not anchored and,
+    with `require_sealed`, when the run is not sealed; with `run_id`, when the records belong to
+    another run (rows of one run filed under the id of a deleted one). Checkpoints of other runs
+    are ignored. `allow_unanchored_seal` is only for re-anchoring a run (`magister audit
+    anchor`), never for verification.
     """
     head = verify_records(records, key=key, expect_head=expect_head, require_sealed=require_sealed)
+    if run_id is not None and records[0].run_id != run_id:
+        raise AuditIntegrityError(f"the records stored as run {run_id} belong to another run")
     run_id = records[0].run_id
     mine = [c for c in checkpoints if c.run_id == run_id]
     if not mine:
@@ -595,8 +638,10 @@ def verify_with_anchors(
             raise AuditIntegrityError(f"checkpoint at seq {cp.seq} misstates the seal")
     last = max(c.seq for c in mine)
     tail = len(records) - 1 - last
-    if require_sealed and tail:
+    if tail and records[-1].type in SEALING_TYPES and not allow_unanchored_seal:
         raise AuditIntegrityError(
-            f"the end of the run is not anchored ({tail} records after the last checkpoint)"
+            f"the run is sealed but its end is not anchored ({tail} records after the last "
+            "checkpoint)"
         )
-    return AnchorReport(head, len(mine), last, tail, tuple(sorted(signers)))
+    signed = any(c.alg != ALG_NONE for c in mine)
+    return AnchorReport(head, len(mine), last, tail, tuple(sorted(signers)), signed)

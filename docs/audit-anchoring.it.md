@@ -38,7 +38,8 @@ magister audit verify --db audit.db --anchors anchors --public-key audit-signing
 ```
 
 `audit anchor` pubblica la testa attuale di ogni run (o di `--run <id>`); rifiuta una catena
-che non si verifica. Ancorare una catena esistente ne prova la testa da quel momento in poi, non
+che non si verifica (con `--key-file`, anche il suo HMAC) o che non concorda con i checkpoint
+precedenti della run, e salta una run la cui testa è già ancorata. Ancorare una catena esistente ne prova la testa da quel momento in poi, non
 prima. Una cartella esistente è un'ancora a cartella; qualunque altro percorso è un file JSON
 Lines.
 
@@ -58,11 +59,13 @@ store = AnchoredAuditStore(
 engine = Engine(handlers, llm=llm, audit_store=store)
 ```
 
-Un checkpoint viene pubblicato quando una run finisce (sempre) e ogni `every` record. Se
-l'ancora non è raggiungibile la run prosegue: l'errore va nei log, viene contato nella metrica
-`magister.audit.checkpoints` (`outcome=failed`) e si riprova al record successivo della run.
-Una run il cui checkpoint finale non è mai stato pubblicato fallisce `verify --anchors
---require-sealed` finché non si esegue `magister audit anchor` per quella run.
+Un checkpoint viene pubblicato quando una run finisce (sempre, fino a `seal_attempts`
+tentativi) e ogni `every` record. Se l'ancora non è raggiungibile la run prosegue: l'errore va
+nei log, viene contato nella metrica `magister.audit.checkpoints` (`outcome=failed`) e si
+riprova al record successivo della run. Una run chiusa il cui checkpoint finale non è mai stato
+pubblicato fallisce `verify --anchors` finché non si esegue `magister audit anchor` per quella
+run. Fallisce anche una run in corso senza ancora alcun checkpoint: verificate un database vivo
+contro le ancore solo con `every` impostato, o dopo la fine delle run.
 
 La Control Room e le demo non ancorano ancora (lavoro successivo).
 
@@ -73,22 +76,25 @@ ogni run fallisce quando:
 
 | Messaggio | Significato |
 |---|---|
+| `the records stored as run X belong to another run` | le righe di un'altra run sono state copiate sotto questo id |
 | `no anchored checkpoint for this run` | per quella run non è stato ancorato nulla |
 | `record N differs from its anchored head (chain rewritten)` | la catena è stata ricostruita |
 | `seq N was anchored but the chain ends at seq M (truncated)` | dei record sono stati tagliati |
 | `anchored but missing from the database` | un'intera run è stata cancellata (solo senza `--run`) |
 | `checkpoint at seq N is not signed` / `... signed by key K, not a given key` / `... has no valid signature` | con `--public-key`: non firmato, chiave sconosciuta o firma falsa |
-| `the end of the run is not anchored` | con `--require-sealed`: ci sono record dopo l'ultimo checkpoint |
+| `the run is sealed but its end is not anchored` | la chiusura non è mai stata ancorata: eseguite `audit anchor` |
 | `FAIL  anchors  ...` | l'ancora contiene qualcosa che non è un checkpoint: non ci si fida di nulla |
 
 Una riga `OK` termina per esempio con `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
 e, se ci sono record dopo l'ultimo checkpoint, quanti sono: tagliarli non verrebbe rilevato.
+Senza `--public-key` dice `signatures not checked` (firme non controllate).
 `--anchors` e `--public-key` si possono ripetere (più ancore, chiavi ruotate).
 
 ## Chiavi
 
 - Chiave privata: PEM PKCS#8, oppure il seme di 32 byte come 64 caratteri esadecimali. Va in un
-  gestore di segreti; il firmatario non la stampa e non la serializza mai.
+  gestore di segreti; il firmatario non la stampa e non la serializza mai. `keygen` la crea con
+  modo 600 su POSIX; su Windows restringete voi l'ACL del file.
 - Chiave pubblica: PEM, oppure 64 caratteri esadecimali. Il suo **key id** sono i primi 16
   caratteri esadecimali dello SHA-256 della chiave grezza: lo stampa `keygen` ed è scritto in
   ogni checkpoint.
@@ -103,8 +109,8 @@ e, se ci sono record dopo l'ultimo checkpoint, quanti sono: tagliarli non verreb
 
 | Ancora | Uso | Cosa la rende immutabile |
 |---|---|---|
-| `FileAnchorSink` (un file `.jsonl`) | beta | solo il posto in cui sta: un altro host o utente, `chattr +a`, un volume write-once. Sullo stesso disco del database, con gli stessi permessi, non aggiunge nulla contro chi scrive |
-| `DirectoryAnchorSink` (una cartella) | conformità, test, un mount WORM | ogni checkpoint è un nuovo file in sola lettura, mai sovrascritto: `run-<id>/<seq>-<head>-<hash del contenuto>.json` |
+| `FileAnchorSink` (un file `.jsonl`) | beta | solo il posto in cui sta: un altro host o utente, `chattr +a`, un volume write-once. Sullo stesso disco del database, con gli stessi permessi, non aggiunge nulla contro chi scrive. Un'ultima riga troncata (un crash durante la scrittura) fa fallire la lettura: spostate il file da parte, tenetelo come prova, iniziatene uno nuovo e passateli entrambi a `--anchors` dopo aver esaminato la riga troncata |
+| `DirectoryAnchorSink` (una cartella) | conformità, test, un mount WORM | ogni checkpoint è un nuovo file in sola lettura, scritto con un nome temporaneo e collegato al nome finale, mai sovrascritto: `run-<id>/<seq>-<head>-<hash del contenuto>.json`. Create prima la cartella: un percorso che non è una cartella esistente viene preso come ancora a file |
 | S3 Object Lock / Azure immutable blob | produzione | la policy di conservazione dello storage (adattatore non ancora incluso) |
 
 ### Collegare un object storage
