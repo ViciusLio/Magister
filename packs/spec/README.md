@@ -134,7 +134,7 @@ The pack registers two lines under `magister.lines`:
 live_lines:
   change_request_spec_live:
     provider: groq
-    budget_usd: 0.20
+    budget_usd: 0.95   # the line's worst case unpriced (docs/models.md, "Line budgets")
 ```
 
 ## Telemetry

@@ -2,7 +2,8 @@
 
 By default every Magister line runs on the deterministic simulator: no keys, no cost. This page
 shows how to run a line against a real model with **your own API key**, how cost and budgets
-work, and what is deliberately not supported. Design and trade-offs: [ADR 0007](adr/0007-live-llm-adapters.md).
+work, and what is deliberately not supported. Line budgets in Italian:
+[models.it.md](models.it.md). Design and trade-offs: [ADR 0007](adr/0007-live-llm-adapters.md).
 
 > Status: the adapters are tested only against a local fake HTTP server. No real provider was
 > called while building them. Use `magister models check` to verify a provider with your key.
@@ -149,8 +150,9 @@ base64-encoded); other secrets in model output are not redacted.
   blocks every later call). Magister's accounting is only as good as what the provider reports.
 - **Repairs cost money.** When an agent's JSON answer is invalid, a live run asks once more;
   that call is budget-checked and audited as an extra `llm.call` with `purpose: json_repair`.
-- `magister demo data --live` uses a 0.25 USD run budget by default (`--budget-usd`, a positive
-  finite number), and its simulated manager never grants extra budget on a live run.
+- `magister demo data --live` uses the line's worst case with your model as its run budget by
+  default, printed at start (`--budget-usd`, a positive finite number, overrides it), and its
+  simulated manager never grants extra budget on a live run.
 - **Where the provider ledger lives.** By default in memory: a new process starts from zero.
   With `--ledger PATH` (`magister models --ledger PATH check`, `magister demo data --live --ledger
   PATH`) it is an SQLite file, and the Control Room always uses its own database (`--db`): spend
@@ -184,6 +186,55 @@ base64-encoded); other secrets in model output are not redacted.
   never looks simulated in the audit.
 - **Custom adapters** must therefore implement `BudgetAware` (or be a free simulator declaring
   `simulated = True`). The call-time check stays as a second line of defence.
+
+## Line budgets
+
+Each pack line sets `budget_usd`, the most one run may spend. It must cover the **worst case
+of one real run**, or the engine stops a normal run before it ends (it stops before any call
+when what was spent plus that call's worst case would exceed the budget). The budgets used to
+be tuned on the simulator ($0.03 to $0.25); they are now computed from the line:
+
+worst case = model calls x the most one call can be charged
+
+- **Model calls**: every agent runs once, plus `max_retries` for every later gate that sends a
+  rejection back to it or to an earlier station; each run asks once (pm: twice, the grounding
+  re-ask) and each ask may need one JSON repair.
+- **Per call**: the adapter's own bound (see *Cost and budgets*) for the reference configs: the
+  default model of three presets with its published price, `max_tokens: 2048`, and a provider
+  without prices (`max_tokens: 1024`, so 0.05 USD a call). The reference prompt is twice the
+  largest request of the pack's demo, rounded up (sdlc: 24,000 bytes, since its demo repository
+  is tiny). One byte counts as one token, an upper bound.
+
+Prices, USD per 1M tokens input / output, standard tier, read on 2026-12-17 (they change; check
+before you rely on them): `claude-haiku-5-5` 0.10 / 0.50
+([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)), `gpt-6-luna`
+0.10 / 0.50 ([OpenAI](https://developers.openai.com/api/docs/pricing)), `gemini-3.8-flash`
+1.50 / 7.50 from 2027-01-01, 0.75 / 3.75 until 2026-12-31
+([Google](https://aistudio.google.com/docs/pricing)). For comparison, larger models:
+`claude-sonnet-5-5` 2 / 10, `gpt-6-sol` 2 / 10.
+
+| Line | Calls | Prompt (bytes) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | No prices | Sonnet 5.5 | Budget |
+|---|---|---|---|---|---|---|---|---|
+| data `retail_sales_consolidation` | 12 | 14,000 | $0.05 | $0.03 | $0.44 | $0.60 | $0.92 | **$0.65** (was $0.03) |
+| spec `change_request_to_spec` | 18 | 12,000 | $0.06 | $0.04 | $0.60 | $0.90 | $1.24 | **$0.95** (was $0.05) |
+| pm `weekly_project_status` | 36 | 24,000 | $0.21 | $0.12 | $1.85 | $1.80 | $4.20 | **$1.90** (was $0.25) |
+| sdlc `change_request_to_pr` | 14 | 24,000 | $0.08 | $0.05 | $0.72 | $0.70 | $1.63 | **$0.75** (was $0.05) |
+
+Each pack has `tests/test_line_budget.py`, which recomputes the worst case with the real
+adapters and fails if the budget no longer covers it (data, spec and pm also check that the
+reference prompt is still twice the demo's largest request), so the two cannot drift apart.
+
+What this means:
+
+- These are **bounds, not expected bills**: a run that uses every gate retry and every repair,
+  with every answer as long as `max_tokens`. A normal run costs much less.
+- A larger model, a larger `max_tokens` or larger inputs need a larger budget: in the Control
+  Room set `budget_usd` for that line in `live_lines`; `magister demo data|pm|spec --live`
+  compute it for your model at start (with the schema limits as prompt size, so higher).
+  With Sonnet 5.5 the pm line needs about $4.20.
+- The provider's cap (`budget_usd` in the models config) applies too, shared by every run.
+- sdlc: `magister demo sdlc --live` still passes its own `--budget-usd` (default 0.05, at most
+  1), which overrides the line's budget.
 
 ## What a live run records
 

@@ -18,7 +18,14 @@
 #   (defence in depth that does not depend on people).
 name: change_request_to_pr
 version: 2
-budget_usd: 0.05
+# Run budget = the worst case of one real run with the reference configs in docs/models.md
+# ("Line budgets"), checked by tests/test_line_budget.py:
+#   14 model calls = (spec 3 + patch 3: each gate retries 2; review 1) runs
+#   x 2 (one JSON repair)
+#   x the most one call can be charged, with prompts up to 24,000 bytes and max_tokens 2048:
+#   Gemini 3.8 Flash at 1.50/7.50 USD per 1M tokens (14 x 0.0515 = 0.72), or 0.05 USD for a
+#   provider without prices (max_tokens 1024): 14 x 0.05 = 0.70.
+budget_usd: 0.75
 separation_of_duties: true
 stations:
   - id: ticket
