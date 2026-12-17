@@ -2,263 +2,398 @@
 
 [English](demo.md)
 
-Una demo dal vivo di 20-25 minuti dei due casi d'uso di Magister, da un solo stack Docker
-Compose:
+Il copione di chi presenta, per una sessione dal vivo di 25 minuti. Mostra:
 
-1. **Data Factory**: export sintetici di vendite retail diventano un dataset pubblicato, con
-   persone che decidono a tre gate nella Control Room (data pack, `retail_sales`).
-2. **Dalla richiesta di modifica alla pull request**: un ticket diventa una PR, con una persona
-   che approva specifica, codice e rilascio (SDLC pack, `magister demo sdlc`).
+1. **come funziona Magister**: gli agenti fanno girare una linea, le persone decidono ai gate,
+   tutto viene registrato;
+2. **quanto è facile configurarlo**: un file YAML per il modello, uno per il server;
+3. **il suo potenziale**: budget e Andon, approvazioni legate agli hash, un registro di audit
+   verificabile, OpenTelemetry;
+4. **l'ampiezza dei casi d'uso**: vedi [Casi d'uso](use-cases.it.md);
+5. **casi d'uso che girano davvero**: la linea dei dati su un modello reale con la tua chiave, e
+   la linea SDLC (oggi simulata, con uno spazio pronto per un run reale).
 
-Di default tutto gira offline su modelli simulati: nessuna chiave API, nessun costo. Un modello
-reale è un'opzione solo per il caso d'uso 1.
+I percorsi sono due e servono entrambi:
 
-## Lo stack
-
-`deploy/compose.yaml` avvia quattro container, tutti pubblicati solo su `127.0.0.1`:
-
-| Servizio | Cos'è | Indirizzo |
+| Percorso | Cosa gira | Dove |
 |---|---|---|
-| `controlroom` | `magister serve` con le linee del data pack; database di audit, registro della spesa, token e chiave di audit nel volume `magister-data` | <http://127.0.0.1:8000> |
-| `controlroom-port` | `socat` nel namespace di rete della Control Room: inoltra la porta pubblicata al server (vedi sotto) | |
-| `otel-collector` | OpenTelemetry Collector (contrib 0.167.0): riceve OTLP, manda le tracce a Jaeger, espone le metriche | <http://127.0.0.1:8889/metrics> |
-| `jaeger` | Jaeger 2.23.0 all-in-one, tracce in memoria | <http://127.0.0.1:16686> |
+| **Windows (locale)** | Caso d'uso 1 (linea dei dati), simulato e con modello reale; la Control Room; il registro della spesa e la verifica dell'audit | il tuo portatile, ambiente virtuale Python, niente Docker |
+| **Codespace** | Caso d'uso 2 (linea SDLC, richiede Linux); tracce in Jaeger | nel cloud di GitHub, da `.devcontainer/devcontainer.json` |
 
-Un quinto servizio, `cli`, parte solo su richiesta (`docker compose run --rm cli ...`): la stessa
-immagine con il comando `magister`, per le demo da riga di comando e le verifiche di audit.
+Ogni passo dice cosa **mostrare**, cosa **dire**, cosa **aspettarsi** e cosa fare **se non va**.
+I comandi segnati *provato* sono stati eseguiti su Windows 11 con PowerShell 5.1 mentre questa
+pagina veniva scritta. Quelli segnati *CI* girano a ogni pull request su GitHub Actions (Linux).
+Quelli segnati *non eseguito* richiedono una chiave API reale, che non era disponibile: seguono
+[Modelli reali](models.md), i cui adapter sono provati solo contro un server finto.
 
-**Perché Jaeger e non Grafana LGTM.** Alla demo serve una cosa sola da un visualizzatore: aprire
-la traccia di un run e mostrare stazioni e chiamate al modello. Jaeger lo fa con un'immagine
-piccola che parte in pochi secondi, senza login né dashboard da preparare; Grafana LGTM
-all-in-one pesa diverse volte tanto da scaricare (un rischio col Wi-Fi delle conferenze) e
-avvia cinque processi per metriche e log che la demo guarda solo di sfuggita. Le metriche ci
-sono comunque: il collector le espone in formato testo Prometheus sulla porta 8889. Passare a
-LGTM in seguito vuol dire cambiare un exporter in `deploy/otel-collector.yaml`.
+## Installazione in 5 minuti (Windows, PowerShell)
 
-**Come si pubblica la porta senza indebolire il controllo sul bind.** `magister serve` rifiuta
-di ascoltare su indirizzi che non siano di loopback, a meno che sia configurato un proxy TLS
-(`--allow-remote` con un'origine pubblica `https://`). Lo stack mantiene la regola: il server
-ascolta su `127.0.0.1:8000` dentro il suo container e `controlroom-port` gli inoltra la porta
-8080 del container; Docker pubblica la 8080 solo sul `127.0.0.1` dell'host. Quindi la pagina è
-raggiungibile dalla tua macchina e non dalla rete. Il server risponde comunque `400` a ogni
-`Host` che non sia un nome di loopback: aprila come `http://127.0.0.1:8000` o
-`http://localhost:8000` (sono anche contesti sicuri, che servono alla pagina per calcolare gli
-hash di ciò che approvi). Gli altri container dello stack possono raggiungere la porta 8080 e
-subiscono lo stesso controllo su `Host`. L'inoltro è una soluzione da demo: per un uso
-condiviso metti davanti un proxy TLS, come spiega [la pagina della Control Room](control-room.md#on-a-phone).
+Python 3.10 o successivo e git. Da una cartella vuota:
 
-**Identità.** Al primo avvio la Control Room crea quattro persone demo, ognuna con un token
-casuale: `anna` (architect), `vera` e `hugo` (validator), `marco` (manager). Token e chiave HMAC
-della catena di audit stanno nel volume (permessi 600); la configurazione del server contiene
-solo i digest SHA-256. Per usare token tuoi, copia `deploy/.env.example` in `deploy/.env`
-(ignorato da git) e compila `MAGISTER_DEMO_TOKEN_*`. L'immagine non contiene segreti.
-
-**I modelli reali restano spenti** finché non li abiliti (ADR 0010): senza
-`MAGISTER_DEMO_LIVE_PROVIDER` la configurazione del server non ha `live_lines` e il server
-ospita solo linee simulate. L'SDLC pack rifiuta comunque i modelli reali. Il servizio `cli` non
-riceve mai una chiave: i check dell'SDLC eseguono codice approvato che potrebbe leggere il suo
-ambiente.
-
-## Prima che arrivi il pubblico (10 minuti, serve la rete)
-
-Docker Desktop (Windows, macOS) o Docker Engine con il plugin Compose (Linux). Dalla radice del
-repository:
-
-```bash
-docker compose -f deploy/compose.yaml build             # circa 2 minuti la prima volta
-docker compose -f deploy/compose.yaml pull otel-collector jaeger
-docker compose -f deploy/compose.yaml up -d
-docker compose -f deploy/compose.yaml ps                # controlroom: healthy
-docker compose -f deploy/compose.yaml exec controlroom magister-demo tokens
+```powershell
+git clone https://github.com/ViciusLio/Magister
+cd Magister
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[server,live]" -e packs/data -e packs/sdlc
+magister demo
 ```
 
-Per scrivere meno, imposta `COMPOSE_FILE=deploy/compose.yaml` (PowerShell:
-`$env:COMPOSE_FILE = "deploy/compose.yaml"`); i comandi seguenti lo danno per fatto.
+*Provato.* L'ultima riga stampa `installed demos: data, sdlc`. Se `Activate.ps1` è bloccato,
+esegui prima `Set-ExecutionPolicy -Scope Process RemoteSigned` (vale solo per questa finestra).
 
-Poi:
+Primo run, simulato (nessuna chiave, circa 2 secondi):
 
-- Apri <http://127.0.0.1:8000> ed entra come **anna** (architect).
-- Apri <http://localhost:8000> in **un altro browser o in una finestra privata** ed entra come
-  **vera** (validator). `127.0.0.1` e `localhost` sono origini diverse, quindi le due sessioni
-  non condividono il cookie.
-- Apri <http://127.0.0.1:16686> (Jaeger).
-- Fai una prova di entrambe le demo da riga di comando (sotto), così immagine e cartelle sono
-  pronte.
-- Facoltativo, modello reale: vedi [Caso d'uso 1 con un modello reale](#facoltativo-un-modello-reale).
-
-## Il copione
-
-### 0. Apertura (2 minuti)
-
-> "Magister fa girare linee di agenti AI come una fabbrica fa girare una linea di produzione.
-> Gli agenti lavorano; le persone tengono la corda. Tre ruoli umani: l'architect definisce la
-> linea, il validator decide ai gate, il manager guarda i costi e può fermare tutto. Ogni passo
-> finisce in un registro di audit concatenato con hash. Vi mostro due linee: una pipeline di
-> dati e una modifica al codice."
-
-Mostra i quattro container (`docker compose ps`) e, come anna, la schermata Lines: le stazioni
-di `retail_sales`, con i tre gate evidenziati.
-
-### 1. Caso d'uso 1: la Data Factory (11 minuti)
-
-**La storia.** Tre filiali mandano export giornalieri di vendite con i soliti difetti (codifiche,
-formati di data, virgola decimale, duplicati). I resi sono importi negativi, e sono legittimi.
-Le prime regole di pulizia dell'agente nascondono un errore: la regola R5 scarta tutte le righe
-negative, e così il fatturato risulta gonfiato.
-
-**1a. Un validator attento (6 minuti).**
-
-1. Come anna, in Runs, avvia un run di `retail_sales`. Indica il chip "simulated model".
-2. Come vera, apri Approvals. A `gate_profile` mostra il report di qualità dei dati, chi l'ha
-   prodotto e i due SHA-256: quello registrato dal motore e quello calcolato dalla pagina.
-   Approva.
-3. A `gate_rules` leggi le regole ad alta voce e trova R5. Rifiuta con una nota che dica che le
-   righe negative **are refunds** (sono resi), per esempio: *"R5 is wrong: the negative rows are
-   refunds, keep them and flag them."* (L'agente simulato rivede le regole solo se la nota
-   contiene "are refunds", in inglese.)
-4. L'agente propone regole riviste (R5 diventa `flag_refunds`). Approvale.
-5. A `gate_publish` mostra il verdetto dell'ispettore, etichettato **AI-generated, advisory**
-   (consultivo), e l'elenco "After approval, these steps act on the world". Approva: il dataset
-   viene pubblicato.
-6. Come anna, apri il run: costo per stazione, la timeline dalla catena di audit e la verifica
-   di audit ricalcolata dal server. Di': *"la decisione è legata ai byte esatti che vera ha
-   visto: se il contenuto fosse cambiato, il motore l'avrebbe rifiutata."*
-
-**1b. Un validator che approva tutto, e il controllo che non dipende dalle persone (3 minuti).**
-
-Avvia un secondo run di `retail_sales` come anna e, come vera, approva ogni gate senza leggere,
-R5 compresa. `reconcile` rilegge gli export grezzi con gli schemi noti del pack, trova i resi
-scartati, e `catalogue` rifiuta di pubblicare: il run finisce `failed`, non si pubblica nulla.
-La stessa storia con un comando, per confronto:
-
-```bash
-docker compose run --rm cli demo data --persona careful --out /data/demos/careful
-docker compose run --rm cli demo data --persona rubberstamp --out /data/demos/rubberstamp
+```powershell
+magister demo data --out demo\careful
 ```
 
-Il primo finisce `completed`; il secondo `failed` a `catalogue`. Entrambi escono con 0: l'exit
-code della demo dei dati dice se il run è finito come la storia del personaggio prevede (vedi il
-README del pack).
+*Provato.* Alla fine, aspettati:
 
-**1c. Il registro di audit (1 minuto).**
-
-```bash
-docker compose run --rm cli audit verify --db /data/demos/careful/audit.db --require-sealed
-docker compose run --rm cli audit verify --db /data/magister.db --key-file /data/identities/audit.key
+```
+  final status    completed (expected for 'careful': completed)
+  published       yes
+  model cost      $0.0110 over 5 calls
+  audit chain     verified, head 2793137138357b7a (42 records)
 ```
 
-Il primo verifica la catena del run da riga di comando; il secondo verifica tutti i run della
-Control Room con la sua chiave HMAC. Di': *"chiunque abbia la chiave può ricalcolare la catena;
-un record modificato o cancellato la rompe."*
+Un modello reale: copia la configurazione d'esempio, tieni un provider, metti la chiave
+nell'ambiente.
 
-**1d. Una traccia (1 minuto).** In Jaeger scegli il servizio `magister-control-room` (o
-`magister-cli` per i run da riga di comando) e apri una traccia: `magister.run.advance`, uno
-span `magister.station <id>` per stazione, gli span `magister.llm.call` con modello e numero di
-token. Di': *"nella telemetria non finiscono mai prompt, risposte, token o chiavi. La telemetria
-serve al monitoraggio; la prova è la catena di audit."* Metriche:
-<http://127.0.0.1:8889/metrics>, le righe che iniziano con `magister_`.
-
-#### Facoltativo: un modello reale
-
-Solo se l'hai preparato, e solo con la tua chiave. Prima di `up`:
-
-```bash
-export GROQ_API_KEY=...                      # PowerShell: $env:GROQ_API_KEY = "..."
-MAGISTER_DEMO_LIVE_PROVIDER=groq docker compose up -d   # oppure impostalo in deploy/.env
+```powershell
+Copy-Item magister.models.example.yaml magister.models.yaml   # ignorato da git
+notepad magister.models.yaml
 ```
 
-La Control Room ospita allora anche `retail_sales_live`, avviabile solo da un manager o da un
-architect, dopo un secondo clic che mostra provider, modello e budget. Se la chiave manca, il
-server non parte proprio. Non ci sono prezzi configurati, quindi ogni chiamata è addebitata al
-suo tetto: l'Andon sul budget funziona, e il costo mostrato è un limite superiore, non la
-fattura. Un modello reale non è detto che ripeta l'errore di R5. Imposta anche un limite di
-spesa nella console del provider.
+Per questa demo, la sezione dei provider deve essere esattamente:
 
-### 2. Caso d'uso 2: dalla richiesta di modifica alla pull request (7 minuti)
+```yaml
+version: 1
+providers:
+  groq:
+    api_key_env: GROQ_API_KEY
+    model: llama-3.3-70b-versatile
+    budget_usd: 1.00   # tetto per questo provider nel registro della spesa
+    # Niente prezzi, di proposito: ogni chiamata è addebitata al suo tetto (0,05 USD a chiamata
+    # con il max_tokens di default), un limite superiore e mai zero, così lo stop sul budget del
+    # segmento 3 può scattare. Il "{input: 0, output: 0}" dell'esempio è giusto per un piano
+    # gratuito ma rende zero ogni caso peggiore.
+```
 
-**La storia.** Il ticket `SHOP-142` chiede una modifica a un piccolo modulo di prezzi. La linea:
+```powershell
+$env:GROQ_API_KEY = "<la tua chiave>"   # solo questa finestra; mai in un file che committi
+magister models list                    # chiave presente? la chiave non viene mai stampata
+magister models check --provider groq
+```
+
+*`models list` provato* (senza chiave mostra `no` nella colonna della chiave). *`models check`
+non eseguito con una chiave*: senza stampa `FAIL  groq ... environment variable GROQ_API_KEY is
+not set`; con una chiave valida dovrebbe stampare `ok`, la latenza e il costo di una chiamata
+minima.
+
+Esistono piani gratuiti per Groq, Gemini, OpenRouter e altri (vedi
+[Modelli reali](models.md#getting-a-free-key)); imposta anche un limite di spesa nella console
+del provider.
+
+## Prima che arrivi il pubblico (20 minuti)
+
+**Windows, Control Room.** Uno script scrive la configurazione del server con quattro persone
+demo e una chiave di audit, e stampa i loro token:
+
+```powershell
+$env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
+python deploy\magister_demo.py config
+python deploy\magister_demo.py tokens
+magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
+```
+
+*Provato.* `tokens` stampa una riga per persona (`anna` architect, `vera` e `hugo` validator,
+`marco` manager). Token e chiave HMAC stanno in `demo-data\identities`; la configurazione
+contiene solo i digest SHA-256. Tieni aperta questa finestra: il server gira lì.
+
+- Apri <http://127.0.0.1:8000> e incolla il token di anna.
+- Apri <http://localhost:8000> in una finestra privata e incolla il token di vera. (`127.0.0.1`
+  e `localhost` sono origini diverse, quindi le due sessioni non condividono il cookie.)
+
+Per il segmento con modello reale nella Control Room, ferma il server (Ctrl+C), poi:
+
+```powershell
+$env:GROQ_API_KEY = "<la tua chiave>"
+$env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
+$env:MAGISTER_DEMO_LIVE_BUDGET_USD = "0.25"   # budget del run; tetto del provider 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
+python deploy\magister_demo.py config      # ora dice: Live models: ON for retail_sales_live
+magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
+```
+
+Se la chiave manca, il server non parte. Senza `MAGISTER_DEMO_LIVE_PROVIDER` la configurazione
+non ha `live_lines` e il server ospita solo linee simulate (ADR 0010). *Provato con un provider
+locale irraggiungibile* (nessuna chiave disponibile): configurazione, avvio e stop sul budget si
+comportano come descritto sotto; il rifiuto del validator è coperto dai test del server; *nulla
+è stato eseguito contro un provider reale*.
+
+**Codespace.** Su GitHub: **Code → Codespaces → Create codespace on main** (o sul branch che
+presenti). Il container installa tutto (circa 3 minuti). Poi, nel suo terminale:
+
+```bash
+docker compose -f deploy/compose.yaml up -d otel-collector jaeger
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+       OTEL_TRACES_EXPORTER=otlp OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=none \
+       OTEL_SERVICE_NAME=magister-cli
+opentelemetry-instrument magister demo sdlc --persona careful --workdir /tmp/rehearsal
+```
+
+La *CI* esegue gli stessi comandi su Linux. Apri la scheda **Ports**, apri nel browser la porta
+16686 (Jaeger) e controlla che compaia il servizio `magister-cli`. Fai una prova di entrambi i
+personaggi SDLC, poi sul palco usa cartelle `--workdir` nuove.
+
+Il Codespace non ha chiavi di modelli a meno che tu ne aggiunga una come secret di Codespaces.
+La demo SDLC non ne ha bisogno, e non deve vederne: i suoi check eseguono codice che può leggere
+l'ambiente. Se hai aggiunto un secret, lanciala come sotto, con `env -i`.
+
+## Il copione (25 minuti)
+
+| Ora | Segmento | Percorso |
+|---|---|---|
+| 0:00 | 1. Come funziona | Windows |
+| 0:03 | 2. Caso d'uso 1, simulato: validator attento contro chi approva tutto, l'audit | Windows |
+| 0:10 | 3. Caso d'uso 1 con un modello reale: budget, registro della spesa, audit | Windows |
+| 0:15 | 4. FinOps: quanto è costato il lavoro (spazio) | Windows |
+| 0:18 | 5. Caso d'uso 2: dal ticket alla PR, e una traccia | Codespace |
+| 0:23 | 6. L'ampiezza dei casi d'uso, e i limiti | slide o [Casi d'uso](use-cases.it.md) |
+| 0:25 | Domande | |
+
+### 1. Come funziona (3 minuti)
+
+**Mostra** la schermata Lines di anna: le stazioni di `retail_sales`, i tre gate evidenziati.
+
+**Di'**: "Magister fa girare linee di agenti AI come una fabbrica fa girare una linea di
+produzione. Gli agenti producono; le persone tengono la corda. Tre ruoli umani: l'architect
+definisce la linea, il validator decide ai gate, il manager guarda i costi e può fermare tutto
+(l'Andon). Il motore rifiuta una linea in cui un output AI non revisionato potrebbe arrivare a
+un passo che scrive o invia. Ogni passo finisce in un registro di audit concatenato con hash."
+
+**Di'** (configurazione): "Tutto quello che vedrete è configurato da due piccoli file YAML: il
+file dei modelli, un blocco per provider con la variabile della chiave, i prezzi e un tetto; e
+il file del server, le persone con i digest dei token, una chiave di audit e quali linee possono
+usare un modello reale." Mostra per qualche secondo `demo-data\config\server.yaml` e
+`magister.models.yaml`.
+
+### 2. Caso d'uso 1, simulato (7 minuti)
+
+**La storia**: tre filiali mandano export giornalieri di vendite con i soliti difetti. I resi
+sono importi negativi e sono legittimi. Le prime regole di pulizia dell'agente nascondono un
+errore: la regola R5 scarta tutte le righe negative, e così il fatturato risulta gonfiato.
+
+1. **Mostra** (anna): Runs → avvia `retail_sales`. Indica il chip "simulated model".
+2. **Mostra** (vera): Approvals → `gate_profile`. Il report di qualità dei dati, chi l'ha
+   prodotto e due SHA-256: registrato dal motore, calcolato dalla pagina. Approva.
+   **Di'**: "l'approvazione è legata a questi byte esatti; se cambiano, il motore la rifiuta."
+3. **Mostra** (vera): `gate_rules`. Trova R5. Rifiuta con una nota che dica che le righe
+   negative **are refunds** (sono resi): *"R5 is wrong: the negative rows are refunds, keep them
+   and flag them."* **Aspettati**: regole riviste (R5 diventa `flag_refunds`). Approva.
+   *Se non va* (la stazione fallisce): l'agente simulato rivede le regole solo se la nota
+   contiene "are refunds", in inglese; avvia un nuovo run.
+4. **Mostra** (vera): `gate_publish`: il verdetto dell'ispettore etichettato **AI-generated,
+   advisory** (consultivo) e "After approval, these steps act on the world". Approva.
+   **Aspettati**: `completed`.
+5. **Mostra** la storia di chi approva tutto, in un terminale:
+
+   ```powershell
+   magister demo data --persona rubberstamp --out demo\rubberstamp
+   ```
+
+   *Provato.* **Aspettati**: `final status    failed (expected for 'rubberstamp': failed)`,
+   `published       no`. **Di'**: "ogni gate è stato approvato senza leggere. `reconcile`, un
+   controllo deterministico contro gli schemi noti degli export, ha trovato i resi scartati e
+   `catalogue` ha rifiutato di pubblicare. Difesa in profondità che non dipende dalle persone,
+   nei limiti di ciò che quegli schemi possono controllare."
+6. **Mostra** la verifica dell'audit:
+
+   ```powershell
+   magister audit verify --db demo\careful\audit.db --require-sealed
+   magister audit verify --db demo-data\magister.db --key-file demo-data\identities\audit.key
+   ```
+
+   *Provato.* **Aspettati**: `OK    retail-careful-seed7  42 records ...` e una riga `OK` per
+   ogni run della Control Room (`model simulated, people real`). **Di'**: "chiunque abbia la
+   chiave può ricalcolare la catena; modificare o cancellare un record la rompe."
+
+### 3. Caso d'uso 1 con un modello reale (5 minuti)
+
+Scegli **una** delle due varianti; la riga di comando è più veloce e non dipende dal server.
+
+**Riga di comando** (*stop sul budget provato con un provider locale irraggiungibile; la
+chiamata reale non eseguita*):
+
+```powershell
+magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
+```
+
+**Aspettati** (senza prezzi, il caso peggiore di ogni chiamata è il suo tetto di 0,05 USD, più
+dell'intero budget, e il motore si ferma prima della prima chiamata):
+
+```
+09:00:05  ANDON    pulled automatically: budget_exceeded (spent $0.0000 of $0.0100)
+09:00:06  RUN      halted: budget_exceeded
+          marco.manager: budget stop on a live run ... the simulated manager does not grant more.
+  model cost      $0.0000 over 0 calls
+```
+
+**Di'**: "il motore controlla il caso peggiore della prossima chiamata prima di mandarla. Non è
+partito nulla, non si è speso nulla, e lo stop è nel registro di audit." Poi il run reale:
+
+```powershell
+magister demo data --live --provider groq --budget-usd 0.50 --ledger demo\spend.db --out demo\live
+magister models --ledger demo\spend.db list
+magister audit verify --db demo\live\audit.db
+```
+
+**Aspettati** (*non eseguito*): una timeline in cui le righe delle chiamate al modello riportano
+provider, modello e costo; uno stato finale che può differire dalla storia simulata ("Real
+models do not follow the planted story, so the outcome is not compared"); `models list` con
+`spent $...` per il provider; `OK ... model live, people simulated`. **Di'**: "il registro della
+spesa del provider sopravvive tra run e processi; il suo tetto vale per ogni run che usa questo
+provider con lo stesso file. Il limite di spesa nella console del provider è l'unico tetto che
+vale ovunque."
+
+**Control Room** (*non eseguito con un provider reale*): anna avvia `retail_sales_live`; la
+pagina mostra provider, modello e budget e chiede un secondo clic. Con un budget di 0,25 USD e
+le chiamate addebitate al loro tetto, l'Andon sul budget può fermare il run a metà: è il momento
+del manager. Entra come marco, apri Andon, rilascia il run con un motivo e un piccolo budget
+extra. vera non può avviarlo (il motore rifiuta i validator: HTTP 403, registrato come
+`run.start_denied`). Decidi ai gate come nel segmento 2. Spesa:
+`magister models --ledger demo-data\magister.db list`.
+
+**Se non va**: HTTP 401/403 vuol dire chiave sbagliata o nessun accesso al modello; 429 un
+limite di frequenza; un provider lento rende lenta la pagina (`timeout_s` lo limita). Torna alla
+linea simulata: la storia è la stessa.
+
+### 4. FinOps: quanto è costato il lavoro (3 minuti, spazio)
+
+> **Spazio.** `magister costs report|recommend` (costo per artefatto accettato, costo delle
+> rilavorazioni, risparmi basati su evidenze) è in costruzione sul branch `feat/finops` e non è
+> ancora su `main`. Quando arriva, eseguilo qui su `demo\` e `demo-data\magister.db`. Fino ad
+> allora mostra il costo per stazione e modello nel dettaglio del run della Control Room, e la
+> riga `model cost` di ogni run da riga di comando (simulato: `$0.0110 over 5 calls`;
+> rubberstamp: `$0.0073 over 4 calls`), e di' quanto è costata la rilavorazione: le regole
+> rifiutate sono costate una chiamata al modello in più.
+
+### 5. Caso d'uso 2: dal ticket alla pull request (5 minuti, Codespace)
+
+**La storia**: il ticket `SHOP-142` chiede una modifica a un piccolo modulo di prezzi.
 
 ```
 ticket ─ spec ─ [gate_spec] ─ patch ─ [gate_code] ─ sandbox_test ─ review ─ change_summary ─ [gate_release] ─ open_pr
 ```
 
-**2a. Attento (4 minuti).**
-
 ```bash
-docker compose run --rm cli demo sdlc --persona careful --workdir /data/demos/sdlc-careful
+env -i PATH="$PATH" HOME="$HOME" OTEL_SERVICE_NAME=magister-cli OTEL_TRACES_EXPORTER=otlp \
+  OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=none OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+  opentelemetry-instrument magister demo sdlc --persona careful --workdir /tmp/sdlc-careful
 ```
 
-Segui il log stampato: la specifica è approvata a `gate_spec`; a `gate_code` il validator
-rifiuta la prima patch perché toglie l'arrotondamento al centesimo; la seconda patch passa
-`gate_code`; i check girano in un processo separato e il motore confronta i risultati; la
-revisione AI è consultiva; a `gate_release` il validator approva il contenuto esatto della PR e
-il suo hash; `open_pr` lo ricostruisce e scrive `bitbucket_outbox/SHOP-142.pr.json` (al posto di
-Bitbucket). Rilancia lo stesso comando: la seconda PR per lo stesso ticket viene rifiutata
-invece di sovrascrivere la prima.
+(`env -i` lo avvia con un ambiente vuoto: nessun secret di Codespaces può arrivare ai check.)
 
-**2b. Approva tutto (2 minuti).**
+*CI.* **Aspettati**:
 
-```bash
-docker compose run --rm cli demo sdlc --persona rubberstamp --workdir /data/demos/sdlc-rubberstamp
+```
+· giulia approves at gate_spec
+· giulia rejects at gate_code: The patch removes rounding to the cent; keep the quantize.
+· giulia approves at gate_code
+· giulia approves at gate_release
+run run-...: completed, cost $0.006120
+PR opened: /tmp/sdlc-careful/bitbucket_outbox
+  SHOP-142: Orders of exactly 100.00 EUR get no discount  (magister/shop-142 -> main)
+audit chain verified
 ```
 
-Il validator approva ogni gate, compresa la patch che toglie l'arrotondamento. I check
-falliscono, e `open_pr` rifiuta un check fallito qualunque cosa abbiano detto i gate: nessuna
-PR, exit code 1. Leggi le righe che la demo stampa sotto "What stopped it" e "What would not".
+**Di'**: "il validator ha rifiutato la prima patch perché toglieva l'arrotondamento al
+centesimo. I check sono girati in un processo separato e il motore ha confrontato i risultati,
+quindi una patch non può passare uscendo prima o falsando l'uguaglianza. A `gate_release` il
+validator ha approvato il contenuto esatto della PR e il suo hash; `open_pr` l'ha ricostruito e
+rifiuterebbe qualsiasi differenza." Mostra `/tmp/sdlc-careful/bitbucket_outbox/SHOP-142.pr.json`
+(al posto di Bitbucket).
 
-**2c. Perché in un container (1 minuto).** I check eseguono il codice approvato come l'utente
-corrente. Hanno bisogno di un sistema POSIX, che il container fornisce su qualunque host, e il
-container li tiene lontani dai tuoi file e dalle tue chiavi (il servizio `cli` non ne ha). Non è
-comunque una sandbox (ADR 0011), ed è per questo che l'SDLC pack rifiuta i modelli reali.
+Poi il personaggio che approva tutto (stesso comando, `--persona rubberstamp --workdir
+/tmp/sdlc-rs`). **Aspettati**: `failed`, `No PR opened.`, `station open_pr refused: refused:
+acceptance checks failed; no PR is opened`, exit code 1, e le righe della demo "What stopped it"
+e "What would not". Leggi ad alta voce le ultime due: sono il limite onesto di questa linea.
 
-### 3. Limiti: cosa dire (3 minuti)
+**Mostra** la traccia: Jaeger (porta 16686) → servizio `magister-cli` → l'ultima traccia:
+`magister.run.advance`, uno span `magister.station <id>` per stazione, `magister.llm.call` con
+modello e numero di token. **Di'**: "nella telemetria non finiscono mai prompt, risposte, token
+o chiavi; la prova è la catena di audit."
 
-Usa [Garanzie](guarantees.md) come traccia; di' a voce alta:
+> **Spazio: SDLC con un modello reale.** Oggi l'SDLC pack rifiuta i modelli reali perché il suo
+> check non è una sandbox ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)). Se basti un
+> Codespace, o il confine con utente separato in costruzione sul branch
+> `claude/sdlc-live-sandbox-77f685`, per permetterne uno è una decisione aperta dell'Architect.
+> Finché non è presa, questo segmento gira simulato.
 
-- Gate, decisioni legate agli hash, catena di audit e controlli deterministici sono **imposti
-  dal codice**. Una persona distratta può comunque approvare una cosa sbagliata che nessun
-  controllo vede ([A human can still be careless](guarantees.md#a-human-can-still-be-careless)).
-- Il check dell'SDLC **non è una sandbox**: una patch malevola può barare da fuori dal processo,
-  e la ferma solo la persona a `gate_code`.
-- La Control Room tiene lo stato dei run in memoria: riavviare il server perde i run in corso
-  (le loro catene di audit restano e si verificano). Token statici; niente SSO, niente TLS
-  proprio.
-- Gli adapter per i modelli reali sono stati provati contro un server finto; ogni provider è
-  non verificato finché `magister models check` non passa con la tua chiave.
-- Pre-alpha (0.0.x). La [pagina sull'AI Act](ai-act.md) collega funzioni e obblighi; non è
-  consulenza legale né una certificazione, e questi casi d'uso non sono stati valutati
-  rispetto al regolamento.
+**Se non va**: su Windows la demo SDLC si ferma con `check runs need a POSIX host`: usa il
+Codespace. Un secondo run nella stessa `--workdir` viene rifiutato di proposito ("a PR for
+SHOP-142 is already in the outbox"; la demo stampa anche il percorso della PR precedente): usa
+una cartella nuova.
 
-### 4. Domande (il tempo che resta)
+### 6. L'ampiezza dei casi d'uso, e i limiti (2 minuti)
+
+**Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
+cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per le demo dal vivo dei pack
+in costruzione:
+
+> **Spazio: spec pack** (`feat/spec-pack`: richiesta → chiarimenti → specifica → criteri di
+> accettazione → gate, modello reale, Windows). **Spazio: SDD pack** (`feat/sdd-pack`,
+> Codespace). **Spazio: HR pack** (`feat/hr-pack`, solo proposte, dati sintetici). **Spazio:
+> PM pack** (`feat/pm-pack`, stato settimanale e registro RAID). Usa solo quelli già su `main`
+> il giorno della demo.
+
+**Di'** (da [Garanzie](guarantees.md)):
+
+- Gate, decisioni legate agli hash, budget, catena di audit e controlli deterministici sono
+  imposti dal codice. Una persona distratta può comunque approvare qualcosa che nessun
+  controllo vede.
+- Il check dell'SDLC non è una sandbox; solo la persona a `gate_code` ferma una patch malevola.
+- La Control Room tiene lo stato dei run in memoria: un riavvio perde i run in corso (le loro
+  catene di audit restano). Token statici; niente SSO; niente TLS proprio.
+- Gli adapter per i modelli reali sono stati provati contro un server finto; ogni provider è non
+  verificato finché `magister models check` non passa con la tua chiave.
+- Pre-alpha. La [pagina sull'AI Act](ai-act.md) collega funzioni e obblighi; non è consulenza
+  legale, e questi casi d'uso non sono stati valutati rispetto al regolamento.
 
 ## Se qualcosa non va
 
-| Problema | Piano B |
+| Problema | Rimedio |
 |---|---|
-| Docker non installato o non parte | Usa un ambiente virtuale Python (sotto). Il caso d'uso 2 richiede Linux, macOS o WSL. |
-| Niente rete in sala | Fai build e pull prima (vedi sopra). Per portare le immagini su un'altra macchina: `docker save magister-demo:local otel/opentelemetry-collector-contrib:0.167.0 jaegertracing/jaeger:2.23.0 -o magister-demo.tar`, poi `docker load -i magister-demo.tar`. |
-| Porta 8000, 16686, 8889 o 4318 occupata | Imposta `MAGISTER_PORT`, `JAEGER_PORT`, `METRICS_PORT`, `OTLP_HTTP_PORT` in `deploy/.env`. |
-| `400 unexpected Host header` | Apri la pagina come `http://127.0.0.1:PORTA` o `http://localhost:PORTA`, non col nome o l'IP della macchina. |
-| Pulsanti di approvazione disattivati | La pagina non è in un contesto sicuro: stessa soluzione di sopra. |
-| Token persi | `docker compose exec controlroom magister-demo tokens`. |
-| Jaeger non mostra nulla | Aspetta 5-10 secondi (batch), ricarica, riscegli il servizio. Le tracce sono in memoria: riavviare `jaeger` le cancella. La demo funziona anche senza. |
-| Il modello reale fallisce o è lento | Usa la linea simulata `retail_sales`: la storia è la stessa. |
-| Ripartire da zero | `docker compose down -v` cancella il volume: database di audit, registro della spesa, token e chiave. |
+| Niente rete in sala | Tutto ciò che è simulato gira offline una volta installato. I segmenti con modello reale e Codespace richiedono la rete: passa alla storia simulata e mostra i `report.html` della prova (autosufficienti, si aprono offline). |
+| `Activate.ps1` non si carica | `Set-ExecutionPolicy -Scope Process RemoteSigned`, poi riattiva. |
+| Porta 8000 occupata | `magister serve ... --port 8001`, e apri `http://127.0.0.1:8001`. |
+| `400 unexpected Host header`, o pulsanti di approvazione disattivati | Apri la pagina come `http://127.0.0.1:PORTA` o `http://localhost:PORTA`: il server accetta solo nomi di loopback, e la pagina ha bisogno di un contesto sicuro per calcolare gli hash. |
+| Token rifiutato | Ristampali: `python deploy\magister_demo.py tokens` (stessa `MAGISTER_DEMO_DATA`). Se calcoli il digest di un token tuo in Windows PowerShell 5.1, non passarlo con una pipe a `magister serve --hash-token`: PowerShell aggiunge un byte-order mark e il digest viene sbagliato. Esegui `magister serve --hash-token` da solo (stampa un token nuovo e il suo digest). |
+| `--out` rifiutato | Deve essere nuova, vuota o una cartella di una demo precedente: scegli un altro nome. |
+| Il modello reale fallisce o è lento | Usa la linea simulata; la storia è la stessa. |
+| Codespace non pronto | Esegui il caso d'uso 2 da una macchina Linux o macOS, o da WSL, dopo lo stesso `pip install`. Oppure mostra il log CI del job `demo-stack`, che esegue entrambi i personaggi SDLC a ogni pull request. |
+| Jaeger non mostra nulla | Aspetta 10 secondi (batch), ricarica, riscegli il servizio. La demo funziona anche senza. |
+| Ripartire da zero (Windows) | Ferma il server e cancella `demo-data\` e `demo\`: con loro vanno token, chiave di audit, database di audit e registro della spesa. |
 
-**Senza Docker** (Python 3.10 o successivo):
+## Facoltativo: lo stack Docker
+
+Per chi ha Docker (non serve per questa demo): `deploy/compose.yaml` avvia con un comando la
+Control Room, un OpenTelemetry Collector e Jaeger, con le demo da riga di comando nella stessa
+immagine. La CI lo costruisce ed esegue entrambi i casi d'uso a ogni pull request.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -e ".[server]" -e packs/data -e packs/sdlc
-magister demo data --persona careful
-magister demo data --persona rubberstamp
-magister demo sdlc --persona careful                   # solo Linux, macOS o WSL
+docker compose -f deploy/compose.yaml up --build -d
+docker compose -f deploy/compose.yaml exec controlroom magister-demo tokens
+docker compose -f deploy/compose.yaml run --rm cli demo sdlc --workdir /data/demos/sdlc-1
 ```
 
-e la Control Room come in [Control Room, Run it](control-room.md#run-it). Le tracce richiedono
-allora un SDK tuo ([Observability](observability.md)); con il collector dello stack acceso,
-qualunque processo sull'host può mandare OTLP/HTTP a `http://127.0.0.1:4318`.
-
-Se non parte proprio nulla, mostra un `report.html` prodotto durante la prova
-(`docker compose cp controlroom:/data/demos/careful/report.html .`): è autosufficiente e si
-apre offline.
+Ogni porta è pubblicata solo su `127.0.0.1`. Il server ascolta su `127.0.0.1` dentro il suo
+container (rifiuta qualunque altro indirizzo senza un proxy TLS), e un inoltro `socat` nello
+stesso namespace di rete gli porta la porta pubblicata; il controllo del server su `Host` resta
+attivo. Token e chiave di audit vengono creati nel volume al primo avvio; le impostazioni
+facoltative sono in `deploy/.env.example` (da copiare nel `deploy/.env` ignorato da git). I
+modelli reali restano spenti se non imposti `MAGISTER_DEMO_LIVE_PROVIDER`, e la chiave arriva
+solo dalla tua shell. Il servizio `cli` non riceve chiavi. Jaeger è stato preferito a Grafana
+LGTM perché è un'immagine piccola che parte in pochi secondi e alla demo basta aprire una
+traccia; le metriche le espone il collector in formato testo Prometheus sulla porta 8889.
