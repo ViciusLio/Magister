@@ -5,13 +5,16 @@ A real-browser check runs when Playwright and Chromium are installed."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from magister.server.app import STATIC
 
-from .test_frontend import SINKS
+from .conftest import HOSTILE, TOKENS, toy_lines
+from .test_frontend import SINKS, _browser, _serve
 
 JS = [STATIC / "visual.js", STATIC / "visual-i18n.js"]
 
@@ -108,3 +111,70 @@ def test_both_languages_fill_the_same_placeholders() -> None:
 def test_main_page_links_to_the_visual_page() -> None:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'href="/visual#/overview"' in html
+
+
+# --------------------------------------------------------------- real browser
+@pytest.fixture
+def visual_server(tmp_path: Path) -> Iterator[str]:
+    yield from _serve(tmp_path, toy_lines())
+
+
+def test_visual_views_render_hostile_text_as_text_in_a_real_browser(visual_server: str) -> None:
+    import httpx
+
+    auth = {"Authorization": f"Bearer {TOKENS['marco']}"}
+    vera = {"Authorization": f"Bearer {TOKENS['vera']}"}
+    rids = []
+    for decision in ("reject", "approve"):
+        rid = httpx.post(f"{visual_server}/api/v1/runs", json={"line": "hostile"}, headers=auth)
+        rid = rid.json()["id"]
+        gate = httpx.get(f"{visual_server}/api/v1/runs/{rid}/gate", headers=auth).json()
+        seen = {a["id"]: a["content_sha256"] for a in gate["artifacts"]}
+        res = httpx.post(
+            f"{visual_server}/api/v1/runs/{rid}/gates/{gate['request_id']}/decision",
+            json={"decision": decision, "note": HOSTILE, "seen_sha256": seen},
+            headers=vera,
+        )
+        assert res.status_code == 200
+        rids.append(rid)
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 380, "height": 800})
+        dialogs: list[str] = []
+
+        def on_dialog(dialog: Any) -> None:
+            dialogs.append(dialog.message)
+            dialog.dismiss()
+
+        page.on("dialog", on_dialog)
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(visual_server + "/visual")
+        page.fill("#token", TOKENS["hugo"])
+        page.click("button[type=submit]")
+        page.wait_for_selector(".tiles")
+        page.goto(f"{visual_server}/visual#/story/{rids[0]}")
+        page.wait_for_selector(".flow")
+        page.wait_for_selector(".gate-history")
+        assert HOSTILE in page.inner_text("main")
+        assert page.locator("main img, main script").count() == 0
+        assert page.locator("[aria-current=step]").count() == 1
+        width = page.evaluate("document.documentElement.scrollWidth")
+        assert width <= 380, f"horizontal overflow at 380px: {width}"
+        page.keyboard.press("p")
+        page.wait_for_selector("body.presenter")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("body:not(.presenter)")
+        for route, selector in (
+            (f"audit/{rids[0]}", ".chain"),
+            (f"costs/{rids[0]}", ".chart"),
+            (f"compare/{rids[0]}/{rids[1]}", ".lanes"),
+            ("overview", ".tiles"),
+        ):
+            page.goto(f"{visual_server}/visual#/{route}")
+            page.wait_for_selector(selector)
+            assert page.locator("main img, main script").count() == 0, route
+        assert dialogs == [] and errors == []
+    finally:
+        browser.close()
+        pw.stop()
