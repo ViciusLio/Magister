@@ -4,7 +4,7 @@ Spec-driven development (SDD) writes down *what* to build (requirements), *how* 
 *in which steps* (tasks) before an agent writes code, and keeps those documents next to the
 code. Several tools now support it. This page says what two of them do today, what Magister
 adds, and how the `sdd_feature` line of the SDD pack (`packs/sdd`, [ADR 0015](adr/0015-governed-sdd-pack.md),
-Proposed) uses those ideas.
+Accepted) uses those ideas.
 
 The comparison below was written from the tools' public documentation, **read on
 2026-12-17**. Tools change quickly: check the linked pages before relying on a detail. Where
@@ -210,7 +210,7 @@ three new claims are all confirmed.
 pip install -e . -e packs/sdlc -e packs/sdd
 magister demo sdd --persona careful      # spec rework at gate_code, then publish (exit 0)
 magister demo sdd --persona rubberstamp  # approves everything; publish refuses (exit 1)
-magister demo sdd --live                 # refused: no isolated sandbox yet (exit 2)
+magister demo sdd --live                 # refused: checks not yet behind a proven boundary (exit 2)
 ```
 
 The demo needs Linux or macOS (the check runner uses process groups and resource limits).
@@ -219,8 +219,9 @@ The demo needs Linux or macOS (the check runner uses process groups and resource
 
 - The checks run model-written code with the SDLC pack's runner, which is **not an isolation
   boundary** (ADR 0011): the code runs as your user. Live models are refused for the
-  `implement` station, and `--live` is refused, until an isolated sandbox exists and this
-  pack's checks run through it.
+  `implement` station, and `--live` is refused, until this pack's checks run behind the SDLC
+  pack's check isolation boundary (ADR 0014) with a passing proof recorded in the run. No flag
+  skips that proof (Architect decision, ADR 0015).
 - A check proves only its listed cases. The matrix shows that every criterion *has* a passing
   case, not that the case tests the criterion well; that is the architect's judgement when
   writing `verifies`, and the validator's at `gate_release`.

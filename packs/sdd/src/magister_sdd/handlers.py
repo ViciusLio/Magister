@@ -18,8 +18,9 @@ to publish while the matrix has a blocker, whatever the gates said.
 Pieces reused from the SDLC pack by import: path rules (`magister_sdlc.paths`), the patch
 format and PR text sanitiser (`magister_sdlc.handlers`) and the out-of-process check runner
 (`magister_sdlc.checks.run_check`). The runner is not an isolation boundary (ADR 0011), so the
-`implement` station refuses live models unless the workspace says an isolated sandbox was
-verified (it never says so in this version: see `demo.live_refusal`).
+`implement` station refuses every live model. There is no flag to say otherwise (Architect
+decision, ADR 0015): a live model will be accepted only next to an audited, passing proof of
+the SDLC pack's check isolation boundary (ADR 0014), once this pack runs its checks behind it.
 """
 
 from __future__ import annotations
@@ -118,9 +119,8 @@ class Workspace:
     (relative to the repository; Kiro's folder by default) and where releases are written.
 
     `check_runner` exists so tests on hosts without POSIX process groups can exercise the line;
-    production code keeps the default (the SDLC pack's out-of-process runner).
-    `live_sandbox_verified` lets `implement` accept a live model; only `demo.live_refusal`
-    may set it, after an isolated sandbox passed its self-test."""
+    production code keeps the default (the SDLC pack's out-of-process runner). Nothing here
+    lets `implement` accept a live model: see `_require_simulated`."""
 
     repo: Path
     outbox: Path
@@ -128,7 +128,6 @@ class Workspace:
     steering_dir: str = ".kiro/steering"
     copy_limits: CopyLimits = field(default_factory=CopyLimits)
     check_runner: CheckRunner = run_check
-    live_sandbox_verified: bool = False
 
 
 def _hash_file(root: Path, rel: str, limit: int) -> tuple[str | None, bytes | None]:
@@ -424,7 +423,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=_parse_implementation,
         )
-        _require_isolation(reply, ws)
+        _require_simulated(reply)
         changes, rationale, _ = _patch(tks, patch.model_dump())
         claims, malformed = parse_claims(raw_claims, tks)
         # No hash here: a person may edit the patch at gate_code; later steps recompute it.
@@ -611,11 +610,14 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
     }
 
 
-def _require_isolation(reply: LLMResponse, ws: Workspace) -> None:
-    if reply.provider != SIMULATED_PROVIDER and not ws.live_sandbox_verified:
+def _require_simulated(reply: LLMResponse) -> None:
+    """No self-declared exemption (Architect decision, ADR 0015): the checks run model-written
+    code as the engine's user, so the code may come only from the simulated model until the
+    checks run behind a proven isolation boundary whose proof is recorded in the run."""
+    if reply.provider != SIMULATED_PROVIDER:
         raise _refuse(
             "the checks run model-written code on the host; this line accepts a live model "
-            "for the code only after an isolated sandbox passed its self-test (ADR 0015)"
+            "for the code only behind a proven check isolation boundary (ADR 0014, ADR 0015)"
         )
 
 

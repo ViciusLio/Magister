@@ -381,7 +381,7 @@ def test_live_is_refused_with_a_clear_message(capsys: pytest.CaptureFixture[str]
     assert "--live is refused" in out and "ADR 0015" in out
 
 
-def test_implement_refuses_a_live_model_without_a_verified_sandbox(tmp_path: Path) -> None:
+def test_implement_refuses_every_live_model(tmp_path: Path) -> None:
     sim = script()
 
     class Live:
@@ -408,7 +408,7 @@ def test_implement_refuses_a_live_model_without_a_verified_sandbox(tmp_path: Pat
     run, _ = drive(tmp_path, llm=llm)
     assert run.status is RunStatus.FAILED
     [error] = failures(run)
-    assert "isolated sandbox" in error
+    assert "proven check isolation boundary" in error
     assert executions(run, "implement") == 1 and executions(run, "checks") == 0
 
 
@@ -535,3 +535,9 @@ def test_sdlc_is_imported_only_through_the_shim() -> None:
         )
     ]
     assert offenders == []
+
+
+def test_no_configuration_lets_a_live_model_write_the_code() -> None:
+    """Architect decision (ADR 0015): no self-declared flag; only a recorded boundary proof."""
+    fields = set(Workspace.__dataclass_fields__)
+    assert not any("live" in f or "sandbox" in f or "verified" in f for f in fields)

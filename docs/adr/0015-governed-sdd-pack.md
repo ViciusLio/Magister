@@ -1,8 +1,9 @@
 # ADR 0015 — SDD pack: governed spec-driven development with traceability and spec rework
 
-- Status: **Proposed** (2026-12-17), awaiting Architect approval. Not yet reviewed by a second
-  model (AGENTS.md asks for one: the line runs model-written code and declares two `external`
-  side effects).
+- Status: **Accepted** (Architect, 2026-12-17), after a second-model review (Sonnet) of
+  PR #21, as AGENTS.md requires for a line that runs model-written code and declares two
+  `external` side effects. The Architect's decisions are recorded under "Architect decisions
+  (2026-12-17)".
 - Date: 2026-12-17
 - Depends on: ADR 0002 (gates, audit), ADR 0009 (gates bind what side effects act on),
   ADR 0011 (SDLC pack: path rules, patch format, out-of-process check runner)
@@ -71,11 +72,12 @@ request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [ga
 6. **No autopilot.** Gates cannot be skipped by configuration (AGENTS.md principle 1), so the
    pack has no mode that approves automatically; docs/sdd.md explains how Kiro's supervised and
    autopilot modes map to gates.
-7. **Live models.** `implement` refuses a non-simulated model unless the workspace says an
-   isolated sandbox was verified; `magister demo sdd --live` is refused in this version, with a
-   message, even if the SDLC pack later ships a sandbox: this pack's checks must first run
-   through it. The spec stations would accept a live model (they run no code), but no live path
-   is offered until the whole line can run one.
+7. **Live models.** `implement` refuses every non-simulated model, and `magister demo sdd
+   --live` is refused with a message. There is no configuration that exempts a run (see the
+   Architect decisions below): a live model will be accepted only once this pack's checks run
+   behind the SDLC pack's check isolation boundary (ADR 0014) and a passing proof of it is
+   recorded in the run. The spec stations would accept a live model (they run no code), but no
+   live path is offered until the whole line can run one.
 8. **Self-report against evidence.** `implement` also returns, per task, the agent's claim
    (`task_id`, `claimed_status` done|partial|not_done, `claimed_checks_passing`, `note`). The
    patch is validated strictly; the claims are set aside and validated one by one, so a missing
@@ -88,6 +90,20 @@ request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [ga
    hash is in the audit chain; no core record type is added. The run's self-report accuracy
    (claims confirmed / claims made) is in the artifact and the PR payload, for later use as a
    trust signal in cost and quality reporting. Claims never change a status or a blocker.
+
+## Architect decisions (2026-12-17)
+Taken after the second-model review (Sonnet) of PR #21:
+
+1. **No self-declared isolation.** The workspace flag `live_sandbox_verified` (a boolean the
+   caller could set to let `implement` accept a live model) is removed. Accepting a live model
+   for the code relies only on the real isolation proof: the audited record produced by the
+   SDLC pack's boundary self-test (ADR 0014, PR #19), checked next to the model's answer, as
+   the SDLC pack does. Until this pack runs its checks behind that boundary, live models are
+   refused for the code. A test asserts that the workspace has no such field.
+2. **Order of merge.** PR #21 merges after PR #19. When #19 is in, the pack imports the SDLC
+   pack only from its public API, `magister_sdlc.api`, and the internal import shim
+   (`magister_sdd/_sdlc.py`, every name of which `magister_sdlc.api` exports) is deleted.
+3. **This ADR is accepted** with the decisions above.
 
 ## Proposed core change (not implemented): reviewer-chosen rework target
 A reviewer at `gate_code` may find that the *design* is wrong, or that the *requirements* are;
@@ -130,8 +146,9 @@ above apply.
   (`magister.sdd.traceability/1`, `self-report/1`, `release/1`, `pr/1`). The id is part of the
   hashed content, so a later change of shape gets a new id instead of silently changing what an
   approved hash means.
-- Next steps: second-model review; route `checks` through the isolated sandbox when it exists,
-  then allow `--live` with a low budget; reviewer-chosen rework target (above).
+- Next steps: switch to `magister_sdlc.api` and delete the shim when PR #19 is merged; run
+  `checks` behind the ADR 0014 boundary and record its proof in the run, then allow `--live`
+  with a low budget; reviewer-chosen rework target (above).
 
 ## Alternatives considered
 - Extend the SDLC line instead of a new pack: rejected for now, the SDLC line is owned by

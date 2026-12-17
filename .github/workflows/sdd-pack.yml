@@ -46,7 +46,7 @@ jobs:
           magister demo sdd --persona rubberstamp --workdir "$RUNNER_TEMP/sdd-rubberstamp" || code=$?
           test "$code" = 1
           test ! -e "$RUNNER_TEMP/sdd-rubberstamp/outbox/SHOP-7"
-          # --live is refused until an isolated sandbox exists (exit 2, no run)
+          # --live is refused until the checks run behind a proven boundary (exit 2, no run)
           code=0
           magister demo sdd --live > "$RUNNER_TEMP/live.txt" || code=$?
           test "$code" = 2

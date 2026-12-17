@@ -3,7 +3,7 @@
 Governed spec-driven development: a feature request becomes requirements, a design, tasks and
 code, each approved by a person, and is published only when every acceptance criterion has a
 passing check. Design and limits: [ADR 0015](../../docs/adr/0015-governed-sdd-pack.md)
-(Proposed); comparison with AWS Kiro and GitHub Spec Kit: [docs/sdd.md](../../docs/sdd.md).
+(Accepted); comparison with AWS Kiro and GitHub Spec Kit: [docs/sdd.md](../../docs/sdd.md).
 
 ```
 request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [gate_design] ─ tasks ─ [gate_tasks]
@@ -19,7 +19,7 @@ check runner, imported, not copied.
 pip install -e . -e packs/sdlc -e packs/sdd
 magister demo sdd --persona careful      # spec rework at gate_code, then published (exit 0)
 magister demo sdd --persona rubberstamp  # approves everything; publish refuses (exit 1)
-magister demo sdd --live                 # refused until an isolated sandbox exists (exit 2)
+magister demo sdd --live                 # refused: checks not yet behind a proven boundary (exit 2)
 ```
 
 The story: request `SHOP-7` asks for free shipping from 50.00 EUR on a toy repository with

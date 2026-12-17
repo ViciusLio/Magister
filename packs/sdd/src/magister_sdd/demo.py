@@ -24,7 +24,6 @@ and `seen_context_sha256` (ADR 0009) for what the side-effect steps after the ga
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import shutil
 import tempfile
@@ -305,23 +304,14 @@ def run_demo(persona: str, root: Path, *, check_runner: CheckRunner | None = Non
 def live_refusal() -> str:
     """Why `--live` is refused. In this version it always is: a live model writes the code,
     and the checks run that code with the SDLC pack's runner, which is not an isolation
-    boundary (ADR 0011). Two things must exist first: the isolated sandbox with a passing
-    self-test (work in progress in the SDLC pack), and this pack running its checks through
-    it. Only then may `Workspace.live_sandbox_verified` be set."""
-    try:
-        sandbox = importlib.import_module("magister_sdlc.sandbox")
-    except ImportError:
-        return (
-            "--live is refused: the SDLC pack has no isolated sandbox yet "
-            "(magister_sdlc.sandbox), and a live model's code would run on this host with "
-            "your user's rights. Run the offline demo, or see ADR 0015 for what is missing."
-        )
-    if not callable(getattr(sandbox, "self_test", None)):
-        return "--live is refused: magister_sdlc.sandbox has no self_test()."
+    boundary (ADR 0011). A live model will be accepted only once this pack runs its checks
+    behind the SDLC pack's check isolation boundary (ADR 0014) and records a passing proof of
+    it in the run; there is no flag that skips that proof (ADR 0015)."""
     return (
-        "--live is refused: an SDLC sandbox is installed, but this version of the SDD pack "
-        "still runs its checks with the in-process-group runner, not through the sandbox. "
-        "Routing the checks through it comes first (ADR 0015)."
+        "--live is refused: this version of the SDD pack runs its checks as your user, and a "
+        "live model's code would run on this host with your rights. A live model needs the "
+        "checks behind a proven isolation boundary, recorded in the run (ADR 0014, ADR 0015). "
+        "Run the offline demo meanwhile."
     )
 
 
@@ -332,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument(
         "--live",
         action="store_true",
-        help="use a real model with your key (refused until an isolated sandbox exists)",
+        help="use a real model with your key (refused: see ADR 0015)",
     )
     args = ap.parse_args(argv)
     if args.live:
