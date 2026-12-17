@@ -287,6 +287,9 @@ window.MAGISTER_I18N = Object.freeze({
     sim_person_chip: "simulated person",
     use_suggested: "Use the suggested note",
     intro_close: "Close the introduction",
+    reason_all_done: "All stations done.",
+    reason_line_changed: "The line definition changed during the run.",
+    reason_rejected_at: "Rejected at gate {gate}.",
   },
   it: {
     skip: "Vai al contenuto",
@@ -573,5 +576,8 @@ window.MAGISTER_I18N = Object.freeze({
     sim_person_chip: "persona simulata",
     use_suggested: "Usa la nota suggerita",
     intro_close: "Chiudi l'introduzione",
+    reason_all_done: "Tutte le stazioni completate.",
+    reason_line_changed: "La definizione della linea è cambiata durante l'esecuzione.",
+    reason_rejected_at: "Respinta al gate {gate}.",
   },
 });

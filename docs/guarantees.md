@@ -38,7 +38,7 @@ AI output from a station that no gate reviews is `released` and **can feed read-
 7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
 8. **SDLC pack: running checks on model-written code is not sandboxed by default** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). An opt-in, proven separate-user boundary exists on Linux ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted). See below.
 9. **Some guarantees depend on the platform.** Linux and macOS are supported. On Windows the SDLC pack's checks refuse to run (they need POSIX process groups and rlimits) and the spend ledger does not recover reservations after a crash (they stay counted, so it over-counts, never under-counts). See [Supported platforms](getting-started.md#supported-platforms).
-10. **In demo mode separation of duties is by honour only.** `magister serve --demo
+10. **On a demo server separation of duties is shown, not provided.** `magister serve --demo
     --demo-tokens FILE` shows every demo person's token on the page to anyone on the same
     machine, so one presenter can act as anyone. The engine still checks every decision, but
     nothing stops the presenter from pasting another person's token. Every run started on a
@@ -47,9 +47,13 @@ AI output from a station that no gate reviews is `released` and **can feed read-
     approved. Its chain still says `people_simulated: false`, because real people clicked;
     the mark is read back from that record when a run is restored after a restart. Demo mode
     also refuses to start on anything but loopback or with an identity provider other than
-    tokens. A presenter alone may let a demo person decide (simulated): the engine checks that
-    person as usual and `gate.decided` records `simulated_person: true` and who asked
-    ([ADR 0020](adr/0020-control-room-visual-views.md), decisions 11-14, Accepted).
+    tokens. Any signed-in person may also let a demo person decide (simulated), so one person
+    can carry a run through every gate. The engine checks that demo person as usual (role,
+    separation of duties, edits) and `gate.decided` records `simulated_person: true` and who
+    asked; the engine refuses a simulated person unless the run itself was started as a demo
+    run with a simulated model, so a run started on an ordinary server, or with a real model,
+    never takes one even if the server is restarted with `--demo`
+    ([ADR 0020](adr/0020-control-room-visual-views.md), decisions 11-16, Accepted).
 
 ## SDLC pack (`magister-sdlc`)
 
