@@ -408,6 +408,13 @@ esce con 1 e stampa il suo "What stopped it" (i controlli deterministici in `pub
 would not" (una specifica completa ma sbagliata). Il run dal vivo usa la stessa configurazione
 dei modelli del segmento 3; qui non è stato eseguito (nessuna chiave).
 
+**Codici di uscita** di `magister demo data`, `pm` e `spec`: 0 pubblicato, oppure (run simulati
+di data e pm) la storia della persona è finita come da copione; 1 fallito o respinto, oppure la
+catena di audit non si verifica; 2 il modello dal vivo non si è potuto configurare; 3 l'Andon ha
+fermato il run (budget, tetto del provider o una persona), niente pubblicato. Con `--live` e
+senza `--budget-usd` il budget è il caso peggiore della linea, stampato all'avvio
+(`worst case for this line: $X`).
+
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
 cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per i pack ancora in
 costruzione:

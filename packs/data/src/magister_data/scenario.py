@@ -111,6 +111,9 @@ class ObservedAuditStore:
         return self._inner.run_ids()
 
 
+EXIT_STOPPED = 3  # the Andon stopped the run (budget, provider cap or a person)
+
+
 @dataclass(frozen=True)
 class Workspace:
     root: Path
@@ -242,10 +245,16 @@ class ScenarioResult:
 
     @property
     def exit_code(self) -> int:
+        """0 as expected / published; 1 failed, rejected or the audit chain failed; 3 the Andon
+        stopped the run (budget, provider cap or a person). 2 (the live model could not be set
+        up) comes from the command, before any run. Simulated runs: 0 when the persona's story
+        ended as scripted, refusals included."""
         if not self.audit_ok:
-            return 2
-        if self.live:  # a real model need not follow the script: only a failed run is an error
-            return 1 if self.status is RunStatus.FAILED else 0
+            return 1
+        if self.status is RunStatus.STOPPED:
+            return EXIT_STOPPED
+        if self.live:  # a real model need not follow the script
+            return 0 if self.status in (RunStatus.COMPLETED, RunStatus.AWAITING_GATE) else 1
         return 0 if self.as_expected else 1
 
 
