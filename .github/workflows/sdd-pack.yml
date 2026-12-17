@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install core, SDLC pack and SDD pack
-        run: python -m pip install -e . -e packs/sdlc -e packs/sdd pytest ruff mypy types-PyYAML
+        run: python -m pip install -e ".[live]" -e packs/sdlc -e packs/sdd pytest ruff mypy types-PyYAML
       - name: Lint
         working-directory: packs/sdd
         run: ruff check . && ruff format --check .

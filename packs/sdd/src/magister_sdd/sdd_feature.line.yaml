@@ -26,7 +26,19 @@
 #   check file, a check case or task that traces to nothing), whatever the gates said.
 name: sdd_feature
 version: 1
-budget_usd: 0.05
+# Run budget = the worst case of one real run with the reference configs in docs/models.md
+# ("Line budgets"), checked by tests/test_line_budget.py:
+#   44 model calls = 22 agent runs x 2 (one JSON repair each); an agent runs once, plus
+#   max_retries (2) for every later gate whose rejection goes back to it or to an earlier
+#   station: requirements 7 (gate_requirements, gate_design, gate_code), design 7
+#   (gate_design, gate_tasks, gate_code), tasks 5 (gate_tasks, gate_code), implement 3
+#   (gate_code)
+#   x the most one call can be charged, with prompts up to 24,000 bytes and max_tokens 2048:
+#   Gemini 3.8 Flash at 1.50/7.50 USD per 1M tokens (44 x 0.0514 = 2.26), or 0.05 USD for a
+#   provider without prices (max_tokens 1024): 44 x 0.05 = 2.20.
+# A bound, not an expected bill. `implement` refuses every live model for now (ADR 0015), so
+# today a live run stops there; the budget is sized for the whole line all the same.
+budget_usd: 2.30
 separation_of_duties: true
 stations:
   - id: request

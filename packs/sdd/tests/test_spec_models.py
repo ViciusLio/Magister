@@ -140,3 +140,26 @@ def test_use_case_card_follows_the_guided_demo_format() -> None:
         for text in texts.values():
             assert isinstance(text, str) and 0 < len(text) <= 600
             assert all(c.isprintable() for c in text)
+
+
+def test_the_guide_validates_and_discovers_the_use_case_card() -> None:
+    """The Control Room's Guide reads the card with its own parser and finds the pack through
+    its `magister.demos` entry point; with no hosted line it shows the CLI demo command."""
+    import importlib.metadata
+    from importlib import resources
+    from pathlib import Path
+
+    guide = pytest.importorskip("magister.server.guide")
+    path = Path(str(resources.files("magister_sdd") / "magister_usecase.yaml"))
+    case = guide.load_use_case_file(path)
+    for lang in ("en", "it"):
+        card = case.card(lang, hosted=["retail_sales"])
+        assert card.hosted == [] and card.demo == "magister demo sdd"
+        assert card.docs_url.endswith("docs/sdd.md")
+    try:
+        importlib.metadata.distribution("magister-sdd")
+    except importlib.metadata.PackageNotFoundError:
+        pytest.skip("magister-sdd is not installed: entry points cannot be discovered")
+    cases, problems = guide.discover_use_cases()
+    assert [c.pack for c in cases].count("sdd") == 1
+    assert not [p for p in problems if "sdd" in p], problems
