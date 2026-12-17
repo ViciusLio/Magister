@@ -9,9 +9,10 @@ each use case, the shape of its line, what is real today, what is planned, and w
 scope.
 
 "Today" means **on `main`** when this page was written (2026-12-17), checked against the code
-and [Guarantees](guarantees.md). Packs being built for the beta live on their own branches and
-are marked as such: their description is the brief they are built from, not a claim about
-working code. The orchestrating session updates this page as branches merge.
+and [Guarantees](guarantees.md). Packs still in an open pull request are marked "coming in PR
+#N": their description is the brief they are built from, not a claim about code on `main`. This
+page is updated as those pull requests merge. Words you may not know are in the
+[Glossary](glossary.md).
 
 Notation: `[gate]` is a human decision; `(tool)` is deterministic code; other stations are AI
 agents or inspectors, which can only read.
@@ -21,11 +22,11 @@ agents or inspectors, which can only read.
 | Use case | Pack | Status | Real model | Runs on |
 |---|---|---|---|---|
 | Retail sales consolidation (Data Factory) | `magister-data` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
-| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | refused on `main`; opt-in behind a minimal separate-user boundary in PR #19 (ADR 0014) | Linux, macOS (POSIX checks) |
+| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | refused on `main`; opt-in behind a minimal separate-user boundary coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19) (ADR 0014) | Linux, macOS (POSIX checks) |
 | Change request to approved specification | `magister-spec` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
-| Governed spec-driven development | `packs/sdd` | in progress, branch `feat/sdd-pack` | to be decided | Linux, Codespace |
-| Hiring round, propose-only | `packs/hr` | in progress, branch `feat/hr-pack` | to be decided | |
-| Weekly status and RAID log | `packs/pm` | in progress, branch `feat/pm-pack` | to be decided | |
+| Weekly status and RAID log | `magister-pm` | on `main`, ADR 0018 Proposed | yes, opt-in, your key | Windows, macOS, Linux |
+| Governed spec-driven development | `packs/sdd` | coming in [PR #21](https://github.com/ViciusLio/Magister/pull/21) (ADR 0015) | to be decided | Linux, Codespace |
+| Hiring round, propose-only | `packs/hr` | coming in [PR #25](https://github.com/ViciusLio/Magister/pull/25) (ADR 0017) | to be decided | |
 | Cost per accepted artifact (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
 
@@ -70,12 +71,11 @@ rubberstamp personas), simulated model only.
 files, the environment and the network; only the person at `gate_code` stops a malicious patch.
 So the pack **refuses real models**. POSIX only.
 
-**In this beta, PR #19** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Proposed,
-not on `main` yet): an opt-in for Linux in which the checks run as a separate, unprivileged OS
+**Coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19)** (ADR 0014, Proposed, not on `main` yet): an opt-in for Linux in which the checks run as a separate, unprivileged OS
 user with no network, and then a real model is allowed. It is a **minimal boundary**, not a
 container, a namespace or a VM: code under check can still read files any user may read, write
 in `/tmp`, see the process list and reach abstract Unix sockets
-([what it does not stop](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not)).
+(ADR 0014 lists what it does not stop).
 The boundary is proven before any key is loaded and again right before `open_pr`. Without the
 firewall rule, live runs are always refused: there is no override.
 
@@ -104,27 +104,40 @@ an English and an Italian sample). Details: [the spec pack README](../packs/spec
 **Out of scope.** A complete but wrong spec: every check green and the wrong business rule.
 Only a person who reads it stops that.
 
-## Governed spec-driven development (SDD pack, in progress)
+## Governed spec-driven development (SDD pack, coming in PR #21)
 
-Branch `feat/sdd-pack`, not on `main` yet. Intended line: EARS requirements → design → tasks →
+[PR #21](https://github.com/ViciusLio/Magister/pull/21), ADR 0015 Proposed, not on `main` yet. Intended line: EARS requirements → design → tasks →
 implement → checks linked to the acceptance criteria → a traceability matrix reviewed at the
 release gate, with a comparison to Kiro and Spec Kit in `docs/sdd.md`. Linux or Codespace only
 (it runs code, like the SDLC pack).
 
-## Hiring round (HR pack, in progress)
+## Hiring round (HR pack, coming in PR #25)
 
-Branch `feat/hr-pack`, not on `main` yet. Intended: a propose-only hiring round on synthetic
+[PR #25](https://github.com/ViciusLio/Magister/pull/25), ADR 0017 Proposed, not on `main` yet. Intended: a propose-only hiring round on synthetic
 data; agents prepare material, people decide. **No ranking and no automatic rejection**, by
 design. Employment uses are high-risk under the EU AI Act (Annex III, point 4(a)); the mapping
 ships with the pack and is flagged for legal review. See [AI Act](ai-act.md).
 
 **Out of scope.** Any automated decision about a person.
 
-## Weekly status and RAID log (PM pack, in progress)
+## Weekly status and RAID log (PM pack)
 
-Branch `feat/pm-pack`, not on `main` yet. Intended: a weekly status report and a RAID log
-(risks, assumptions, issues, dependencies) from a ticket export, with a deterministic check
-that every statement is grounded in the export, and a person approving before it is sent.
+```
+tickets (tool) ─ metrics (tool) ─ status_draft ─ raid ─ [gate_report] ─ grounding_check (tool)
+  ─ stakeholder_report ─ [gate_send] ─ publish (tool, write)
+```
+
+**Today.** A Jira-like export (JSON or CSV) becomes a weekly status report and a RAID log
+(risks, assumptions, issues, dependencies). `metrics` computes throughput, overdue and blocked
+tickets, scope change and a forecast without any model. Agents must cite ticket keys and declare
+every number they quote. `grounding_check` recomputes every number and ticket key from the
+export and stops the line if anything is not grounded, whatever the gate decided; `publish`
+checks again before writing Markdown, HTML and JSON to a local outbox. `magister demo pm`
+(careful, rubberstamp and absent personas, JSON or CSV export), and `--live` with your key
+([ADR 0018](adr/0018-pm-pack-weekly-status.md), Proposed). Details:
+[the PM pack README](../packs/pm/README.md).
+
+**Out of scope.** Sending the report: the outbox stands in for e-mail or a wiki.
 
 ## Cost per accepted artifact (FinOps)
 

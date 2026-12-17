@@ -42,9 +42,11 @@ adapter sends them: the simulator sends nothing, a local model (Ollama, LM Studi
 machine, and a hosted provider receives the prompts ([Real models](models.md)).
 
 ## "Is it production ready?"
-Not yet. It is pre-alpha (0.0.x). Run state is in memory, handlers are trusted in-process code and
-identity is basic. The [threat model](security/threat-model.md) lists the limits; the
-[roadmap](ROADMAP.md) lists what closes them.
+Not yet. It is a beta (0.1.0b1). Run state is in memory, handlers are trusted in-process code,
+identity is basic, and real model providers have been tested only against a local fake server.
+The [threat model](security/threat-model.md) lists the limits; the [roadmap](ROADMAP.md) lists
+what closes them. A production-readiness checklist is coming in
+[PR #26](https://github.com/ViciusLio/Magister/pull/26).
 
 ## "What is the licence?"
 Apache-2.0. The core and reference packs are open source; enterprise modules, if any, are distributed separately.
