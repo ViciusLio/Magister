@@ -330,6 +330,11 @@ o chiavi; la prova è la catena di audit."
 > Codespace, o il confine con utente separato in costruzione sul branch
 > `claude/sdlc-live-sandbox-77f685`, per permetterne uno è una decisione aperta dell'Architect.
 > Finché non è presa, questo segmento gira simulato.
+>
+> Il devcontainer è già pronto per quel branch: aggiunge `NET_ADMIN` (con cui il confine toglie
+> la rete all'utente dei check) ed esegue `packs/sdlc/scripts/setup-check-user.sh` se lo script
+> esiste. **Non è stato verificato se Codespaces rispetta `NET_ADMIN`.** Se non lo fa, l'autotest
+> del confine rifiuta la prova dal vivo e questo segmento torna al run SDLC simulato qui sopra.
 
 **Se non va**: su Windows la demo SDLC si ferma con `check runs need a POSIX host`: usa il
 Codespace. Un secondo run nella stessa `--workdir` viene rifiutato di proposito ("a PR for

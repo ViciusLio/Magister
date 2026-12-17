@@ -321,6 +321,12 @@ audit chain is the record."
 > Codespace, or the separate-user check boundary in progress on branch
 > `claude/sdlc-live-sandbox-77f685`, is enough to allow one is an open decision for the
 > Architect. Until it is taken, this segment runs simulated.
+>
+> The devcontainer is ready for that branch: it adds `NET_ADMIN` (used by the boundary to cut
+> the check user's network) and runs `packs/sdlc/scripts/setup-check-user.sh` when the script
+> exists. **It has not been tested whether Codespaces honours `NET_ADMIN`.** If it does not,
+> the boundary's self-test refuses the live proof, and this segment falls back to the
+> simulated SDLC run above.
 
 **If it fails**: on Windows the SDLC demo stops with `check runs need a POSIX host`: use the
 Codespace. A second run in the same `--workdir` is refused on purpose ("a PR for SHOP-142 is

@@ -9,7 +9,14 @@
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
+  // NET_ADMIN: for the SDLC pack's separate-user check boundary (branch
+  // claude/sdlc-live-sandbox-77f685, ADR 0013 draft), which cuts the check user's network.
+  // Untested whether Codespaces honours it; if not, that boundary's self-test refuses and the
+  // SDLC demo runs simulated, as on main.
+  "runArgs": ["--cap-add=NET_ADMIN"],
   "postCreateCommand": "python -m pip install --upgrade pip && python -m pip install -e '.[server,live]' -e packs/data -e packs/sdlc 'opentelemetry-distro==0.67b2' 'opentelemetry-exporter-otlp-proto-http==1.46.2' && magister version && magister demo",
+  // Runs after postCreateCommand; a no-op where the script does not exist (main today).
+  "postStartCommand": "if [ -f packs/sdlc/scripts/setup-check-user.sh ]; then sudo bash packs/sdlc/scripts/setup-check-user.sh \"$(id -un)\"; else echo 'no SDLC check-user script on this branch: skipped'; fi",
   "forwardPorts": [16686, 8889, 8000],
   "portsAttributes": {
     "16686": { "label": "Jaeger (traces)", "onAutoForward": "notify" },
