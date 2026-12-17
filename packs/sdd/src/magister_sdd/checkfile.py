@@ -13,9 +13,9 @@ from __future__ import annotations
 import ast
 from typing import Annotated, Literal
 
-from magister_sdlc.checks import Case, CheckSpec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ._sdlc import Case, CheckSpec
 from .models import AC_ID
 
 MAX_CHECK_FILE_BYTES = 50_000

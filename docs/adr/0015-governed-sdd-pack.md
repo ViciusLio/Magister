@@ -121,8 +121,15 @@ above apply.
 - A fifth pack. The demo runs offline with the simulated model; its tests that need the real
   runner are POSIX-only and run in `.github/workflows/sdd-pack.yml` on Linux.
 - The pack depends on names in `magister_sdlc` (`paths`, `checks.CheckSpec`/`Case`/`run_check`,
-  `handlers.Patch`/`patch_sha256`/`sanitise`/`MAX_FILE_BYTES`, `demo.shown_context`); a rename
-  there breaks this pack's tests, which is the intended early warning.
+  `handlers.Patch`/`patch_sha256`/`sanitise`/`MAX_FILE_BYTES`, `demo.shown_context`), imported
+  only in `magister_sdd/_sdlc.py` (a test enforces it). These are internal SDLC modules today;
+  when the SDLC pack publishes its public API (PR #19) the shim switches to it. A rename there
+  breaks this pack's tests, which is the intended early warning. Both dependencies are pinned
+  `>=0.1.0b1,<0.2`.
+- The JSON this pack writes into approved artifacts carries a versioned format id
+  (`magister.sdd.traceability/1`, `self-report/1`, `release/1`, `pr/1`). The id is part of the
+  hashed content, so a later change of shape gets a new id instead of silently changing what an
+  approved hash means.
 - Next steps: second-model review; route `checks` through the isolated sandbox when it exists,
   then allow `--live` with a low budget; reviewer-chosen rework target (above).
 

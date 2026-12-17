@@ -207,3 +207,9 @@ def test_parse_claims_is_lenient_and_counts_malformed_entries() -> None:
     )
     assert [c["task_id"] for c in claims] == ["T-1"]
     assert bad == 6
+
+
+def test_json_artifacts_carry_a_versioned_format_id() -> None:
+    m = build_matrix(REQS, _tasks(["REQ-1"], ["REQ-2"]), ["a.py"], _check(*ALL_PASS))
+    assert m["format"] == "magister.sdd.traceability/1"
+    assert m["self_report"]["format"] == "magister.sdd.self-report/1"

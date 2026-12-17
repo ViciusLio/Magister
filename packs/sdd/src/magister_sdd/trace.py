@@ -12,6 +12,14 @@ from typing import Any
 
 from .models import Requirements, Tasks, ears_pattern, expand
 
+# Versioned format ids of the JSON this pack writes into approved artifacts. They are part of the
+# hashed content: a change of shape gets a new id, so an approved hash never silently means
+# something else. Bump the number on any change of keys or meaning.
+TRACEABILITY_FORMAT = "magister.sdd.traceability/1"
+SELF_REPORT_FORMAT = "magister.sdd.self-report/1"
+RELEASE_FORMAT = "magister.sdd.release/1"
+PR_FORMAT = "magister.sdd.pr/1"
+
 
 def build_matrix(
     reqs: Requirements,
@@ -103,6 +111,7 @@ def build_matrix(
     status_of = {c["id"]: c["status"] for row in rows for c in row["criteria"]}
     self_report = compare_claims(reqs, tasks, status_of, claims or [], claims_malformed)
     return {
+        "format": TRACEABILITY_FORMAT,
         "rows": rows,
         "coverage": {
             "criteria": total,
@@ -180,6 +189,7 @@ def compare_claims(
             }
         )
     return {
+        "format": SELF_REPORT_FORMAT,
         "tasks": out,
         "claims_made": made,
         "claims_confirmed": confirmed,

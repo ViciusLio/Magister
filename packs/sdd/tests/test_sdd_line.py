@@ -23,10 +23,10 @@ from magister import (
 from magister.audit import sha256_hex
 from magister.errors import LineDefinitionError
 from magister.llm import LLMResponse
-from magister_sdlc.demo import shown_context
 
 from conftest import POSIX, runner
 from magister_sdd import demo
+from magister_sdd._sdlc import shown_context
 from magister_sdd.demo import REQUEST, STARTER, VALIDATOR, line, prepare_repo, run_demo, script
 from magister_sdd.handlers import Workspace, make_handlers
 
@@ -511,3 +511,27 @@ def test_a_missing_or_malformed_claim_never_fails_the_run(tmp_path: Path, claims
     assert sr["claims_malformed"] == (
         0 if claims is None else 1 if isinstance(claims, str) else len(claims)
     )
+
+
+def test_release_and_pr_carry_a_versioned_format_id(tmp_path: Path) -> None:
+    res = run_demo("careful", tmp_path, check_runner=runner())
+    arts = {a.name: a.payload for a in res.run.artifacts.current("traceability")}
+    assert arts["release"]["format"] == "magister.sdd.release/1"
+    assert arts["release"]["matrix"]["format"] == "magister.sdd.traceability/1"
+    assert arts["self_report"]["format"] == "magister.sdd.self-report/1"
+    pr = json.loads((res.outbox / "SHOP-7" / "SHOP-7.pr.json").read_text(encoding="utf-8"))
+    assert pr["format"] == "magister.sdd.pr/1"
+
+
+def test_sdlc_is_imported_only_through_the_shim() -> None:
+    src = Path(demo.__file__).parent
+    offenders = [
+        p.name
+        for p in src.glob("*.py")
+        if p.name != "_sdlc.py"
+        and any(
+            line.startswith(("from magister_sdlc", "import magister_sdlc"))
+            for line in p.read_text(encoding="utf-8").splitlines()
+        )
+    ]
+    assert offenders == []

@@ -11,7 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Magister contributors" }]
-dependencies = ["magister>=0.0.1", "magister-sdlc>=0.0.1", "pydantic>=2.6"]
+dependencies = ["magister>=0.1.0b1,<0.2", "magister-sdlc>=0.1.0b1,<0.2", "pydantic>=2.6"]
 
 [project.entry-points."magister.demos"]
 sdd = "magister_sdd.demo:main"

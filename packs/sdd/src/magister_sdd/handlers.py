@@ -45,19 +45,23 @@ from magister.structured import (
     extract_json_object,
     parse_json_model,
 )
-from magister_sdlc.checks import CheckSpec, run_check
-from magister_sdlc.handlers import MAX_FILE_BYTES, Patch, patch_sha256, sanitise
-from magister_sdlc.paths import (
+from pydantic import BaseModel, ValidationError
+
+from ._sdlc import (
+    MAX_FILE_BYTES,
+    CheckSpec,
     CopyLimits,
+    Patch,
     UnsafePathError,
     check_relpath,
     copy_repo,
+    patch_sha256,
     read_regular,
     resolve_inside,
+    run_check,
+    sanitise,
     sha256_bytes,
 )
-from pydantic import BaseModel, ValidationError
-
 from .checkfile import MAX_CHECK_FILE_BYTES, parse_traced_check
 from .models import (
     KEY_PATTERN,
@@ -69,7 +73,7 @@ from .models import (
     parse_claims,
 )
 from .render import design_md, requirements_md, tasks_md, traceability_md
-from .trace import build_matrix, render_matrix
+from .trace import PR_FORMAT, RELEASE_FORMAT, build_matrix, render_matrix
 
 DEFAULT_CHECKS = ("check_shipping.py",)  # the reference repository's check file
 MAX_STEERING_FILES = 10
@@ -508,6 +512,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             "traceability.md": traceability_md(tk["title"], matrix),
         }
         pr = {
+            "format": PR_FORMAT,
             "title": sanitise(f"{tk['key']}: {tk['title']}", 200),
             "source_branch": f"magister/{tk['key'].lower()}",
             "destination_branch": "main",
@@ -527,6 +532,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             "run_id": run_id,
         }
         return {
+            "format": RELEASE_FORMAT,
             "matrix": matrix,
             "spec_folder": f".kiro/specs/{slug}",
             "documents": documents,

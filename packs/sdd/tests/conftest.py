@@ -11,8 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from magister_sdlc.checks import CheckSpec
-
+from magister_sdd._sdlc import CheckSpec
 from magister_sdd.handlers import CheckRunner
 
 POSIX = os.name == "posix" and hasattr(os, "killpg")

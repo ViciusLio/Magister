@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal
 
-from magister_sdlc.paths import check_relpath, check_unique
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -22,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from ._sdlc import check_relpath, check_unique
 from .ears import Pattern, classify
 
 MAX_REQUIREMENTS = 12
