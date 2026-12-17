@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import logging
 import math
 import re
@@ -38,14 +39,16 @@ from .errors import (
     UnboundedSpendError,
 )
 from .line import AI_KINDS, LineDef, StationDef, StationKind
-from .llm import BudgetAware, LLMAdapter, LLMResponse
+from .llm import BudgetAware, LLMAdapter, LLMResponse, ModelRouting
 from .principals import Permission, Principal, PrincipalKind
+from .state import RunStateStore, state_mac
 
 log = logging.getLogger("magister.engine")
 _LINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,79}")  # recorded in run.start_denied
 SYSTEM = Principal.system("magister")
 CONTROL_LINE = "magister.control"  # `line` of the engine's own chain (see Engine.control_log)
 INITIAL_KEY = "@initial"  # seen_context_sha256 key for the run's initial data (ADR 0009)
+CONTROL_CHAIN_KEY = "control_chain"  # run-state store value: id of the control chain (ADR 0013)
 
 
 class RunStatus(str, Enum):
@@ -111,6 +114,36 @@ class StationContext:
 Handler = Callable[[StationContext], Mapping[str, Any]]
 
 
+@dataclass(frozen=True)
+class RestoredRun:
+    """What a host gets to re-bind a run after a restart (ADR 0013)."""
+
+    run_id: str
+    line: LineDef
+    host_data: dict[str, Any]
+    model_simulated: bool
+
+
+@dataclass(frozen=True)
+class RunBinding:
+    """Handlers and model adapter a host gives back for a restored run."""
+
+    handlers: Mapping[str, Handler]
+    llm: LLMAdapter | None
+
+
+Rebind = Callable[[RestoredRun], RunBinding]
+
+
+@dataclass
+class RestoreReport:
+    """What `Engine.restore` did: runs restored, runs ended (id -> reason)."""
+
+    restored: list[str] = field(default_factory=list)
+    ended: dict[str, str] = field(default_factory=dict)
+    global_andon: bool = False
+
+
 @dataclass
 class Run:
     id: str
@@ -138,6 +171,13 @@ class Run:
     # declared by the caller. The record flag `simulated` is true only when both are.
     model_simulated: bool = False
     people_simulated: bool = False
+    # Started on a server in demo mode (`magister serve --demo`): a demonstration, never
+    # evidence of separation of duties (the Architect's decision of 2026-12-17, ADR 0020).
+    demo: bool = False
+    # Gate decisions a demo server took for a simulated person (ADR 0020, 2026-12-17)
+    simulated_decisions: int = 0
+    # What the host needs to re-bind the run after a restart (ADR 0013): JSON, never secrets.
+    host_data: dict[str, Any] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
@@ -201,6 +241,7 @@ class _MeteredLLM:
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
+        adapter = station_adapter(adapter, run.line, st.id)
         if run.model_simulated and not declares_simulated(adapter):
             # the run was recorded with a simulated model: a real one may not be swapped in
             raise MagisterError(
@@ -417,6 +458,53 @@ def _clean_response(response: LLMResponse) -> LLMResponse:
     )
 
 
+def station_adapter(adapter: LLMAdapter, line: LineDef, station_id: str) -> LLMAdapter:
+    """The adapter an AI station calls (ADR 0023). A station (or line) that names no model
+    or token limit uses `adapter` itself, exactly as before. One that does gets the router's
+    adapter for that choice; a real adapter that cannot route is refused, so a line never
+    runs silently on another model than the one it names (a simulator may ignore it)."""
+    model, max_tokens = line.station_model(station_id)
+    if model is None and max_tokens is None:
+        return adapter
+    if isinstance(adapter, ModelRouting):
+        routed = adapter.routed(model=model, max_tokens=max_tokens)
+        if routed is None:
+            raise MagisterError(f"the model router gave no adapter for station '{station_id}'")
+        return routed
+    if declares_simulated(adapter):
+        return adapter
+    raise MagisterError(
+        f"station '{station_id}' names a model or max_tokens, and model adapter "
+        f"'{_clean(str(getattr(adapter, 'provider', '?')), 60)}' cannot route per station: "
+        "give the run a model router (ModelRegistry.router)"
+    )
+
+
+def model_routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, dict[str, Any]]:
+    """What each AI station that names a model or max_tokens resolved to at start (ADR 0023):
+    the line's choice and the provider, model and output limit that will serve it, so a chain
+    says what `small` meant that day without the models file. Empty (and not written) when no
+    station names one, so chains of lines without the fields keep their bytes."""
+    table: dict[str, dict[str, Any]] = {}
+    if adapter is None:
+        return table
+    for st in line.stations:
+        if st.kind not in AI_KINDS:
+            continue
+        ref, max_tokens = line.station_model(st.id)
+        if ref is None and max_tokens is None:
+            continue
+        routed = station_adapter(adapter, line, st.id)
+        limit = getattr(routed, "max_tokens", None)
+        table[st.id] = {
+            "model_ref": ref,
+            "max_tokens": limit if isinstance(limit, int) else max_tokens,
+            "provider": _recorded_provider(routed),
+            "model": _clean(str(getattr(routed, "model", "") or ""), 200) or None,
+        }
+    return table
+
+
 def _require_spend_bound(adapter: LLMAdapter | None, line: LineDef) -> None:
     """Fail closed at start: a real model must have a bound on what a run can spend."""
     name = _clean(str(getattr(adapter, "provider", "unknown")), 60)
@@ -471,6 +559,7 @@ class Engine:
         audit_key: bytes | None = None,
         denial_window_seconds: float = 60.0,
         people_simulated: bool | None = None,
+        state_store: RunStateStore | None = None,
     ) -> None:
         """`denial_window_seconds`: refusals of the same kind by the same principal on the same
         chain are written once per window; the next record carries how many were not written,
@@ -479,7 +568,11 @@ class Engine:
 
         `people_simulated`: the people deciding at gates and acting on the Andon are scripted
         personas (ADR 0008). `simulated` is its older name and is used when it is not given.
-        Whether the model is simulated is never declared: it follows the adapter."""
+        Whether the model is simulated is never declared: it follows the adapter.
+
+        `state_store` (ADR 0013): the state of every run that has not ended is saved there, so
+        `restore` can bring runs back after a restart. Without it nothing is saved and no
+        record changes."""
         self._directory = (
             {k.strip().casefold(): v for k, v in directory.items()} if directory else None
         )
@@ -496,6 +589,7 @@ class Engine:
         self._denials_lock = threading.Lock()
         self._control: AuditLog | None = None
         self._control_lock = threading.Lock()
+        self._state = state_store
 
     # ------------------------------------------------------------- refusals
     def _record_denial(self, log: AuditLog, type_: str, actor: str, what: str, **data: Any) -> None:
@@ -573,7 +667,13 @@ class Engine:
                 )
                 log.append("run.started", SYSTEM.id, line=CONTROL_LINE, control=True)
                 self._control = log
+                if self._state is not None:  # the global Andon is rebuilt from it (ADR 0013)
+                    self._state.set_value(CONTROL_CHAIN_KEY, log.run_id)
             return self._control
+
+    def runs(self) -> list[Run]:
+        """Every run this engine hosts (started or restored), oldest first."""
+        return list(self._runs)
 
     @property
     def control_chain_id(self) -> str | None:
@@ -648,6 +748,8 @@ class Engine:
         llm: LLMAdapter | None = None,
         simulated: bool | None = None,
         people_simulated: bool | None = None,
+        demo: bool = False,
+        host_data: Mapping[str, Any] | None = None,
     ) -> Run:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
         replace the engine's own for this run only, so one engine (one directory, one global
@@ -656,7 +758,10 @@ class Engine:
 
         Refused with `UnboundedSpendError`, before anything is recorded, when the line has AI
         stations and a real model with no bound on spend (ADR 0007, amended). A run with a
-        real model needs a manager or an architect as `triggered_by` (ADR 0010)."""
+        real model needs a manager or an architect as `triggered_by` (ADR 0010).
+
+        `host_data`: JSON the host needs to re-bind the run after a restart (ADR 0013), saved
+        with the run's state when the engine has a state store. Never put secrets in it."""
         adapter = llm if llm is not None else self._llm
         model_simulated = adapter is None or declares_simulated(adapter)
         self.check_can_start(
@@ -674,12 +779,21 @@ class Engine:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
         if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
             _require_spend_bound(adapter, line)
+            # ADR 0023: each station's own model (another provider, perhaps without a cap)
+            # needs its own bound; an unknown model name is refused here, before any record.
+            for st in line.stations:
+                if st.kind in AI_KINDS:
+                    routed = station_adapter(adapter, line, st.id)  # type: ignore[arg-type]
+                    if routed is not adapter:
+                        _require_spend_bound(routed, line)
+        routing = model_routing_table(adapter, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
         if self._store.records(rid):
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
+        host = json.loads(canonical_json(dict(host_data or {})))  # raises on non-JSON
         rehearsal = model_simulated and people_simulated
         audit = AuditLog(
             rid,
@@ -700,6 +814,8 @@ class Engine:
             llm=llm,
             model_simulated=model_simulated,
             people_simulated=people_simulated,
+            demo=demo,
+            host_data=host,
         )
         # Written only when the flag is false, so full rehearsals keep their exact bytes.
         provenance = (
@@ -717,6 +833,9 @@ class Engine:
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
             **provenance,
+            # Written only for a demo run, so every other chain keeps its exact bytes.
+            **({"demo": True} if demo else {}),
+            **({"model_routing": routing} if routing else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)
@@ -732,54 +851,67 @@ class Engine:
                 attributes={"magister.run_id": run.id, "magister.line": run.line.name},
             ),
         ):
-            while run.status is RunStatus.RUNNING:
-                if run.line.fingerprint() != run.line_fingerprint:
-                    run.audit.append("line.tampered", "magister", expected=run.line_fingerprint)
-                    self._finish(
-                        run, RunStatus.FAILED, "the line definition changed during the run"
-                    )
-                    break
-                if self._stopped(run):
-                    self._halt(run)
-                    break
-                if run.cursor >= len(run.line.stations):
-                    self._finish(run, RunStatus.COMPLETED, "all stations done")
-                    break
-                station = run.line.stations[run.cursor]
-                if station.kind is StationKind.GATE:
-                    self._open_gate(run, station)
-                    break
-                try:
-                    self._execute(run, station)
-                except LineStopped:
-                    self._halt(run)
-                    break
-                except GateViolation as exc:  # includes ArtifactIntegrityError
-                    self._try_append(
-                        run, "gate.violation", "magister", station=station.id, detail=str(exc)
-                    )
-                    self._finish_safely(run, f"gate violation at '{station.id}'")
-                    break
-                except Exception as exc:
-                    charged = getattr(exc, "charged_usd", 0.0)
-                    extra = (
-                        {"charged_usd": charged}
-                        if isinstance(charged, float) and math.isfinite(charged) and charged > 0
-                        else {}
-                    )
-                    self._try_append(
-                        run,
-                        "station.failed",
-                        f"agent:{station.id}",
-                        station=station.id,
-                        error_type=type(exc).__name__,
-                        error=_clean(str(exc), 300),
-                        **extra,
-                    )
-                    self._finish_safely(run, f"station '{station.id}' failed")
-                    break
-                run.cursor += 1
+            try:
+                self._advance_locked(run)
+            except Exception:
+                self._save_quietly(run)
+                raise
+            # Not saved on a BaseException (the process is going down): the last saved state
+            # keeps its executing marker, so the station is never re-run (ADR 0013).
+            self._save_quietly(run)  # where the run rests: a gate, a stop or its end
         return run
+
+    def _advance_locked(self, run: Run) -> None:
+        while run.status is RunStatus.RUNNING:
+            if run.line.fingerprint() != run.line_fingerprint:
+                run.audit.append("line.tampered", "magister", expected=run.line_fingerprint)
+                self._finish(run, RunStatus.FAILED, "the line definition changed during the run")
+                break
+            if self._stopped(run):
+                self._halt(run)
+                break
+            if run.cursor >= len(run.line.stations):
+                self._finish(run, RunStatus.COMPLETED, "all stations done")
+                break
+            station = run.line.stations[run.cursor]
+            if station.kind is StationKind.GATE:
+                self._open_gate(run, station)
+                break
+            try:
+                # Saved before the station's first record: after a crash, the engine knows
+                # it was executing and never runs it again (ADR 0013). If the state cannot
+                # be saved, the station does not run.
+                self._save(run, executing=station.id)
+                self._execute(run, station)
+            except LineStopped:
+                self._halt(run)
+                break
+            except GateViolation as exc:  # includes ArtifactIntegrityError
+                self._try_append(
+                    run, "gate.violation", "magister", station=station.id, detail=str(exc)
+                )
+                self._finish_safely(run, f"gate violation at '{station.id}'")
+                break
+            except Exception as exc:
+                charged = getattr(exc, "charged_usd", 0.0)
+                extra = (
+                    {"charged_usd": charged}
+                    if isinstance(charged, float) and math.isfinite(charged) and charged > 0
+                    else {}
+                )
+                self._try_append(
+                    run,
+                    "station.failed",
+                    f"agent:{station.id}",
+                    station=station.id,
+                    error_type=type(exc).__name__,
+                    error=_clean(str(exc), 300),
+                    **extra,
+                )
+                self._finish_safely(run, f"station '{station.id}' failed")
+                break
+            run.cursor += 1
+            self._save_quietly(run)  # between stations
 
     def _execute(self, run: Run, st: StationDef) -> None:
         actor = f"agent:{st.id}" if st.kind is not StationKind.TOOL else f"tool:{st.id}"
@@ -919,6 +1051,7 @@ class Engine:
         seen_sha256: Mapping[str, str] | None = None,
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: Sequence[str] | None = None,
+        simulated_person: Mapping[str, str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
@@ -929,6 +1062,9 @@ class Engine:
         refused. The key `@initial` binds the run's initial data. `unseen_context` lists
         artifacts the page listed without showing them (too large); they must exist in the
         run. Both are recorded in `gate.decided` only when given.
+        `simulated_person` (demo servers only, ADR 0020): the decision was taken for
+        `principal` by a script on the request of `requested_by`, with a `behaviour`. Every
+        check above still applies to `principal`; `gate.decided` records the three facts.
         An edit does not approve: the edited artifact returns to the gate for a second person.
         """
         try:
@@ -1029,7 +1165,18 @@ class Engine:
                 note=note,
                 **({"seen_context_sha256": context} if context else {}),
                 **({"unseen_context": unseen} if unseen else {}),
+                **(
+                    {
+                        "simulated_person": True,
+                        "behaviour": str(simulated_person.get("behaviour", ""))[:40],
+                        "requested_by": str(simulated_person.get("requested_by", ""))[:80],
+                    }
+                    if simulated_person is not None
+                    else {}
+                ),
             )
+            if simulated_person is not None:
+                run.simulated_decisions += 1
             for aid in request.artifact_ids:
                 artifact = run.artifacts.get(aid)
                 artifact.status = ArtifactStatus.SUPERSEDED if aid in planned else new_status
@@ -1245,6 +1392,7 @@ class Engine:
         if run.lock.acquire(blocking=False):
             try:
                 self._halt(run)
+                self._save_quietly(run)
             finally:
                 run.lock.release()
 
@@ -1254,7 +1402,10 @@ class Engine:
         if run.status is RunStatus.STOPPED:
             run.status = run.resume_status or RunStatus.RUNNING
             run.resume_status = None
-        return self.advance(run) if run.status is RunStatus.RUNNING else run
+        if run.status is RunStatus.RUNNING:
+            return self.advance(run)
+        self._save_quietly(run)
+        return run
 
     # --------------------------------------------------------------- finishing
     @staticmethod
@@ -1277,6 +1428,7 @@ class Engine:
             run.pending_gate = None
             run.end_reason = f"{reason}; the closing audit record could not be written"
             log.error("run %s: closing record not written (%s)", run.id, type(exc).__name__)
+            self._save_quietly(run)
 
     def _finish(self, run: Run, status: RunStatus, reason: str) -> None:
         try:
@@ -1294,3 +1446,39 @@ class Engine:
             artifacts=sorted(a.id for a in run.artifacts.all()),
         )
         telemetry.runs_ended.add(1, {"line": run.line.name, "status": status.value})
+        self._save_quietly(run)  # an ended run's state is removed: its chain is its history
+
+    # ------------------------------------------------------------ persistence
+    def _save(self, run: Run, executing: str | None = None) -> None:
+        """Save the run's state (ADR 0013), or remove it once the run has ended. The document
+        records the chain position it reflects and is authenticated with the audit key."""
+        if self._state is None:
+            return
+        with run.lock:
+            if run.status in TERMINAL:
+                self._state.remove(run.id)
+                return
+            from .restore import run_document
+
+            document = run_document(run, executing)
+            raw = canonical_json(document)
+            mac = state_mac(self._audit_key, raw) if self._audit_key is not None else ""
+            blob = canonical_json({"mac": mac, "state": document}).decode("utf-8")
+            self._state.put(run.id, blob)
+
+    def _save_quietly(self, run: Run) -> None:
+        """Save at a resting point. A failure is logged, not raised: the chain is the
+        authority, and a state that falls behind it is refused at restore (fail closed)."""
+        try:
+            self._save(run)
+        except Exception as exc:
+            log.error("run %s: state not saved (%s)", run.id, type(exc).__name__)
+
+    def restore(self, rebind: Rebind) -> RestoreReport:
+        """Bring back the runs saved in the state store by an earlier process (ADR 0013).
+        Call once, before starting any run. `rebind` gives each run its handlers and model
+        again; every run that fails a check is ended, failed, with the reason in its chain.
+        The global Andon is rebuilt from the control chain."""
+        from .restore import restore_engine
+
+        return restore_engine(self, rebind)

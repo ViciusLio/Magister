@@ -88,9 +88,13 @@ follow the same script:
 
 ## Live: a real model with your own key
 
-The same line, the same personas, a real model. You pay the provider; the run budget defaults
-to $0.10 and the provider cap in your models config also applies. Set up a provider as in
-[Real models](../../docs/models.md), then:
+The same line, the same personas, a real model. You pay the provider. The run budget defaults
+to the line's worst case with your model, printed at start: the most model calls the line can
+make (3 agents x up to 3 runs each, as their gates may send them back twice, x 2 with one JSON
+repair = 18) times the most one call can be charged. With a provider that has no prices, as
+in [the demo runbook](../../docs/demo.md), each call is charged its cap (0.05 USD by default),
+so the default is 0.90 USD. The provider cap in your models config also applies. Set up a
+provider as in [Real models](../../docs/models.md), then:
 
 ```bash
 pip install -e '.[live]' && pip install --no-deps -e packs/spec
@@ -102,6 +106,10 @@ magister demo spec --live --provider groq --request ./PAY-31.md --budget-usd 0.0
 
 - With a real model the agents send the JSON Schema of the answer and may ask once to repair
   an invalid one (an extra, budget-checked, audited call).
+- Exit codes: 0 published; 1 failed or rejected (or the audit chain failed verification);
+  2 the live model could not be set up; **3 the Andon stopped the run** (run budget, provider
+  cap or a person): nothing was published and the run waits for a manager. A `--budget-usd`
+  below the worst case is accepted with a warning and may end with exit 3.
 - A real model asks its own questions, so the careful persona cannot know the business answers:
   it **accepts every proposed assumption** and says so in its edit note. It still sends back
   requirements with `TODO` and requirements without a criterion, and approves the final gate

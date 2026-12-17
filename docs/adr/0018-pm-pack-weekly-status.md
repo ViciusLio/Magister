@@ -44,6 +44,10 @@ program, not by a reviewer's attention, and where no model-written code runs.
    money on a live run. `pm_weekly_status_live` is a live variant for the Control Room (ADR 0010).
 7. **Personas:** careful, rubberstamp, absent. Seed 4 is the demo's default (a slipping milestone).
 
+Note (2026-12-17): the live run budget default is now the line's computed worst case with the
+chosen model, printed at start ($1.80 for a provider without prices), instead of $0.15; a run
+stopped by the Andon exits 3. The decision above is unchanged.
+
 ## Consequences
 - The guarantees are narrow and listed (README "What is guaranteed / not guaranteed"): a real
   ticket that does not support its sentence, numbers in words, causes and names in free text

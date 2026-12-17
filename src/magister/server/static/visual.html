@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Magister Control Room</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/visual.css">
+  <link rel="stylesheet" href="/static/tips.css">
+  <script src="/static/visual-i18n.js" defer></script>
+  <script src="/static/tips.js" defer></script>
+  <script src="/static/visual.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+  <p id="demo-banner" class="demo-banner" role="note" hidden></p>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>Magister</span> <span class="brand-sub" data-i18n="app_sub">Showcase</span></div>
+    <div class="tools">
+      <span id="who" class="who" hidden></span>
+      <label class="sr-only" for="lang" data-i18n="language">Language</label>
+      <select id="lang">
+        <option value="en">EN</option>
+        <option value="it">IT</option>
+      </select>
+      <button id="presenter" class="ghost" type="button" aria-pressed="false" data-i18n-title="presenter_hint" title="Presenter mode (key P)">
+        <span aria-hidden="true">&#9635;</span> <span data-i18n="presenter">Presenter</span>
+      </button>
+      <button id="theme" class="icon-btn" type="button" data-i18n-label="theme_toggle" aria-label="Switch light/dark theme">
+        <span aria-hidden="true">&#9680;</span>
+      </button>
+    </div>
+  </header>
+  <nav id="tabs" class="tabs" hidden data-i18n-label="nav_label" aria-label="Sections">
+    <a href="#/guide" data-view="guide" data-i18n="nav_guide">Guide</a>
+    <a href="#/overview" data-view="overview" data-i18n="nav_overview">Overview</a>
+    <a href="#/story" data-view="story" data-i18n="nav_story">Live story</a>
+    <a href="#/audit" data-view="audit" data-i18n="nav_audit">Audit log</a>
+    <a href="#/costs" data-view="costs" data-i18n="nav_costs">Costs</a>
+    <a href="#/compare" data-view="compare" data-i18n="nav_compare">Compare</a>
+    <a href="/" class="tab-out" data-i18n="nav_console">Control Room ↗</a>
+  </nav>
+  <p id="readonly-note" class="note" data-i18n="readonly_note">Read only: these views show what the engine recorded. Decisions and the Andon stay in the Control Room.</p>
+  <main id="main" tabindex="-1"></main>
+  <div id="announce" class="sr-only" aria-live="polite"></div>
+  <noscript><p class="note">This page needs JavaScript.</p></noscript>
+</body>
+</html>

@@ -124,13 +124,18 @@ def write_files_atomically(folder: Path, contents: Mapping[str, bytes]) -> None:
         raise
 
 
+def live_system(system: str, model: type[BaseModel]) -> str:
+    """The system message a real model gets: the instructions plus the answer's JSON Schema."""
+    schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
+    return f"{system}\nThe JSON object must validate against this JSON Schema: {schema}"
+
+
 def _ask(ctx: StationContext, system: str, prompt: str, model: type[M], repairs: int) -> M:
     """Ask for a JSON answer and validate it. With repairs (real models), the JSON Schema of
     the answer is added to the instructions and an invalid answer may be repaired; the
     simulator path (repairs=0) sends exactly the prompts its script was written for."""
     if repairs:
-        schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
-        system = f"{system}\nThe JSON object must validate against this JSON Schema: {schema}"
+        system = live_system(system, model)
     answer, _ = complete_structured(
         ctx.llm,
         system=system,
@@ -629,6 +634,15 @@ def catalogue(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
         {CLEAN_FILE: content, "catalogue.json": document},
     )
     return {"entry": entry}
+
+
+# Each AI station's system message and answer model, for the live budget's worst case.
+AGENT_SYSTEMS: dict[str, tuple[str, type[BaseModel]]] = {
+    "profile": (PROFILE_SYSTEM, ProfileFindings),
+    "propose_rules": (RULES_SYSTEM, RuleSet),
+    "generate_tests": (TESTS_SYSTEM, TestSuite),
+    "inspect": (INSPECT_SYSTEM, InspectorNote),
+}
 
 
 def make_handlers(root: Path, *, json_repairs: int = 0) -> dict[str, Handler]:

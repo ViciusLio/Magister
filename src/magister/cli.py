@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import secrets
 import sqlite3
 import sys
@@ -17,8 +18,21 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import __version__
+from .anchoring import (
+    SIGNING_KEY_SECRET,
+    AnchoredAuditStore,
+    AnchorError,
+    Checkpoint,
+    CheckpointKey,
+    Ed25519Signer,
+    SigningUnavailable,
+    UncheckedSignatures,
+    open_anchor_sink,
+    verify_with_anchors,
+)
 from .audit import SqliteAuditStore, run_provenance, verify_records
-from .errors import AuditIntegrityError
+from .errors import AuditIntegrityError, MagisterError
+from .secrets import FileSecretsProvider, SecretsError
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -39,6 +53,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-remote",
         action="store_true",
         help="allow a non-loopback bind, only behind a TLS-terminating reverse proxy",
+    )
+    serve.add_argument(
+        "--demo",
+        action="store_true",
+        help="demo mode, loopback only: a 'DEMO, not for real use' banner and a panel listing "
+        "the demo people (recorded in the audit trail; see docs/demo.md)",
+    )
+    serve.add_argument(
+        "--demo-tokens",
+        metavar="FILE",
+        help="with --demo: also show each person's token from this JSON file, only those "
+        "matching the config's digests (deploy/magister_demo.py writes it)",
     )
     serve.add_argument(
         "--hash-token",
@@ -76,6 +102,58 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify.add_argument(
         "--require-sealed", action="store_true", help="fail if a run has no closing record"
     )
+    verify.add_argument(
+        "--anchors",
+        action="append",
+        help="anchored checkpoints (a JSON Lines file or a directory, repeatable): fail when "
+        "the chain disagrees with them, a run has none, or an anchored run is missing (ADR 0022); "
+        "signed checkpoints need --public-key (or --no-signature-check)",
+    )
+    verify.add_argument(
+        "--no-signature-check",
+        action="store_true",
+        help="accept signed checkpoints without --public-key: the result then trusts the anchor "
+        "store alone (otherwise exit status 3)",
+    )
+    verify.add_argument(
+        "--public-key",
+        action="append",
+        help="Ed25519 public key (PEM or hex) the checkpoints must be signed with; repeat for "
+        "rotated keys (needs --anchors and magister[signing])",
+    )
+    anchor = audit.add_parser(
+        "anchor", help="publish a checkpoint of the current head of one or all runs (ADR 0022)"
+    )
+    anchor.add_argument("--db", required=True, help="path of the SQLite audit database")
+    anchor.add_argument(
+        "--anchors", required=True, help="anchor: an existing directory, else a JSON Lines file"
+    )
+    anchor.add_argument("--run", help="run id (default: every run in the database)")
+    anchor.add_argument("--key-file", help="HMAC key the chain must verify with before anchoring")
+    anchor.add_argument(
+        "--secrets-dir",
+        help=f"folder holding the Ed25519 private key as the secret {SIGNING_KEY_SECRET} "
+        "(PEM or hex seed; mode 600 on POSIX); omit for unsigned checkpoints",
+    )
+    anchor.add_argument(
+        "--allow-unchecked-permissions",
+        action="store_true",
+        help="where file permissions cannot be checked (Windows), accept --secrets-dir anyway: "
+        "you have protected the folder with ACLs (ADR 0021)",
+    )
+    anchor.add_argument(
+        "--first-anchor",
+        action="store_true",
+        help="allow anchoring a run that has no checkpoint yet: this vouches for the chain as it "
+        "is now, whatever happened to it before",
+    )
+    keygen = audit.add_parser("keygen", help="create an Ed25519 key pair for checkpoints")
+    keygen.add_argument(
+        "--secrets-dir",
+        required=True,
+        help=f"existing folder where the private key is written as {SIGNING_KEY_SECRET} (mode 600)",
+    )
+    keygen.add_argument("--public", required=True, help="new public key file (PEM)")
     _add_costs_parser(sub)
     args = parser.parse_args(argv)
 
@@ -91,26 +169,62 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "costs":
         return _costs(args)
 
+    if args.audit_command == "anchor":
+        return _audit_anchor(args)
+    if args.audit_command == "keygen":
+        return _audit_keygen(args)
+
     if args.expect_head and not args.run:
         parser.error("--expect-head needs --run")
+    if args.public_key and not args.anchors:
+        parser.error("--public-key needs --anchors (signatures are on anchored checkpoints)")
     key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+    loaded = _load_anchors(args)
+    if isinstance(loaded, int):
+        return loaded
+    public_keys, anchored = loaded
     store = SqliteAuditStore(args.db)
     run_ids = [args.run] if args.run else store.run_ids()
+    status = 0
+    unchecked = False
+    if anchored is not None and not args.run:
+        for run_id in sorted({c.run_id for c in anchored} - set(run_ids)):
+            print(f"FAIL  {run_id}  anchored but missing from the database")
+            status = 2
     if not run_ids:
         print("no runs found", file=sys.stderr)
-        return 1
-    status = 0
+        store.close()
+        return status or 1
     for run_id in run_ids:
         try:
             records = store.records(run_id)
-            head = verify_records(
-                records,
-                key=key,
-                expect_head=args.expect_head,
-                require_sealed=args.require_sealed,
-            )
+            if anchored is None:
+                head = verify_records(
+                    records,
+                    key=key,
+                    expect_head=args.expect_head,
+                    require_sealed=args.require_sealed,
+                )
+                anchoring = ""
+            else:
+                report = verify_with_anchors(
+                    records,
+                    anchored,
+                    public_keys=public_keys,
+                    key=key,
+                    expect_head=args.expect_head,
+                    require_sealed=args.require_sealed,
+                    run_id=run_id,
+                    allow_unchecked_signatures=args.no_signature_check,
+                )
+                head, anchoring = report.head, f"  {report.label()}"
             provenance = run_provenance(records).label()  # ADR 0008
-            print(f"OK    {run_id}  {len(records)} records  head {head[:16]}  {provenance}")
+            print(
+                f"OK    {run_id}  {len(records)} records  head {head[:16]}  {provenance}{anchoring}"
+            )
+        except UncheckedSignatures as exc:
+            print(f"FAIL  {run_id}  {exc}: pass --public-key, or --no-signature-check")
+            unchecked = True
         except AuditIntegrityError as exc:
             print(f"FAIL  {run_id}  {exc}")
             status = 2
@@ -118,7 +232,126 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"FAIL  {run_id}  unreadable audit record ({type(exc).__name__})")
             status = 2
     store.close()
+    return status or (3 if unchecked else 0)  # 2 (tampering) outranks 3 (keys missing)
+
+
+def _load_anchors(
+    args: argparse.Namespace,
+) -> int | tuple[list[CheckpointKey] | None, list[Checkpoint] | None]:
+    """Public keys and anchored checkpoints for `audit verify`, or an exit status."""
+    public_keys: list[CheckpointKey] | None = None
+    if args.public_key:
+        try:
+            public_keys = [CheckpointKey.from_bytes(Path(p).read_bytes()) for p in args.public_key]
+        except (SigningUnavailable, AnchorError, OSError) as exc:
+            print(f"--public-key: {exc}", file=sys.stderr)
+            return 1
+    if not args.anchors:
+        return public_keys, None
+    anchored: list[Checkpoint] = []
+    for path in args.anchors:
+        if not Path(path).exists():
+            print(f"--anchors: {path} does not exist", file=sys.stderr)
+            return 1
+        try:
+            anchored.extend(open_anchor_sink(path).checkpoints(args.run))
+        except AnchorError as exc:  # unreadable anchors are a failure, never "no anchors"
+            print(f"FAIL  anchors  {exc}")
+            return 2
+    return public_keys, anchored
+
+
+def _audit_anchor(args: argparse.Namespace) -> int:
+    signer = None
+    if args.secrets_dir:
+        try:
+            signer = Ed25519Signer.from_secrets_provider(
+                FileSecretsProvider(
+                    args.secrets_dir, allow_unchecked=args.allow_unchecked_permissions
+                ),
+                SIGNING_KEY_SECRET,
+            )
+        except (SigningUnavailable, AnchorError, SecretsError) as exc:
+            print(f"--secrets-dir: {exc}", file=sys.stderr)
+            return 1
+    key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+    sink = open_anchor_sink(args.anchors)
+    store = AnchoredAuditStore(SqliteAuditStore(args.db), sink, signer=signer)
+    run_ids = [args.run] if args.run else store.run_ids()
+    status = 0 if run_ids else 1
+    for run_id in run_ids:
+        try:
+            records = store.records(run_id)
+            if records and records[0].run_id != run_id:
+                raise AuditIntegrityError(
+                    f"the records stored as run {run_id} belong to another run"
+                )
+            # Never anchor a chain that does not verify, nor one its earlier checkpoints disown.
+            verify_records(records, key=key)
+            earlier = sink.checkpoints(run_id)
+            if earlier:
+                tail = verify_with_anchors(
+                    records,
+                    earlier,
+                    key=key,
+                    run_id=run_id,
+                    allow_unanchored_seal=True,
+                    allow_unchecked_signatures=True,  # checked by `verify --public-key`
+                )
+                if tail.unanchored_tail == 0:
+                    print(f"ANCHORED  {run_id}  already, seq {tail.anchored_seq}")
+                    continue
+            elif not args.first_anchor:  # ADR 0022, decision A
+                raise AnchorError(
+                    "no earlier checkpoint: anchoring now would vouch for the chain as it is now, "
+                    "whatever happened to it before; pass --first-anchor to do so"
+                )
+            cp = store.checkpoint_now(run_id)
+            first = (
+                "  (first anchor: this vouches for the chain as it is now)" if not earlier else ""
+            )
+            print(f"ANCHORED  {run_id}  seq {cp.seq}  head {cp.head[:16]}  {cp.alg}{first}")
+        except Exception as exc:
+            print(
+                f"FAIL  {run_id}  {exc if isinstance(exc, MagisterError) else type(exc).__name__}"
+            )
+            status = 2
+    store.close()
     return status
+
+
+def _audit_keygen(args: argparse.Namespace) -> int:
+    try:
+        signer = Ed25519Signer.generate()
+    except SigningUnavailable as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    private = str(Path(args.secrets_dir) / SIGNING_KEY_SECRET)
+    if not Path(args.secrets_dir).is_dir():
+        print(f"--secrets-dir: {args.secrets_dir} is not an existing folder", file=sys.stderr)
+        return 1
+    for path in (private, args.public):
+        if Path(path).exists():
+            print(f"refusing to overwrite {path}", file=sys.stderr)
+            return 1
+    written: list[str] = []
+    try:
+        for path, data, mode in (
+            (private, signer.private_key_pem(), 0o600),
+            (args.public, signer.public_key_pem(), 0o644),
+        ):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            fd = os.open(path, flags, mode)
+            written.append(path)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+    except OSError as exc:
+        for path in written:  # never leave half a key pair, least of all a lone private key
+            Path(path).unlink(missing_ok=True)
+        print(f"cannot write the key pair: {exc.strerror or type(exc).__name__}", file=sys.stderr)
+        return 1
+    print(f"key id {signer.key_id}: keep {private} secret, publish {args.public}")
+    return 0
 
 
 def _models(args: argparse.Namespace) -> int:
@@ -173,6 +406,15 @@ def _hash_token() -> int:
     return 0
 
 
+def _demo_mode(args: argparse.Namespace, config: Any) -> Any:
+    """Demo mode settings, after its loopback-only checks (server/demo.py)."""
+    from .server.demo import DemoMode, check_demo, load_demo_tokens
+
+    check_demo(args.host, allow_remote=args.allow_remote, config=config)
+    tokens = load_demo_tokens(Path(args.demo_tokens), config) if args.demo_tokens else {}
+    return DemoMode(port=args.port, tokens=tokens)
+
+
 def _serve(args: argparse.Namespace) -> int:
     if args.hash_token:
         return _hash_token()
@@ -180,6 +422,9 @@ def _serve(args: argparse.Namespace) -> int:
 
     if not args.config:
         print("error: --config FILE is required (see docs/control-room.md)", file=sys.stderr)
+        return 2
+    if args.demo_tokens and not args.demo:
+        print("error: --demo-tokens needs --demo", file=sys.stderr)
         return 2
     try:
         config = load_config(args.config)
@@ -194,25 +439,72 @@ def _serve(args: argparse.Namespace) -> int:
         print("error: the server needs: pip install 'magister[server]'", file=sys.stderr)
         return 2
     db = Path(args.db) if args.db else (config.db or Path("magister.db"))
+    # Behind the TLS proxy, trust its X-Forwarded-* headers (from 127.0.0.1 only, uvicorn's
+    # default): remote mode is a remote bind or a non-loopback public origin. Never with a
+    # trusted-header identity (ADR 0021): it must see the proxy's own address.
+    proxy_headers = (args.allow_remote or config.remote) and (
+        config.identity.provider != "trusted_header"
+    )
     try:
-        app = app_from_config(config, db=db, remote=args.allow_remote)
+        demo = _demo_mode(args, config) if args.demo else None
+        app = app_from_config(
+            config,
+            db=db,
+            remote=args.allow_remote,
+            bind_host=args.host,
+            peer_is_direct=not proxy_headers,
+        )
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    err = _port_unavailable(args.host, args.port)
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    if demo is not None:
+        from .server.demo import enable_demo
+
+        enable_demo(app, demo)
+        print("DEMO MODE, not for real use: the page lists the demo people", end="")
+        print(" and their tokens." if demo.tokens_shown else ".")
     print(f"Magister Control Room on http://{args.host}:{args.port}  (audit database {db})")
-    print("Run state is held in memory: stopping the server loses live runs (not their audit).")
+    if config.persist_runs:
+        print("Live runs are saved in the database and restored at start (ADR 0013).")
+    else:
+        print("Run state is held in memory: stopping the server loses live runs (not their audit).")
     uvicorn.run(
         app,
         host=args.host,
         port=args.port,
         workers=1,  # run state lives in this process
         server_header=False,
-        # Behind the TLS proxy, trust its X-Forwarded-* headers (from 127.0.0.1 only, uvicorn's
-        # default): remote mode is a remote bind or a non-loopback public origin.
-        proxy_headers=args.allow_remote or config.remote,
+        proxy_headers=proxy_headers,
         log_level="info",
     )
     return 0
+
+
+def _port_unavailable(host: str, port: int) -> str | None:
+    """Bind once before announcing the address: a busy port must not look like a running server."""
+    import socket
+
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
+    except OSError as exc:
+        return f"cannot resolve host {host!r}: {exc}"
+    family, kind, proto, _, addr = infos[0]
+    probe = socket.socket(family, kind, proto)
+    try:
+        if os.name != "nt":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn does
+        probe.bind(addr)
+    except OSError as exc:
+        if port:
+            return f"port {port} is in use: try --port {port + 1}"
+        return f"cannot bind {host}:{port}: {exc}"
+    finally:
+        probe.close()
+    return None
 
 
 # ---------------------------------------------------------------- costs (FinOps)

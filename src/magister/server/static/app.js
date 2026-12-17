@@ -91,7 +91,8 @@
         else if (key === "data") for (const [k, v] of Object.entries(value)) el.dataset[k] = String(v);
         else if (PROPS.has(key)) el[key] = value;
         else if (ATTRS.has(key)) {
-          if (key === "href" && !String(value).startsWith("#/")) throw new Error("only internal links");
+          // Internal routes, and the guided demo page (where the demo people are listed).
+          if (key === "href" && !String(value).startsWith("#/") && value !== "/visual#/guide") throw new Error("only internal links");
           el.setAttribute(key, value === true ? "" : String(value));
         } else throw new Error("refused attribute " + key);
       }
@@ -119,23 +120,42 @@
   function chip(text, kind) {
     return h("span", { class: "chip" + (kind ? " chip-" + kind : "") }, text);
   }
+  /** t() with {name} placeholders filled. */
+  function tf(key, vars) {
+    return t(key).replace(/\{([a-z_]+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
+  }
+  /** Give an element a contextual tip (tips.js: hover, focus, tap). Returns the element. */
+  function tip(el, text) {
+    return window.MagisterTips && text ? window.MagisterTips.tip(el, text) : el;
+  }
   // ADR 0008: say what was simulated. `simulated` alone means a full rehearsal.
   function provenanceChips(o) {
+    // A run started on a --demo server: a demonstration, never evidence (ADR 0020).
+    const demo = o && o.demo ? tip(chip("🎭 " + t("demo_run"), "demo"), t("demo_run_t")) : null;
+    return demo ? [demo, provenanceOnly(o)] : provenanceOnly(o);
+  }
+  function provenanceOnly(o) {
     // A chain that does not state its provenance may have had real people: never a rehearsal.
     if (o.provenance_declared === false) {
-      return [chip(t("prov_flag_only"), "warn"), o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn")];
+      return [tip(chip(t("prov_flag_only"), "warn"), t("tip_prov_flag")), modelChip(o)];
     }
-    if (o.simulated) return [chip(t("simulated"), "sim")];
-    const live = !o.model_simulated && o.model_provider ? chip(o.model_provider + " / " + (o.model_name || "?"), "warn") : null;
+    if (o.simulated) return [tip(chip(t("simulated"), "sim"), t("tip_simulated"))];
+    const live = !o.model_simulated && o.model_provider ? tip(chip(o.model_provider + " / " + (o.model_name || "?"), "warn"), t("tip_model_live")) : null;
     return [
       live,
-      o.model_simulated ? chip(t("model_sim"), "sim") : chip(t("model_live"), "warn"),
-      o.people_simulated ? chip(t("people_sim"), "sim") : null,
+      modelChip(o),
+      o.people_simulated ? tip(chip(t("people_sim"), "sim"), t("tip_people_sim")) : null,
     ];
+  }
+  function simChip(o) {
+    return o && o.simulated_decisions ? tip(chip("🎭 " + tf("sim_chip", { n: o.simulated_decisions }), "demo"), t("sim_chip_t")) : null;
+  }
+  function modelChip(o) {
+    return o.model_simulated ? tip(chip(t("model_sim"), "sim"), t("tip_model_sim")) : tip(chip(t("model_live"), "warn"), t("tip_model_live"));
   }
   function statusChip(status) {
     const kind = { completed: "ok", running: "info", awaiting_gate: "wait", stopped: "bad", rejected: "warn", failed: "bad", interrupted: "warn" }[status];
-    return chip(statusText(status), kind || "");
+    return tip(chip(statusText(status), kind || ""), t("tip_st_" + status) === "tip_st_" + status ? "" : t("tip_st_" + status));
   }
   function roleText(p) {
     if (!p) return "";
@@ -156,6 +176,196 @@
   }
   function alertBox(message) {
     return h("p", { class: "error", role: "alert" }, message);
+  }
+
+  // ------------------------------------------------- who may decide (UX only)
+  // Mirrors the engine's rules so the page can say "not you" before a click. The engine still
+  // checks every decision and records every refusal; nothing here relaxes it.
+  const ENGINE_REASONS = [
+    ["separation of duties", "why_sod_started"],
+    ["cannot approve their own edit", "why_sod_edited"],
+    ["role does not allow deciding gates", "why_role"],
+    ["only humans can decide gates", "why_not_human"],
+    ["the Andon is pulled", "why_andon"],
+  ];
+  /** A refusal in plain words, with the engine's own text kept in a details toggle. */
+  function refusalBox(err) {
+    const raw = String(err && err.message ? err.message : err);
+    const hit = ENGINE_REASONS.find(([needle]) => raw.includes(needle));
+    if (!hit) return alertBox(raw);
+    return h("div", { class: "error", role: "alert" },
+      h("p", null, t(hit[1])),
+      h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, raw)));
+  }
+  async function linesByKey() {
+    if (!state.sodLines) {
+      try {
+        const lines = await api("GET", "/lines");
+        state.sodLines = {};
+        for (const l of lines) state.sodLines[l.name] = state.sodLines[l.line_name] = l.separation_of_duties !== false;
+      } catch (_) {
+        return {};
+      }
+    }
+    return state.sodLines;
+  }
+  /** Why the signed-in person cannot decide this gate, or null. `gate` is a queue item or a
+   * gate detail (which also lists who edited each artifact). */
+  function blockedReason(gate, sod) {
+    const me = state.me && state.me.principal;
+    if (!me || !can("decide_gate")) return null;
+    if (sod[gate.line] !== false && gate.triggered_by === me.id) return "sod_started";
+    if ((gate.artifacts || []).some && gate.artifacts.some((a) => a.edited_by === me.id)) return "sod_edited";
+    return null;
+  }
+  const plain = (text) => String(text).replace(/`/g, ""); // the guide marks names with backticks
+  /** The guide's coach for a run (plain-language reason, check warning), or null. Read only. */
+  async function coachFor(runId) {
+    try {
+      return await api("GET", "/visual/runs/" + enc(runId) + "/coach?lang=" + enc(state.lang));
+    } catch (_) {
+      return null;
+    }
+  }
+  /** Why a run ended, in plain words when the guide knows them; the raw text in a toggle. */
+  function endReason(run, coach) {
+    if (coach && coach.reason) {
+      return h("div", { class: "end-reason" },
+        h("p", null, plain(coach.reason)),
+        run.end_reason ? h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, run.end_reason)) : null);
+    }
+    return run.end_reason ? h("p", { class: "muted small" }, run.end_reason) : null;
+  }
+  /** Demo mode only (magister serve --demo): the demo people, or null. Read once. */
+  function demoPeople() {
+    // One request shared by every caller (the strip and the gate page ask at the same time):
+    // caching a placeholder value instead made a concurrent caller see "not demo mode".
+    if (!state.demoPeople) {
+      state.demoPeople = (async () => {
+        try {
+          const res = await fetch("/api/v1/visual/demo", { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store", redirect: "error" });
+          const flag = res.ok ? await res.json() : null;
+          return flag && flag.demo === true ? (await api("GET", "/visual/demo/personas")).personas : null;
+        } catch (_) {
+          return null;
+        }
+      })();
+    }
+    return state.demoPeople;
+  }
+  async function demoDeciders(gate) {
+    // Demo mode only: names of people who could decide instead.
+    const people = await demoPeople();
+    if (!people) return null;
+    const me = state.me.principal.id;
+    return people.filter((p) => p.id !== me && p.id !== gate.triggered_by && p.can.includes("decide_gate")).map((p) => p.id);
+  }
+
+  // ------------------------------------------------------- names with tips
+  // Per-pack wording comes from the packs' use-case cards (magister_usecase.yaml).
+  async function loadUseCases() {
+    if (state.useCases && state.useCases.lang === state.lang) return;
+    try {
+      const data = await api("GET", "/visual/usecases?lang=" + enc(state.lang));
+      state.useCases = { lang: state.lang, cards: data.cards || [] };
+    } catch (_) {
+      state.useCases = { lang: state.lang, cards: [] };
+    }
+  }
+  /** The pack's suggested rejection note for this gate (use-case card `notes`), or "". */
+  function suggestedNote(lineKey, gateId) {
+    const cards = state.useCases ? state.useCases.cards : [];
+    const card = cards.find((c) => (!lineKey || c.lines.includes(lineKey)) && c.notes && c.notes[gateId]);
+    return card ? card.notes[gateId] : "";
+  }
+  /** "Use the suggested note": fills the note on request, never by itself (a note is also
+   * recorded with an approval). */
+  function suggestButton(gate, area) {
+    const text = suggestedNote(gate.line, gate.gate_id);
+    if (!text) return null;
+    return h("p", { class: "small" }, h("button", { type: "button", class: "link-btn suggest-note", on: { click: () => { area.value = text; area.focus(); } } }, "💡 " + t("use_suggested")), " ", h("span", { class: "muted" }, "“" + text + "”"));
+  }
+  function packHint(lineKey, station) {
+    const cards = state.useCases ? state.useCases.cards : [];
+    const card = cards.find((c) => (lineKey ? c.lines.includes(lineKey) : true) && c.hints && c.hints[station]);
+    return card ? card.hints[station] : "";
+  }
+  const joinTip = (...parts) => parts.filter(Boolean).join(" ");
+  function gateName(lineKey, gateId) {
+    return tip(h("span", { class: "mono" }, gateId), joinTip(tf("tip_gate", { id: gateId }), packHint(lineKey, gateId)));
+  }
+  function stationName(lineKey, id, kind) {
+    const key = "tip_station_" + kind;
+    const base = t(key) === key ? "" : tf(key, { id });
+    return tip(h("span", { class: "mono" }, id), joinTip(base, packHint(lineKey, id)));
+  }
+
+  // ------------------------------------------------- "what do I do now" strip
+  async function renderNextStrip(gates, sod, andon) {
+    const el = $("next-step");
+    if (!el) return;
+    if (!state.me) {
+      el.hidden = true;
+      return;
+    }
+    const line = h("span");
+    let kind = "";
+    let open = null;
+    const mine = can("decide_gate") ? gates.filter((g) => !blockedReason(g, sod)) : [];
+    const started = gates.filter((g) => blockedReason(g, sod) === "sod_started");
+    if (andon && andon.global_andon) {
+      kind = "next-stop";
+      line.append(t("next_andon"));
+      if (can("release_andon")) open = ["andon"];
+    } else if (mine.length) {
+      kind = "next-wait";
+      line.append(tf("next_gates", { n: mine.length, gates: mine.slice(0, 3).map((g) => g.gate_id + " (" + g.run_id + ")").join(", ") + (mine.length > 3 ? ", …" : "") }));
+      open = ["gates", mine[0].run_id];
+    } else if (started.length) {
+      kind = "next-wait";
+      const g = started[0];
+      const people = await demoDeciders(g);
+      line.append(tf("next_started", { run: g.run_id, gate: g.gate_id, names: people && people.length ? people.join(t("or_word")) : t("next_someone_else") }));
+      open = ["gates", g.run_id];
+    } else if (!can("decide_gate") && gates.length) {
+      line.append(tf("next_cannot", { n: gates.length }));
+    } else {
+      const role = state.me.principal.kind === "human" ? state.me.principal.role : "other";
+      const key = "next_none_" + role;
+      line.append(t(key) === key ? t("next_none_other") : t(key));
+    }
+    el.className = "next-strip" + (kind ? " " + kind : "");
+    el.replaceChildren(...[h("strong", null, t("next_label")), " ", line, open ? link(open, t("next_open") + " →") : null].filter(Boolean)); // replaceChildren writes null as text
+    el.hidden = false;
+  }
+
+  // ------------------------------------------------------ first-visit intro
+  const INTRO_KEY = "magister.intro.seen";
+  function showIntro(step) {
+    const box = $("intro");
+    if (!box) return;
+    const n = Math.max(1, Math.min(3, step || 1));
+    state.introStep = n;
+    const close = () => {
+      box.hidden = true;
+      save(INTRO_KEY, "1");
+      const help = $("help");
+      if (help) help.focus();
+    };
+    const buttons = h("div", { class: "actions" },
+      n > 1 ? h("button", { type: "button", class: "ghost", on: { click: () => showIntro(n - 1) } }, t("intro_back")) : null,
+      n < 3 ? h("button", { type: "button", class: "primary", id: "intro-next", on: { click: () => showIntro(n + 1) } }, t("intro_next"))
+        : h("button", { type: "button", class: "primary", id: "intro-done", on: { click: close } }, t("intro_done")));
+    save(INTRO_KEY, "1"); // shown once: later visits reach it from "?"
+    box.replaceChildren(
+      h("button", { type: "button", class: "ghost intro-close", id: "intro-close", "aria-label": t("intro_close"), on: { click: close } }, "×"),
+      h("p", { class: "intro-step" }, tf("intro_step", { n })),
+      h("h2", { id: "intro-title" }, t("intro_" + n + "_title")),
+      h("p", null, t("intro_" + n)),
+      buttons);
+    box.hidden = false;
+    const first = box.querySelector("button.primary");
+    if (first && step) first.focus();
   }
 
   // ---------------------------------------------------------------------- API
@@ -261,10 +471,26 @@
     who.replaceChildren();
     if (signedIn) {
       const p = state.me.principal;
-      who.append(h("span", { class: "sr-only" }, t("signed_in_as") + " "), h("strong", null, p.id), " · ", roleText(p));
+      const role = p.kind === "human" ? t("tip_role_" + p.role) : t("tip_kind_" + p.kind);
+      who.append(h("span", { class: "sr-only" }, t("signed_in_as") + " "), h("strong", null, p.id), " · ", tip(h("span", { class: "role" }, roleText(p)), role));
     }
     const linesTab = document.querySelector('[data-view="lines"]');
     if (linesTab) linesTab.hidden = !can("edit_line");
+    const note = $("memory-note");
+    if (note) {
+      // ADR 0013: with persist_runs the server restores live runs after a restart.
+      note.dataset.i18n = state.me && state.me.run_state_persisted ? "persisted_note" : "memory_note";
+      note.textContent = t(note.dataset.i18n);
+    }
+    const help = $("help");
+    if (help) help.hidden = !signedIn;
+    if (!signedIn) {
+      if ($("next-step")) $("next-step").hidden = true;
+      if ($("intro")) $("intro").hidden = true;
+    } else {
+      if (!state.useCases || state.useCases.lang !== state.lang) loadUseCases().then(() => { if (state.view && state.view !== "login") route(); });
+      if (load(INTRO_KEY) !== "1" && $("intro") && $("intro").hidden) showIntro(0);
+    }
   }
 
   function renderLogin(message) {
@@ -360,10 +586,16 @@
     if (!state.me) return;
     try {
       const gates = await api("GET", "/gates");
+      const sod = await linesByKey();
+      const andon0 = await api("GET", "/andon");
+      const mine = gates.filter((g) => !blockedReason(g, sod)).length;
       const el = $("gate-count");
-      el.textContent = String(gates.length);
-      el.hidden = gates.length === 0;
-      const andon = await api("GET", "/andon");
+      el.textContent = String(mine);
+      el.hidden = mine === 0;
+      el.title = "";
+      el.dataset.tip = t("tip_gate_count");
+      await renderNextStrip(gates, sod, andon0);
+      const andon = andon0;
       const banner = $("global-andon");
       banner.hidden = !andon.global_andon;
       banner.replaceChildren();
@@ -375,9 +607,32 @@
     }
   }
 
+  // A refresh must never take away what someone is doing: text typed in a note (even after the
+  // focus moved), or a button they are about to press twice (Andon pull, then confirm).
+  const QUIET_AFTER_MS = 6000;
+  let lastTouch = 0;
+  let dirty = false;
+  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); }, true);
+  document.addEventListener("keydown", () => { lastTouch = Date.now(); }, true);
+  document.addEventListener("input", (ev) => {
+    const main = $("main");
+    if (main && ev.target && main.contains(ev.target)) dirty = true;
+  }, true);
+  window.addEventListener("hashchange", () => { dirty = false; });
+  function busyHuman() {
+    if (Date.now() - lastTouch < QUIET_AFTER_MS) return true;
+    if (dirty) {
+      // still dirty only while a typed field keeps text
+      const main = $("main");
+      const typed = main ? [...main.querySelectorAll("textarea, input[type=text], input:not([type])")].some((el) => el.value && el.value !== el.defaultValue) : false;
+      if (typed) return true;
+      dirty = false;
+    }
+    return !!document.querySelector("dialog[open]");
+  }
   async function poll() {
     if (document.hidden || !state.me || state.busy || state.polling) return;
-    if ($("confirm").open) return;
+    if (($("confirm") && $("confirm").open) || busyHuman()) return;
     const active = document.activeElement;
     if (active && $("main").contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     state.polling = true;
@@ -414,7 +669,8 @@
   function costMeter(run) {
     const budget = run.budget_usd;
     const wrap = h("div", { class: "cost" });
-    const label = h("span", { class: "cost-label" }, t("cost"), ": ", h("strong", null, money(run.cost_usd)), " / ", budget ? money(budget) + " " + t("budget") : t("no_budget"));
+    const label = tip(h("span", { class: "cost-label" }), t("tip_cost"));
+    label.append(t("cost"), ": ", h("strong", null, money(run.cost_usd)), " / ", budget ? money(budget) + " " + t("budget") : t("no_budget"));
     wrap.append(label);
     if (budget) {
       const meter = h("meter", { min: 0, max: budget, low: budget * 0.7, high: budget * 0.9, optimum: 0, "aria-label": t("cost") });
@@ -424,14 +680,14 @@
     return wrap;
   }
 
-  function runCard(run) {
+  function runCard(run, coach) {
     const title = link(["runs", run.id], run.id);
     const card = h(
       "article",
       { class: "card run" + (run.andon ? " has-andon" : "") },
       h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
       costMeter(run)
     );
     if (run.andon) {
@@ -439,11 +695,11 @@
     }
     if (run.pending_gate) {
       card.append(
-        h("p", { class: "row spread" }, h("span", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id)),
+        h("p", { class: "row spread" }, h("span", null, t("waiting_at"), " ", gateName(run.line, run.pending_gate.gate_id)),
           link(["gates", run.id], t("review")))
       );
     }
-    if (run.end_reason && !run.pending_gate) card.append(h("p", { class: "muted small" }, run.end_reason));
+    if (run.end_reason && !run.pending_gate) card.append(endReason(run, coach));
     return card;
   }
 
@@ -451,14 +707,18 @@
     if (!state.lines) state.lines = await api("GET", "/lines");
     if (!state.me || state.me.principal.kind === "agent") return null;
     if (!state.lines.length) return h("section", { class: "card" }, h("h2", null, t("start_title")), h("p", { class: "muted" }, t("no_lines")));
+    // The form is built once per person and language and kept across the 3-second refresh:
+    // rebuilding it reset the chosen line, so a click a moment later started another line.
+    const formKey = [state.me.principal.id, state.lang, state.lines.map((l) => l.name).join(",")].join("|");
+    if (state.startForm && state.startForm.key === formKey) return state.startForm.el;
     const label = (l) => l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : " (" + t("model_live") + ")");
     const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, label(l))));
     const error = h("p", { class: "error", role: "alert", hidden: true });
-    const button = h("button", { type: "submit", class: "primary", id: "start-run" }, t("start"));
+    const button = tip(h("button", { type: "submit", class: "primary", id: "start-run" }, t("start")), t("tip_start"));
     // Live lines (ADR 0010): what is billed, who may start, and an explicit confirmation step.
     const liveInfo = h("p", { class: "note", id: "live-info", hidden: true });
     const denied = h("p", { class: "note", id: "live-denied", hidden: true }, t("live_start_denied"));
-    const confirmButton = h("button", { type: "button", class: "danger", id: "confirm-live" }, t("live_confirm_start"));
+    const confirmButton = tip(h("button", { type: "button", class: "danger", id: "confirm-live" }, t("live_confirm_start")), t("tip_start_live"));
     const cancelButton = h("button", { type: "button", id: "cancel-live" }, t("cancel"));
     const confirmBox = h("div", { class: "note", id: "live-confirm", hidden: true },
       h("p", null, t("live_confirm_text")), h("div", { class: "row" }, confirmButton, cancelButton));
@@ -471,6 +731,7 @@
       liveInfo.hidden = !live;
       denied.hidden = !live || can("start_live_run");
       button.disabled = live && !can("start_live_run");
+      button.dataset.tip = live ? t("tip_start_live") : t("tip_start");
       if (live) {
         liveInfo.textContent = "";
         liveInfo.append(t("live_line_info"), " ", h("strong", null, (line.model_provider || "?") + " / " + (line.model_name || "?")), " · ",
@@ -498,10 +759,11 @@
     confirmButton.addEventListener("click", () => start({ line: select.value, confirm_live: true }));
     cancelButton.addEventListener("click", () => { confirmBox.hidden = true; });
     refresh();
-    return h(
+    const form = h(
       "form",
       {
         class: "card",
+        id: "start-form",
         on: {
           submit: async (ev) => {
             ev.preventDefault();
@@ -522,16 +784,22 @@
       confirmBox,
       error
     );
+    state.startForm = { key: formKey, el: form };
+    return form;
   }
 
   async function renderRuns() {
     const [runs, form] = await Promise.all([api("GET", "/runs"), startForm()]);
+    const coaches = {};
+    await Promise.all(runs.filter((r) => r.status === "failed").slice(0, 12).map(async (r) => {
+      coaches[r.id] = await coachFor(r.id);
+    }));
     return h(
       "div",
       null,
       form,
       h("h1", null, t("runs_title")),
-      runs.length ? h("div", { class: "grid" }, runs.map(runCard)) : h("p", { class: "muted" }, t("no_runs"))
+      runs.length ? h("div", { class: "grid" }, runs.map((r) => runCard(r, coaches[r.id]))) : h("p", { class: "muted" }, t("no_runs"))
     );
   }
 
@@ -585,9 +853,9 @@
     const box = h("div", { class: "actions" });
     if (!run.live || ["completed", "rejected", "failed"].includes(run.status)) return box;
     if (run.andon && can("release_andon")) {
-      box.append(h("button", { type: "button", class: "primary", on: { click: () => releaseRun(run, after) } }, t("release_run")));
+      box.append(tip(h("button", { type: "button", class: "primary", on: { click: () => releaseRun(run, after) } }, t("release_run")), t("tip_andon_release")));
     } else if (!run.andon && can("pull_andon")) {
-      box.append(h("button", { type: "button", class: "danger", on: { click: () => stopRun(run, after) } }, "⛔ ", t("stop_run")));
+      box.append(tip(h("button", { type: "button", class: "danger", on: { click: () => stopRun(run, after) } }, "⛔ ", t("stop_run")), t("tip_andon_pull")));
     }
     return box;
   }
@@ -617,6 +885,7 @@
     if (state.timeline.run !== runId) state.timeline = { run: runId, offset: 0, types: "" };
     const query = "?offset=" + state.timeline.offset + "&limit=" + TIMELINE_PAGE + "&types=" + enc(state.timeline.types);
     const [run, verify] = await Promise.all([api("GET", "/runs/" + enc(runId) + query), api("GET", "/runs/" + enc(runId) + "/audit/verify")]);
+    const coach = run.status === "failed" ? await coachFor(runId) : null;
     const summary = h(
       "section",
       { class: "card" },
@@ -625,8 +894,8 @@
         h("dt", null, t("line")), h("dd", null, run.line_title),
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
-        run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, run.end_reason)] : null),
-      h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
+        run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, endReason(run, coach))] : null),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
@@ -659,6 +928,7 @@
   // -------------------------------------------------------------------- gates
   async function renderGates() {
     const gates = await api("GET", "/gates");
+    const sod = await linesByKey();
     return h(
       "div",
       null,
@@ -666,19 +936,20 @@
       can("decide_gate") ? null : h("p", { class: "note" }, t("no_decide")),
       gates.length
         ? h("div", { class: "grid" }, gates.map((g) =>
-          h("article", { class: "card" },
-            h("div", { class: "row spread" }, h("h3", { class: "mono" }, g.gate_id), h("span", { class: "chips" }, provenanceChips(g))),
+          h("article", { class: "card" + (blockedReason(g, sod) ? " gate-blocked" : "") },
+            h("div", { class: "row spread" }, h("h3", null, gateName(g.line, g.gate_id)), h("span", { class: "chips" }, provenanceChips(g))),
             h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
             h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
-            h("div", { class: "actions" }, link(["gates", g.run_id], t("review"))))))
+            blockedReason(g, sod) ? h("p", { class: "chips" }, chip("👥 " + t("needs_other_person"), "wait")) : null,
+            h("div", { class: "actions" }, link(["gates", g.run_id], blockedReason(g, sod) ? t("view_only") : t("review"))))))
         : h("p", { class: "muted" }, t("no_gates"))
     );
   }
 
   function provenance(a) {
     const chips = h("div", { class: "chips" });
-    if (a.ai_generated) chips.append(chip("🤖 " + t("ai_label"), "ai"));
-    if (a.advisory) chips.append(chip(t("advisory_label"), "advisory"));
+    if (a.ai_generated) chips.append(tip(chip("🤖 " + t("ai_label"), "ai"), t("tip_ai")));
+    if (a.advisory) chips.append(tip(chip(t("advisory_label"), "advisory"), t("tip_advisory")));
     if (a.edited_by) chips.append(chip("✍ " + t("human_label"), "human"));
     if (!a.ai_generated && !a.edited_by) chips.append(chip(t("tool_label"), ""));
     chips.append(chip(a.status, ""));
@@ -692,13 +963,13 @@
       provenance(a),
       a.advisory ? h("p", { class: "advisory-text" }, t("advisory_text")) : a.ai_generated && opts.review ? h("p", { class: "advisory-text" }, t("ai_proposal")) : null,
       h("dl", { class: "kv" },
-        h("dt", null, t("station")), h("dd", null, h("span", { class: "mono" }, a.station_id), " (", t("k_" + a.station_kind), ")"),
+        h("dt", null, t("station")), h("dd", null, stationName(null, a.station_id, a.station_kind), " (", t("k_" + a.station_kind), ")"),
         h("dt", null, t("produced_by")), h("dd", { class: "mono" }, a.produced_by),
         a.edited_by ? [h("dt", null, t("edited_by")), h("dd", { class: "mono" }, a.edited_by)] : null,
         a.decided_by ? [h("dt", null, t("decided_by")), h("dd", { class: "mono" }, a.decided_by)] : null,
         h("dt", null, t("hash_server")), h("dd", { class: "mono hash" }, a.content_sha256),
         opts.review || "_seen" in a ? [h("dt", null, t("hash_seen")), h("dd", { class: "mono hash" }, a._seen || "–", " ",
-          a._seen === a.content_sha256 && a.intact ? chip("✔ " + t("hash_ok"), "ok") : chip("✖ " + t("hash_bad"), "bad"))] : null),
+          a._seen === a.content_sha256 && a.intact ? tip(chip("✔ " + t("hash_ok"), "ok"), t("tip_hash_ok")) : tip(chip("✖ " + t("hash_bad"), "bad"), t("tip_hash_bad")))] : null),
     ].filter((x) => x !== null)); // DOM append would turn null into the text "null"
     if (!a.intact) card.append(alertBox(t("not_intact")));
     if (a.content !== null && a.content !== undefined) {
@@ -782,7 +1053,7 @@
     const wrap = h("div", null,
       h("p", null, link(["gates"], "← " + t("back"))),
       h("section", { class: "card" },
-        h("h1", null, t("gate_title"), ": ", h("span", { class: "mono" }, gate.gate_id)),
+        h("h1", null, t("gate_title"), ": ", gateName(gate.line, gate.gate_id)),
         h("p", { class: "muted" }, gate.line_title, " · ", link(["runs", gate.run_id], gate.run_id), " · ", t("started_by"), " ", gate.triggered_by),
         h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject)),
       hashing ? null : alertBox(t("no_crypto")),
@@ -793,15 +1064,85 @@
       wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
         gate.context.map((a) => artifactCard(a, { review: false }))));
     }
-    wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent));
+    await loadUseCases();
+    const blocked = blockedReason(gate, await linesByKey());
+    const gateCoach = await coachFor(gate.run_id);
+    if (gateCoach && gateCoach.check_warning) {
+      wrap.append(h("p", { class: "error check-warning", role: "alert" }, "⚠ ", plain(gateCoach.check_warning)));
+    }
+    const deciders = blocked ? await demoDeciders(gate) : null;
+    wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent && !blocked, { blocked, deciders }));
+    if (blocked || !can("decide_gate")) {
+      const sim = await simulateBox(gate);
+      if (sim) wrap.append(sim);
+    }
     return wrap;
   }
 
-  function decisionForm(gate, seen, seenContext, unseen, consistent) {
+  /** Demo mode only: a presenter who is alone lets a demo person decide, with a scripted
+   * behaviour. The engine decides as that person, with every check (ADR 0020). */
+  async function simulateBox(gate) {
+    if (!(await demoPeople())) return null;
+    let people;
+    try {
+      people = (await api("GET", "/demo/runs/" + enc(gate.run_id) + "/gate/people")).people;
+    } catch (_) {
+      return null;
+    }
+    if (!people.length) return null;
+    const who = h("select", { id: "sim-person" }, people.map((p) => h("option", { value: p }, p)));
+    const how = h("select", { id: "sim-behaviour" },
+      ["careful", "rubber_stamp", "reject"].map((b) => h("option", { value: b }, t("sim_" + b))));
+    const note = h("textarea", { id: "sim-note", rows: 2, maxLength: 2000, placeholder: t("sim_note_ph") });
+    note.value = suggestedNote(gate.line, gate.gate_id); // only ever sent with "reject"
+    const noteRow = h("div", { hidden: true }, h("label", { for: "sim-note" }, t("note")), note, suggestButton(gate, note));
+    const error = h("div", { "aria-live": "assertive" });
+    const button = h("button", { type: "button", class: "primary", id: "sim-go" });
+    const label = () => button.replaceChildren(tf("sim_go", { person: who.value }));
+    const hint = h("p", { class: "small muted", id: "sim-hint" });
+    const describe = () => {
+      hint.replaceChildren(t("sim_" + how.value + "_t"));
+      noteRow.hidden = how.value !== "reject";
+      label();
+    };
+    who.addEventListener("change", describe);
+    how.addEventListener("change", describe);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      error.replaceChildren();
+      try {
+        const out = await api("POST", "/demo/runs/" + enc(gate.run_id) + "/gates/" + enc(gate.request_id) + "/simulate",
+          { behaviour: how.value, note: note.value, person: who.value });
+        toast(tf("sim_done", { person: out.person, decision: t(out.decision === "approve" ? "sim_approved" : "sim_rejected"), note: out.note }), out.decision === "approve" ? "ok" : "");
+        location.hash = "#/runs/" + enc(gate.run_id);
+      } catch (err) {
+        error.append(refusalBox(err));
+        button.disabled = false;
+      }
+    });
+    describe();
+    return h("section", { class: "card simulate", id: "simulate" },
+      h("h2", null, "🎭 ", t("sim_title")),
+      h("p", null, t("sim_intro")),
+      h("div", { class: "row" },
+        h("label", { for: "sim-person" }, t("sim_person")), who,
+        h("label", { for: "sim-behaviour" }, t("sim_behaviour")), how),
+      hint, noteRow,
+      h("div", { class: "actions" }, button),
+      error);
+  }
+
+  function decisionForm(gate, seen, seenContext, unseen, consistent, why) {
     const box = h("section", { class: "card decision", id: "decision" }, h("h2", null, t("decision_title")));
     if (!can("decide_gate")) {
       box.append(h("p", { class: "note" }, t("no_decide")));
       return box;
+    }
+    if (why && why.blocked) {
+      const names = why.deciders && why.deciders.length ? why.deciders.join(t("or_word")) : "";
+      box.append(h("div", { class: "note blocked-note", id: "blocked-why", role: "note" },
+        h("p", null, h("strong", null, "👥 " + t(why.blocked === "sod_started" ? "blocked_started" : "blocked_edited"))),
+        names ? h("p", null, t("blocked_demo") + " " + names + ". ", h("a", { href: "/visual#/guide" }, t("blocked_how"))) : null));
     }
     const note = h("textarea", { id: "note", rows: 3, maxLength: 4000, "aria-describedby": "note-hint" });
     const error = h("div", { "aria-live": "assertive" });
@@ -811,7 +1152,7 @@
       editors.map((e) => h("div", null, h("p", { class: "mono small" }, e.id), e.area)));
     const buttons = [];
     const button = (label, cls, handler) => {
-      const b = h("button", { type: "button", class: cls, disabled: !consistent, on: { click: handler } }, label);
+      const b = h("button", { type: "button", class: cls, disabled: !consistent, "aria-describedby": why && why.blocked ? "blocked-why" : null, on: { click: handler } }, label);
       buttons.push(b);
       return b;
     };
@@ -826,13 +1167,16 @@
         toast(t("decided"), "ok");
         location.hash = "#/runs/" + enc(gate.run_id);
       } catch (err) {
-        error.replaceChildren(alertBox(err.message));
+        error.replaceChildren(refusalBox(err));
         buttons.forEach((b) => (b.disabled = !consistent));
       } finally {
         state.busy = false;
       }
     }
     const approve = button("✔ " + t("approve"), "primary", () => send({ decision: "approve", note: note.value, seen_sha256: seen }));
+    const whyOff = why && why.blocked ? tf("tip_blocked", { why: t(why.blocked === "sod_started" ? "why_sod_started" : "why_sod_edited") }) : "";
+    const decisionTip = (el, key) => tip(el, whyOff ? t(key) + " " + whyOff : t(key));
+    decisionTip(approve, "tip_approve");
     const reject = button("✖ " + t("reject"), "danger", () => {
       if (!note.value.trim()) {
         note.setAttribute("aria-invalid", "true");
@@ -843,6 +1187,7 @@
       note.removeAttribute("aria-invalid");
       send({ decision: "reject", note: note.value, seen_sha256: seen });
     });
+    decisionTip(reject, "tip_reject");
     const editToggle = button("✍ " + t("edit"), "", () => {
       editBox.hidden = !editBox.hidden;
       editToggle.textContent = editBox.hidden ? "✍ " + t("edit") : t("cancel_edit");
@@ -867,10 +1212,13 @@
       send({ decision: "edit", note: note.value, seen_sha256: seen, replacements });
     });
     submitEdit.hidden = true;
+    decisionTip(editToggle, "tip_edit");
+    decisionTip(submitEdit, "tip_submit_edit");
     box.append(
       h("label", { for: "note" }, t("note")),
       note,
       h("p", { id: "note-hint", class: "hint" }, t("note_hint")),
+      suggestButton(gate, note) || "",
       editBox,
       error,
       h("div", { class: "actions decision-actions" }, approve, reject, editToggle, submitEdit)
@@ -965,18 +1313,20 @@
       global.append(h("p", { class: "andon-flag" }, "⛔ ", t("global_on"), ": ", data.global_andon.reason, " (", t("by"), " ", data.global_andon.by, ")"));
     } else global.append(h("p", null, t("global_off")));
     const actions = h("div", { class: "actions" });
-    if (!can("pull_andon") && !can("release_andon")) global.append(h("p", { class: "note" }, t("andon_no_perm")));
+    if (!can("pull_andon") && !can("release_andon")) global.append(tip(h("p", { class: "note" }, t("andon_no_perm")), t("tip_andon_need")));
     if (!data.global_andon && can("pull_andon")) {
       actions.append(h("button", { type: "button", class: "danger big", on: { click: async () => {
         const answer = await confirmDialog({ title: t("confirm_stop_all"), text: t("confirm_stop_all_text") });
         if (answer) await andonAction(() => api("POST", "/andon", { reason: answer.reason, confirm: true }));
       } } }, "⛔ ", t("stop_all")));
+      tip(actions.lastChild, t("tip_andon_pull"));
     }
     if (data.global_andon && can("release_andon")) {
       actions.append(h("button", { type: "button", class: "primary big", on: { click: async () => {
         const answer = await confirmDialog({ title: t("confirm_release_all"), text: t("confirm_release_all_text") });
         if (answer) await andonAction(() => api("POST", "/andon/release", { reason: answer.reason, confirm: true }));
       } } }, t("release_all")));
+      tip(actions.lastChild, t("tip_andon_release"));
     }
     global.append(actions);
     const list = data.runs.length
@@ -1003,11 +1353,11 @@
             h("dt", null, t("line")), h("dd", { class: "mono" }, l.line_name),
             h("dt", null, t("version")), h("dd", null, l.version),
             h("dt", null, t("budget")), h("dd", null, l.budget_usd ? money(l.budget_usd) : t("no_budget")),
-            h("dt", null, t("sod")), h("dd", null, l.separation_of_duties ? t("yes") : t("no")),
+            h("dt", null, tip(h("span", null, t("sod")), t("tip_sod"))), h("dd", null, l.separation_of_duties ? t("yes") : t("no")),
             h("dt", null, t("fingerprint")), h("dd", { class: "mono hash" }, l.fingerprint)),
           h("ol", { class: "stations" }, l.stations.map((s) =>
             h("li", { class: "station st-" + s.kind },
-              h("div", { class: "row spread" }, h("strong", { class: "mono" }, s.id), chip(t("k_" + s.kind), s.kind === "gate" ? "wait" : s.kind === "tool" ? "" : "ai")),
+              h("div", { class: "row spread" }, h("strong", null, stationName(l.name, s.id, s.kind)), chip(t("k_" + s.kind), s.kind === "gate" ? "wait" : s.kind === "tool" ? "" : "ai")),
               s.kind === "gate"
                 ? h("p", { class: "small" }, t("reviews"), ": ", s.reviews.join(", "), " · ", t("on_reject"), ": ", s.on_reject === "end" ? t("end_run") : t("retry_from") + " " + s.on_reject, " · ", t("max_retries"), ": ", String(s.max_retries))
                 : h("p", { class: "small" }, s.inputs.length ? [t("reads"), ": ", s.inputs.join(", "), " · "] : null, t("side_effect"), ": ", s.side_effect)))))) : h("p", { class: "muted" }, t("no_lines")));
@@ -1024,24 +1374,32 @@
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
 
+  /** Listen on an element of the page if it is there: a page cached before an update may lack
+   * newer elements, and boot must still bring the Control Room up. */
+  function listen(id, type, fn) {
+    const el = $(id);
+    if (el) el.addEventListener(type, fn);
+  }
   async function boot() {
     state.lang = pickLang();
     applyTheme(load("magister.theme"));
     applyStatic();
-    $("lang").addEventListener("change", (ev) => {
+    listen("lang", "change", (ev) => {
       state.lang = Object.prototype.hasOwnProperty.call(I18N, ev.target.value) ? ev.target.value : "en";
       save("magister.lang", state.lang);
       applyStatic();
       renderChrome();
+      if ($("intro") && !$("intro").hidden) showIntro(state.introStep || 1);
       if (state.me) route();
       else renderLogin("");
     });
-    $("theme").addEventListener("click", () => {
+    listen("theme", "click", () => {
       const next = currentTheme() === "dark" ? "light" : "dark";
       applyTheme(next);
       save("magister.theme", next);
     });
-    $("logout").addEventListener("click", signOut);
+    listen("logout", "click", signOut);
+    listen("help", "click", () => showIntro(1));
     window.addEventListener("hashchange", route);
     try {
       const me = await api("GET", "/session");

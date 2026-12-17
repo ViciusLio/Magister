@@ -13,13 +13,19 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
 from ..errors import MagisterError
+from ..secrets import Secret as Secret  # re-exported: magister.live.Secret
+from ..secrets import (
+    SecretsError,
+    SecretsProvider,
+    build_secrets_provider,
+)
 from .presets import PRESETS, Kind, TokensField
 
 DEFAULT_FILE = "magister.models.yaml"
@@ -31,35 +37,12 @@ _PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]{0,63})\}")
 # Placeholders are for account ids in URL paths (Cloudflare), never for hosts or secrets.
 _PLACEHOLDER_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,50}_ACCOUNT_ID")
 _PLACEHOLDER_VALUE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_MODEL_NAME = re.compile(r"[\x21-\x7e]{1,200}")  # always used with fullmatch
 _KEY_CHARS = re.compile(r"[\x21-\x7e]{8,4096}")  # printable ASCII, no spaces
 
 
 class ModelsConfigError(MagisterError):
     """The models config is missing, unsafe or invalid."""
-
-
-class Secret:
-    """A key that never shows itself: `repr`, `str` and f-strings give `***`."""
-
-    __slots__ = ("_value",)
-
-    def __init__(self, value: str) -> None:
-        self._value = value
-
-    def reveal(self) -> str:
-        return self._value
-
-    def __repr__(self) -> str:
-        return "Secret('***')"
-
-    def __str__(self) -> str:
-        return "***"
-
-    def __format__(self, spec: str) -> str:
-        return "***"
-
-    def __reduce__(self) -> Any:  # never pickled with its value
-        raise TypeError("a Secret cannot be pickled")
 
 
 class Price(BaseModel):
@@ -80,6 +63,11 @@ class ProviderConfig(BaseModel):
     api_key: SecretStr | None = None  # inline key: only in a file nobody else can read
     model: str | None = Field(default=None, min_length=1, max_length=200)
     max_tokens: int = Field(default=1024, ge=1, le=200_000)
+    # The most output tokens each model may be asked for (ADR 0023): a station's max_tokens
+    # above it is refused when its adapter is built, before any run.
+    max_output_tokens: dict[str, Annotated[int, Field(ge=1, le=200_000)]] = Field(
+        default_factory=dict
+    )
     max_tokens_field: TokensField | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     timeout_s: float = Field(default=60.0, gt=0, le=600)
@@ -95,13 +83,31 @@ class ProviderConfig(BaseModel):
     anthropic_version: str = Field(default="2023-06-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+class SecretsConfig(BaseModel):
+    """Where `api_key_env` names are looked up (ADR 0021). Default: environment variables.
+    `provider: file` reads `<dir>/<NAME>` instead (a relative `dir` is relative to this
+    file); see docs/security/identity-and-secrets.md."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["env", "file"] = "env"
+    dir: Path | None = None
+    # file only: accept a folder whose permissions cannot be checked (Windows). Off by
+    # default: such a folder is refused (ADR 0021, decision B).
+    allow_unchecked_permissions: bool = False
+
+
 class ModelsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: Literal[1] = 1
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
+    # Model tiers a line can name per station (ADR 0023): tier -> "provider" (its default
+    # model) or "provider/model". The line says `model: small`; this file says what small is.
+    tiers: dict[str, str] = Field(default_factory=dict)
+    secrets: SecretsConfig = Field(default_factory=SecretsConfig)
 
-    @field_validator("providers", mode="before")
+    @field_validator("providers", "tiers", mode="before")
     @classmethod
     def _empty(cls, value: Any) -> Any:
         return {} if value is None else value  # every provider still commented out
@@ -121,7 +127,8 @@ class ResolvedProvider:
     config: ProviderConfig
     doc_url: str = ""
     key: Secret | None = field(default=None, repr=False)
-    key_source: str = "none"  # "env", "inline", "invalid" or "none"; never the value
+    # "env" or "file" (the secrets provider), "inline", "invalid" or "none"; never the value
+    key_source: str = "none"
 
     def price(self, model: str) -> Price | None:
         return self.config.prices.get(model)
@@ -186,12 +193,54 @@ def load_models_config(path: str | os.PathLike[str]) -> ModelsConfig:
         raise ModelsConfigError(f"models config {p}: nested too deeply") from None
     for name, entry in config.providers.items():
         _check_entry(name, entry)
+    for tier, target in config.tiers.items():
+        _check_tier(tier, target, config)
+    if config.secrets.dir is not None and not config.secrets.dir.is_absolute():
+        secrets = config.secrets.model_copy(update={"dir": p.resolve().parent / config.secrets.dir})
+        config = config.model_copy(update={"secrets": secrets})
     return config
 
 
+def split_model_ref(ref: str) -> tuple[str, str | None]:
+    """`provider/model` -> (provider, model); `provider` -> (provider, None). The model part
+    may itself contain `/` (`openrouter/meta/llama`): only the first one splits."""
+    provider, _, model = ref.partition("/")
+    return provider, (model or None)
+
+
+def _check_tier(tier: str, target: str, config: ModelsConfig) -> None:
+    if not _NAME.fullmatch(tier):
+        raise ModelsConfigError(
+            "invalid tier name (use 1 to 32 of a-z, 0-9, - and _, starting with a letter)"
+        )
+    provider, model = split_model_ref(target)
+    if provider not in config.providers:
+        raise ModelsConfigError(
+            f"tier {tier}: its target must be a configured provider, or provider/model"
+        )
+    if model is not None and not _MODEL_NAME.fullmatch(model):
+        raise ModelsConfigError(f"tier {tier}: the model name must be printable ASCII")
+
+
 _KNOWN_FIELDS = (
-    set(ModelsConfig.model_fields) | set(ProviderConfig.model_fields) | set(Price.model_fields)
+    set(ModelsConfig.model_fields)
+    | set(ProviderConfig.model_fields)
+    | set(Price.model_fields)
+    | set(SecretsConfig.model_fields)
 )
+
+
+def secrets_provider(config: ModelsConfig, env: Mapping[str, str]) -> SecretsProvider:
+    """The secrets provider the config selects (environment variables by default)."""
+    try:
+        return build_secrets_provider(
+            config.secrets.provider,
+            directory=config.secrets.dir,
+            environ=env,
+            allow_unchecked=config.secrets.allow_unchecked_permissions,
+        )
+    except SecretsError as exc:
+        raise ModelsConfigError(str(exc)) from None
 
 
 def _loc_part(part: Any) -> str:
@@ -303,7 +352,15 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def resolve(config: ModelsConfig, env: Mapping[str, str]) -> dict[str, ResolvedProvider]:
+def resolve(
+    config: ModelsConfig,
+    env: Mapping[str, str],
+    secrets: SecretsProvider | None = None,
+) -> dict[str, ResolvedProvider]:
+    """Merge entries with presets and look keys up. `secrets` defaults to the provider the
+    config selects; the key named by `api_key_env` comes only from there."""
+    if secrets is None:
+        secrets = secrets_provider(config, env)
     out: dict[str, ResolvedProvider] = {}
     for name, entry in config.providers.items():
         preset = PRESETS.get(entry.preset or name)
@@ -321,8 +378,13 @@ def resolve(config: ModelsConfig, env: Mapping[str, str]) -> dict[str, ResolvedP
         raw_key = ""
         if entry.api_key is not None and entry.api_key.get_secret_value().strip():
             raw_key, source = entry.api_key.get_secret_value().strip(), "inline"
-        elif key_env and env.get(key_env, "").strip():
-            raw_key, source = env[key_env].strip(), "env"
+        elif key_env:
+            try:
+                found = secrets.get(key_env)
+            except SecretsError as exc:
+                raise ModelsConfigError(f"provider {name}: {exc}") from None
+            if found is not None:
+                raw_key, source = found.reveal(), secrets.name
         if raw_key:
             if _KEY_CHARS.fullmatch(raw_key):
                 key = Secret(raw_key)

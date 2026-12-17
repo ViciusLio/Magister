@@ -26,9 +26,10 @@ def _deck(slides: int, extra: str = "") -> str:
 
 
 def _write_all(folder: Path, en: int, it: int, extra: str = "") -> None:
-    for stem in ("magister", "demo"):
-        (folder / f"{stem}.en.html").write_text(_deck(en, extra), encoding="utf-8")
-        (folder / f"{stem}.it.html").write_text(_deck(it), encoding="utf-8")
+    # Every pair the checker requires, so a new deck in PAIRS needs no change here.
+    for en_name, it_name in _checker().PAIRS:
+        (folder / en_name).write_text(_deck(en, extra), encoding="utf-8")
+        (folder / it_name).write_text(_deck(it), encoding="utf-8")
 
 
 def test_published_pages_pass() -> None:

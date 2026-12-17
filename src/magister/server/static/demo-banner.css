@@ -1,0 +1,4 @@
+/* The demo-mode banner on the main Control Room page (demo-banner.js). */
+.demo-banner { margin: 0; padding: 8px 16px; background: var(--bad-bg, #fde6e7); color: var(--bad, #b0202a); border-bottom: 3px solid var(--bad, #b0202a); text-align: center; }
+.demo-banner a { color: inherit; font-weight: 700; margin-left: 4px; }
+@media (forced-colors: active) { .demo-banner { border-bottom-color: CanvasText; } }

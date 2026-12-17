@@ -23,6 +23,8 @@ HEADER = "date,receipt_id,sku,product,qty,amount\n"
 
 def good_rules() -> str:
     revised = load_script()["propose_rules"][1]
+    if isinstance(revised, tuple):  # alternatives (EN/IT notes): the same answer in each
+        revised = revised[0]
     assert isinstance(revised, When)
     return revised.answer
 

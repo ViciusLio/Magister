@@ -11,9 +11,11 @@ It is one page with no build step and no external assets, works on a 380 px phon
 system light/dark setting (with a switch) and speaks English and Italian (default from the
 browser, switch in the header).
 
-> **Limits of v0, read first.** Run state lives in the server's memory: **restarting the
-> server loses the runs in progress**. Their audit chains are kept in SQLite and stay
-> verifiable, and the page lists them as "interrupted". Run the server with a single worker.
+> **Limits of v0, read first.** By default run state lives in the server's memory:
+> **restarting the server loses the runs in progress**. Their audit chains are kept in SQLite
+> and stay verifiable, and the page lists them as "interrupted". With `persist_runs: true`
+> live runs survive a restart (see [Restarts](#restarts-persist_runs), ADR 0013, Accepted; off by default).
+> Run the server with a single worker.
 
 ## Run it
 
@@ -66,6 +68,11 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 # auth_failure_window_seconds: 300
 # max_active_runs: 50                # runs not yet ended, overall
 # max_active_runs_per_principal: 10
+# persist_runs: true                 # keep live runs across restarts (needs workspace_dir)
+# identity:                          # default: provider: tokens (the digests above)
+#   provider: trusted_header         # SSO through a proxy: docs/security/identity-and-secrets.md
+#   header: X-Forwarded-Email
+#   trusted_proxies: [127.0.0.1]     # required: the proxy's own address
 ```
 
 Quote the digests: YAML would read a digest made only of digits as a number.
@@ -215,6 +222,175 @@ request slow (bounded by the provider's `timeout_s` and `deadline_s`).
 Buttons a role cannot use are hidden, but that is only a convenience: the server passes every
 action to the engine, which decides.
 
+### Help on the page
+
+Help is a read-only layer over the same data; it never decides anything and never holds the
+only copy of a fact (what a tip says is also on the page or in these docs).
+
+- **Tips.** Status badges, gate and station names, roles, the Approve, Reject, Edit, Andon
+  and Start buttons, cost bars, the hash "matches" ticks and the AI-generated, simulated and
+  DEMO labels each explain, in one or two sentences, what they are, why they matter and what
+  to do now. A station also shows the hint its pack writes in its use-case card (`hints`).
+  One shared component (`static/tips.js`) serves the console and `/visual`: it opens on
+  mouse hover, on keyboard focus (Escape closes it) and on a tap on a touch screen, and
+  sets `aria-describedby` while open. Text only, never HTML.
+- **Next step.** A strip under the tabs says what to do now, from the state and your role:
+  the Andon is pulled; *N gates wait for you* (with a link); *you started this run: someone
+  else must decide* (in demo mode, with the names); your role cannot decide; or nothing waits.
+- **First visit.** A three-step introduction appears once (remembered in this browser's
+  local storage only) and opens again from the **?** button in the header.
+
+![Next step strip and a tip on a status badge](images/control-room/18-next-step-and-tip.png)
+
+| | |
+|---|---|
+| ![The starter is told who must decide](images/control-room/21-next-step-starter.png) | ![First-visit introduction, in Italian](images/control-room/22-intro-it.png) |
+| ![Approve explains what it does](images/control-room/19-button-tip.png) | ![Why a rubber-stamped run failed, in plain words](images/control-room/20-rubber-stamp-reason.png) |
+| ![A tap opens a tip on a phone](images/control-room/23-tip-on-tap-phone.png) | ![DEMO run chip and a station tip in the visual views](images/control-room/24-visual-demo-chip-station-tip.png) |
+
+## Visual views (`/visual`, read only)
+
+A second page, linked from the tabs as **Guided demo ↗**, shows what the engine recorded as
+pictures and plain sentences ([ADR 0020](adr/0020-control-room-visual-views.md), Accepted). It
+uses the same sign-in (the session cookie is shared; a token works too), the same language and
+theme settings, and never changes a run: decisions and the Andon stay on the main page.
+
+| View | What it shows |
+|---|---|
+| Guide | the guided demo, the page that opens first: scenarios to choose from, use-case cards, the demo people (in demo mode) and a glossary. See [Guided demo](#guided-demo) |
+| Overview | lines available; runs by status; gates waiting for a human, with how long (runs stopped by the Andon are not counted: they cannot be decided until it is released); the Andon (line-wide or per run); model spend today against the budgets of runs started today; for the newest 20 runs, the audit verification recomputed with the key and the head hash; simulated or real model per run (ADR 0008), always in words |
+| Live story | the line as a diagram (stations in order, kind, side effect, gates with their reject rule), each station's state written out (done, running, waiting for a human, approved, rejected, failed, stopped, not reached), model calls, tokens and cost per station; a "Now" box with the current step; the narration of every audit record in plain language; the history of each gate (round 1 rejected by vera with her note, round 2 approved by hugo); refreshed every 2 seconds |
+| Presenter mode | the story for a projector: large type, high contrast, the current step outlined, the last six events. Button in the header, or the **P** key; **Esc** leaves |
+| Audit log | the chain of one run, oldest first, filterable (gates, Andon, model calls, stations, artifacts, refusals, start and end), each record with its sentence, actor, `prev_hash → hash`, and its contents for people with a role; the verification result with the full head hash, whether the chain is sealed and whether it was compared with the head this process holds |
+| Costs | spend by station and by model (all runs, or one), the budget burn of a run (spend after each model call against its budget, with a table view), and a table per run. First-pass rate, rework and reconciliation appear when the FinOps module (`magister.finops`) is installed |
+| Compare | two runs of the same line side by side: where their paths first differ, what stopped the one that did not complete (a person at a gate, a deterministic check, the Andon, an AI station, an integrity check), both diagrams and gate histories, and cost per station A against B |
+| Report | **Download report (HTML)** on the story: one self-contained file (no scripts, no external assets, its own light/dark styles) with the summary, verification and head hash, the line, the gate history, the narration and the cost per station. A hand-out after the demo |
+
+Narration, for example:
+
+> Agent `profile` called model sim-1 (simulated): 154 tokens, $0.0015.
+> Gate `gate_rules` is waiting for a validator (1 artifact(s) to review).
+> vera rejected at gate `gate_rules` with notes: “the negative rows are refunds”; retry 1/2.
+> Andon pulled automatically: budget (spent $0.05 of $0.03).
+
+**Who sees what.** Every view needs an authenticated principal, as the rest of the API.
+Record contents and free text (rejection notes, error messages, Andon reasons) are shown only
+to **people with a role**; agent and system tokens see the structure (types, actors, states,
+hashes, verification) and the page says that the rest is withheld. This rule belongs to these
+views; the v1 endpoints above are unchanged.
+
+**Why polling.** The story polls every 2 seconds with `X-Magister-Poll: 1`, so a screen left
+open never keeps a session alive; Server-Sent Events cannot send that header. The page redraws
+only when the run's records or status change.
+
+**Accessibility.** Keyboard reachable (every station and bar is focusable), no meaning by
+colour alone (states and outcomes are written with an icon and a word), charts have a table
+view, colours are a validated blue/orange pair for light and dark, presenter mode raises
+contrast, `prefers-reduced-motion` and `forced-colors` are respected.
+
+API (all `GET`, same authentication as the rest):
+
+```bash
+curl -s -H "$H" $B/visual/overview
+curl -s -H "$H" "$B/visual/runs/RUN_ID/story?lang=it"
+curl -s -H "$H" "$B/visual/runs/RUN_ID/audit?types=gate.,andon.&offset=0&limit=200"
+curl -s -H "$H" "$B/visual/costs?run=RUN_ID"
+curl -s -H "$H" "$B/visual/compare?a=RUN_A&b=RUN_B"
+curl -s -H "$H" -o report.html "$B/visual/runs/RUN_ID/report?lang=en"
+```
+
+For a demo with the simulated data line: start a run and reject `gate_rules` with a note that
+says the negative rows are refunds (the careful reviewer), start a second run and approve every
+gate (the hasty one), then open **Compare**: the second run is stopped by the deterministic
+`reconcile`/`catalogue` check even though a person approved every gate.
+
+### Guided demo
+
+For people who are not developers. Three parts, all read only
+([ADR 0020](adr/0020-control-room-visual-views.md), decisions 8-11):
+
+- **Use-case cards.** One per installed pack, from the pack's `magister_usecase.yaml`
+  ([Packs](packs.md#use-case-card-for-the-guided-demo)): the business problem, what the agents do,
+  where people decide, what is simulated and what to watch for. The story shows the card of the
+  run's line.
+- **The coach** (in **Live story**, next to the diagram). What is happening now and what to do
+  next, for the person looking, from the station and gate kinds, the audit records and the
+  configured roles. For example:
+
+  > ▶ Gate `gate_clarify` is waiting for a person to decide on the work of `clarify`.
+  > ➜ You started this run, so someone else must decide (separation of duties): the buttons
+  > stay off for you. In the demo: open the Control Room in a private window and sign in as
+  > hugo (validator) or vera (validator).
+  > 💡 Reject with a note to see the agent redo the work (2 of 2 retries left).
+  > 📘 Edit the questions to answer them (Q1: start with 'The last 36 months'...). *(the pack's hint)*
+  > ℹ Model simulated: no key, no cost. The people deciding are real.
+
+  Every concept (gate, agent, tool, inspector, side effect, separation of duties, Andon, budget,
+  audit chain, simulated or real, rework, roles) has a **?** that opens a short explanation and
+  a link to its doc. The coach says what the engine *would* accept; the engine still decides.
+- **Scenarios.** *Happy path*, *Reject and rework*, *Separation of duties*, *The validator
+  rubber-stamps: the check still stops it*, *Andon and budget stop*: each checklist ticks itself from the audit records of the run you follow (the newest
+  by default). *Tampered audit detected* runs on the command line on a copy of a demo database
+  (`deploy/magister_tamper_demo.py`, then `magister audit verify`), so it is ticked by hand.
+
+- **Check reports.** A deterministic check that writes `{"passed": false, "problems": [{"code",
+  "detail"}]}` (or `{"verdict": "fail", "checks": [...]}`) is read by convention. At a gate whose
+  work is such a report, and only when a writing step reads it, the coach and the gate page say
+  before the click that the step will refuse. A run that a check stopped ends with the reason in
+  plain words (counts per kind of problem); the engine's text stays in a "Technical detail"
+  toggle, for people only.
+- **Before the click.** If you started the run (separation of duties) or edited the work, the
+  gate page turns Approve, Reject and Edit off and says why; the Approvals badge counts only the
+  gates you can decide. The engine still checks and records every attempt.
+
+**Demo mode** (`magister serve --demo [--demo-tokens FILE]`, loopback only):
+
+| | Without `--demo` | `--demo` | `--demo --demo-tokens FILE` |
+|---|---|---|---|
+| Banner "DEMO, not for real use" on both pages | no | yes | yes |
+| Demo people panel (names, roles, permissions) | no | yes | yes |
+| Tokens in the panel | no | no | only tokens whose digest is in the config, people only |
+| `demo.started` in the engine's control chain | no | yes | yes (says tokens are shown, never the tokens) |
+| Runs marked "DEMO run" (`demo: true` in `run.started`, in every view and the report) | no | yes | yes |
+
+The server refuses `--demo` with a non-loopback bind, `--allow-remote` or a public origin. The
+panel answers only a signed-in person whose browser is on the same machine
+(`GET /api/v1/visual/demo/personas`, `Cache-Control: no-store`). It adds **no way to act as
+someone else**: open `http://localhost:PORT` in a private window and paste that person's token.
+
+A run started on a `--demo` server is a demonstration, never evidence of separation of duties:
+the mark is inside its hash chain and stays after a restart. Agent and system tokens never see
+Andon reasons, in the visual views or in the Control Room API (ADR 0020, decision 12).
+
+```bash
+curl -s -H "$H" "$B/visual/usecases?lang=it"
+curl -s -H "$H" "$B/visual/runs/RUN_ID/coach?lang=en"
+curl -s -H "$H" "$B/visual/scenarios?run=RUN_ID"
+curl -s $B/visual/demo                                  # {"demo": true|false}, no sign-in
+```
+
+#### Alone at the keyboard: a simulated second person
+
+The person who starts a run cannot decide it, so a presenter alone needs a second person. In
+demo mode only (`--demo`, on this machine, with the token identity provider), a gate you cannot
+decide shows **Let vera decide (simulated)**: pick the person and how they decide.
+
+| Behaviour | What the demo person does |
+|---|---|
+| Careful | Approves only when no check report fails; otherwise rejects with a note made from the report |
+| Rubber stamp | Approves everything with "ok": watch the deterministic check still stop an incomplete result |
+| Reject with a note | Rejects with your note |
+
+The engine decides as that person, with every check: asking for the run's starter is refused
+and recorded. `gate.decided` says `simulated_person: true`, the behaviour and who asked; the run
+card, the story and the coach show it. The Guide's *Alone at the keyboard* scenario walks through
+it, and opens by itself when you are the only person signed in
+([ADR 0020](adr/0020-control-room-visual-views.md), decision 16).
+
+| | |
+|---|---|
+| ![Let a demo person decide, on a gate you cannot decide](images/control-room/25-alone-let-vera-decide.png) | ![The coach says the person was simulated](images/control-room/26-coach-simulated-person.png) |
+
 ### How a decision is bound to what you saw
 
 The page receives each artifact as the exact canonical JSON text the engine hashed. It shows
@@ -315,14 +491,60 @@ Andon).
   runs it also compares with the head held in memory, which catches truncation. Runs from an
   earlier process are verified without that anchor (the page says so).
 
+## Restarts (`persist_runs`)
+
+[ADR 0013](adr/0013-persistent-run-state.md) (Accepted; off by default). With `persist_runs: true` (and an
+explicit `workspace_dir`, which must stay the same between restarts) the server saves the
+state of every run that has not ended in its database (`--db`), next to the audit chain, and
+restores it when it starts:
+
+- A run **waiting at a gate** comes back waiting at the same gate request; people decide it as
+  before, with the same content hashes.
+- A run **stopped by an Andon** stays stopped. A pulled **global Andon stays pulled**: it is
+  rebuilt from the control chain, which continues across restarts. If that chain does not
+  verify, the server starts with the global Andon pulled.
+- A run that was **between two steps** comes back stopped by an automatic Andon (`restarted`):
+  a manager releases it to continue. Nothing runs at boot.
+- A run whose **step was executing** when the server stopped is **not run again**: it ends as
+  `failed`, with `station.interrupted` (which step, its side effect) in its chain. Start a new
+  run if needed.
+- A run whose chain moved past its last save (a crash in the short window between an audit
+  record and the save that follows) also ends as `failed`; it is not retried automatically
+  (accepted by the Architect). Start a new run if needed.
+- The global Andon is pulled at start if a control chain does not verify, or if the record of
+  the current control chain is missing or points at an older chain. A database used before
+  without `persist_runs` therefore comes up with the Andon pulled once: a manager releases it.
+- Every saved document is signed with the audit key and checked against the run's audit chain
+  (line fingerprint, initial data, position in the chain, artifact hashes, pending gate, the run's
+  Andon and budget, and spend not lower than the chain records). Nothing is restored without the
+  audit key (the Control Room always has one). A run
+  whose state fails a check ends as `failed` with the reason in its chain. Restored runs carry a
+  `run.restored` record.
+- A line must support resuming (`LineSpec.resume`; `retail_sales` and `retail_sales_live` do).
+  Runs of other lines, of lines no longer installed or changed, or of a live line no longer
+  configured with the same provider and model, end as `failed` at the restart.
+
+Not kept across a restart: browser sessions (people sign in again), rate-limit counters,
+refusal counts of the last minute not yet written, and runs started with `persist_runs` off.
+The saved state holds the payloads of live runs (removed when a run ends): protect the
+database file like the audit key. Do not point two servers at the same database.
+
+Upgrades: saved runs carry a format version and the tables a schema version. A new release
+migrates what the previous release saved; a database written by a newer release stops the
+server ("upgrade Magister") rather than being misread. `persist_runs: true` will stay valid
+when other stores arrive (it will mean SQLite in the audit database).
+
 ### Limits (v0)
 
-- Run state, the global Andon, sessions and rate-limit counters are in memory. A restart
-  loses them; the audit chain stays.
+- Without `persist_runs`, run state and the global Andon are in memory and a restart loses
+  them (the audit chain stays). Sessions and rate-limit counters are always in memory.
 - Every authenticated principal can read every run, gate and line (live runs included; only
   `/models` is restricted). Any registered human or system principal can start a simulated run
   (agents cannot); a run with a real model needs a manager or an architect (ADR 0010).
-- No TLS in the server, no OIDC/SSO/MFA, no token rotation without restart.
+- No TLS in the server, no native OIDC/SSO/MFA (single sign-on works through a signing-in
+  proxy with `identity: {provider: trusted_header}`, ADR 0021, with its header-spoofing threat:
+  see [identity and secrets](security/identity-and-secrets.md)), no token rotation without
+  restart.
 - Behind a proxy, the auth-failure limit counts per address the proxy reports; with
   `X-Forwarded-For` missing, everyone shares one counter (only failures are affected).
 - A client sending half a request body holds a connection until the proxy times it out.
