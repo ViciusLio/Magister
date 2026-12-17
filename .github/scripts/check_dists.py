@@ -10,6 +10,7 @@ the wheels' own metadata, so a pack can declare its version however it likes:
   canonical PEP 440 form);
 - a requirement on another distribution of this release (`magister`, or a pack another pack
   builds on) admits this version and excludes the next minor release (`magister>=X.Y.0b1,<X.Y+1`);
+- a pack's distribution is named `magister-<name>`;
 - every git-tracked file under a project's `src/` is inside its wheel (line YAML, fixtures,
   static files): package data that silently stays behind breaks the demos only after install.
 
@@ -93,6 +94,9 @@ def main() -> int:
     for name in set(wheels) | set(sdists):
         if name not in expected:
             errors.append(f"{name} is built but is not a project of this repository")
+    for name, path in expected.items():
+        if path != ROOT and not name.startswith("magister-"):
+            errors.append(f"{path.relative_to(ROOT)}: a pack's distribution is magister-<name>")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
