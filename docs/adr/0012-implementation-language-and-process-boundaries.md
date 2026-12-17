@@ -4,8 +4,8 @@
   code, record format or line fingerprint changes with this ADR.
 - Date: 2026-12-04
 - Depends on: ADR 0001 (foundations), ADR 0002 (engine, audit), ADR 0007 (live adapters),
-  ADR 0010 (Control Room live lines and ledger, Proposed, PR #11), ADR 0011 (SDLC pack,
-  Proposed, PR #12; the links to it resolve once that PR is merged)
+  ADR 0010 (Control Room live lines and ledger, Proposed) and ADR 0011 (SDLC pack,
+  Proposed); both are on `main`
 - Origin: the Architect asked whether Python is the best language for Magister, and whether
   parts could be rewritten in another language and run in containers while staying modular.
 
@@ -29,7 +29,7 @@ The repository's own list of weak points is mostly about the second problem:
 - The SDLC pack's review found that approved, model-written code run by `sandbox_test` can read
   the engine's environment through `/proc/<ppid>/environ`, API keys included, and read and write
   anything the engine's user can ([ADR 0011](0011-sdlc-pack-change-request-to-pr.md), "What this
-  does not guarantee"; threat model item 12 on that branch). The pack refuses live models until
+  does not guarantee"; [threat model](../security/threat-model.md) item 12). The pack refuses live models until
   checks run in a container or VM.
 - `side_effect` is self-declared by the line author and handlers are trusted, so a `read` tool
   can still exfiltrate (threat model item 9).
@@ -331,7 +331,7 @@ specific obligation is for legal review, not for this ADR.
     does for what side effects act on, not only recorded in `station.started`.
 - **Python version**: `requires-python` is `>=3.10`, and Python 3.10 reached end of life on
   2026-10-01 ([status of Python versions](https://devguide.python.org/versions/)). Raising the
-  floor is a separate change. The `magister` name on PyPI has not been checked.
+  floor is a separate change. The release process is in [releasing](../releasing.md); whether the `magister` name is free on PyPI has not been checked by this ADR.
 
 ## Open questions for the Architect
 1. **Protocol**: MCP (stdio transport, with sampling for model calls; to be evaluated first,
