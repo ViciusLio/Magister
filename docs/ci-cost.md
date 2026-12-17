@@ -11,3 +11,5 @@ request that introduced this page.
 | Lowest and highest Python on pull requests | `ci.yml` `test`, `spec-pack.yml` | Main, the nightly run (03:17 and 03:37 UTC) and a manual run use 3.10-3.13. A bug that hits only 3.11 or 3.12 is caught after the merge, not before; the bounds catch removed and added standard-library behaviour. `live`, `server` and `pm` already ran only the bounds. The Windows runs are unchanged. |
 | pip cache | `.github/actions/setup-python-cached` | Keyed on every `pyproject.toml` (core and packs), so a new pack needs no edit. |
 | Playwright browser cache | `ci.yml` `server` | Keyed on the installed Playwright version. The system libraries are still installed each run (apt packages). |
+
+Probe: docs-only change.
