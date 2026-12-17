@@ -31,6 +31,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "model_live": "real model",
         "people_real": "real people decided at the gates",
         "people_sim": "simulated people",
+        "people_sim_n": "{n} decisions by simulated people (demo mode)",
+        "people_sim_n_one": "1 decision by a simulated person (demo mode)",
         "flag_only": "written before ADR 0008: people may have been real",
         "verify": "Audit verification",
         "verify_ok": "The chain verifies with the server's key",
@@ -92,6 +94,8 @@ _TEXT: dict[str, dict[str, str]] = {
         "model_live": "modello reale",
         "people_real": "persone reali hanno deciso ai gate",
         "people_sim": "persone simulate",
+        "people_sim_n": "{n} decisioni di persone simulate (modalità demo)",
+        "people_sim_n_one": "1 decisione di una persona simulata (modalità demo)",
         "flag_only": "scritta prima dell'ADR 0008: le persone potevano essere reali",
         "verify": "Verifica dell'audit",
         "verify_ok": "La catena è verificata con la chiave del server",
@@ -230,7 +234,16 @@ def render_report(story: RunStory, verify: VerifyOut, *, lang: str = "en") -> st
             if run.model_simulated
             else f"{t['model_live']} ({run.model_provider or '?'} / {run.model_name or '?'})"
         )
-        people = t["people_sim"] if run.people_simulated else t["people_real"]
+        n = run.simulated_decisions
+        people = (
+            t["people_sim"]
+            if run.people_simulated
+            else t["people_sim_n_one"]
+            if n == 1
+            else t["people_sim_n"].format(n=n)
+            if n
+            else t["people_real"]
+        )
         provenance = f"{model}; {people}"
     if run.demo:
         provenance = f"{t['demo_run']}. {provenance}"

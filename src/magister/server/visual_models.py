@@ -108,6 +108,7 @@ class RunVerification(BaseModel):
     model_name: str | None
     verify: VerifyOut | None  # None: not verified on this page (older than the newest N)
     demo: bool = False
+    simulated_decisions: int = 0  # gate.decided records with simulated_person (ADR 0020)
 
 
 class Overview(BaseModel):

@@ -263,6 +263,7 @@ def overview(room: ControlRoom, now: datetime | None = None, *, detail: bool = T
             model_name=s.model_name,
             verify=room.verify(s.id) if i < VERIFY_NEWEST else None,
             demo=s.demo,
+            simulated_decisions=s.simulated_decisions,
         )
         for i, s in enumerate(summaries)
     ]

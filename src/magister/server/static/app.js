@@ -122,6 +122,8 @@
   }
   /** t() with {name} placeholders filled. */
   function tf(key, vars) {
+    // one: the key's "_one" form when it has one ("1 decisione simulata", not "1 decisioni")
+    if (vars && vars.n === 1 && t(key + "_one") !== key + "_one") key += "_one";
     return t(key).replace(/\{([a-z_]+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
   }
   /** Give an element a contextual tip (tips.js: hover, focus, tap). Returns the element. */
