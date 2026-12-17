@@ -39,7 +39,7 @@ from .errors import (
     UnboundedSpendError,
 )
 from .line import AI_KINDS, LineDef, StationDef, StationKind
-from .llm import BudgetAware, LLMAdapter, LLMResponse
+from .llm import BudgetAware, LLMAdapter, LLMResponse, ModelRouting
 from .principals import Permission, Principal, PrincipalKind
 from .state import RunStateStore, state_mac
 
@@ -241,6 +241,7 @@ class _MeteredLLM:
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
+        adapter = station_adapter(adapter, run.line, st.id)
         if run.model_simulated and not declares_simulated(adapter):
             # the run was recorded with a simulated model: a real one may not be swapped in
             raise MagisterError(
@@ -455,6 +456,53 @@ def _clean_response(response: LLMResponse) -> LLMResponse:
         model=fields["model"],
         model_version=fields["model_version"],
     )
+
+
+def station_adapter(adapter: LLMAdapter, line: LineDef, station_id: str) -> LLMAdapter:
+    """The adapter an AI station calls (ADR 0023). A station (or line) that names no model
+    or token limit uses `adapter` itself, exactly as before. One that does gets the router's
+    adapter for that choice; a real adapter that cannot route is refused, so a line never
+    runs silently on another model than the one it names (a simulator may ignore it)."""
+    model, max_tokens = line.station_model(station_id)
+    if model is None and max_tokens is None:
+        return adapter
+    if isinstance(adapter, ModelRouting):
+        routed = adapter.routed(model=model, max_tokens=max_tokens)
+        if routed is None:
+            raise MagisterError(f"the model router gave no adapter for station '{station_id}'")
+        return routed
+    if declares_simulated(adapter):
+        return adapter
+    raise MagisterError(
+        f"station '{station_id}' names a model or max_tokens, and model adapter "
+        f"'{_clean(str(getattr(adapter, 'provider', '?')), 60)}' cannot route per station: "
+        "give the run a model router (ModelRegistry.router)"
+    )
+
+
+def model_routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, dict[str, Any]]:
+    """What each AI station that names a model or max_tokens resolved to at start (ADR 0023):
+    the line's choice and the provider, model and output limit that will serve it, so a chain
+    says what `small` meant that day without the models file. Empty (and not written) when no
+    station names one, so chains of lines without the fields keep their bytes."""
+    table: dict[str, dict[str, Any]] = {}
+    if adapter is None:
+        return table
+    for st in line.stations:
+        if st.kind not in AI_KINDS:
+            continue
+        ref, max_tokens = line.station_model(st.id)
+        if ref is None and max_tokens is None:
+            continue
+        routed = station_adapter(adapter, line, st.id)
+        limit = getattr(routed, "max_tokens", None)
+        table[st.id] = {
+            "model_ref": ref,
+            "max_tokens": limit if isinstance(limit, int) else max_tokens,
+            "provider": _recorded_provider(routed),
+            "model": _clean(str(getattr(routed, "model", "") or ""), 200) or None,
+        }
+    return table
 
 
 def _require_spend_bound(adapter: LLMAdapter | None, line: LineDef) -> None:
@@ -731,6 +779,14 @@ class Engine:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
         if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
             _require_spend_bound(adapter, line)
+            # ADR 0023: each station's own model (another provider, perhaps without a cap)
+            # needs its own bound; an unknown model name is refused here, before any record.
+            for st in line.stations:
+                if st.kind in AI_KINDS:
+                    routed = station_adapter(adapter, line, st.id)  # type: ignore[arg-type]
+                    if routed is not adapter:
+                        _require_spend_bound(routed, line)
+        routing = model_routing_table(adapter, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
@@ -779,6 +835,7 @@ class Engine:
             **provenance,
             # Written only for a demo run, so every other chain keeps its exact bytes.
             **({"demo": True} if demo else {}),
+            **({"model_routing": routing} if routing else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)

@@ -70,7 +70,7 @@ def test_r1_a_locked_database_cannot_make_a_billed_call_vanish(make_live: MakeLi
 def _ledger_store(room: Live) -> SqliteLedgerStore:
     binding = room.client.app.state.magister.room.live["paid"]  # type: ignore[attr-defined]
     adapter = binding.adapter()
-    store: SqliteLedgerStore = adapter._ledger._store
+    store: SqliteLedgerStore = adapter.default._ledger._store  # a ModelRouter (ADR 0023)
     return store
 
 

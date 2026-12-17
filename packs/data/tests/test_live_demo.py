@@ -212,3 +212,31 @@ def test_live_default_budget_is_the_lines_worst_case(
     assert "run budget $0.6001" in out
     with pytest.raises(SystemExit):
         demo.main(["--budget-usd", "1"])  # --budget-usd needs --live
+
+
+def test_the_worst_case_counts_each_stations_own_model(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0023: generate_tests and inspect ask for `small`; if small is the dearer model, the
+    line's worst case per call is small's (at their max_tokens: 512), not the host model's."""
+    from magister.live import ModelRegistry
+
+    from magister_data.budget import MAX_PROMPT_CHARS, worst_case
+    from magister_data.scenario import load_line
+
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    path = config(
+        tmp_path,
+        fake,
+        "      fake-dear: {input: 10.0, output: 40.0}\ntiers:\n  small: fakeai/fake-dear\n",
+    )
+    registry = ModelRegistry.from_file(path)
+    router = registry.router("fakeai")
+    line = load_line()
+    dear = router.routed(model="small", max_tokens=512)
+    host = registry.adapter("fakeai")
+    prompt = "x" * MAX_PROMPT_CHARS
+    dear_call = dear.estimate_max_cost_usd(system="s", prompt=prompt)
+    assert dear_call > host.estimate_max_cost_usd(system="s", prompt=prompt)
+    assert worst_case(line, router, 1).per_call_usd >= dear_call
+    assert worst_case(line, router, 1).per_call_usd > worst_case(line, host, 1).per_call_usd

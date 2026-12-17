@@ -14,6 +14,10 @@
 #   `catalogue` refuses to publish on any mismatch, even if a validator approved every gate.
 #   It is only as good as those known schemas: an export it does not know fails it.
 #   The inspector stays as the advisory AI check for humans.
+# - Per-station models (ADR 0023): generate_tests picks from five fixed test kinds and inspect
+#   comments on results the code computed, so they ask for the `small` tier and short answers.
+#   The models config says what `small` is (docs/models.md); with no `tiers:` section there,
+#   they run on the host's model as before. profile and propose_rules keep the host's model.
 name: retail_sales_consolidation
 version: 1
 budget_usd: 0.03
@@ -54,10 +58,14 @@ stations:
     kind: agent
     handler: data.generate_tests
     inputs: [propose_rules, transform]
+    model: small
+    max_tokens: 512
   - id: inspect
     kind: inspector
     handler: data.inspect
     inputs: [ingest, propose_rules, transform, generate_tests]
+    model: small
+    max_tokens: 512
   - id: gate_publish
     kind: gate
     reviews: [inspect]

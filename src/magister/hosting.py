@@ -38,7 +38,9 @@ class LineSpec:
     A **live variant** (ADR 0010) has `simulated=False` and a `build_live(workspace, adapter)`
     that binds the run to the real model adapter the host built for it (the host, not the
     pack, chooses provider, model, key and spend ledger). Hosts expose a live variant only when
-    their configuration opts it in explicitly.
+    their configuration opts it in explicitly. The adapter may be a model router (ADR 0023,
+    `magister.live.ModelRouter`) that serves the line's per-station models: the pack passes it
+    on to the engine unchanged, like any adapter.
 
     `resume(workspace, adapter)` (ADR 0013) binds handlers and a model again to the existing
     workspace of a run restored after a restart, without preparing any data: a simulated line
