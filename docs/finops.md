@@ -1,0 +1,154 @@
+# FinOps: cost and accepted output
+
+*[Italiano](finops.it.md)*
+
+`magister costs` is a technical and economic controller for your lines. It answers two questions
+with evidence, not guesses:
+
+- **Efficiency**: what did the work cost (model spend, tokens, calls, latency, failed calls)?
+- **Effectiveness**: how much of that work did people accept at the gates, and how much was
+  thrown away?
+
+It reads the [audit trail](audit.md) and nothing else. It is offline and read-only: it never
+changes a run, a budget, a price or a model. Its recommendations are advice for the Manager and
+the Architect; **a human decides, Magister applies nothing**.
+
+```bash
+magister costs report    --db audit.db [--db other.db ...] [--by run|line|station|provider|model]
+                         [--run ID | --line NAME] [--since DATE] [--format table|json|csv]
+magister costs recommend --db audit.db [...] [--min-reviews 5] [--min-runs 3]
+                         [--expensive-usd-per-mtok 2.0] [--format table|json|csv]
+```
+
+`--db` can be repeated (each `magister demo data` folder has its own `audit.db`); without it,
+`./magister.db` (the Control Room's default database) is read. `--since` takes `YYYY-MM-DD`
+(midnight UTC) or an ISO 8601 date-time and compares it with the time in `run.started`.
+`--key-file` also checks the HMAC signatures, as `magister audit verify` does.
+
+## Evidence first: verify, then count
+
+Every run is verified with the same check as `magister audit verify` before a single number is
+read from it.
+
+- A run whose chain **does not verify** (altered, reordered, wrong signature, unreadable row)
+  contributes **no numbers at all**. It is listed as `UNTRUSTED` with the reason, its numbers
+  are left out of every row and total, the JSON output says `"trustworthy": false`, and the
+  command exits with status 2. Filters by line or date do not hide it: its line and start time
+  cannot be trusted either.
+- A run whose per-call records do not add up to the cost in its closing record is listed as
+  `MISMATCH` (exit status 2). This should never happen; if it does, something wrote the chain
+  outside the engine.
+- A run with no closing record is listed as `OPEN` (still running, or cut off): its numbers so
+  far are shown. Truncation is only provable with an externally stored head
+  (`magister audit verify --expect-head`).
+
+Exit status: 0 every run in scope verified and reconciled, 2 at least one did not, 1 bad input
+(no database, no runs, a date that is not a date).
+
+## Definitions
+
+All amounts are US dollars as recorded by the engine. "Spend" always includes the charges of
+failed calls.
+
+| Metric | Exact definition (audit records it is computed from) |
+|---|---|
+| `spend_usd` | sum of `llm.call.cost_usd` + sum of `llm.call_failed.charged_usd` + `station.failed.charged_usd` when no `llm.call_failed` just before it recorded the same charge (the engine writes both for one failure; the second alone means the call's own record could not be written) |
+| `calls` | number of `llm.call` records (successful calls, `json_repair` calls included) |
+| `failed_calls`, `failed_charged_usd` | failed calls that were charged and their charges |
+| `tokens_in`, `tokens_out` | sums over `llm.call` |
+| `avg_latency_ms` | mean `latency_ms` over `llm.call` |
+| `usd_per_mtok` | observed blended price: successful-call spend / (tokens in + out) × 10^6 |
+| `unknown_price_share` | spend of `llm.call` records with `cost_basis` other than `priced` (or `cost_known: false`) / spend. Those calls were charged `assume_price` or the per-call cap ([Real models](models.md)), not a known price |
+| attempt | one `station.started` and everything up to the next start of the same station; `llm.call` records are assigned by their `station` field |
+| `approvals`, `rejections`, `edits` | `gate.decided` records by decision, counted once per station whose artifacts the decision covered |
+| `first_pass_rate` | of the attempts a gate reviewed, the share whose first decision was `approve` (an edit is not a pass) |
+| accepted artifact | an artifact that was approved at a gate (listed in `gate.decided.resulting`, and not replaced by an edit) or released without a gate, **and** was then either consumed by a later station (`station.started.consumed`) or part of a run that completed (`run.completed`). An edited artifact counts for the station and the AI flag of the artifact it replaces |
+| `accepted_ai_artifacts` | accepted artifacts with `ai_generated: true` (tool output is free and is not counted) |
+| `cost_per_accepted_usd` | `spend_usd` / `accepted_ai_artifacts` of the same scope |
+| `rework_usd` | spend of attempts whose output a gate rejected, plus attempts redone because a rejection sent the line back (another attempt of the same station started after a rejection) |
+| `rework_share` | `rework_usd` / `spend_usd` |
+| `no_output_usd` | spend of attempts that produced no artifact and are not rework: the Andon stopped them or they failed |
+| `budget_utilisation` | spend / budget. The budget is `run.started.budget_usd`, replaced by `andon.released.budget_usd` when a manager granted extra budget. For a line, the sum of spend over the sum of budgets |
+| `model_spend` | `simulated`, `live` or `mixed`: whether the model was simulated (from the run's provenance, [ADR 0008](adr/0008-run-provenance-model-and-people.md); for provider and model rows, the provider name) |
+
+Dimensions: `run`, `line`, `station` (`line/station`), `provider`, `model` (`provider/model`).
+Gate decisions belong to stations, not to models, so provider and model rows show spend, usage,
+`rework_usd` and `no_output_usd` only. The engine's control chain (global Andon, refused starts)
+has no spend and is skipped.
+
+## Recommendations
+
+`magister costs recommend` applies these rules to the verified runs. Each item names the rule,
+the subject, the advice and **the numbers it rests on**. Items whose evidence is below the
+minimum sample are printed separately as "signals with too little evidence".
+
+| Rule | Fires when | Advice |
+|---|---|---|
+| `cheaper_model_candidate` | a station's `first_pass_rate` ≥ 0.9 and its `usd_per_mtok` ≥ `--expensive-usd-per-mtok` (enough evidence from `--min-reviews` reviewed attempts) | try a cheaper model on a golden set of past inputs and compare approval before switching |
+| `high_rework` | `rework_share` ≥ 0.25 (enough evidence from `--min-reviews`) | read the rejection notes; fix the prompt or the spec before buying a bigger model |
+| `spend_without_output` | `no_output_usd` / spend ≥ 0.25 | look at the Andon reasons and failures before changing models or budgets |
+| `budget_tight` | a run was stopped for `budget_exceeded`, or used ≥ 90% of its budget (enough evidence from one stop, or `--min-runs` runs) | find out why first; raise the budget only if the spend is the expected cost of the work |
+| `budget_far_above_spend` | every run of a line with a budget used < 25% of it (`--min-runs` runs) | a budget closer to real spend stops a runaway run sooner; keep headroom |
+| `unknown_prices` | a provider has calls charged without a known price | add the model's prices to the models config |
+| `failed_call_charges` | ≥ 10% of a provider's spend was charged for failed calls | check timeouts, `max_tokens` and the provider's status before raising budgets |
+
+The thresholds are starting points to tune with your own prices and volumes, not facts about
+models (`magister.finops.Thresholds` in Python). In particular "expensive" depends on your
+price list. A cheaper model is a hypothesis: validate it on a golden set with the same gates
+before it replaces anything.
+
+## Limits
+
+- **Simulated runs have simulated costs.** The simulator charges 0.01 USD per 1000 tokens and
+  `--chaos` multiplies one call. They show the method, not real prices; every row and
+  recommendation built on them says `simulated`.
+- **Prices come from your config.** For real models the spend is what the engine charged, at
+  the prices in your models config ([Real models](models.md)). It is not the provider's invoice;
+  compare with the invoice and with the provider's console. Calls without a known price are
+  counted at their assumed price or cap and flagged by `unknown_price_share`.
+- **Attribution is per attempt.** A rejection sends work back; the spend of the rejected attempt
+  is rework. Upstream stations that are not re-run are not counted as rework, even if their
+  output led to the rejection.
+- **Accepted is a gate fact, not a quality fact.** A rubber-stamping validator makes everything
+  "accepted". Read cost per accepted artifact together with the rejection notes and the
+  validators' behaviour.
+- **One audit database at a time is what the Control Room writes.** The per-provider spend
+  ledger (`spend_ledger`) counts all runs that share it, across databases; this report counts
+  the runs in the databases you pass.
+- **No telemetry.** The report is an offline reading of records that already exist; it emits no
+  spans or metrics. Live cost metrics are the engine's (`magister.llm.cost`, see
+  [Observability](observability.md)).
+
+## Demo
+
+Two runs of the data demo with different validators, each in its own folder, then the report and
+the recommendations:
+
+```bash
+magister demo data --persona careful --out demo-careful
+magister demo data --persona hasty   --out demo-hasty
+magister costs report    --db demo-careful/audit.db --db demo-hasty/audit.db --by run
+magister costs report    --db demo-careful/audit.db --db demo-hasty/audit.db --by station
+magister costs recommend --db demo-careful/audit.db --db demo-hasty/audit.db
+```
+
+What to look for:
+
+- The careful validator rejects the first ruleset (it drops refunds). The first `propose_rules`
+  attempt (0.00311 USD) is **rework**; the run's cost per accepted AI artifact is
+  0.01098 / 4 = 0.002745 USD.
+- The hasty validator approves the rules and rejects at the publish gate; the run ends
+  `rejected`, so its inspector attempt (0.00144 USD) is rework and only 3 AI artifacts count.
+- Two runs are not enough evidence: `recommend` lists `high_rework` on `propose_rules` and
+  `inspect`, and `cheaper_model_candidate` on `profile`, as **signals with too little evidence**
+  (3 and 2 reviewed attempts, below `--min-reviews 5`). That is the point: it tells you what to
+  watch, not what to buy. `--min-reviews 2` turns them into recommendations, with the same
+  numbers.
+- Add a third run with `--chaos` (`--out demo-chaos`): the cost spike shows up as
+  `no_output_usd` on `generate_tests` (the Andon stopped that attempt, it was not rejected), and
+  `budget_tight` fires with `budget_stops=1`.
+- Change one byte of a record in one database (for example with the `sqlite3` shell, after
+  dropping the append-only trigger) and run the report again: that run becomes `UNTRUSTED`,
+  its numbers disappear from the totals, and the command exits with status 2.
+
+Next: [Audit trail](audit.md) · [Real models](models.md) · [Observability](observability.md)
