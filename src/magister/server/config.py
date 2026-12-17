@@ -31,6 +31,7 @@ from pydantic import (
 )
 
 from ..principals import Principal, PrincipalKind, Role
+from .identity_config import IdentityConfig
 
 MIN_TOKEN_CHARS = 32
 MAX_TOKEN_CHARS = 512
@@ -114,6 +115,8 @@ class ServerConfig(BaseModel):
     # The models config those providers come from (default: $MAGISTER_MODELS or
     # ./magister.models.yaml); read only when live_lines is set.
     models_config: Path | None = None
+    # Who is making a request (ADR 0021). Default: bearer token digests, as above.
+    identity: IdentityConfig = Field(default_factory=IdentityConfig)
 
     @field_validator("public_origin")
     @classmethod

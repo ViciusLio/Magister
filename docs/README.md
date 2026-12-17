@@ -26,6 +26,8 @@ For contributors and reviewers:
 - [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0010; 0010 is
   Proposed, 0005 is Deferred), and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md).
 - [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
+- [Identity and secrets](security/identity-and-secrets.md): the pluggable providers, single
+  sign-on through oauth2-proxy and keys from a vault today (ADR 0021, Proposed).
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
 - [Releasing](releasing.md): how a tag becomes a GitHub release and a PyPI upload, and the
   owner's one-time setup. What changed in each version: [CHANGELOG](../CHANGELOG.md).

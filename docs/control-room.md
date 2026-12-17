@@ -66,6 +66,9 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 # auth_failure_window_seconds: 300
 # max_active_runs: 50                # runs not yet ended, overall
 # max_active_runs_per_principal: 10
+# identity:                          # default: provider: tokens (the digests above)
+#   provider: trusted_header         # SSO through a proxy: docs/security/identity-and-secrets.md
+#   header: X-Forwarded-Email
 ```
 
 Quote the digests: YAML would read a digest made only of digits as a number.
@@ -322,7 +325,10 @@ Andon).
 - Every authenticated principal can read every run, gate and line (live runs included; only
   `/models` is restricted). Any registered human or system principal can start a simulated run
   (agents cannot); a run with a real model needs a manager or an architect (ADR 0010).
-- No TLS in the server, no OIDC/SSO/MFA, no token rotation without restart.
+- No TLS in the server, no native OIDC/SSO/MFA (single sign-on works through a signing-in
+  proxy with `identity: {provider: trusted_header}`, ADR 0021, with its header-spoofing threat:
+  see [identity and secrets](security/identity-and-secrets.md)), no token rotation without
+  restart.
 - Behind a proxy, the auth-failure limit counts per address the proxy reports; with
   `X-Forwarded-For` missing, everyone shares one counter (only failures are affected).
 - A client sending half a request body holds a connection until the proxy times it out.

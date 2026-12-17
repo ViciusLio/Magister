@@ -83,8 +83,13 @@ Status legend: [ ] todo · [~] in progress · [x] done
   lines discovered via `magister.lines` (data pack: `retail_sales`). Engine: per-run
   handlers/model/simulated flag, audited Andon refusals. See docs/control-room.md
   - [ ] persist run state (today in memory: a restart loses live runs), quality metrics,
-    incidents view, notifications, OIDC/SSO (or an OIDC-fronting proxy), per-role read
-    permissions (today agent tokens read everything)
+    incidents view, notifications, native OIDC/SSO, per-role read permissions (today agent
+    tokens read everything)
+  - [~] identity and secrets behind providers (ADR 0021, Proposed): token digests and env vars
+    by default; SSO through an OIDC-fronting proxy (`trusted_header`) and secret files
+    (`secrets: {provider: file}`) available, with contract tests run against both
+    implementations of each. Next: second-model review, native OIDC and vault providers, the
+    audit key through `SecretsProvider` with a key id
   - [ ] ADR 0005 stays Deferred; if a real line needs it, first an ADR for veto-only inputs
 - [~] OpenAPI service (`/api/v1`, OpenAPI JSON) and authentication (tokens); multi-tenant considerations still to do
 - [ ] Helm chart, release automation, PyPI publishing
