@@ -325,16 +325,45 @@ e "What would not". Leggi ad alta voce le ultime due: sono il limite onesto di q
 modello e numero di token. **Di'**: "nella telemetria non finiscono mai prompt, risposte, token
 o chiavi; la prova è la catena di audit."
 
-> **Spazio: SDLC con un modello reale.** Oggi l'SDLC pack rifiuta i modelli reali perché il suo
-> check non è una sandbox ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)). Se basti un
-> Codespace, o il confine con utente separato in costruzione sul branch
-> `claude/sdlc-live-sandbox-77f685`, per permetterne uno è una decisione aperta dell'Architect.
-> Finché non è presa, questo segmento gira simulato.
+> **Spazio: SDLC con un modello reale.** Su `main` l'SDLC pack rifiuta i modelli
+> reali, perché il suo check esegue codice scritto dal modello come il tuo utente
+> ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)). La PR #19 ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md),
+> Proposed: l'Architect ne ha deciso le questioni aperte; manca la revisione di sicurezza di un
+> secondo modello) aggiunge un'abilitazione esplicita per Linux. Usa questo spazio solo dopo
+> il suo merge; i link di questo riquadro funzionano da allora.
 >
-> Il devcontainer è già pronto per quel branch: aggiunge `NET_ADMIN` (con cui il confine toglie
-> la rete all'utente dei check) ed esegue `packs/sdlc/scripts/setup-check-user.sh` se lo script
-> esiste. **Non è stato verificato se Codespaces rispetta `NET_ADMIN`.** Se non lo fa, l'autotest
-> del confine rifiuta la prova dal vivo e questo segmento torna al run SDLC simulato qui sopra.
+> **Dillo chiaramente: è un confine di isolamento minimo.** I check girano come un utente del
+> sistema operativo separato e senza privilegi (`magister-check`), con una regola del firewall
+> che gli toglie la rete. **Non è un container, un namespace o una VM.** Tiene il codice
+> controllato lontano dalle tue chiavi, dai tuoi file privati e dalla rete. **Non** gli
+> impedisce di leggere i file leggibili da qualunque utente (quindi una patch può ancora
+> leggere il file di check nel checkout e scrivere i casi a mano), di scrivere in `/tmp`, di
+> vedere l'elenco dei processi o di raggiungere i socket Unix astratti, né di sfruttare un bug
+> del kernel. Mostra l'elenco "What this guarantees, and what it does not" in
+> [ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not) e nel
+> [README dell'SDLC pack](../packs/sdlc/README.md#run-it-with-a-real-model-linux-opt-in).
+>
+> ```bash
+> sudo bash packs/sdlc/scripts/setup-check-user.sh "$(id -un)"   # il devcontainer lo esegue all'avvio
+> magister demo sdlc --persona careful --check-user magister-check
+> magister demo sdlc --persona rubberstamp --check-user magister-check   # sempre exit 1, nessuna PR
+> chmod 600 magister.models.yaml
+> magister demo sdlc --live --provider anthropic --check-user magister-check   # budget 0,05 USD
+> ```
+>
+> **Aspettati**: prima di caricare qualsiasi chiave, la demo dimostra il confine. Una sonda
+> avviata come un check deve fallire nel leggere l'ambiente del motore, un file privato e il
+> file dei modelli, nello scrivere nelle cartelle del motore e nell'aprire qualsiasi socket. Se
+> una di queste riesce, la demo dice perché ed esce con 2, senza chiamare il modello. Il run
+> dimostra di nuovo il confine alla prima stazione, prima di ogni check e **di nuovo subito
+> prima che `open_pr` scriva la pull request**. Se lì fallisce, la PR viene rifiutata. Ogni
+> prova è salvata come artefatto `isolation`, e `gate_release` ne mostra un riepilogo.
+>
+> **Senza la regola del firewall il run dal vivo viene sempre rifiutato: non c'è nessun
+> override.** La regola richiede la capability `NET_ADMIN`, che il devcontainer chiede. **Non è
+> stato verificato** se Codespaces la rispetti. Se non lo fa, la prova fallisce sulle sonde di
+> rete, il rifiuto viene registrato come `station.failed` e questo segmento torna al run SDLC
+> simulato qui sopra. La regola non sopravvive a un riavvio: riesegui la configurazione.
 
 **Se non va**: su Windows la demo SDLC si ferma con `check runs need a POSIX host`: usa il
 Codespace. Un secondo run nella stessa `--workdir` viene rifiutato di proposito ("a PR for

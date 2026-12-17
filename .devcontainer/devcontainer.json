@@ -10,7 +10,7 @@
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
   // NET_ADMIN: for the SDLC pack's separate-user check boundary (branch
-  // claude/sdlc-live-sandbox-77f685, ADR 0013 draft), which cuts the check user's network.
+  // claude/sdlc-live-sandbox-77f685, PR #19, ADR 0014), which cuts the check user's network.
   // Untested whether Codespaces honours it; if not, that boundary's self-test refuses and the
   // SDLC demo runs simulated, as on main.
   "runArgs": ["--cap-add=NET_ADMIN"],

@@ -22,7 +22,7 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Caso d'uso | Pack | Stato | Modello reale | Gira su |
 |---|---|---|---|---|
 | Consolidamento vendite retail (Data Factory) | `magister-data` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | no (rifiutato) | Linux, macOS (check POSIX) |
+| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | rifiutato su `main`; abilitabile dietro un confine minimo con utente separato nella PR #19 (ADR 0014) | Linux, macOS (check POSIX) |
 | Dalla richiesta alla specifica | `packs/spec` | in corso, branch `feat/spec-pack` | previsto | Windows (previsto) |
 | Sviluppo guidato dalle specifiche, governato | `packs/sdd` | in corso, branch `feat/sdd-pack` | da decidere | Linux, Codespace |
 | Selezione del personale, solo proposte | `packs/hr` | in corso, branch `feat/hr-pack` | da decidere | |
@@ -71,9 +71,18 @@ fallito. La PR viene scritta in una cartella locale al posto di Bitbucket. `magi
 
 **Non oggi.** Il check **non è una sandbox**: il codice approvato gira come il tuo utente e può
 leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo
-il pack **rifiuta i modelli reali**. Solo POSIX. Un confine con utente separato per i check è in
-costruzione sul branch `claude/sdlc-live-sandbox-77f685` (bozza di ADR 0013); se esso, o un
-Codespace, basti per un modello reale è una decisione aperta dell'Architect.
+il pack **rifiuta i modelli reali**. Solo POSIX.
+
+**In questa beta, PR #19** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md),
+Proposed, non ancora su `main`): un'abilitazione esplicita per Linux in cui i check girano come
+un utente del sistema operativo separato, senza privilegi e senza rete, e allora un modello reale
+è ammesso. È un **confine minimo**, non un container, un namespace o una VM: il codice sotto
+check può ancora leggere i file leggibili da qualunque utente, scrivere in `/tmp`, vedere
+l'elenco dei processi e raggiungere i socket Unix astratti
+([cosa non ferma](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not)).
+Il confine viene dimostrato prima di caricare qualsiasi chiave e di nuovo subito prima di
+`open_pr`. Senza la regola del firewall i run dal vivo vengono sempre rifiutati: non c'è nessun
+override.
 
 **Pianificato.** Prima una sandbox fuori processo; solo dopo tool MCP con credenziali reali
 (issue tracker, hosting del codice, CI), modelli reali e una linea ospitata

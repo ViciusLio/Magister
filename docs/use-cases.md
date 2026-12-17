@@ -21,7 +21,7 @@ agents or inspectors, which can only read.
 | Use case | Pack | Status | Real model | Runs on |
 |---|---|---|---|---|
 | Retail sales consolidation (Data Factory) | `magister-data` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
-| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | no (refused) | Linux, macOS (POSIX checks) |
+| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | refused on `main`; opt-in behind a minimal separate-user boundary in PR #19 (ADR 0014) | Linux, macOS (POSIX checks) |
 | Request to specification | `packs/spec` | in progress, branch `feat/spec-pack` | intended | Windows (intended) |
 | Governed spec-driven development | `packs/sdd` | in progress, branch `feat/sdd-pack` | to be decided | Linux, Codespace |
 | Hiring round, propose-only | `packs/hr` | in progress, branch `feat/hr-pack` | to be decided | |
@@ -68,9 +68,16 @@ rubberstamp personas), simulated model only.
 
 **Not today.** The check is **not a sandbox**: the approved code runs as your user and can read
 files, the environment and the network; only the person at `gate_code` stops a malicious patch.
-So the pack **refuses real models**. POSIX only. A separate-user check boundary is in progress
-on branch `claude/sdlc-live-sandbox-77f685` (ADR 0013 draft); whether it, or a Codespace, is
-enough for a real model is an open decision for the Architect.
+So the pack **refuses real models**. POSIX only.
+
+**In this beta, PR #19** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Proposed,
+not on `main` yet): an opt-in for Linux in which the checks run as a separate, unprivileged OS
+user with no network, and then a real model is allowed. It is a **minimal boundary**, not a
+container, a namespace or a VM: code under check can still read files any user may read, write
+in `/tmp`, see the process list and reach abstract Unix sockets
+([what it does not stop](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not)).
+The boundary is proven before any key is loaded and again right before `open_pr`. Without the
+firewall rule, live runs are always refused: there is no override.
 
 **Planned.** An out-of-process sandbox first; only then MCP tools with real credentials (issue
 tracker, code host, CI), real models and a hosted line ([Roadmap](ROADMAP.md)).

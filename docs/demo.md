@@ -316,17 +316,43 @@ would not". Read the last two aloud: they are the honest limit of this line.
 model and token counts. **Say**: "no prompt, answer, token or key goes into telemetry; the
 audit chain is the record."
 
-> **Slot: SDLC with a real model.** The SDLC pack refuses real models today because its check
-> is not a sandbox ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)). Whether a
-> Codespace, or the separate-user check boundary in progress on branch
-> `claude/sdlc-live-sandbox-77f685`, is enough to allow one is an open decision for the
-> Architect. Until it is taken, this segment runs simulated.
+> **Slot: SDLC with a real model.** On `main` the SDLC pack refuses real models,
+> because its check runs model-written code as your user ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)).
+> PR #19 ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Proposed: the Architect has decided its open questions; the
+> second-model security review is pending) adds an opt-in for Linux. Use this slot only once
+> it is merged; the links in this box resolve after that.
 >
-> The devcontainer is ready for that branch: it adds `NET_ADMIN` (used by the boundary to cut
-> the check user's network) and runs `packs/sdlc/scripts/setup-check-user.sh` when the script
-> exists. **It has not been tested whether Codespaces honours `NET_ADMIN`.** If it does not,
-> the boundary's self-test refuses the live proof, and this segment falls back to the
-> simulated SDLC run above.
+> **Say it plainly: this is a minimal isolation boundary.** The checks run as a separate,
+> unprivileged OS user (`magister-check`) with a firewall rule that drops its network. It is
+> **not a container, a namespace or a VM**. It keeps the checked code away from your keys,
+> your private files and the network. It does **not** stop the code from reading files any
+> user may read (so a patch can still read the check file in the checkout and hard-code the
+> cases), from writing in `/tmp`, seeing the process list or reaching abstract Unix sockets,
+> or from exploiting a kernel bug. Show the list under "What this guarantees, and what it does
+> not" in [ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not) and in
+> [the SDLC pack README](../packs/sdlc/README.md#run-it-with-a-real-model-linux-opt-in).
+>
+> ```bash
+> sudo bash packs/sdlc/scripts/setup-check-user.sh "$(id -un)"   # the devcontainer runs it at start
+> magister demo sdlc --persona careful --check-user magister-check
+> magister demo sdlc --persona rubberstamp --check-user magister-check   # still exit 1, no PR
+> chmod 600 magister.models.yaml
+> magister demo sdlc --live --provider anthropic --check-user magister-check   # budget 0.05 USD
+> ```
+>
+> **Expect**: before any key is loaded, the demo proves the boundary. A probe started like a
+> check must fail to read the engine's environment, a private file and the models file, to
+> write into the engine's folders and to open any socket. If any of those succeeds, the demo
+> says why and exits 2 with no model call. The run proves the boundary again at its first
+> station, before every check, and **again right before `open_pr` writes the pull request**.
+> A failure there refuses the PR. Each proof is stored as an `isolation` artifact, and
+> `gate_release` shows a summary.
+>
+> **Without the firewall rule the live run is always refused: there is no override.** The rule
+> needs the `NET_ADMIN` capability, which the devcontainer requests. Whether Codespaces honours
+> it has **not been tested**. If it does not, the proof fails on the network probes, the
+> refusal is recorded as `station.failed`, and this segment falls back to the simulated SDLC
+> run above. The rule does not survive a restart: run the setup again.
 
 **If it fails**: on Windows the SDLC demo stops with `check runs need a POSIX host`: use the
 Codespace. A second run in the same `--workdir` is refused on purpose ("a PR for SHOP-142 is
