@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magister-spec"
+version = "0.1.0b1"
+description = "Magister Spec pack: the 'Change request to approved specification' reference line and its demo."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Magister contributors" }]
+keywords = ["ai-agents", "human-in-the-loop", "requirements", "specification", "magister"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+dependencies = [
+  "magister>=0.1.0b1,<0.2",
+  "pydantic>=2.6",
+  "opentelemetry-api>=1.25",
+]
+
+[project.entry-points."magister.demos"]
+spec = "magister_spec.demo:main"
+
+[project.entry-points."magister.lines"]
+change_request_spec = "magister_spec.hosted:change_request_spec"
+# ADR 0010: a live variant; the Control Room hosts it only when live_lines names it.
+change_request_spec_live = "magister_spec.hosted:change_request_spec_live"
+
+[project.urls]
+Homepage = "https://github.com/ViciusLio/Magister"
+Issues = "https://github.com/ViciusLio/Magister/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magister_spec"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+ignore = ["UP042"]  # (str, Enum) keeps Python 3.10 support
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105"]  # asserts; fake keys
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
