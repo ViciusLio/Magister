@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The making of Magister</title>
+<meta name="description" content="How Magister was built: one person deciding, many AI agent sessions producing, every change through draft pull requests, CI and independent review.">
+<style>
+/* A deck read from left to right, one screen for each scene of the run. No external assets. */
+:root {
+  color-scheme: dark;
+  --bg: #0f1115; --panel: #171b23; --panel-2: #1f2530; --line: #2e3644;
+  --text: #ebeef3; --muted: #a0aabb; --accent: #8b9cff; --accent-2: #ffb454;
+  --warn: #ffb454; --danger: #ff7a85; --ok: #7ee0b8; --violet: #c3a6ff; --grey: #8d97a8;
+  --shadow: 0 18px 50px rgba(0, 0, 0, .35);
+  --glow-1: rgba(139, 156, 255, .16); --glow-2: rgba(255, 180, 84, .12);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f6f7fa; --panel: #ffffff; --panel-2: #eef1f6; --line: #d6dbe5;
+    --text: #151b26; --muted: #556275; --accent: #3a49c9; --accent-2: #a85f00;
+    --warn: #a35d00; --danger: #c2313f; --ok: #0c7f5b; --violet: #6a45b8; --grey: #5d6878;
+    --shadow: 0 14px 40px rgba(20, 30, 70, .12);
+    --glow-1: rgba(58, 73, 201, .10); --glow-2: rgba(168, 95, 0, .08);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f7fa; --panel: #ffffff; --panel-2: #eef1f6; --line: #d6dbe5;
+  --text: #151b26; --muted: #556275; --accent: #3a49c9; --accent-2: #a85f00;
+  --warn: #a35d00; --danger: #c2313f; --ok: #0c7f5b; --violet: #6a45b8; --grey: #5d6878;
+  --shadow: 0 14px 40px rgba(20, 30, 70, .12);
+  --glow-1: rgba(58, 73, 201, .10); --glow-2: rgba(168, 95, 0, .08);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.15; margin: 0 0 .5em; letter-spacing: -.01em; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 5.2vw, 3.8rem); }
+h2 { font-size: clamp(1.45rem, 3vw, 2.2rem); }
+h3 { font-size: 1.1rem; }
+p { margin: 0 0 1em; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+.lead { font-size: clamp(1.05rem, 2vw, 1.28rem); color: var(--muted); max-width: 48rem; }
+.kicker { text-transform: uppercase; letter-spacing: .14em; font-size: .78rem; color: var(--accent); font-weight: 700; margin-bottom: 1rem; }
+.skip { position: absolute; left: -999px; top: 0; z-index: 40; background: var(--panel); color: var(--text); padding: .5rem .8rem; border-radius: 8px; }
+.skip:focus { left: 10px; top: 10px; }
+
+#bar { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 4px; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); z-index: 30; }
+nav.top { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 14px; z-index: 31; display: flex; gap: 8px; align-items: center; }
+nav.top button, nav.top a, .chip {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+  padding: 7px 13px; font: inherit; font-size: .85rem; cursor: pointer; text-decoration: none;
+}
+nav.top button:hover, nav.top a:hover, .chip:hover { border-color: var(--accent); }
+button:focus-visible, a:focus-visible, section:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#deck { display: flex; height: 100%; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; }
+#deck::-webkit-scrollbar { display: none; }
+#pager {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 29; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px;
+}
+#dots { display: flex; gap: 7px; }
+#dots button { width: 9px; height: 9px; padding: 0; border: 0; border-radius: 50%; background: var(--line); cursor: pointer; transition: transform .2s, background .2s; }
+#dots button.on { background: var(--accent); transform: scale(1.5); }
+#count { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.arrow {
+  position: fixed; top: 50%; transform: translateY(-50%); z-index: 29; width: 2.6rem; height: 2.6rem; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 1.5rem; line-height: 1; cursor: pointer;
+}
+.arrow:hover { border-color: var(--accent); }
+.arrow[disabled] { opacity: .3; cursor: default; }
+#prev { left: 10px; } #next { right: 10px; }
+@media (max-width: 720px) { .arrow { top: auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transform: none; } #dots { display: none; } }
+
+section { flex: 0 0 100%; height: 100%; overflow-y: auto; scroll-snap-align: start; scroll-snap-stop: always; padding: 3.6rem 3.6rem 4.4rem; display: flex; }
+.wrap { width: min(1080px, 100%); margin: auto; }
+@media (max-width: 720px) { section { padding: 3.4rem 1rem 4.4rem; } }
+
+.grid { display: grid; gap: 16px; }
+.g2 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.g3 { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.g4 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.grid > * { min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.1rem; box-shadow: var(--shadow); }
+.card p:last-child { margin-bottom: 0; }
+.card .mark { width: 2.2rem; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); margin-bottom: .8rem; }
+.muted { color: var(--muted); }
+.small { font-size: .88rem; }
+.note { border-left: 4px solid var(--warn); background: var(--panel-2); padding: .9rem 1.1rem; border-radius: 0 12px 12px 0; margin-top: 1.2rem; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .76rem; font-weight: 700; border: 1px solid currentColor; white-space: nowrap; }
+.pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); } .pill.no { color: var(--danger); } .pill.info { color: var(--accent); } .pill.sim { color: var(--violet); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin: .2rem 0 .6rem; }
+.scroll { overflow-x: auto; }
+
+.cover { background: radial-gradient(1200px 600px at 15% 10%, var(--glow-1), transparent 60%), radial-gradient(900px 500px at 90% 90%, var(--glow-2), transparent 60%); }
+.cover .badge { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.5rem; }
+.tagline { font-size: clamp(1.2rem, 2.6vw, 1.7rem); color: var(--accent-2); font-weight: 700; margin-bottom: 1rem; }
+.hint { margin-top: 2.2rem; color: var(--muted); font-size: .9rem; }
+kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; background: var(--panel); font: inherit; font-size: .85em; }
+
+/* the line */
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 1.2rem 0; }
+.flow .st { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: .45rem .7rem; font-size: .88rem; color: var(--text); font: inherit; font-size: .88rem; cursor: pointer; text-align: left; }
+.flow .st b { display: block; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; }
+.flow .st.agent b { color: var(--accent); } .flow .st.tool b { color: var(--grey); } .flow .st.gate b { color: var(--warn); } .flow .st.inspector b { color: var(--violet); }
+.flow .st.gate { border-color: var(--warn); border-width: 2px; }
+.flow .st.on { outline: 2px solid var(--accent); box-shadow: var(--shadow); }
+.flow .ar { color: var(--muted); }
+.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.legend .card h3 { margin-bottom: .3rem; }
+.legend .k-agent { color: var(--accent); } .legend .k-tool { color: var(--grey); } .legend .k-gate { color: var(--warn); } .legend .k-insp { color: var(--violet); } .legend .k-andon { color: var(--danger); }
+
+/* code with notes */
+.codebox { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .codebox { grid-template-columns: 1fr; } }
+pre { margin: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: .9rem 1rem; overflow-x: auto; font-size: .84rem; line-height: 1.5; }
+pre .c { color: var(--muted); } pre .k { color: var(--accent); } pre .g { color: var(--warn); font-weight: 700; }
+.explain { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.explain li { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .65rem .85rem; }
+.explain li b { color: var(--accent); }
+
+/* stepper */
+.steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 1.2rem 0; }
+.steps button { flex: 1 1 140px; text-align: left; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 14px; padding: .75rem .9rem; font: inherit; cursor: pointer; transition: border-color .2s, transform .2s; }
+.steps button .n { display: block; font-size: .72rem; color: var(--muted); font-weight: 700; letter-spacing: .08em; }
+.steps button.on { border-color: var(--accent); transform: translateY(-3px); box-shadow: var(--shadow); }
+.stage { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1.2rem 1.35rem; min-height: 11rem; }
+.stage h3 { color: var(--accent); }
+.stage .ex { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .84rem; background: var(--panel-2); border-radius: 10px; padding: .7rem .85rem; margin-top: .6rem; overflow-x: auto; white-space: pre-wrap; }
+.stage .src { font-size: .8rem; color: var(--muted); margin-top: .5rem; }
+.play { margin-top: .9rem; }
+
+/* use cases */
+.uc h3 { margin-bottom: .25rem; }
+.uc p { font-size: .92rem; }
+.uc .today { font-size: .86rem; color: var(--muted); border-top: 1px dashed var(--line); padding-top: .5rem; margin-top: .5rem; }
+
+/* screenshots */
+figure { margin: 0; }
+figure img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+figcaption { font-size: .85rem; color: var(--muted); margin-top: .45rem; }
+.shots { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: start; }
+.shots .stack { display: grid; gap: 16px; }
+@media (max-width: 860px) { .shots { grid-template-columns: 1fr; } }
+
+table.cmp { width: 100%; border-collapse: collapse; margin-top: .6rem; }
+table.cmp th, table.cmp td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.cmp th { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; }
+table.cmp td:first-child { white-space: nowrap; font-weight: 700; }
+
+/* readiness */
+.gap { display: grid; grid-template-columns: 6.5rem 1fr 2.4rem; gap: 12px; align-items: center; margin: .5rem 0; }
+.gap .meter { height: 12px; background: var(--panel-2); border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.gap .meter i { display: block; height: 100%; }
+.gap .n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.big { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -.02em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.stat { text-align: center; } .stat .lab { color: var(--muted); font-size: .88rem; }
+ol.next { padding-left: 1.3rem; margin: 0; } ol.next li { margin: .45rem 0; }
+.foot { margin-top: 1.2rem; text-align: center; color: var(--muted); font-size: .85rem; }
+
+@media (prefers-reduced-motion: reduce) { #deck { scroll-behavior: auto; } .steps button { transition: none; } }
+@media print {
+  html, body { height: auto; } body { overflow: visible; }
+  nav.top, #pager, .arrow, #bar, .hint, .play, .skip { display: none !important; }
+  #deck { display: block; height: auto; overflow: visible; }
+  section { height: auto; overflow: visible; break-after: page; padding: 1.2rem 0; display: block; }
+  .card, pre { box-shadow: none; }
+}
+
+/* scenes */
+.cols { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.25fr); gap: 18px; align-items: start; margin-top: 1rem; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+.label { text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; font-weight: 700; color: var(--muted); margin-bottom: .4rem; }
+.tale { font-size: 1.02rem; }
+.outcome { margin-top: .6rem; }
+.outcome.ok { border-left: 4px solid var(--ok); } .outcome.no { border-left: 4px solid var(--danger); } .outcome.warn { border-left: 4px solid var(--warn); }
+.verdict { font-weight: 800; margin-bottom: .3rem; }
+.verdict.ok { color: var(--ok); } .verdict.no { color: var(--danger); } .verdict.warn { color: var(--warn); }
+pre.log { white-space: pre-wrap; word-break: break-word; font-size: .78rem; line-height: 1.55; }
+pre.log mark { background: rgba(126, 224, 184, .16); color: inherit; border-radius: 4px; padding: 0 2px; }
+pre.log mark.no { background: rgba(255, 122, 133, .18); }
+.person { display: flex; gap: .7rem; align-items: flex-start; }
+.person b { display: block; }
+.avatar { flex: 0 0 2.3rem; height: 2.3rem; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); border: 1px solid var(--line); font-weight: 800; font-size: .8rem; color: var(--accent); }
+table.compact td { padding: .35rem .5rem; }
+table.cmp td:first-child { white-space: normal; }
+
+/* making-of */
+.dg { width: 100%; height: auto; display: block; min-width: 760px; }
+.dg .n rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.dg .n.orch rect { stroke: var(--accent); stroke-width: 2.5; }
+.dg .n.rev rect { stroke: var(--violet); stroke-width: 2; }
+.dg .n.own rect { stroke: var(--warn); stroke-width: 3; }
+.dg .n.ok rect { stroke: var(--ok); stroke-width: 2.5; }
+.dg text { fill: var(--text); font: 600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-anchor: middle; }
+.dg text.s { fill: var(--muted); font-weight: 400; font-size: 12px; }
+.dg text.l { fill: var(--muted); font-weight: 400; font-size: 12.5px; text-anchor: start; }
+.dg .e { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.dg .e.back { stroke: var(--danger); stroke-dasharray: 5 4; }
+.dg .e.list { stroke: var(--warn); stroke-dasharray: 2 4; }
+.dg .head { fill: var(--muted); } .dg .head.back { fill: var(--danger); } .dg .head.list { fill: var(--warn); }
+.diagram { background: var(--panel-2); border: 1px solid var(--line); border-radius: 16px; padding: .8rem; }
+ol.tl { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: 8px; }
+ol.tl li { display: grid; grid-template-columns: 8.5rem 1fr; gap: 12px; align-items: baseline; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .5rem .8rem; }
+ol.tl li b { color: var(--accent); font-variant-numeric: tabular-nums; }
+ol.tl li.key { border-color: var(--warn); }
+@media (max-width: 620px) { ol.tl li { grid-template-columns: 1fr; gap: 2px; } }
+.status { display: inline-block; margin-top: 1rem; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; padding: .35rem .7rem; font-weight: 700; font-size: .9rem; }
+</style>
+</head>
+<body>
+<a class="skip" href="#s1">Skip to the slides</a>
+<div id="bar"></div>
+<nav class="top" aria-label="Controls">
+  <a href="making-of.it.html" hreflang="it" lang="it">Italiano</a>
+  <button id="theme" type="button" aria-label="Switch between the light and the dark theme">Theme</button>
+</nav>
+<button class="arrow" id="prev" type="button" aria-label="Previous slide">&#8249;</button>
+<button class="arrow" id="next" type="button" aria-label="Next slide">&#8250;</button>
+<div id="pager"><div id="dots"></div><span id="count" aria-live="polite"></span></div>
+
+<main id="deck">
+
+<section class="cover" id="s1">
+  <div class="wrap">
+    <div class="kicker">The making of</div>
+    <h1>How Magister was built</h1>
+    <p class="tagline">One person decides. Many agents produce. Nothing merges on its own.</p>
+    <p class="lead">A framework for factories of AI agents under human control, built by a factory of AI agents under human control. This is the process, with what went wrong next to what went well.</p>
+    <div class="badge">
+      <span class="pill info">3 Dec - 18 Dec 2026</span>
+      <span class="pill ok">Every fact checkable in git and the PRs</span>
+      <span class="pill warn">Sprint still running</span>
+    </div>
+    <p class="status">Status as of 17 December 2026, 18:20 CET. The sprint runs until about 05:00.</p>
+    <p class="hint">Move on with <kbd>&rarr;</kbd>, back with <kbd>&larr;</kbd>, swipe on a phone, or use the buttons at the sides. The long version: <a href="https://github.com/ViciusLio/Magister/blob/main/docs/making-of.md">docs/making-of.md</a>.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <div class="wrap">
+    <div class="kicker">The idea</div>
+    <h2>A production line where people hold the cord</h2>
+    <div class="grid g3" style="margin-top:1rem">
+      <div class="card"><div class="mark"></div><h3>Stations</h3><p class="muted">AI agents and deterministic tools do the work, one station after another.</p></div>
+      <div class="card"><div class="mark"></div><h3>Gates</h3><p class="muted">A person with the right role approves, rejects with notes, or edits. A model cannot get past a gate: it is a state in the engine, not a request in a prompt.</p></div>
+      <div class="card"><div class="mark"></div><h3>Andon and audit</h3><p class="muted">Anyone can stop one run or all. Every artifact records who made it, from what, with which model, at what cost, and who approved it.</p></div>
+    </div>
+    <div class="note">Two decisions from day one (<a href="https://github.com/ViciusLio/Magister/blob/main/docs/adr/0001-foundations.md">ADR 0001</a>, 3 December): the core knows no domain, and human control is structural.</div>
+  </div>
+</section>
+
+<section id="s3">
+  <div class="wrap">
+    <div class="kicker">From idea to ground</div>
+    <h2>Verify before planning</h2>
+    <p class="lead">By 4 December the project had an engine, a data pack, a Control Room, live model adapters and an SDLC pack (<a href="https://github.com/ViciusLio/Magister/pull/1">#1</a> to <a href="https://github.com/ViciusLio/Magister/pull/12">#12</a>), 742 tests and a green CI. The beta plan did not start from that picture.</p>
+    <div class="grid g2" style="margin-top:1rem">
+      <div class="card"><h3>16 December: a requirements matrix against the code</h3><p class="muted">Each requirement got a status (present, partial, absent) and evidence as a file and a line. Most rows came out partial or absent: run state only in memory, static tokens, unsigned audit chain, no run against a real AI provider.</p></div>
+      <div class="card"><h3>So the goal became a beta</h3><p class="muted"><b>0.1.0b1</b>, with a guided demo of the real engine and simulated models and people. Production later, by plugging real services in behind interfaces (ADR 0019, <a href="https://github.com/ViciusLio/Magister/pull/26">#26</a>: 6 large gaps, 8 medium, 1 small).</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="s4">
+  <div class="wrap">
+    <div class="kicker">The approach</div>
+    <h2>Three habits</h2>
+    <div class="grid g3" style="margin-top:1rem">
+      <div class="card"><div class="mark"></div><h3>Write the decision first</h3><p class="muted">Every significant choice is an ADR. It stays <i>Proposed</i> until the Architect, the owner, decides. ADR 0005 was deferred after an independent evaluation.</p></div>
+      <div class="card"><div class="mark"></div><h3>Guarantees in the engine</h3><p class="muted">Separation of duties, budgets that fail closed, gates bound by hash to what the reviewer saw, verifiable audit chains. Code with tests, not instructions to a model.</p></div>
+      <div class="card"><div class="mark"></div><h3>Humans decide</h3><p class="muted">AGENTS.md: a second, independent model reviews security, gates and audit. Never weaken a check to make a test pass. When unsure, ask the human.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="s5">
+  <div class="wrap">
+    <div class="kicker">The factory that built the factory</div>
+    <h2>One orchestrator, parallel executors, one decision-maker</h2>
+    <div class="diagram scroll" style="margin-top:1rem"><svg class="dg" viewBox="0 0 1090 340" role="img" aria-labelledby="dgt dgd"><title id="dgt">How the beta sprint was organised</title><desc id="dgd">An orchestrator session hands tasks to parallel executor sessions, each in its own worktree. Each executor opens a draft pull request, CI checks it, an independent second model reviews it, and the owner, as Architect, decides whether it is merged into main. Rejected work goes back to the executor. The orchestrator keeps one list of the actions only the owner can take.</desc><defs><marker id="hn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker><marker id="hback" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head back" d="M0 0L10 5L0 10z"/></marker><marker id="hlist" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head list" d="M0 0L10 5L0 10z"/></marker></defs><g class="n orch"><rect x="10" y="140" width="130" height="64" rx="12"/><text x="75.0" y="169.0">Orchestrator</text><text class="s" x="75.0" y="187.0">plan, numbers</text></g><g class="n "><rect x="190" y="52" width="140" height="60" rx="12"/><text x="260.0" y="79.0">Executor 1</text><text class="s" x="260.0" y="97.0">own worktree, branch</text></g><g class="n "><rect x="190" y="140" width="140" height="60" rx="12"/><text x="260.0" y="167.0">Executor 2</text><text class="s" x="260.0" y="185.0">own worktree, branch</text></g><g class="n "><rect x="190" y="228" width="140" height="60" rx="12"/><text x="260.0" y="255.0">Executor 3</text><text class="s" x="260.0" y="273.0">own worktree, branch</text></g><g class="n "><rect x="380" y="140" width="120" height="64" rx="12"/><text x="440.0" y="169.0">Draft PR</text><text class="s" x="440.0" y="187.0">one per task</text></g><g class="n "><rect x="540" y="140" width="130" height="64" rx="12"/><text x="605.0" y="169.0">CI</text><text class="s" x="605.0" y="187.0">23 checks on main</text></g><g class="n rev"><rect x="710" y="140" width="120" height="64" rx="12"/><text x="770.0" y="169.0">Reviewer</text><text class="s" x="770.0" y="187.0">second model</text></g><g class="n own"><rect x="870" y="140" width="124" height="64" rx="12"/><text x="932.0" y="169.0">Owner</text><text class="s" x="932.0" y="187.0">Architect decides</text></g><g class="n ok"><rect x="1020" y="146" width="66" height="52" rx="12"/><text x="1053.0" y="169.0">main</text><text class="s" x="1053.0" y="187.0">merge</text></g><path class="e " d="M140 172 C165 172 165 82 188 82" marker-end="url(#hn)"/><path class="e " d="M330 82 C355 82 355 172 378 172" marker-end="url(#hn)"/><path class="e " d="M140 172 C165 172 165 170 188 170" marker-end="url(#hn)"/><path class="e " d="M330 170 C355 170 355 172 378 172" marker-end="url(#hn)"/><path class="e " d="M140 172 C165 172 165 258 188 258" marker-end="url(#hn)"/><path class="e " d="M330 258 C355 258 355 172 378 172" marker-end="url(#hn)"/><path class="e " d="M500 172 L538 172" marker-end="url(#hn)"/><path class="e " d="M670 172 L708 172" marker-end="url(#hn)"/><path class="e " d="M830 172 L868 172" marker-end="url(#hn)"/><path class="e " d="M994 172 L1018 172" marker-end="url(#hn)"/><path class="e back" d="M932 204 L932 318 L260 318 L260 290" marker-end="url(#hback)"/><text class="l" x="420" y="312">changes requested, CI red, ADR not accepted: back to the executor</text><path class="e list" d="M75 140 L75 22 L932 22 L932 138" marker-end="url(#hlist)"/><text class="l" x="360" y="16">one list of the actions only the owner can take (accounts, secrets, settings)</text></svg></div>
+    <p class="muted small" style="margin-top:.8rem">Each executor works in its own git worktree and branch, so parallel sessions cannot overwrite each other. Merges happen only on the owner's word; with Remote Control the owner reads and approves from a phone.</p>
+  </div>
+</section>
+
+<section id="s6">
+  <div class="wrap">
+    <div class="kicker">Models per role</div>
+    <h2>The strongest where mistakes are expensive, the fastest where work is mechanical</h2>
+    <div class="scroll"><table class="cmp">
+      <thead><tr><th>Role</th><th>Model</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>Orchestration, most executors</td><td>Claude Opus 5.5</td><td>Design and code where a wrong turn costs hours</td></tr>
+        <tr><td>Independent ADR review; CI fixes, dress rehearsal, packaging-style tasks</td><td>Claude Sonnet 5.5</td><td>A different model for reviews; cheaper and faster for well-defined work</td></tr>
+        <tr><td>Project supervisor, controller</td><td>Claude Fable 5.2</td><td>The most capable model to judge the whole and its costs</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">A review only counts if the reviewer is not the author. Choosing the model per role is part of the cost discipline.</div>
+  </div>
+</section>
+
+<section id="s7">
+  <div class="wrap">
+    <div class="kicker">Timeline</div>
+    <h2>The sprint, 16-18 December</h2>
+    <ol class="tl">
+      <li><b>16 Dec</b><span>Planning only: the requirements matrix, the beta as the goal.</span></li>
+      <li><b>17 Dec 15:04</b><span>First executor PR (<a href="https://github.com/ViciusLio/Magister/pull/15">#15</a>). By 15:43 packaging, demo, persistence, SDLC live, SDD, spec, FinOps, PM and HR are open (<a href="https://github.com/ViciusLio/Magister/pull/16">#16</a>-<a href="https://github.com/ViciusLio/Magister/pull/25">#25</a>).</span></li>
+      <li class="key"><b>15:37</b><span>Red <code>main</code> fixed before anything else (<a href="https://github.com/ViciusLio/Magister/pull/20">#20</a>).</span></li>
+      <li><b>16:01-16:26</b><span>Production readiness <a href="https://github.com/ViciusLio/Magister/pull/26">#26</a>, Orca comparison <a href="https://github.com/ViciusLio/Magister/pull/27">#27</a>, visual Control Room <a href="https://github.com/ViciusLio/Magister/pull/28">#28</a>.</span></li>
+      <li class="key"><b>16:28-16:42</b><span>The owner merges seven PRs: <a href="https://github.com/ViciusLio/Magister/pull/15">#15</a> <a href="https://github.com/ViciusLio/Magister/pull/17">#17</a> <a href="https://github.com/ViciusLio/Magister/pull/22">#22</a> <a href="https://github.com/ViciusLio/Magister/pull/23">#23</a> <a href="https://github.com/ViciusLio/Magister/pull/27">#27</a> <a href="https://github.com/ViciusLio/Magister/pull/16">#16</a> <a href="https://github.com/ViciusLio/Magister/pull/24">#24</a>.</span></li>
+      <li><b>17:17</b><span>Presentation site merged (<a href="https://github.com/ViciusLio/Magister/pull/29">#29</a>); docs refresh opened at 18:03 (<a href="https://github.com/ViciusLio/Magister/pull/30">#30</a>).</span></li>
+      <li><b>Evening</b><span>Identity and secrets, audit signing, production image and Helm, observability; controller, supervisor and dress rehearsal at work.</span></li>
+      <li><b>~05:00, 18 Dec</b><span>Planned end of the sprint <i>(to be updated)</i>.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section id="s8">
+  <div class="wrap">
+    <div class="kicker">What went wrong</div>
+    <h2>Mistakes, and what we did about them</h2>
+    <div class="grid g3" style="margin-top:1rem">
+      <div class="card"><h3>A client that did not exist</h3><p class="muted small">The agents assumed a client. The owner corrected it: there is none. The plan was rewritten.</p></div>
+      <div class="card"><h3>Docker on a PC without it</h3><p class="muted small">Containers moved to Codespaces and CI; a Docker-free Windows path, both run in CI (<a href="https://github.com/ViciusLio/Magister/pull/16">#16</a>).</p></div>
+      <div class="card"><h3>A red <code>main</code></h3><p class="muted small">A mypy release broke the type check. A small PR fixed it first, then the branches rebased (<a href="https://github.com/ViciusLio/Magister/pull/20">#20</a>).</p></div>
+      <div class="card"><h3>Tests that lied about platforms</h3><p class="muted small">Windows-only failures now skip with a stated reason; new tests prove the refusal (<a href="https://github.com/ViciusLio/Magister/pull/15">#15</a>).</p></div>
+      <div class="card"><h3>ADR numbers colliding</h3><p class="muted small">Parallel sessions took the same number. The orchestrator assigned them from then on.</p></div>
+      <div class="card"><h3>A confusing demo</h3><p class="muted small">Correct refusals looked like failures to a first-time user. Now a guided mode with hover tips (<a href="https://github.com/ViciusLio/Magister/pull/28">#28</a>).</p></div>
+      <div class="card"><h3>Unversioned formats, unbounded pins</h3><p class="muted small">Caught in review before merge: format ids added, the PM pack pinned below 0.2.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="s9">
+  <div class="wrap">
+    <div class="kicker">What we measured</div>
+    <h2>Counted, not estimated</h2>
+    <div class="grid g4" style="margin-top:1rem">
+      <div class="card stat"><div class="big">30</div><div class="lab">pull requests: 19 merged, 8 open, 3 closed</div></div>
+      <div class="card stat"><div class="big">16</div><div class="lab">opened in the sprint: 9 merged, 7 open drafts</div></div>
+      <div class="card stat"><div class="big">23</div><div class="lab">CI checks on <code>main</code>, all passing (9 on 4 Dec)</div></div>
+      <div class="card stat"><div class="big">894</div><div class="lab">tests collected on <code>main</code> (742 on 4 Dec)</div></div>
+    </div>
+    <p class="muted small" style="margin-top:1rem">Tests: core 564, data 116, SDLC 93, spec 67, PM 54. ADRs: 12 on <code>main</code>, 7 proposed in open PRs. Tests in open PRs are not counted until they merge. Computed with <code>gh</code> and <code>pytest --collect-only</code>.</p>
+    <p class="status">Status as of 17 December 2026, 18:20 CET. The sprint runs until about 05:00.</p>
+  </div>
+</section>
+
+<section id="s10">
+  <div class="wrap">
+    <div class="kicker">Lessons</div>
+    <h2>What we would keep, and what we would do differently</h2>
+    <div class="grid g2" style="margin-top:1rem">
+      <div class="card"><h3>Keep</h3><ul class="muted">
+        <li>Verify against the code before planning.</li>
+        <li>Treat claims, ours included, as hypotheses to check.</li>
+        <li>"Swappable" only when contract tests pass on two implementations.</li>
+        <li>Write the expected result before running.</li>
+      </ul></div>
+      <div class="card"><h3>Change</h3><ul class="muted">
+        <li>Hand out shared numbers before work starts, not after a collision.</li>
+        <li>Check and fix <code>main</code> before fanning out.</li>
+        <li>Show the demo to a newcomer earlier.</li>
+        <li>Many PRs are cheap for agents and expensive for the reviewer: group work into fewer reviewable units.</li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="s11">
+  <div class="wrap">
+    <div class="kicker">What comes next</div>
+    <h2>From beta to production: keep the interfaces, replace what is behind them</h2>
+    <ol class="next">
+      <li>Persistent run state (<a href="https://github.com/ViciusLio/Magister/pull/18">#18</a>).</li>
+      <li>Real identity and secrets providers.</li>
+      <li>Signed audit chain heads.</li>
+      <li>A production image and Helm chart, apart from the demo images.</li>
+      <li>Observability with service levels.</li>
+      <li>The live adapters run against real providers.</li>
+    </ol>
+    <div class="note">Each step goes through the same loop: an ADR, a draft PR, CI, an independent review, and the owner's decision.</div>
+    <p class="foot"><a href="index.html">All presentations</a> · <a href="https://github.com/ViciusLio/Magister">github.com/ViciusLio/Magister</a></p>
+  </div>
+</section>
+
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var stored = null;
+  try { stored = localStorage.getItem("magister-theme"); } catch (e) { stored = null; }
+  if (stored === "light" || stored === "dark") { root.setAttribute("data-theme", stored); }
+  document.getElementById("theme").addEventListener("click", function () {
+    var now = root.getAttribute("data-theme");
+    if (!now) { now = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+    var next = now === "light" ? "dark" : "light";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("magister-theme", next); } catch (e) { /* private window */ }
+  });
+
+  var deck = document.getElementById("deck");
+  var sections = Array.prototype.slice.call(deck.querySelectorAll("section"));
+  var dots = document.getElementById("dots"), counter = document.getElementById("count"), bar = document.getElementById("bar");
+  var prev = document.getElementById("prev"), next = document.getElementById("next");
+  var index = 0;
+  function go(i) {
+    i = Math.max(0, Math.min(sections.length - 1, i));
+    deck.scrollTo({ left: i * deck.clientWidth, behavior: reduced ? "auto" : "smooth" });
+  }
+  sections.forEach(function (s, i) {
+    s.setAttribute("aria-label", (i + 1) + " / " + sections.length);
+    var d = document.createElement("button");
+    d.type = "button";
+    d.setAttribute("aria-label", (i + 1) + " / " + sections.length);
+    d.addEventListener("click", function () { go(i); });
+    dots.appendChild(d);
+  });
+  function update() {
+    var width = deck.clientWidth || 1;
+    index = Math.round(deck.scrollLeft / width);
+    var max = deck.scrollWidth - width;
+    bar.style.width = (max > 0 ? (deck.scrollLeft / max) * 100 : 0) + "%";
+    Array.prototype.forEach.call(dots.children, function (d, k) {
+      d.classList.toggle("on", k === index);
+      if (k === index) { d.setAttribute("aria-current", "step"); } else { d.removeAttribute("aria-current"); }
+    });
+    counter.textContent = (index + 1) + " / " + sections.length;
+    prev.disabled = index === 0;
+    next.disabled = index === sections.length - 1;
+    sections.forEach(function (s, k) { s.inert = k !== index; });
+  }
+  deck.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", function () { deck.scrollLeft = index * deck.clientWidth; update(); });
+  window.addEventListener("beforeprint", function () { sections.forEach(function (s) { s.inert = false; }); });
+  window.addEventListener("afterprint", update);
+  prev.addEventListener("click", function () { go(index - 1); });
+  next.addEventListener("click", function () { go(index + 1); });
+
+  var wheelAt = 0;
+  deck.addEventListener("wheel", function (ev) {
+    if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) { return; }
+    var s = sections[index], down = ev.deltaY > 0;
+    var room = down ? s.scrollTop + s.clientHeight < s.scrollHeight - 2 : s.scrollTop > 2;
+    if (room) { return; }
+    ev.preventDefault();
+    var now = Date.now();
+    if (now - wheelAt < 650) { return; }
+    wheelAt = now;
+    go(index + (down ? 1 : -1));
+  }, { passive: false });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) { return; }
+    var to = null;
+    if (ev.key === "ArrowRight" || ev.key === "PageDown") { to = index + 1; }
+    if (ev.key === "ArrowLeft" || ev.key === "PageUp") { to = index - 1; }
+    if (ev.key === "Home") { to = 0; }
+    if (ev.key === "End") { to = sections.length - 1; }
+    if (to === null) { return; }
+    ev.preventDefault();
+    go(to);
+  });
+
+  function fromHash() {
+    var wanted = sections.findIndex(function (s) { return "#" + s.id === location.hash; });
+    if (wanted >= 0) { deck.scrollTo({ left: wanted * deck.clientWidth, behavior: "instant" }); update(); }
+  }
+  window.addEventListener("hashchange", fromHash);
+  window.addEventListener("load", function () { fromHash(); update(); });
+  fromHash();
+  update();
+})();
+</script>
+</body>
+</html>
