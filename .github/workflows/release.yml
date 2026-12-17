@@ -1,0 +1,167 @@
+name: Release
+
+# On a tag v<version> (for example v0.1.0b1): build and check the three distributions, smoke-test
+# the wheels, attach them to the GitHub release, publish to TestPyPI, then to PyPI after a human
+# approves the `pypi` environment. Publishing uses Trusted Publishing (OIDC): there is no token
+# or secret anywhere in this repository. One-time setup: docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      names: ${{ steps.version.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build twine packaging
+      - name: Build the core and every pack (packs/*/pyproject.toml)
+        run: bash .github/scripts/build-all.sh dist
+      - name: One wheel and one sdist per project, one version equal to the tag, pins, package data
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python .github/scripts/check_dists.py dist --tag "$TAG"
+      - name: Changelog has an entry for this version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: grep -qF "## [$VERSION] - " CHANGELOG.md
+      - run: twine check --strict dist/*
+      - name: Wheels install together and the two reference demos run from them
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/smoke-wheels.sh dist "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  github-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the release and upload its assets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Release notes from the changelog
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # fixed-string match on the heading: the version must not be read as a pattern
+          awk -v head="## [$VERSION]" '
+            index($0, head) == 1 { on = 1; next }
+            on && /^## / { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: Create the release (or add the files to an existing one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            flag=""
+            [ "$PRERELEASE" = true ] && flag="--prerelease"
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Magister $TAG" --notes-file notes.md $flag
+          fi
+
+  publish-testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/magister/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # Trusted Publishing; nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true  # a re-run after a later job failed must not fail here
+
+  verify-testpypi:
+    needs: [build, publish-testpypi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: TestPyPI serves exactly the files that were built
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          NAMES: ${{ needs.build.outputs.names }}
+        run: |
+          # Only our own distributions are fetched from TestPyPI (--no-deps), and each must be
+          # byte-identical to the built wheel: a look-alike dependency on TestPyPI is never used.
+          for name in $NAMES; do
+            ok=""
+            for i in $(seq 10); do
+              if python -m pip download --quiet --no-deps --only-binary :all:                   --index-url https://test.pypi.org/simple/ --dest testpypi "$name==$VERSION"; then
+                ok=1; break
+              fi
+              echo "$name $VERSION not on the TestPyPI index yet, retry $i"; sleep 30
+            done
+            [ -n "$ok" ] || { echo "$name $VERSION never appeared on TestPyPI" >&2; exit 1; }
+          done
+          (cd dist && sha256sum *.whl) | sort > built.sha256
+          (cd testpypi && sha256sum *.whl) | sort > served.sha256
+          diff built.sha256 served.sha256
+      - name: The served wheels install together and the demos run from them
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/scripts/smoke-wheels.sh testpypi "$VERSION"
+
+  publish-pypi:
+    needs: [build, github-release, verify-testpypi]
+    runs-on: ubuntu-latest
+    environment:
+      # Protected: a required reviewer must approve before this job starts (docs/releasing.md).
+      name: pypi
+      url: https://pypi.org/project/magister/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # Trusted Publishing; nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
