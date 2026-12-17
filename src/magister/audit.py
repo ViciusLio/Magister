@@ -61,7 +61,16 @@ class AuditRecord:
 
 
 class AuditStore(Protocol):
-    """Where records live. Implementations must be append-only."""
+    """Where records live. Implementations must be append-only.
+
+    The contract every implementation must pass is `tests/contracts/test_audit_store.py`
+    (ADR 0019): records come back exactly as appended, in `seq` order; an append whose `seq`
+    is not the next one of its run (a duplicate, a gap, a negative number, or a seq another
+    handle took first) is refused with `AuditIntegrityError` ("audit sequence violation"),
+    whatever the backend, and changes nothing; `run_ids` lists each run once, in ascending
+    code-point order; durable stores also refuse rewrites made directly in their backend and
+    keep one chain per run when several handles append to it. Other backend failures (a lost
+    connection, a full disk) keep their own exception types."""
 
     def append(self, record: AuditRecord) -> None: ...
 
@@ -71,17 +80,28 @@ class AuditStore(Protocol):
 
 
 class MemoryAuditStore:
+    """In-process store for tests, demos and simulations; nothing survives the process."""
+
     def __init__(self) -> None:
         self._records: dict[str, list[AuditRecord]] = {}
+        self._lock = threading.Lock()
 
     def append(self, record: AuditRecord) -> None:
-        self._records.setdefault(record.run_id, []).append(record)
+        with self._lock:
+            chain = self._records.setdefault(record.run_id, [])
+            if record.seq != len(chain):  # the same rule as the SQLite trigger
+                if not chain:
+                    del self._records[record.run_id]  # a refused first record leaves no run
+                raise AuditIntegrityError("audit sequence violation")
+            chain.append(record)
 
     def records(self, run_id: str) -> list[AuditRecord]:
-        return list(self._records.get(run_id, []))
+        with self._lock:
+            return list(self._records.get(run_id, []))
 
     def run_ids(self) -> list[str]:
-        return list(self._records)
+        with self._lock:
+            return sorted(self._records)
 
 
 class SqliteAuditStore:
@@ -128,6 +148,8 @@ class SqliteAuditStore:
                         (record.run_id, record.seq, record.to_json()),
                     )
                 return
+            except sqlite3.IntegrityError as exc:  # the sequence trigger or the primary key
+                raise AuditIntegrityError("audit sequence violation") from exc
             except sqlite3.OperationalError as exc:
                 text = str(exc).lower()
                 if ("locked" not in text and "busy" not in text) or time.monotonic() > deadline:
