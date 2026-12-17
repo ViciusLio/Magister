@@ -73,11 +73,13 @@ def test_careful_run_numbers() -> None:
     # profile approve, rules v1 reject, rules v2 approve, verdict approve
     assert (o.approvals, o.rejections, o.edits) == (3, 1, 0)
     assert (o.reviewed_attempts, o.first_pass_attempts) == (4, 3)
-    # profile, rules v2, test suite (released, consumed), verdict (run completed)
-    assert o.accepted_ai_artifacts == 4
-    assert o.accepted_artifacts == 8  # everything but the rejected rules v1
+    # one output left the line: the catalogue entry (every other artifact was consumed,
+    # and the inspector's verdict is a check, not an output)
+    assert (o.delivered_runs, o.delivered_outputs) == (1, 1)
+    assert stats.stations["catalogue"].outcome.delivered_outputs == 1
     assert o.rework_usd == pytest.approx(0.00311)  # the rejected first rules attempt
-    assert o.no_output_usd == 0
+    assert o.useful_usd == pytest.approx(0.01098 - 0.00311)
+    assert o.no_output_usd == 0 and o.prevented_usd == 0
     rules = stats.stations["propose_rules"]
     assert rules.outcome.attempts == 2 and rules.outcome.rework_usd == pytest.approx(0.00311)
     assert stats.stations["ingest"].spend.calls == 0
@@ -92,7 +94,9 @@ def test_chaos_run_separates_stopped_spend_from_rework() -> None:
     assert stats.budget_usd == pytest.approx(0.10595)  # raised when the manager released it
     tests = stats.stations["generate_tests"].outcome
     assert tests.no_output_usd == pytest.approx(0.0476)  # the spike, stopped by the Andon
+    assert tests.stopped_usd == pytest.approx(0.0476)  # it produced nothing at all
     assert tests.rework_usd == 0  # no gate rejected it: not rework
+    assert stats.delivered and stats.outcome.delivered_outputs == 1
     assert stats.outcome.rework_usd == pytest.approx(0.00311)
 
 
@@ -118,11 +122,19 @@ def test_report_rows_by_every_dimension(demo_db: Path) -> None:
         report.rows("team")
 
 
-def test_cost_per_accepted_artifact(demo_db: Path) -> None:
-    row = {r.key: r for r in load_report([demo_db]).rows("run")}[CAREFUL].as_dict()
-    assert row["accepted_ai_artifacts"] == 4
-    assert row["cost_per_accepted_usd"] == pytest.approx(0.01098 / 4)
-    assert row["first_pass_rate"] == 0.75
+def test_cost_per_delivered_output(demo_db: Path) -> None:
+    rows = {r.key: r.as_dict() for r in load_report([demo_db]).rows("run")}
+    careful, hasty = rows[CAREFUL], rows[HASTY]
+    assert careful["delivered_outputs"] == 1
+    assert careful["cost_per_output_usd"] == pytest.approx(0.01098)
+    assert careful["first_pass_rate"] == 0.75
+    # hasty approves the planted error; the inspector flags it and the publish gate rejects:
+    # nothing delivered, so no cost per output, and its spend is waste except the inspector's
+    assert hasty["delivered_outputs"] == 0 and hasty["cost_per_output_usd"] is None
+    assert hasty["prevented_usd"] == pytest.approx(0.00144)  # the check did its job
+    assert hasty["rework_usd"] == 0  # not rework (it was before format /2)
+    assert hasty["no_output_usd"] == pytest.approx(0.00727 - 0.00144)
+    assert hasty["useful_usd"] == 0
 
 
 def test_filters(demo_db: Path) -> None:
@@ -225,9 +237,10 @@ def test_edit_and_final_rejection(line: LineDef, llm: SimulatedLLM) -> None:
     d = stats.stations["draft"].outcome
     assert (d.edits, d.approvals, d.rejections) == (1, 1, 0)
     assert d.reviewed_attempts == 1 and d.first_pass_attempts == 0  # an edit is not a pass
-    # the toy station proposes two artifacts: one approved as is, one replaced by the edit
-    assert d.accepted_ai_artifacts == 2
     assert d.rework_usd == 0
+    # the draft was consumed by publish: the output that left the line is publish's
+    assert stats.outcome.delivered_outputs == 1
+    assert stats.stations["publish"].outcome.delivered_outputs == 1
 
     run2 = engine.start(line, triggered_by=BOB, initial={"topic": "y"}, run_id="reject-run")
     for _ in range(2):  # max_retries: 1, so the second rejection ends the run
@@ -237,7 +250,7 @@ def test_edit_and_final_rejection(line: LineDef, llm: SimulatedLLM) -> None:
         )
     stats2 = analyse_run(store.records("reject-run"))
     assert stats2 is not None and stats2.status == "rejected"
-    assert stats2.outcome.accepted_ai_artifacts == 0
+    assert stats2.outcome.delivered_outputs == 0 and not stats2.delivered
     assert stats2.outcome.rework_usd == pytest.approx(stats2.spend.usd)  # all of it
     assert stats2.reconciles
 
@@ -336,14 +349,17 @@ def test_recommendations_on_demo_chains(demo_db: Path) -> None:
     assert rework.evidence["rework_share"] == pytest.approx(0.00622 / 0.01673, abs=1e-4)
     assert items[("budget_tight", LINE)].evidence["budget_stops"] == 1
     assert items[("spend_without_output", f"{LINE}/generate_tests")].sufficient
-    cheap = items[("cheaper_model_candidate", f"{LINE}/profile")]
-    assert not cheap.sufficient  # 3 reviews < 5: a signal, not a recommendation
-    assert cheap.as_dict()["decided_by"].startswith("a human")
-    loose = {(i.rule, i.subject): i for i in recommend(report, Thresholds(min_reviews=3))}
-    assert loose[("cheaper_model_candidate", f"{LINE}/profile")].sufficient
+    # profile passes its gate every time on an "expensive" model, but the hasty run delivered
+    # nothing: fix the process first, never a cheaper model
+    assert ("cheaper_model_candidate", f"{LINE}/profile") not in items
+    fix = items[("fix_process_first", f"{LINE}/profile")]
+    assert fix.evidence["runs_delivered"] == 2 and fix.evidence["runs_with_problems"] == 3
+    assert fix.as_dict()["decided_by"].startswith("a human")
+    low = items[("low_delivery", LINE)]
+    assert low.evidence["runs_delivered"] == 2 and low.evidence["prevented_usd"] == 0.00144
     strict = recommend(report, Thresholds(expensive_usd_per_mtok=1000.0))
-    assert "cheaper_model_candidate" not in {i.rule for i in strict}
-    text = render_recommendations(report, recommend(report))
+    assert not {"cheaper_model_candidate", "fix_process_first"} & {i.rule for i in strict}
+    text = render_recommendations(report, recommend(report, Thresholds(min_reviews=10)))
     assert "a human decides" in text and "too little evidence" in text
     assert "evidence:" in text and "[simulated spend]" in text
 
@@ -410,7 +426,7 @@ def test_cli_formats(demo_db: Path, capsys: Any) -> None:
         == 0
     )
     recs = json.loads(capsys.readouterr().out)["recommendations"]
-    assert any(r["rule"] == "cheaper_model_candidate" for r in recs)
+    assert any(r["rule"] == "fix_process_first" for r in recs)
     assert main(["costs", "recommend", "--db", str(demo_db), "--format", "csv"]) == 0
     assert capsys.readouterr().out.startswith("rule,subject")
 
@@ -456,9 +472,9 @@ def test_odd_contents_in_a_consistent_chain(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_json_outputs_are_versioned(demo_db: Path) -> None:
     report = load_report([demo_db])
-    assert json.loads(render(report, "run", "json"))["format"] == "magister.finops.report/1"
+    assert json.loads(render(report, "run", "json"))["format"] == "magister.finops.report/2"
     recs = json.loads(render_recommendations(report, recommend(report), "json"))
-    assert recs["format"] == "magister.finops.recommendations/1"
+    assert recs["format"] == "magister.finops.recommendations/2"
 
 
 def test_load_report_accepts_store_objects(tmp_path: Path) -> None:
@@ -475,3 +491,140 @@ def test_load_report_accepts_store_objects(tmp_path: Path) -> None:
         assert sqlite_store.run_ids() == [HASTY]  # the caller's store is left open
     finally:
         sqlite_store.close()
+
+
+def _clean_run(run_id: str) -> list[AuditRecord]:
+    """A run that does everything right: one expensive call, approved first time, published."""
+    return _manual(
+        run_id,
+        (
+            "station.started",
+            "agent:s",
+            {"station": "s", "kind": "agent", "attempt": 1, "consumed": []},
+        ),
+        (
+            "llm.call",
+            "agent:s",
+            {
+                "station": "s",
+                "provider": "p",
+                "model": "big",
+                "tokens_in": 500,
+                "tokens_out": 500,
+                "cost_usd": 0.01,
+                "latency_ms": 1,
+            },
+        ),
+        ("artifact.proposed", "agent:s", {"artifact": "s.out.v1", "ai_generated": True}),
+        (
+            "gate.decided",
+            "alice",
+            {"decision": "approve", "artifacts": ["s.out.v1"], "resulting": ["s.out.v1"]},
+        ),
+        (
+            "station.started",
+            "tool:pub",
+            {"station": "pub", "kind": "tool", "attempt": 1, "consumed": ["s.out.v1"]},
+        ),
+        ("artifact.released", "tool:pub", {"artifact": "pub.done.v1", "ai_generated": False}),
+        ("run.completed", "magister", {"status": "completed", "cost_usd": 0.01}),
+    )
+
+
+def test_cheaper_model_only_when_runs_deliver() -> None:
+    clean = [analyse_run(_clean_run(f"c{n}")) for n in range(5)]
+    report = Report([r for r in clean if r is not None])
+    items = {(i.rule, i.subject): i for i in recommend(report)}
+    cheap = items[("cheaper_model_candidate", "manual/s")]
+    assert cheap.sufficient and cheap.evidence["runs_with_problems"] == 0
+    assert ("fix_process_first", "manual/s") not in items
+    # one run of the same line that delivered nothing turns the advice around
+    failed = _manual(
+        "bad",
+        *[(r.type, r.actor, r.data) for r in _clean_run("bad")[1:-2]],
+        ("station.failed", "tool:pub", {"station": "pub", "error": "refused"}),
+        ("run.ended", "magister", {"status": "failed", "cost_usd": 0.01}),
+    )
+    bad = analyse_run(failed)
+    assert bad is not None and not bad.delivered and bad.failed_at == ["pub"]
+    assert bad.outcome.no_output_usd == pytest.approx(0.01)  # all of it: nothing delivered
+    items2 = {(i.rule, i.subject): i for i in recommend(Report([*report.runs, bad]))}
+    assert ("cheaper_model_candidate", "manual/s") not in items2
+    assert items2[("fix_process_first", "manual/s")].evidence["failed_stations_in_runs"] == 1
+    assert items2[("low_delivery", "manual")].evidence["failed_stations"] == "pub"
+
+
+def test_ranking_needs_run_or_line(demo_db: Path) -> None:
+    report = load_report([demo_db])
+    assert [r.key for r in report.ranking("run")] == [CAREFUL, CHAOS, HASTY]
+    with pytest.raises(ValueError):
+        report.ranking("station")
+
+
+# ------------------------------------------------- personas across data, spec and pm
+
+PERSONAS = Path(__file__).parent / "data" / "finops_persona_chains.jsonl"
+# Recorded from `magister demo data|spec|pm --persona ...` (simulated model and people).
+# The rubber-stamp runs approve everything at the gates and are then stopped by a
+# deterministic check (data: catalogue reconciles against the sources; spec: publish refuses
+# open questions; pm: grounding_check refuses ungrounded claims). They deliver nothing.
+CAREFUL_RUNS = {
+    "retail_sales_consolidation": "retail-careful-seed7",
+    "change_request_to_spec": "spec-shop-311-careful",
+    "weekly_project_status": "pm-careful-seed4",
+}
+WORSE_RUNS = {
+    "retail_sales_consolidation": ["retail-hasty-seed7", "retail-rubberstamp-seed7"],
+    "change_request_to_spec": ["spec-shop-311-rubberstamp"],
+    "weekly_project_status": ["pm-rubberstamp-seed4"],
+}
+
+
+@pytest.fixture
+def persona_report(tmp_path: Path) -> Report:
+    runs: dict[str, list[AuditRecord]] = {}
+    for text in PERSONAS.read_text(encoding="utf-8").splitlines():
+        rec = AuditRecord.from_json(text)
+        runs.setdefault(rec.run_id, []).append(rec)
+    return load_report([_db(tmp_path, runs)])
+
+
+def test_careful_ranks_above_hasty_and_rubberstamp_in_every_pack(
+    persona_report: Report,
+) -> None:
+    assert len(persona_report.trusted) == 7 and not persona_report.untrusted
+    ranking = [r.key for r in persona_report.ranking("run")]
+    for line, careful in CAREFUL_RUNS.items():
+        for worse in WORSE_RUNS[line]:
+            assert ranking.index(careful) < ranking.index(worse), (line, worse)
+    rows = {r.key: r.as_dict() for r in persona_report.rows("run")}
+    for careful in CAREFUL_RUNS.values():
+        assert rows[careful]["delivered_outputs"] == 1  # one publish per run, not 22 artifacts
+        assert rows[careful]["cost_per_output_usd"] == rows[careful]["spend_usd"]
+    for worse in (w for ws in WORSE_RUNS.values() for w in ws):
+        row = rows[worse]
+        assert row["delivered_outputs"] == 0 and row["cost_per_output_usd"] is None
+        assert row["useful_usd"] == 0  # nothing it bought was delivered
+        assert row["no_output_usd"] + row["prevented_usd"] == pytest.approx(row["spend_usd"])
+
+
+def test_rubberstamp_runs_are_stopped_by_checks_not_rewarded(persona_report: Report) -> None:
+    by_id = {r.run_id: r for r in persona_report.trusted}
+    assert by_id["retail-rubberstamp-seed7"].failed_at == ["catalogue"]
+    assert by_id["spec-shop-311-rubberstamp"].failed_at == ["publish"]
+    assert by_id["pm-rubberstamp-seed4"].failed_at == ["grounding_check"]
+    for run_id in ("retail-rubberstamp-seed7", "spec-shop-311-rubberstamp"):
+        assert by_id[run_id].outcome.first_pass_rate == 1.0  # looks perfect at the gates...
+        assert by_id[run_id].outcome.no_output_usd == pytest.approx(by_id[run_id].spend.usd)
+    hasty = by_id["retail-hasty-seed7"].outcome
+    assert hasty.prevented_usd == pytest.approx(0.00144) and hasty.rework_usd == 0
+
+
+def test_no_cheaper_model_on_lines_whose_runs_fail(persona_report: Report) -> None:
+    items = recommend(persona_report, Thresholds(min_reviews=1))
+    rules = {(i.rule, i.subject) for i in items}
+    assert not any(rule == "cheaper_model_candidate" for rule, _ in rules)
+    for line in CAREFUL_RUNS:
+        assert ("low_delivery", line) in rules
+    fixes = [i for i in items if i.rule == "fix_process_first"]
+    assert fixes and all(i.evidence["runs_with_problems"] > 0 for i in fixes)
