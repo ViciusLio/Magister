@@ -138,6 +138,11 @@ against decision 5. The Architect decided:
     - `run.started` keeps `people_simulated: false`: it is written when the run starts, before
       anyone decides, and the chain is append-only; a run with simulated decisions is a
       demonstration twice over (it is also a DEMO run).
+    - The engine itself (not only the server) refuses a simulated person unless the run was
+      started as a demo run (`demo: true` in its `run.started`) with a simulated model, and
+      records the refusal as `gate.decision_denied`. A run started without `--demo`, then
+      restored on a `--demo` server, and a live line started on a `--demo` server never take
+      one (supervisor review, 2026-12-17).
     - The Guide adds the scenario *Alone at the keyboard*, suggested when demo mode is on and
       at most one person is signed in, unless the presenter picked another.
     - Server code: `server/demo_people.py` (`POST /api/v1/demo/runs/{id}/gates/{request}/simulate`

@@ -18,7 +18,7 @@ en:
   humans: >-
     People approve the criteria, write the shortlist themselves with a reason for every
     candidate (a second person approves it) and approve the interview questions. The line
-    cannot rank, score or reject anyone.
+    cannot rank, score or reject anyone. Propose-only: the AI proposes, people decide everything.
   simulated: >-
     All candidates are synthetic. The model is simulated in hiring_round; hiring_round_live
     uses a real model only if the server opts it in. Real candidates must never be used.
@@ -51,7 +51,7 @@ it:
   humans: >-
     Le persone approvano i criteri, scrivono loro la shortlist con un motivo per ogni candidato
     (una seconda persona la approva) e approvano le domande. La linea non può fare classifiche,
-    dare punteggi o scartare nessuno.
+    dare punteggi o scartare nessuno. Solo proposte: l'IA propone, le persone decidono tutto.
   simulated: >-
     Tutti i candidati sono sintetici. In hiring_round il modello è simulato; hiring_round_live
     usa un modello reale solo se il server lo abilita. Mai usarla con candidati reali.

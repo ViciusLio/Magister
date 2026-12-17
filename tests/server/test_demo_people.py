@@ -43,8 +43,8 @@ def test_refused_without_demo_mode(server: Server) -> None:
 def test_refused_off_loopback_for_agents_and_with_another_identity_provider(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    local = _demo(server)  # before the start: only a demo run takes a simulated person
     rid = server.start(who="anna")["id"]
-    local = _demo(server)
     assert _simulate(server.client, rid, "anna", behaviour="careful").status_code == 403
     assert _simulate(local, rid, "bot", behaviour="careful").status_code == 403
     state = server.client.app.state.magister  # type: ignore[attr-defined]
@@ -83,8 +83,8 @@ def test_the_decision_is_the_demo_persons_and_is_recorded_as_simulated(server: S
 
 
 def test_separation_of_duties_still_refuses_the_starter_through_this_path(server: Server) -> None:
+    local = _demo(server)  # before the start: only a demo run takes a simulated person
     rid = server.start(who="anna")["id"]
-    local = _demo(server)
     res = _simulate(local, rid, "marco", behaviour="rubber_stamp", person="anna")
     assert res.status_code == 403, res.text  # refused by the engine, as if anna had clicked
     assert _decisions(server, rid) == []
@@ -97,8 +97,8 @@ def test_separation_of_duties_still_refuses_the_starter_through_this_path(server
 
 
 def test_reject_needs_no_note_from_the_page_but_records_one(server: Server) -> None:
+    local = _demo(server)  # before the start: only a demo run takes a simulated person
     rid = server.start(who="anna")["id"]
-    local = _demo(server)
     res = _simulate(local, rid, "anna", behaviour="reject", note="The summary is wrong.")
     assert res.status_code == 200, res.text
     (decided,) = _decisions(server, rid)

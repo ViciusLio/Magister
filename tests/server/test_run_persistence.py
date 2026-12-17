@@ -206,3 +206,30 @@ def test_a_demo_run_keeps_its_mark_after_a_restart(site: Site) -> None:
     fourth = site.boot()
     assert _run(fourth, other)["demo"] is True
     assert fourth.client.get("/api/v1/andon", headers=bearer("anna")).json()["global_andon"] is None
+
+
+def test_a_run_started_without_demo_refuses_a_simulated_person_after_a_demo_restart(
+    site: Site,
+) -> None:
+    """Supervisor batch 4: persisted outside demo mode, the server restarted with --demo; the
+    run's own record (no demo mark) decides, so the engine refuses the scripted person."""
+    from magister.server.demo import DemoMode, enable_demo
+
+    from .test_guide import _loopback
+
+    first = site.boot()
+    rid = first.start("toy")["id"]
+    assert _run(first, rid)["demo"] is False
+
+    second = site.boot()
+    enable_demo(second.client.app, DemoMode(port=8000))  # type: ignore[arg-type]
+    local = _loopback(second)
+    request = local.get(f"/api/v1/runs/{rid}/gate", headers=bearer("vera")).json()["request_id"]
+    res = local.post(
+        f"/api/v1/demo/runs/{rid}/gates/{request}/simulate",
+        json={"behaviour": "careful"},
+        headers=bearer("anna"),
+    )
+    assert res.status_code == 403, res.text
+    assert "demo run with a simulated model" in res.text
+    assert not any(r.type == "gate.decided" for r in second.store.records(rid))
