@@ -482,3 +482,62 @@ def test_without_a_state_store_nothing_is_saved_or_recorded(line: LineDef) -> No
     _approve(engine, run)
     types = [r.type for r in run.audit.records()]
     assert "run.restored" not in types and "station.interrupted" not in types
+
+
+# ------------------------------------------------------------ format and schema versions
+def test_a_document_of_the_previous_format_is_migrated_not_ended(
+    site: Site, line: LineDef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World()
+    first, _, _ = site.engine()
+    run = _start(first, line, world)  # saved with format 1
+
+    def one_to_two(doc: dict[str, Any]) -> dict[str, Any]:
+        return {**doc, "format": 2}
+
+    import magister.state as state_module
+
+    monkeypatch.setattr(state_module, "STATE_FORMAT", 2)  # the next release
+    monkeypatch.setattr(state_module, "STATE_MIGRATIONS", {1: one_to_two})
+    second, store, state = site.engine()
+    assert second.restore(world.rebind).restored == [run.id]
+    ((_, blob),) = state.items()
+    assert json.loads(blob)["state"]["format"] == 2  # saved again in the current format
+    assert _approve(second, _only(second)).status is RunStatus.COMPLETED
+    verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
+def test_a_format_without_a_migration_or_newer_is_refused(
+    site: Site, line: LineDef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World()
+    first, _, _ = site.engine()
+    run = _start(first, line, world)
+    import magister.state as state_module
+
+    monkeypatch.setattr(state_module, "STATE_FORMAT", 2)
+    monkeypatch.setattr(state_module, "STATE_MIGRATIONS", {})
+    assert "no migration" in _ended_reason(site, world, run.id)
+
+    second, _, _ = site.engine()
+    run2 = _start(second, line, world)  # saved with format 2
+    monkeypatch.setattr(state_module, "STATE_FORMAT", 1)  # an older Magister reads it
+    assert "newer than this Magister" in _ended_reason(site, world, run2.id)
+
+
+def test_the_state_tables_carry_a_schema_version(tmp_path: Path) -> None:
+    import sqlite3
+
+    from magister.state import SCHEMA_VERSION, StateSchemaError
+
+    path = tmp_path / "s.db"
+    store = SqliteRunStateStore(path)
+    assert store.schema_version() == SCHEMA_VERSION
+    store.close()
+    SqliteRunStateStore(path).close()  # reopening keeps it
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("UPDATE run_state_schema SET version = ?", (SCHEMA_VERSION + 1,))
+    conn.close()
+    with pytest.raises(StateSchemaError, match="upgrade Magister"):
+        SqliteRunStateStore(path)

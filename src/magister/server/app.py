@@ -35,7 +35,7 @@ from ..errors import (
 )
 from ..hosting import LineSpec, discover_lines
 from ..principals import Permission, Principal, PrincipalKind
-from ..state import RunStateStore, SqliteRunStateStore
+from ..state import RunStateStore, SqliteRunStateStore, StateSchemaError
 from .auth import FailureLimiter, Session, SessionStore
 from .config import (
     ConfigError,
@@ -551,7 +551,10 @@ def app_from_config(
     closers: list[Callable[[], None]] = [registry.close] if registry is not None else []
     state_store = None
     if config.persist_runs:  # ADR 0013: the state lives next to the audit chain
-        state_store = SqliteRunStateStore(db)
+        try:
+            state_store = SqliteRunStateStore(db)
+        except StateSchemaError as exc:
+            raise ConfigError(f"persist_runs: {exc}") from None
         closers.append(state_store.close)
     return create_app(
         config,

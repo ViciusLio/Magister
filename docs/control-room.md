@@ -348,6 +348,11 @@ refusal counts of the last minute not yet written, and runs started with `persis
 The saved state holds the payloads of live runs (removed when a run ends): protect the
 database file like the audit key. Do not point two servers at the same database.
 
+Upgrades: saved runs carry a format version and the tables a schema version. A new release
+migrates what the previous release saved; a database written by a newer release stops the
+server ("upgrade Magister") rather than being misread. `persist_runs: true` will stay valid
+when other stores arrive (it will mean SQLite in the audit database).
+
 ### Limits (v0)
 
 - Without `persist_runs`, run state and the global Andon are in memory and a restart loses

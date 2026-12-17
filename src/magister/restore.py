@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from . import state as _state_module
 from . import telemetry
 from .artifacts import Artifact, ArtifactStatus, ArtifactStore
 from .audit import (
@@ -42,7 +43,7 @@ from .engine import (
 from .errors import AuditIntegrityError, MagisterError
 from .line import LineDef
 from .principals import Principal, PrincipalKind, Role
-from .state import STATE_FORMAT, state_mac
+from .state import state_mac
 
 log = logging.getLogger("magister.restore")
 
@@ -91,7 +92,7 @@ def run_document(run: Run, executing: str | None) -> dict[str, Any]:
     """The JSON document saved for a live run. `executing`: the station about to run."""
     gate = run.pending_gate
     return {
-        "format": STATE_FORMAT,
+        "format": _state_module.STATE_FORMAT,
         "run_id": run.id,
         "chain": {"seq": run.audit.length, "head": run.audit.head},
         "executing": executing,
@@ -298,10 +299,31 @@ def _parse(engine: Engine, run_id: str, blob: str) -> dict[str, Any]:
         isinstance(mac, str) and hmac.compare_digest(mac, state_mac(key, raw))
     ):
         raise _Refused("the saved run state failed its integrity check")
-    if not isinstance(document, dict) or document.get("format") != STATE_FORMAT:
-        raise _Refused("the saved run state has an unknown format")
+    if not isinstance(document, dict):
+        raise _Refused("the saved run state is unreadable")
+    document = _migrate(document)
     if document.get("run_id") != run_id:
         raise _Refused("the saved run state belongs to another run")
+    return document
+
+
+def _migrate(document: dict[str, Any]) -> dict[str, Any]:
+    """Bring an authenticated document of an earlier format to the current one, one version at
+    a time (ADR 0013, decision 9). A newer or unknown format is refused, never guessed at."""
+    current = _state_module.STATE_FORMAT
+    version = document.get("format")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise _Refused("the saved run state has an unknown format")
+    if version > current:
+        raise _Refused(f"the saved run state has format {version}, newer than this Magister")
+    while version < current:
+        step = _state_module.STATE_MIGRATIONS.get(version)
+        if step is None:
+            raise _Refused(f"no migration of the saved run state from format {version}")
+        document = step(dict(document))
+        version += 1
+        if document.get("format") != version:
+            raise _Refused(f"the migration from format {version - 1} did not produce {version}")
     return document
 
 

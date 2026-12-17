@@ -112,12 +112,31 @@ code against files left on disk by an earlier process, and packs have to opt in 
 
 Lines without `resume` cannot be restored: their live runs are ended at restart with that reason.
 
+`persist_runs: bool` is the beta form of this switch. When a second store exists (Postgres), it
+becomes an alias for a `run_state:` section (backend, path or DSN): `persist_runs: true` will
+keep meaning "SQLite in the audit database". No code for that now.
+
 ### 8. Records
 Two new record types, written only by an engine with a state store: `run.restored` (data:
 `from_seq`, `from_head`, `status`) and `station.interrupted`. The control chain gets
 `engine.restored` (counts of restored and ended runs, whether the global Andon is pulled). No
 existing record changes; `verify_records`, hashing, HMAC and sealing are unchanged. Old chains,
 including `tests/data/pre_adr0008_chains.jsonl`, verify as before.
+
+### 9. Format and schema versions (amended 2026-12-17, production-readiness review)
+An upgrade must not end every live run. Two versions, both checked at start:
+- **Document format** (`STATE_FORMAT`, today 1, written in every document). **Every bump ships a
+  migration from the previous format** (`STATE_MIGRATIONS[n-1]`, with a test that restores a
+  run saved in format n-1). At restore the document's MAC is checked first, on the bytes as
+  saved, then migrations are applied one version at a time; the run is then saved again in the
+  current format. A format with no migration path, or newer than the running Magister (a
+  downgrade), is refused and the run ended with that reason: a document is never guessed at.
+- **Table schema** (`SCHEMA_VERSION`, today 1) in its own table `run_state_schema`, written when
+  the tables are created. Tables of a newer schema stop the server at start (`ConfigError`,
+  "upgrade Magister") instead of being read or written; an older schema is migrated in place
+  when the store opens, like the documents.
+Supported upgrade path: from the previous release (N-1). Skipping a release works when every
+step in between is present, which this rule guarantees as long as no migration is removed.
 
 ## Alternatives considered
 - **Rebuild everything from the chain (event sourcing)**: replay records to recompute status and
@@ -171,3 +190,5 @@ including `tests/data/pre_adr0008_chains.jsonl`, verify as before.
 6. Without a state store, chains are byte-identical to before (ADR 0008 golden heads).
 7. Control Room: `persist_runs` needs `workspace_dir`; a restart of the app keeps a pending gate
    decidable through the API, and the global Andon pulled.
+8. A run saved in the previous format is migrated and completes; a format without a migration,
+   or a newer one, is refused; tables of a newer schema are refused.

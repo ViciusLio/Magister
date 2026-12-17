@@ -13,12 +13,25 @@ import hashlib
 import hmac
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 # Domain separation: a state MAC can never be confused with an audit record MAC.
 _MAC_PREFIX = b"magister.run-state.v1\x00"
+# Version of the saved run document. Every bump ships a migration from the previous version
+# in STATE_MIGRATIONS (ADR 0013, decision 9), so live runs saved by the previous release are
+# restored, not ended.
 STATE_FORMAT = 1
+# from_version -> function turning a document of that version into one of from_version + 1.
+STATE_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+# Version of the run-state tables. A database written by a newer schema is refused (never
+# guessed at); an older one is migrated in `SqliteRunStateStore.__init__`.
+SCHEMA_VERSION = 1
+
+
+class StateSchemaError(Exception):
+    """The run-state tables were written by a newer, unknown schema."""
 
 
 class RunStateStore(Protocol):
@@ -82,8 +95,23 @@ class SqliteRunStateStore:
                     name TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS run_state_schema (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    version INTEGER NOT NULL
+                );
                 """
             )
+            row = self._conn.execute("SELECT version FROM run_state_schema").fetchone()
+            if row is None:
+                self._conn.execute(
+                    "INSERT INTO run_state_schema (id, version) VALUES (1, ?)", (SCHEMA_VERSION,)
+                )
+            elif not isinstance(row[0], int) or row[0] > SCHEMA_VERSION:
+                raise StateSchemaError(
+                    f"the run-state tables have schema version {row[0]!r}; this version of "
+                    f"Magister knows up to {SCHEMA_VERSION}: upgrade Magister"
+                )
+            # (row[0] < SCHEMA_VERSION: table migrations go here when the schema changes)
 
     def put(self, run_id: str, blob: str) -> None:
         with self._lock, self._conn:
@@ -118,6 +146,11 @@ class SqliteRunStateStore:
                 "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
                 (name, value),
             )
+
+    def schema_version(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT version FROM run_state_schema").fetchone()
+        return int(row[0])
 
     def close(self) -> None:
         with self._lock:
