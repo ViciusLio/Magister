@@ -31,15 +31,19 @@ that every implementation passes.
 ```python
 class IdentityProvider(Protocol):
     name: str
-    def principals(self) -> Sequence[Principal]: ...       # the engine's directory
+
+    def principals(self) -> Sequence[Principal]: ...  # the engine's directory
     def authenticate(self, credentials: Credentials) -> Principal | None: ...
-    def asserts_identity(self, credentials: Credentials) -> bool: ...  # a header claim, valid or not
+    def asserts_identity(
+        self, credentials: Credentials
+    ) -> bool: ...  # a header claim, valid or not
+
 
 @dataclass(frozen=True)
 class Credentials:
-    token: str | None                       # bearer token, or the one typed at sign-in
+    token: str | None  # bearer token, or the one typed at sign-in
     headers: Mapping[str, tuple[str, ...]]  # every value of every header, names lower-case
-    peer: str | None                        # the address that opened the connection
+    peer: str | None  # the address that opened the connection
 ```
 
 The contract (tested against every implementation): the answer is a principal from
@@ -113,7 +117,8 @@ a client's own copy through. See [identity and secrets](../security/identity-and
 
 ```python
 class SecretsProvider(Protocol):
-    name: str                                   # "env", "file": shown as the key source
+    name: str  # "env", "file": shown as the key source
+
     def get(self, name: str) -> Secret | None: ...
 ```
 
@@ -183,7 +188,7 @@ Implementations:
 
 ## Production gap (ADR 0019 rule 6)
 
-- Area: identity and secrets in [production readiness](../production-readiness.md) (PR #26).
+- Area: identity and secrets in the production-readiness checklist (`docs/production-readiness.md`, added by PR #26).
 - Still missing for production: a native OIDC provider and a vault client (section 4); the
   audit HMAC key is still read by `load_audit_key` (env var or key file) and not yet through
   `SecretsProvider`, and has no key id for rotation (ADR 0019 rule 4); no group-to-role
