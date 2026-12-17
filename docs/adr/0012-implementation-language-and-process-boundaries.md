@@ -1,11 +1,16 @@
 # ADR 0012 — Implementation language and process boundaries
 
-- Status: **Proposed** (2026-12-04), awaiting the Architect's decision. Documentation only: no
-  code, record format or line fingerprint changes with this ADR.
+- Status: **Accepted** (Architect, 2026-12-17; written 2026-12-04 as Proposed, after a
+  second-model review). Documentation only: no code, record format or line fingerprint changes
+  with this ADR. Decisions of 2026-12-17: (A) the engine stays Python, no rewrite; (B) output of
+  worker-run `tool` stations is untrusted (decision 2, "Worker output is untrusted"); (C) an
+  independent Go or Rust verifier is **not now** and is recorded as a declined open question.
 - Date: 2026-12-04
 - Depends on: ADR 0001 (foundations), ADR 0002 (engine, audit), ADR 0007 (live adapters),
   ADR 0010 (Control Room live lines and ledger, Proposed) and ADR 0011 (SDLC pack,
-  Proposed); both are on `main`
+  Proposed); both are on `main`. Related, still Proposed in open PRs: ADR 0013 (run state
+  survives a restart, PR #18) and ADR 0014 (SDLC checks behind a separate-user boundary on
+  Linux, PR #19)
 - Origin: the Architect asked whether Python is the best language for Magister, and whether
   parts could be rewritten in another language and run in containers while staying modular.
 
@@ -34,6 +39,11 @@ The repository's own list of weak points is mostly about the second problem:
 - `side_effect` is self-declared by the line author and handlers are trusted, so a `read` tool
   can still exfiltrate (threat model item 9).
 - Run state and the global Andon are in memory: a restart loses live runs (threat model item 4).
+  ADR 0013 (Proposed, PR #18) addresses this by persistence, and
+  ADR 0014 (Proposed, PR #19) gives the SDLC check
+  a first, minimal boundary on Linux (a separate unprivileged OS user plus a firewall rule, not
+  a container). Neither needs a language change,
+  and neither replaces the out-of-process protocol below: ADR 0014 is the interim for one pack.
 
 None of these is fixed by changing the language of the engine. A Go or Rust engine that loads
 pack code into its own process has the same trust problem, and in-memory run state is a design
@@ -116,7 +126,7 @@ offers in-process confinement we could rely on.
 | (g) CLI and Python SDK | Python | **Stay Python** | The SDK is the in-process handler API. Other languages get a small worker library for the handler protocol, not a second SDK |
 | (h) Simulation and demos | Python | **Stay Python** | Tied to the engine and the packs; no reason to move |
 
-## Decision (recommended to the Architect)
+## Decision (accepted by the Architect, 2026-12-17)
 
 ### 1. The engine stays Python; no rewrite
 The engine core, audit writer, adapters, ledger, Control Room, CLI and simulator stay in Python
@@ -137,10 +147,23 @@ trigger below fires, not on a schedule.
     key**; only the engine's adapter does;
   - worker to engine: outputs as JSON, which the engine canonicalises, hashes, size-checks and
     stores. The engine validates form (size, canonical JSON, the protocol's message schema),
-    not truth. Gate rules do not change: output of a `tool` station is still not AI output for
-    the load-time rule (`line.py`, `AI_KINDS`). A deployment that runs a tool it does not trust
-    must put a gate, or a trusted in-process tool that re-derives the result, between it and
-    any `write`/`external` station. Marking such stations in the line is a separate ADR;
+    not truth. **Worker output is untrusted** (Architect, 2026-12-17): output of a `tool`
+    station that runs as a worker must be treated like agent output. It reaches a
+    `write`/`external` station only through an earlier gate that reviews it, enforced by the line
+    validator and the engine, and it is recorded as not trusted (like `ai_generated`, see
+    below). Today the load-time rule does not do this: `line.py` `AI_KINDS` holds only `AGENT`
+    and `INSPECTOR`, so a `tool` station's output needs no gate, and `engine.py` records
+    `ai_generated=False` for it. That is correct while every handler is trusted in-process code
+    and must change **before** the worker runner of Migration step 3 can be switched on. It is
+    not implemented by this ADR (documentation only; which handlers run as workers is
+    deployment configuration, not line YAML, so the check needs the deployment's list at start
+    and cannot change line fingerprints). It is therefore a **condition of step 3** and open
+    item 8: the validator rejects (at start, with the deployment's worker list) any line where
+    worker-run output reaches `write`/`external` without an earlier reviewing gate; the artifact
+    and `station.started` records carry the untrusted mark; tests cover the rejection, the
+    accepted gated line and in-process lines staying unchanged. A pack author who wants a
+    trusted result from an untrusted tool can still put a trusted in-process tool that
+    re-derives it after the gate;
   - engine to worker: cancellation (Andon, deadline), followed by a kill after a short grace
     period. Outputs of a stopped station are discarded, as today.
 - **No secrets by default.** The worker's environment is empty apart from the protocol's own
@@ -168,8 +191,10 @@ trigger below fires, not on a schedule.
   self-description is never recorded as fact. In-process runs keep writing exactly the records
   they write today, as ADR 0008 required for its fields.
 
-### 3. Later: an independent audit verifier in Go or Rust
-Only after the chain format is specified (see "What must be specified first"), consider a small
+### 3. An independent audit verifier in Go or Rust: not now (declined)
+The Architect declined this on 2026-12-17: **not now**, and it is not scheduled. The idea is
+kept below as the design to use if a trigger in decision 4 fires and the Architect reopens it
+(open question 2, declined). Only after the chain format is specified (see "What must be specified first"), consider a small
 verifier written independently of the Python writer: a static binary that needs no Python,
 reads the audit database or an export, and checks hashes, sequence, sealing, the expected head,
 provenance consistency and, once implemented, Ed25519 head signatures
@@ -233,6 +258,12 @@ the independent verifier.
    keeps the check file and the comparison and launches the model-written code in the sandbox
    instead of a local subprocess ([ADR 0011](0011-sdlc-pack-change-request-to-pr.md) decision
    4 unchanged, no new protocol). This is what lets that pack accept live models later.
+   ADR 0014 (Proposed, PR #19) is the first
+   version of this step: a separate unprivileged OS user plus a firewall rule on Linux,
+   proven before each run, explicitly *not* a container, namespace or VM. A container, namespace
+   or VM profile stays the next version of this step. ADR 0013
+   (persistent run state, Proposed, PR #18) is independent of
+   it and does not change the migration order.
 2. Record what that taught, and only then write the handler protocol ADR, evaluating MCP
    (stdio transport, with sampling for model calls) first.
 3. Worker runner in the engine behind a flag, off by default, with the fail-closed rule of
@@ -241,8 +272,8 @@ the independent verifier.
    in-process.
 5. Chain format draft and conformance vectors; test the Python verifier against them. Public
    (follow-up ADR) only after ADRs 0008 to 0010 are accepted.
-6. Only then, if the Architect wants it and after Ed25519 head signing, the independent
-   verifier (decision 3).
+6. The independent verifier (decision 3) is declined for now; it would come only after Ed25519
+   head signing and a new decision by the Architect.
 
 Each step can be reverted by turning the flag off or not taking the next step, and none
 changes the in-process path. Reverting a step never moves a worker-only handler back
@@ -338,18 +369,26 @@ specific obligation is for legal review, not for this ADR.
    AGENTS.md principle 6), JSON-RPC 2.0 messages of our own over the worker's standard input and
    output (outlined in the Appendix), JSON over a Unix socket, HTTP, or gRPC?
 2. **Verifier language**: Go (simpler, larger pool of reviewers) or Rust (stronger guarantees,
-   smaller pool)? Or neither until a trigger fires?
+   smaller pool)? Or neither until a trigger fires? **Declined, 2026-12-17: not now.** No
+   verifier is built and no language is chosen; reopen when a trigger in decision 4 fires.
 3. **Are packs in other languages a goal**, or only a possibility the protocol allows? The answer
    decides how much effort goes into non-Python worker libraries.
 4. **Windows support**: must out-of-process handlers work on Windows hosts, or is Linux (and
    Linux containers elsewhere) enough for now?
 5. **Isolation levels**: is a container profile enough for the SDLC pack's model-written code,
    or must the first profile already be a stronger one (user-space kernel or micro-VM)?
+   Partly answered for the beta by the Architect (2026-12-17) in
+   ADR 0014 decision a: a separate OS user is
+   enough for the beta live demo, said plainly as a minimal boundary; a container, namespace or
+   VM profile remains the next step and this question stays open for it.
 6. **Model calls from tools**: tools cannot call the model today (`write` and `external`
    stations are always tools, and tools get no model client). Should that stay true for worker
    tools? (proposed: yes)
 7. **Runtime for the first profile**: rootless container, bubblewrap/nsjail, or a pod API when
    the engine itself runs in a container?
+8. **Worker output rule (condition of Migration step 3)**: implement the start-time check,
+   the untrusted mark in the records and their tests, described under decision 2 ("Worker
+   output is untrusted"). Not done; the worker runner stays off until it is.
 
 ## Alternatives considered
 - **Full rewrite in Go or Rust.** Gives static binaries, stronger types and, for Rust, memory

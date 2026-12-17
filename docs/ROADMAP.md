@@ -115,7 +115,7 @@ In order of priority within each phase. Items marked [~] are in an open pull req
   checks its hash (new line version, new fingerprint)
 
 ### Phase B: isolation and more packs
-- [~] Out-of-process handlers and process boundaries (PR #13, ADR 0012)
+- [~] Out-of-process handlers and process boundaries (PR #13, ADR 0012, Accepted 2026-12-17: engine stays Python; untrusted worker output rule is a condition of the worker runner; independent verifier declined for now)
 - [~] SDLC checks behind a separate-user boundary, then real models for the SDLC line (PR #19,
   ADR 0014)
 - [~] SDD pack (PR #21, ADR 0015)
