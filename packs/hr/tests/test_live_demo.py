@@ -105,6 +105,8 @@ def test_live_demo_runs_the_round_with_a_real_adapter(
     printed = capsys.readouterr().out
     assert code == 0, printed
     assert "real, billed calls" in printed and KEY not in printed
+    assert "Run budget: $0.75 (the line's worst case" in printed  # not a simulator-sized cap
+    assert _rows(out / "audit.db")[0]["data"]["budget_usd"] == 0.75
     assert KEY.encode() not in (out / "audit.db").read_bytes()
     rows = _rows(out / "audit.db")
     calls = [r for r in rows if r["type"] == "llm.call"]

@@ -1,7 +1,8 @@
 """`magister demo hr`: a hiring round under human control, offline, in one command.
 
 Synthetic data (English or Italian), a simulated model and simulated people by default; with
-`--live`, a real model with your own key and a low budget (the people stay simulated).
+`--live`, a real model with your own key, bounded by the line's budget, which covers the
+worst case of one real run (the people stay simulated).
 
 - careful: the HR reviewer rejects criterion C5 ("a degree from a top-ranked university"), the
   hiring manager writes the shortlist with reasons and the HR reviewer approves it, the hiring
@@ -51,7 +52,6 @@ from .personas import PERSONAS, RECRUITER, Persona, Verdict
 from .schemas import Lang
 from .script import simulated_model
 
-LIVE_BUDGET_USD = 0.10
 MAX_DECISIONS = 20
 tracer = trace.get_tracer("magister_hr")
 
@@ -239,8 +239,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     live.add_argument(
         "--budget-usd",
         type=_budget,
-        default=LIVE_BUDGET_USD,
-        help=f"run budget for --live (default {LIVE_BUDGET_USD}); the provider cap also applies",
+        help="run budget for --live (default: the line's budget, which covers the worst case of "
+        "one real run); the provider cap also applies",
     )
     args = ap.parse_args(list(argv) if argv is not None else None)
     if not args.live and (args.provider or args.model or args.models):
@@ -265,6 +265,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
             return 2
         print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
+        budget = args.budget_usd or load_hiring_line().budget_usd
+        print(f"Run budget: ${budget:.2f} (the line's worst case unless --budget-usd is given).")
 
     root: Path = args.workdir or Path(tempfile.mkdtemp(prefix="magister-hr-demo-"))
     try:
@@ -274,7 +276,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             lang=args.lang,
             seed=args.seed,
             llm=adapter,
-            budget_usd=args.budget_usd if adapter is not None else None,
+            budget_usd=args.budget_usd if adapter is not None else None,  # None: the line's
         )
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -31,11 +31,13 @@ magister demo hr --persona rubberstamp    # someone who approves everything (exi
 With a real model and your own key (real, billed calls; see [docs/models.md](../../docs/models.md)):
 
 ```powershell
-magister demo hr --live --provider anthropic --budget-usd 0.10
+magister demo hr --live --provider anthropic
 ```
 
-The people stay simulated; the budget Andon stops the run if the model costs more than the
-budget. A real model need not repeat the planted mistakes below, but the checks are the same.
+The people stay simulated. The run budget defaults to the line's `budget_usd`, 0.75 USD: the
+worst case of one real run (14 calls x 0.05 USD at most; the formula is in the line YAML and
+[docs/models.md](../../docs/models.md), checked by `tests/test_line_budget.py`). A typical run
+costs far less; `--budget-usd` sets a lower cap, and the budget Andon stops the run there. A real model need not repeat the planted mistakes below, but the checks are the same.
 
 ## The line
 
@@ -181,7 +183,7 @@ hosted only when the server configuration opts it in (ADR 0010):
 
 ```yaml
 live_lines:
-  hiring_round_live: {provider: anthropic, budget_usd: 0.10}
+  hiring_round_live: {provider: anthropic}   # budget: the line's worst case, 0.75
 ```
 
 At `gate_shortlist`, edit the form JSON: set `"status": "decided"` and fill `shortlisted` and
@@ -210,7 +212,8 @@ classifiche o scartare candidati.
 
 **Provarlo**: `magister demo hr --lang it` (persona attenta), `magister demo hr --lang it
 --persona rubberstamp` (chi approva tutto senza leggere: esce con 1, nessuno in shortlist,
-niente pubblicato), `--live --provider NOME --budget-usd 0.10` con la propria chiave.
+niente pubblicato), `--live --provider NOME` con la propria chiave (budget: il caso peggiore della linea, 0,75
+USD, salvo `--budget-usd`).
 
 **La linea**: richiesta del ruolo → bozza dell'annuncio e dei criteri (agente, ciascuno con il
 perché è necessario) → `gate_criteria` (persona) → `criteria_lock` (da qui solo i criteri

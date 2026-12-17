@@ -20,7 +20,15 @@
 #   local outbox, never overwriting a file.
 name: hiring_round
 version: 1
-budget_usd: 0.10
+# Run budget = the worst case of one real run with the reference configs in docs/models.md
+# ("Line budgets"), checked by tests/test_line_budget.py:
+#   14 model calls = (job_description 3 (gate_criteria retries 2) + evidence 1
+#   + interview_kit 3 (gate_kit retries 2)) runs x 2 (one JSON repair)
+#   x the most one call can be charged, with prompts up to 18,000 bytes (twice the demo's
+#   largest request, evidence, about 8,500 bytes with its JSON Schema) and max_tokens 2048:
+#   Gemini 3.8 Flash at 1.50/7.50 USD per 1M tokens (14 x 0.0424 = 0.59), or 0.05 USD for a
+#   provider without prices (max_tokens 1024): 14 x 0.05 = 0.70.
+budget_usd: 0.75
 separation_of_duties: true
 stations:
   - id: job_brief

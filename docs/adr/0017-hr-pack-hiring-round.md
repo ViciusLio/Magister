@@ -54,7 +54,8 @@ job_brief ─ job_description ─ [gate_criteria] ─ criteria_lock ─ candidat
    rejects an interview question about origin. `rubberstamp` approves everything: C5 passes (the
    honest limit), and the run fails at `shortlist`. The simulated model also tries to add a
    ranking to the evidence: the schema refuses it and one repair call follows.
-8. **Live.** `magister demo hr --live` (default budget 0.10 USD) and a `hiring_round_live`
+8. **Live.** `magister demo hr --live` (default budget: the line's `budget_usd`, 0.75 USD, the
+   worst case of one real run, docs/models.md "Line budgets") and a `hiring_round_live`
    hosted line, registered through `magister.lines` and exposed only via `live_lines`.
 9. **ADR 0009.** `gate_kit` reviews the AI kit; `publish` reads only approved artifacts that the
    gate page shows and binds (`seen_context_sha256`), rebuilds the record deterministically and
