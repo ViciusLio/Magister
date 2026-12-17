@@ -26,6 +26,7 @@ from .config import (
 )
 from .ledger import Ledger, SpendLedger, SqliteLedgerStore
 from .presets import PRESETS, Preset
+from .router import ModelRouter
 
 log = logging.getLogger("magister.live")
 
@@ -35,6 +36,7 @@ __all__ = [
     "PRESETS",
     "Ledger",
     "ModelRegistry",
+    "ModelRouter",
     "ModelsConfig",
     "ModelsConfigError",
     "Preset",
@@ -79,6 +81,7 @@ class ModelRegistry:
     ) -> None:
         self._env: Mapping[str, str] = dict(os.environ if env is None else env)
         self._providers = resolve(config, self._env)
+        self._tiers = dict(config.tiers)
         self._ledgers: dict[str, Ledger] = {}
         if ledger is None or isinstance(ledger, SqliteLedgerStore):
             self.ledger_store = ledger
@@ -133,6 +136,33 @@ class ModelRegistry:
             raise ModelsConfigError(
                 f"provider {name[:40]!r} is not in the models config (configured: {known})"
             ) from None
+
+    @property
+    def has_tiers(self) -> bool:
+        """Whether the models config maps any model tier (ADR 0023)."""
+        return bool(self._tiers)
+
+    def tier(self, name: str) -> str:
+        """The `provider` or `provider/model` a model tier stands for (ADR 0023)."""
+        try:
+            return self._tiers[name]
+        except KeyError:
+            known = ", ".join(sorted(self._tiers)) or "none"
+            raise ModelsConfigError(
+                f"model tier {name[:40]!r} is not in the models config (tiers: {known})"
+            ) from None
+
+    def router(
+        self,
+        name: str,
+        *,
+        model: str | None = None,
+        max_tokens: int | None = None,
+        build: Callable[..., Any] | None = None,
+    ) -> ModelRouter:
+        """A per-station model router (ADR 0023) whose default is provider `name` (and
+        `model`): what hosts give a live line. Adapters are built on first use."""
+        return ModelRouter(self, name, model=model, max_tokens=max_tokens, build=build)
 
     def summaries(self) -> list[ProviderSummary]:
         rows = []

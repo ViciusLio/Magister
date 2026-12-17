@@ -154,6 +154,35 @@ models (`magister.finops.Thresholds` in Python). In particular "expensive" depen
 price list. A cheaper model is a hypothesis: validate it on a golden set with the same gates
 before it replaces anything.
 
+### The line patch of `cheaper_model_candidate`
+
+A line can name a model tier per station ([Real models](models.md#a-model-per-station),
+ADR 0023), so `cheaper_model_candidate` comes with the change to try, as YAML for the line
+file. It is a **hypothesis**: Magister never applies it, and the JSON says so
+(`status: hypothesis`, `applied: false`). For example (illustrative: the demo runs do not
+fire this rule, since not every one of them delivered):
+
+```text
+* cheaper_model_candidate: retail_sales_consolidation/profile
+  ...
+  line patch to try (a hypothesis, not applied):
+    # Hypothesis from `magister costs recommend` (cheaper_model_candidate): NOT applied.
+    # Verify first: shadow-run 'profile' on the 'small' tier with past inputs and
+    # compare its approval with the current model (docs/finops.md). If it holds, edit
+    # line 'retail_sales_consolidation' by hand. If the station already uses 'small', try a smaller tier.
+    stations:
+      - id: profile
+        model: small
+```
+
+With `--format json` the item has a `patch` object (`line`, `station`, `set: {model: small}`,
+`yaml`, `status`, `applied`, `verify_with`); no other rule has one, so other items keep their
+shape. To verify: map `small` in your models file (`tiers:`), run the line with the patched
+copy on the same past inputs, under the same gates, and compare `first_pass_rate` and the
+rejection notes of the two runs with `magister costs report --by station`. Applying it edits
+the line file, which changes the line fingerprint: the runs before and after are told apart in
+the audit.
+
 ## Limits
 
 - **Simulated runs have simulated costs.** The simulator charges 0.01 USD per 1000 tokens and

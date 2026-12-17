@@ -83,14 +83,35 @@ class CostSpike:
         self.fired = False
 
     def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        return self._complete(self._inner, system, prompt, station_id)
+
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter:
+        """A station that names a model (ADR 0023) keeps the spike: same switch, same price."""
+        return _RoutedSpike(self, self._inner.routed(model=model, max_tokens=max_tokens))
+
+    def _complete(
+        self, target: LLMAdapter, system: str, prompt: str, station_id: str
+    ) -> LLMResponse:
         if self.fired or station_id != self._station:
-            return self._inner.complete(system=system, prompt=prompt, station_id=station_id)
+            return target.complete(system=system, prompt=prompt, station_id=station_id)
         self.fired = True
         self._inner.cost_multiplier = self._factor
         try:
-            return self._inner.complete(system=system, prompt=prompt, station_id=station_id)
+            return target.complete(system=system, prompt=prompt, station_id=station_id)
         finally:
             self._inner.cost_multiplier = 1.0
+
+
+class _RoutedSpike:
+    provider = "simulated"
+    simulated = True
+
+    def __init__(self, spike: CostSpike, target: LLMAdapter) -> None:
+        self._spike = spike
+        self._target = target
+
+    def complete(self, *, system: str, prompt: str, station_id: str) -> LLMResponse:
+        return self._spike._complete(self._target, system, prompt, station_id)
 
 
 class ObservedAuditStore:

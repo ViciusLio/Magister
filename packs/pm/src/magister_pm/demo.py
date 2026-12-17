@@ -100,7 +100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             from magister.live import ModelRegistry
 
             registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
-            adapter = registry.adapter(args.provider, model=args.model)
+            adapter = registry.router(args.provider, model=args.model)  # ADR 0023
         except MagisterError as exc:
             if registry is not None:
                 registry.close()
