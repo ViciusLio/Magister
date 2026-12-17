@@ -43,7 +43,7 @@ magister demo
 *Provato.* L'ultima riga stampa `installed demos: data, sdlc, spec`. Se `Activate.ps1` è bloccato,
 esegui prima `Set-ExecutionPolicy -Scope Process RemoteSigned` (vale solo per questa finestra).
 
-Primo run, simulato (nessuna chiave, circa 2 secondi):
+Primo run, simulato (nessuna chiave; circa 10-20 secondi su un portatile, la prima volta di più):
 
 ```powershell
 magister demo data --out demo\careful
@@ -226,7 +226,13 @@ Scegli **una** delle due varianti; la riga di comando è più veloce e non dipen
 **Riga di comando** (*stop sul budget provato con un provider locale irraggiungibile; la
 chiamata reale non eseguita*):
 
+La variabile della chiave deve essere impostata anche per questo passo: il provider viene costruito,
+e rifiuta una chiave mancante, prima del controllo sul budget. Non parte nessuna chiamata, quindi
+basta un segnaposto (senza, il comando si ferma con `error: provider groq: environment variable
+GROQ_API_KEY is not set`, exit 2).
+
 ```powershell
+$env:GROQ_API_KEY = "segnaposto-non-una-chiave"   # solo per questo stop; per il run qui sotto usa la chiave vera
 magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
 ```
 
@@ -435,7 +441,7 @@ costruzione:
 |---|---|
 | Niente rete in sala | Tutto ciò che è simulato gira offline una volta installato. I segmenti con modello reale e Codespace richiedono la rete: passa alla storia simulata e mostra i `report.html` della prova (autosufficienti, si aprono offline). |
 | `Activate.ps1` non si carica | `Set-ExecutionPolicy -Scope Process RemoteSigned`, poi riattiva. |
-| Porta 8000 occupata | `magister serve ... --port 8001`, e apri `http://127.0.0.1:8001`. |
+| Porta 8000 occupata | `magister serve` si ferma con `port 8000 is in use ...`: usa `magister serve ... --port 8001`, e apri `http://127.0.0.1:8001`. |
 | `400 unexpected Host header`, o pulsanti di approvazione disattivati | Apri la pagina come `http://127.0.0.1:PORTA` o `http://localhost:PORTA`: il server accetta solo nomi di loopback, e la pagina ha bisogno di un contesto sicuro per calcolare gli hash. |
 | Token rifiutato | Ristampali: `python deploy\magister_demo.py tokens` (stessa `MAGISTER_DEMO_DATA`). Se calcoli il digest di un token tuo in Windows PowerShell 5.1, non passarlo con una pipe a `magister serve --hash-token`: PowerShell aggiunge un byte-order mark e il digest viene sbagliato. Esegui `magister serve --hash-token` da solo (stampa un token nuovo e il suo digest). |
 | `--out` rifiutato | Deve essere nuova, vuota o una cartella di una demo precedente: scegli un altro nome. |
