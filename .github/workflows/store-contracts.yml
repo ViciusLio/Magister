@@ -44,7 +44,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install (core with the postgres extra)
-        run: python -m pip install -e ".[postgres]" pytest ruff mypy opentelemetry-sdk types-PyYAML
+        run: python -m pip install -e ".[postgres]" pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
       - name: Type check the Postgres store and the contracts with psycopg installed
         run: mypy src/magister/postgres.py src/magister/audit.py tests/contracts
       - name: Contract suite (memory, SQLite, Postgres)
