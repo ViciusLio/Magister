@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "magister-data"
-version = "0.0.1"
+dynamic = ["version"]
 description = "Magister Data pack: the 'Retail sales consolidation' reference line and its offline demo."
 readme = "README.md"
 license = "Apache-2.0"
@@ -13,13 +13,13 @@ requires-python = ">=3.10"
 authors = [{ name = "Magister contributors" }]
 keywords = ["ai-agents", "human-in-the-loop", "data-quality", "magister"]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Typing :: Typed",
 ]
 dependencies = [
-  "magister>=0.0.1",
+  "magister>=0.1.0b1,<0.2",
   "pydantic>=2.6",
   "pyyaml>=6",
   "opentelemetry-api>=1.25",
@@ -36,8 +36,15 @@ retail_sales_live = "magister_data.hosted:retail_sales_live"
 [project.urls]
 Homepage = "https://github.com/ViciusLio/Magister"
 
+[tool.hatch.version]
+path = "src/magister_data/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/magister_data"]
+
+[tool.hatch.build.targets.sdist]
+# An explicit list: untracked files in the folder must never reach an sdist.
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
 
 [tool.ruff]
 line-length = 100
