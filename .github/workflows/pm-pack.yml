@@ -5,12 +5,17 @@ name: PM pack
 on:
   push:
     branches: [main]
-    paths: ["packs/pm/**", "src/magister/**", ".github/workflows/pm-pack.yml"]
+    paths: ["packs/pm/**", "src/**", "pyproject.toml", ".github/workflows/pm-pack.yml", ".github/actions/setup-python-cached/**"]
   pull_request:
-    paths: ["packs/pm/**", "src/magister/**", ".github/workflows/pm-pack.yml"]
+    paths: ["packs/pm/**", "src/**", "pyproject.toml", ".github/workflows/pm-pack.yml", ".github/actions/setup-python-cached/**"]
 
 permissions:
   contents: read
+
+# Cost control (docs/ci-cost.md): a new push cancels the pull request's earlier run.
+concurrency:
+  group: pm-pack-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pm:
@@ -21,7 +26,7 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-python-cached
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the live extra (pack tests run --live against a fake HTTP server)

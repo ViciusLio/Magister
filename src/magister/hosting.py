@@ -40,7 +40,13 @@ class LineSpec:
     pack, chooses provider, model, key and spend ledger). Hosts expose a live variant only when
     their configuration opts it in explicitly. The adapter may be a model router (ADR 0023,
     `magister.live.ModelRouter`) that serves the line's per-station models: the pack passes it
-    on to the engine unchanged, like any adapter."""
+    on to the engine unchanged, like any adapter.
+
+    `resume(workspace, adapter)` (ADR 0013) binds handlers and a model again to the existing
+    workspace of a run restored after a restart, without preparing any data: a simulated line
+    gets `None` and returns its own simulated adapter, a live variant gets the host's adapter
+    and must return it. The bundle's `initial` is ignored (the saved initial data is used).
+    Lines without it cannot be resumed: their live runs are ended at a restart."""
 
     name: str
     title: str
@@ -49,6 +55,7 @@ class LineSpec:
     simulated: bool
     build: Callable[[Path], RunBundle]
     build_live: Callable[[Path, LLMAdapter], RunBundle] | None = None
+    resume: Callable[[Path, LLMAdapter | None], RunBundle] | None = None
 
     @property
     def live_variant(self) -> bool:

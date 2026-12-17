@@ -93,13 +93,26 @@ def _validated(model: type[M], payload: object, what: str) -> M:
         raise _refuse(f"the {what} is invalid: {describe_validation_error(exc)}") from None
 
 
+def live_system(system: str, model: type[BaseModel]) -> str:
+    """The system message a real model gets: the instructions plus the answer's JSON Schema."""
+    schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
+    return f"{system}\nAnswer with one JSON object that validates against: {schema}"
+
+
+# Each agent's system message and answer model, for the live budget's worst case.
+AGENT_SYSTEMS: dict[str, tuple[str, type[BaseModel]]] = {
+    "clarify": (CLARIFY_SYSTEM, ClarifyAnswer),
+    "spec": (SPEC_SYSTEM, Spec),
+    "acceptance": (ACCEPTANCE_SYSTEM, Acceptance),
+}
+
+
 def _ask(ctx: StationContext, system: str, prompt: str, model: type[M], repairs: int) -> M:
     """Ask for a JSON answer and validate it. With repairs (real models) the JSON Schema of the
     answer is added to the instructions and one invalid answer may be repaired; the simulator
     (repairs=0) gets exactly the prompts its script was written for."""
     if repairs:
-        schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
-        system = f"{system}\nAnswer with one JSON object that validates against: {schema}"
+        system = live_system(system, model)
     answer, _ = complete_structured(
         ctx.llm,
         system=system,

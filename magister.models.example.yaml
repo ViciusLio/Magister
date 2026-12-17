@@ -139,6 +139,4 @@ providers:
 # your account: a configured provider ("groq": its model) or provider/model. Without a tiers:
 # section, tier names run on the provider you start the line with (a warning is logged); with
 # one, every tier a line names must be here.
-# tiers:
-#   small: groq/llama-3.1-8b-instant
-#   large: anthropic
+# tiers: {small: groq/llama-3.1-8b-instant, large: anthropic}

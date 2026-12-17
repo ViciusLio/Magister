@@ -390,7 +390,7 @@ Windows today.
 ```powershell
 magister demo spec --workdir demo\spec
 magister demo spec --persona rubberstamp --workdir demo\spec-rs
-magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-live   # not run
+magister demo spec --live --provider groq --workdir demo\spec-live   # not run; budget = worst case, 0.90 USD here
 ```
 
 *First two tested.* **Expect**: `final status   completed`, the spec published to
@@ -398,6 +398,16 @@ magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-
 run exits 1 and prints its own "What stopped it" (the deterministic checks in `publish`) and
 "What would not" (a complete but wrong spec). The live run uses the same models config as
 segment 3; it was not run here (no key).
+
+**Exit codes** of `magister demo data`, `pm` and `spec`: 0 published, or (simulated data and
+pm runs) the persona's story ended as scripted; 1 failed or rejected, or the audit chain failed
+verification; 2 the live model could not be set up; 3 the Andon stopped the run (budget,
+provider cap or a person), nothing published. Simulated demos exit 0 when the persona's
+scripted outcome happened; spec and sdlc treat rubber-stamp as 1. With `--live` and no
+`--budget-usd`, the budget is the line's worst case, printed at start (`worst case for this
+line: $X`). For pm that is $1.80 with the unpriced config above, more than its 1.00 cap: pm
+live needs a cap of at least 1.80 USD, or a priced config; otherwise the cap stops it (exit 3)
+by design.
 
 **Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
 built in this beta, what is planned. Slots for packs still in progress:

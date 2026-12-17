@@ -380,14 +380,14 @@ def test_demo_command_rejects_a_foreign_folder(
     assert "not empty" in capsys.readouterr().err
 
 
-def test_audit_failure_gives_exit_code_2(
+def test_audit_failure_gives_exit_code_1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def broken(*args: object, **kwargs: object) -> str:
         raise AuditIntegrityError("record 3 (gate.decided) was altered")
 
     monkeypatch.setattr(scenario, "verify_records", broken)
-    assert magister_cli(["demo", "data", "--out", str(tmp_path)]) == 2
+    assert magister_cli(["demo", "data", "--out", str(tmp_path)]) == 1
     out = capsys.readouterr().out
     assert "audit chain     FAILED" in out
     assert "FAILED: record 3" in (tmp_path / "report.html").read_text(encoding="utf-8")

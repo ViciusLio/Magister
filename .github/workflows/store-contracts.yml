@@ -1,0 +1,56 @@
+name: Store contracts
+
+# ADR 0019, rule 7: every store implementation passes the same contract suite
+# (tests/contracts). The main CI runs it for the memory and SQLite stores; this workflow adds a
+# Postgres service so the Postgres store is tested too, and fails if Postgres was not reached
+# (MAGISTER_REQUIRE_POSTGRES=1). No secrets: the service lives only for the job.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+        postgres: ["14", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: magister
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES_DB: magister
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U magister -d magister"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      MAGISTER_TEST_POSTGRES_URL: postgresql://magister:ci-only-not-a-secret@localhost:5432/magister
+      MAGISTER_REQUIRE_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install (core with the postgres extra)
+        run: python -m pip install -e ".[postgres]" pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+      - name: Type check the Postgres store and the contracts with psycopg installed
+        run: mypy src/magister/postgres.py src/magister/audit.py tests/contracts
+      - name: Contract suite (memory, SQLite, Postgres)
+        run: pytest tests/contracts --no-cov -v -rs
+      - name: No Postgres case was skipped
+        run: |
+          pytest tests/contracts --no-cov -q -rs -k postgres 2>&1 | tee "$RUNNER_TEMP/pg.txt"
+          ! grep -q "SKIPPED" "$RUNNER_TEMP/pg.txt"
+          grep -Eq "[0-9]+ passed" "$RUNNER_TEMP/pg.txt"

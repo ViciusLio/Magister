@@ -104,7 +104,10 @@ providers:
 
 ### Keys
 
-Prefer `api_key_env`. If you put an `api_key` inline, Magister refuses to read the file unless
+Prefer `api_key_env`. The name is looked up in the environment by default; with
+`secrets: {provider: file, dir: <folder>}` it is the file of that name in a private folder
+instead, as written by Kubernetes secrets, Vault Agent or a CSI driver (see
+[identity and secrets](security/identity-and-secrets.md), ADR 0021). If you put an `api_key` inline, Magister refuses to read the file unless
 it belongs to you, is not accessible by group or others (`chmod 600 magister.models.yaml`) and
 sits in a folder others cannot write to: it fails closed instead of warning. A key must be 8 to
 4096 printable ASCII characters; a pasted smart quote, zero-width space or line break makes
