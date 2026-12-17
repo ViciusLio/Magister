@@ -15,6 +15,7 @@ import pytest
 
 from magister import AuditLog, SimClock, verify_records
 from magister.audit import AuditRecord, AuditStore
+from magister.errors import AuditIntegrityError
 
 from .backends import ALL, DURABLE, SEQUENCE, Backend, build
 
@@ -105,7 +106,7 @@ def test_an_append_out_of_sequence_is_refused_and_changes_nothing(
     store = backend.open()
     log = chain(store, "r1", n=2)  # seq 0 and 1; the next is 2
     before = store.records("r1")
-    with pytest.raises(backend.refusal, match=SEQUENCE):
+    with pytest.raises(AuditIntegrityError, match=SEQUENCE):
         store.append(forged(store, "r1", bad_seq))
     assert store.records("r1") == before
     log.append("station.finished", "agent:a", station="b")  # the store is still usable
@@ -116,7 +117,7 @@ def test_a_new_run_must_start_at_seq_zero(backend: Backend) -> None:
     store = backend.open()
     chain(store, "r1", n=1)
     stray = dataclasses.replace(store.records("r1")[0], run_id="r2", seq=1)
-    with pytest.raises(backend.refusal, match=SEQUENCE):
+    with pytest.raises(AuditIntegrityError, match=SEQUENCE):
         store.append(stray)
     assert store.run_ids() == ["r1"]
 
@@ -152,6 +153,56 @@ def test_concurrent_appends_to_different_runs_through_one_handle(backend: Backen
         verify_records(recs, key=KEY)
 
 
+def test_handles_racing_for_the_same_seq_keep_one_chain(backend: Backend) -> None:
+    """Two handles (two connections for durable stores) append seq 0 of the same run at the
+    same moment, many times: exactly one wins each time, the other gets AuditIntegrityError
+    (from the sequence guard or from the primary key, whichever the race hits)."""
+    for round_ in range(12):
+        run_id = f"race-{round_}"
+        handles = [backend.open(), backend.open()]
+        logs = [AuditLog(run_id, h, clock=SimClock(), key=KEY) for h in handles]  # both at seq 0
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        unexpected: list[BaseException] = []
+
+        def go(
+            i: int,
+            logs: list[AuditLog] = logs,
+            outcomes: list[str] = outcomes,
+            unexpected: list[BaseException] = unexpected,
+            barrier: threading.Barrier = barrier,
+        ) -> None:
+            barrier.wait()
+            try:
+                logs[i].append("run.started", "bob", by=i)
+                outcomes.append("won")
+            except AuditIntegrityError as exc:
+                outcomes.append("refused" if SEQUENCE in str(exc) else f"other: {exc}")
+            except BaseException as exc:
+                unexpected.append(exc)
+
+        threads = [threading.Thread(target=go, args=(i,)) for i in (0, 1)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert unexpected == []
+        assert sorted(outcomes) == ["refused", "won"]
+        recs = handles[0].records(run_id)
+        assert len(recs) == 1 and recs == handles[1].records(run_id)
+        verify_records(recs, key=KEY)
+
+
+def test_text_that_is_not_unicode_fails_closed_before_the_store(backend: Backend) -> None:
+    """A lone surrogate cannot be hashed (canonical JSON is UTF-8), so nothing reaches any
+    store; Postgres and SQLite would refuse it too."""
+    store = backend.open()
+    log = chain(store, "r1", n=1)
+    with pytest.raises(UnicodeEncodeError):
+        log.append("note", "anna", text=chr(0xD800))
+    assert [r.seq for r in store.records("r1")] == [0]
+
+
 # ---------------------------------------------------------------- durable implementations
 
 
@@ -172,7 +223,7 @@ def test_two_handles_cannot_fork_a_chain(durable: Backend) -> None:
     log_one = AuditLog("r1", one, clock=SimClock(), key=KEY)
     log_two = AuditLog("r1", two, clock=SimClock(), key=KEY)  # both start at seq 0
     log_one.append("run.started", "bob", by="one")
-    with pytest.raises(durable.refusal, match=SEQUENCE):
+    with pytest.raises(AuditIntegrityError, match=SEQUENCE):
         log_two.append("run.started", "bob", by="two")
     recs = one.records("r1")
     assert [r.data["by"] for r in recs] == ["one"]
@@ -185,6 +236,6 @@ def test_the_backend_refuses_rewrites(durable: Backend) -> None:
     before = store.records("r1")
     assert durable.tampering, "a durable backend must declare the raw rewrites it refuses"
     for what, message, attempt in durable.tampering:
-        with pytest.raises(durable.refusal, match=message):
+        with pytest.raises(durable.backend_error, match=message):
             attempt("r1")
         assert store.records("r1") == before, what

@@ -49,8 +49,7 @@ Pick the row that describes you. Each page stands on its own.
 | Read cost reports and recommendations | [FinOps](finops.md) |
 | Know the platforms each part supports | [Getting started: supported platforms](getting-started.md#supported-platforms) |
 | Cut a release | [Releasing](releasing.md) · [Changelog](../CHANGELOG.md) |
-| Know what is missing before production | [Production readiness](production-readiness.md) · [Italiano](production-readiness.it.md), with the rules in [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed) |
-| See which production service replaces each beta piece, and through which interface | [Target production architecture](architecture-production.md) · [Italiano](architecture-production.it.md) |
+| Know what is missing before production | production-readiness checklist, coming in [PR #26](https://github.com/ViciusLio/Magister/pull/26) |
 
 ## I am reviewing security or compliance
 

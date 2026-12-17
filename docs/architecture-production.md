@@ -9,7 +9,7 @@ know it will need**. This page names those services and the Magister interface e
 into. It also says plainly where that interface does not exist yet.
 
 Related: [production readiness](production-readiness.md) (the checklist with acceptance
-criteria) and [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed; rule 7
+criteria) and [ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Accepted; rule 7
 defines when an interface counts as swappable). How a run flows inside the engine is in
 [architecture](architecture.md).
 
@@ -95,12 +95,24 @@ estimates.
 ### 2. Audit store
 
 - **Beta**: SQLite with append-only triggers (`SqliteAuditStore`, `src/magister/audit.py:102`).
-- **Production service**: Postgres (ADR 0002), with an application role that has only `INSERT`
-  and `SELECT` on the audit table.
+- **Production service**: Postgres (ADR 0002). The owning role runs
+  `PostgresAuditStore.migrate` as a deployment step (all the DDL). The application opens the
+  store with a role that has only `USAGE` on the schema, `SELECT, INSERT` on `audit` and `SELECT`
+  on `magister_schema`. Opening runs no DDL; it checks the schema version and the guards.
 - **Interface**: `AuditStore`, `src/magister/audit.py:63`. The contract suite is
   `tests/contracts/test_audit_store.py`. It runs against the memory store, SQLite and Postgres
   (`src/magister/postgres.py`, experimental, extra `magister[postgres]`). CI runs the Postgres
-  cases in `.github/workflows/store-contracts.yml` on Postgres 14 and 17.
+  cases in `.github/workflows/store-contracts.yml` on Postgres 14 and 17, opening the store as
+  such a restricted role. A sequence violation is `AuditIntegrityError` in every backend.
+- **What the Postgres guards stop, and what they only detect**: triggers refuse UPDATE, DELETE,
+  TRUNCATE and out-of-sequence INSERTs. They are `ENABLE ALWAYS`, so `session_replication_role =
+  replica` does not switch them off. The application role cannot alter or drop them. The owner
+  (or a superuser) can still disable or drop a trigger, replace a guard function, or add a
+  trigger, a rule or row-level security. These are **detected**: opening the store, or
+  `verify_guards()` at any time, refuses them. They are **not prevented**, and a change made
+  and undone between two checks is not seen. `OVERRIDING SYSTEM VALUE` does not apply (no
+  identity columns). A superuser who edits rows and restores the guards is caught only by signed,
+  externally anchored heads (need 7).
 - **Status**: the interface is **ready** (three implementations pass one suite). Selection is
   missing: the CLI (`src/magister/cli.py:97`) and the Control Room
   (`src/magister/server/app.py:544`) build `SqliteAuditStore` directly, and there is no

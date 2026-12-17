@@ -65,9 +65,12 @@ class AuditStore(Protocol):
 
     The contract every implementation must pass is `tests/contracts/test_audit_store.py`
     (ADR 0019): records come back exactly as appended, in `seq` order; an append whose `seq`
-    is not the next one of its run is refused and changes nothing; `run_ids` lists each run
-    once, in ascending code-point order; durable stores also refuse rewrites made directly in
-    their backend and keep one chain per run when several handles append to it."""
+    is not the next one of its run (a duplicate, a gap, a negative number, or a seq another
+    handle took first) is refused with `AuditIntegrityError` ("audit sequence violation"),
+    whatever the backend, and changes nothing; `run_ids` lists each run once, in ascending
+    code-point order; durable stores also refuse rewrites made directly in their backend and
+    keep one chain per run when several handles append to it. Other backend failures (a lost
+    connection, a full disk) keep their own exception types."""
 
     def append(self, record: AuditRecord) -> None: ...
 
@@ -85,10 +88,12 @@ class MemoryAuditStore:
 
     def append(self, record: AuditRecord) -> None:
         with self._lock:
-            chain = self._records.get(record.run_id, [])
+            chain = self._records.setdefault(record.run_id, [])
             if record.seq != len(chain):  # the same rule as the SQLite trigger
+                if not chain:
+                    del self._records[record.run_id]  # a refused first record leaves no run
                 raise AuditIntegrityError("audit sequence violation")
-            self._records[record.run_id] = [*chain, record]
+            chain.append(record)
 
     def records(self, run_id: str) -> list[AuditRecord]:
         with self._lock:
@@ -143,6 +148,8 @@ class SqliteAuditStore:
                         (record.run_id, record.seq, record.to_json()),
                     )
                 return
+            except sqlite3.IntegrityError as exc:  # the sequence trigger or the primary key
+                raise AuditIntegrityError("audit sequence violation") from exc
             except sqlite3.OperationalError as exc:
                 text = str(exc).lower()
                 if ("locked" not in text and "busy" not in text) or time.monotonic() > deadline:

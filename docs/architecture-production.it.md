@@ -9,7 +9,7 @@ serviranno**. Questa pagina nomina quei servizi e l'interfaccia di Magister a cu
 collega. Dice anche chiaramente dove quell'interfaccia non esiste ancora.
 
 Collegati: [prontezza per la produzione](production-readiness.it.md) (la checklist con i criteri
-di accettazione) e l'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed, in
+di accettazione) e l'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Accepted, in
 inglese; la regola 7 definisce quando un'interfaccia conta come intercambiabile). Come scorre una
 run dentro il motore è in [architecture](architecture.md).
 
@@ -97,12 +97,26 @@ stime in giorni.
 ### 2. Archivio dell'audit
 
 - **Beta**: SQLite con trigger append-only (`SqliteAuditStore`, `src/magister/audit.py:102`).
-- **Servizio di produzione**: Postgres (ADR 0002), con un ruolo applicativo che ha solo `INSERT` e
-  `SELECT` sulla tabella dell'audit.
+- **Servizio di produzione**: Postgres (ADR 0002). Il ruolo proprietario esegue
+  `PostgresAuditStore.migrate` come passo di deploy (tutto il DDL). L'applicazione apre
+  l'archivio con un ruolo che ha solo `USAGE` sullo schema, `SELECT, INSERT` su `audit` e
+  `SELECT` su `magister_schema`. L'apertura non esegue DDL; controlla la versione dello schema e
+  le protezioni.
 - **Interfaccia**: `AuditStore`, `src/magister/audit.py:63`. La suite di contratto è
   `tests/contracts/test_audit_store.py`. Gira sull'archivio in memoria, su SQLite e su Postgres
   (`src/magister/postgres.py`, sperimentale, extra `magister[postgres]`). La CI esegue i casi
-  Postgres in `.github/workflows/store-contracts.yml` su Postgres 14 e 17.
+  Postgres in `.github/workflows/store-contracts.yml` su Postgres 14 e 17, aprendo l'archivio
+  con un ruolo così ristretto. Una violazione di sequenza è `AuditIntegrityError` in ogni backend.
+- **Che cosa le protezioni Postgres fermano, e che cosa rilevano soltanto**: i trigger rifiutano
+  UPDATE, DELETE, TRUNCATE e INSERT fuori sequenza. Sono `ENABLE ALWAYS`, quindi
+  `session_replication_role = replica` non li spegne. Il ruolo applicativo non può modificarli né
+  eliminarli. Il proprietario (o un superuser) può ancora disattivare o eliminare un trigger,
+  sostituire una funzione di protezione, o aggiungere un trigger, una regola o la row-level
+  security. Questi casi sono **rilevati**: l'apertura dell'archivio, o `verify_guards()` in
+  qualunque momento, li rifiuta. **Non sono impediti**, e una modifica fatta e annullata tra due
+  controlli non si vede. `OVERRIDING SYSTEM VALUE` non si applica (non ci sono colonne identity).
+  Un superuser che modifica righe e ripristina le protezioni è scoperto solo da teste firmate e
+  ancorate all'esterno (bisogno 7).
 - **Stato**: l'interfaccia è **pronta** (tre implementazioni passano un'unica suite). Manca la
   scelta: la CLI (`src/magister/cli.py:97`) e la Control Room (`src/magister/server/app.py:544`)
   costruiscono direttamente `SqliteAuditStore`, e non c'è una chiave di configurazione per

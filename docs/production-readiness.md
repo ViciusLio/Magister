@@ -5,7 +5,8 @@
 Status: living document, first written 2026-12-17 against `main` at `afbeb7f`, updated the same
 day against `main` at `404f39d` (PRs #15, #16, #17, #22, #23, #24, #30, #31 merged). The rules that keep the
 step from beta to production cheap are in
-[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed). The services production
+[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Accepted 2026-12-17: they bind from
+0.1.0b1). The services production
 needs, and the interface each one plugs into, are in the
 [target production architecture](architecture-production.md).
 

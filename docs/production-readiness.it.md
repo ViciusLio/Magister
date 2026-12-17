@@ -5,7 +5,8 @@
 Stato: documento vivo, scritto la prima volta il 2026-12-17 su `main` a `afbeb7f`, aggiornato lo
 stesso giorno su `main` a `404f39d` (unite le PR #15, #16, #17, #22, #23, #24, #30, #31). Le regole che
 tengono economico il passaggio da beta a produzione sono
-nell'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Proposed, in inglese). I
+nell'[ADR 0019](adr/0019-beta-to-production-compatibility-rules.md) (Accepted il 2026-12-17: valgono
+dalla 0.1.0b1; in inglese). I
 servizi che servono alla produzione, e l'interfaccia a cui ciascuno si collega, sono
 nell'[architettura di produzione](architecture-production.it.md).
 

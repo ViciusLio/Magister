@@ -102,18 +102,6 @@ they are not part of this release until they merge.
   static files. A release workflow builds on a `v*` tag, attaches the files to the GitHub
   release, and publishes to TestPyPI and then PyPI through Trusted Publishing, with the PyPI
   step behind manual approval (see `docs/releasing.md`).
-- **`AuditStore` contract suite** (`tests/contracts/`, ADR 0019 rule 7, Proposed): one suite,
-  run against every audit store implementation.
-- **Experimental Postgres audit store**: `magister.postgres.PostgresAuditStore`, extra
-  `magister[postgres]`, not part of the public API yet. It passes the same contract as SQLite in
-  CI (`store-contracts` workflow, Postgres 14 and 17). No host can select it yet, and the Helm
-  chart still accepts only `database.type=sqlite`.
-
-### Changed
-
-- `MemoryAuditStore` now refuses an append whose `seq` is not the next one of its run
-  (`AuditIntegrityError`), as the SQLite store already did. It lists run ids sorted and is
-  thread-safe. Code that appended records out of order to a memory store now gets an error.
 
 ### Known limitations
 

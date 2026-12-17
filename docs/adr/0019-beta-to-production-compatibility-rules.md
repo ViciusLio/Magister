@@ -1,6 +1,10 @@
 # ADR 0019 — Beta-to-production compatibility rules
 
-- Status: **Proposed** (2026-12-17), awaiting the Architect's decision.
+- Status: **Accepted** (2026-12-17) by the Architect, after a second-model review that
+  recommended acceptance with changes (made in the same pull request, #26). Decisions:
+  - **(A)** The rules bind from 0.1.0b1, the beta, not from a later release.
+  - **(B)** The "Production gap" section (rule 6) is mandatory now, in the pull request template
+    (`.github/pull_request_template.md`).
 - Date: 2026-12-17
 - Depends on: ADR 0001 (foundations), ADR 0002 (engine, audit; "storage behind an interface"),
   ADR 0006 (Control Room), ADR 0007 (live adapters and ledger). Related, all Proposed and in open
@@ -110,7 +114,8 @@ in its pull request and in its ADR, with the reason.
 
 ### 6. Every feature declares its production gap
 
-- Each feature pull request has a "Production gap" section: which area of
+- Each feature pull request has a "Production gap" section (mandatory, decision B; it is in
+  `.github/pull_request_template.md`): which area of
   [production readiness](../production-readiness.md) it touches, what it leaves missing for
   production, and whether it follows rules 1 to 5 and 7 (or why not).
 - Each new ADR has the same section.
@@ -140,8 +145,17 @@ already have in its architecture every service we know it will need
   SQLite and an experimental Postgres store (`src/magister/postgres.py`), with Postgres in
   `.github/workflows/store-contracts.yml`. Writing it forced the memory store to refuse
   out-of-sequence appends and to sort run ids, as SQLite already did: an example of a difference
-  the Protocol alone did not show. The run-state store (ADR 0013, PR #18) adopts the same
-  pattern after it merges; the spend ledger needs a store Protocol first.
+  the Protocol alone did not show. The same suite fixed the exception: a sequence violation is
+  `AuditIntegrityError` in every backend (the `AuditStore` docstring says so), not a
+  backend-specific error.
+- **Open items under this rule** (not swappable until their suites pass):
+  - `RunStateStore` (ADR 0013, PR #18, `src/magister/state.py:37` on that branch): a contract
+    suite on the same pattern, written after PR #18 merges.
+  - The spend `Ledger` (`src/magister/live/ledger.py:63`), and the store under it
+    (`SqliteLedgerStore`, which has no Protocol yet): first a store Protocol, then the suite.
+  - `LLMAdapter` (`src/magister/llm.py:30`): the fake-server tests become a contract suite.
+  - Identity, secrets, isolation, signing and anchoring, connectors: no interface yet; each
+    starts with a Protocol and its suite ([target production architecture](../architecture-production.md)).
 
 ## Alternatives considered
 
@@ -188,7 +202,7 @@ already have in its architecture every service we know it will need
   before merge" (cheap now, expensive later) or "can wait" (additive later).
 - `docs/production-readiness.md` (+ `.it.md`) becomes the place where the production step is
   tracked; the ROADMAP links to it (to be done by the session that owns the ROADMAP).
-- A pull request template with the "Production gap" section is a follow-up.
+- The pull request template carries the "Production gap" section (decision B).
 - Code that comes with this ADR is only what proves rule 7 once: the audit store contract suite,
   the memory store brought to the contract, and the experimental Postgres store with its CI
   workflow. It changes no record format and no line fingerprint. Rule 5 (image and chart in CI)
