@@ -19,12 +19,13 @@ operations, e chi risponde della conformità (EU AI Act, audit).
 > PyPI, quindi si installa da questo repository. I provider di modelli reali sono supportati,
 > ma sono stati provati solo contro un finto server locale, non contro un provider vero. Tutte
 > le demo qui sotto girano offline con un modello simulato e persone simulate. Cosa impone oggi
-> il motore, e cosa no, è nella [pagina delle garanzie](docs/guarantees.md) (in inglese). La
-> checklist per la produzione arriva con la [PR #26](https://github.com/ViciusLio/Magister/pull/26).
+> il motore, e cosa no, è nella [pagina delle garanzie](docs/guarantees.md) (in inglese); cosa
+> manca prima della produzione è nella [checklist per la produzione](docs/production-readiness.it.md).
 
-## Avvio rapido (5 minuti, offline, senza chiavi API)
+## Avvio rapido: la demo guidata (10 minuti, offline, senza chiavi API)
 
-Servono Python 3.10 o successivo e git.
+La prima cosa da provare è la **demo guidata**: la Control Room nel browser, con una guida che
+spiega ogni passaggio in parole semplici. Servono Python 3.10 o successivo e git.
 
 **Windows (PowerShell)**
 
@@ -32,9 +33,11 @@ Servono Python 3.10 o successivo e git.
 git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
-.venv\Scripts\python -m pip install -e . -e packs/data
-.venv\Scripts\magister demo data --persona rubberstamp --out demo-run
-.venv\Scripts\magister audit verify --db demo-run/audit.db
+.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+$env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
+.venv\Scripts\python deploy\magister_demo.py config
+.venv\Scripts\python deploy\magister_demo.py tokens
+.venv\Scripts\magister serve --demo --demo-tokens demo-data\identities\tokens.json --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
 
 **Linux e macOS**
@@ -42,26 +45,53 @@ python -m venv .venv
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e . -e packs/data
-magister demo data --persona rubberstamp --out demo-run
-magister audit verify --db demo-run/audit.db
+pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+export MAGISTER_DEMO_DATA="$PWD/demo-data"
+python deploy/magister_demo.py config
+python deploy/magister_demo.py tokens
+magister serve --demo --demo-tokens demo-data/identities/tokens.json --config demo-data/config/server.yaml --db demo-data/magister.db
 ```
 
-Che cosa hai visto: un validatore distratto (`rubberstamp`) ha approvato tutti i gate senza
-leggere. I dati contenevano un errore piazzato apposta, quindi un controllo deterministico
-(`reconcile`) ha trovato le differenze e l'ultimo passaggio si è rifiutato di pubblicare. La
-run finisce `failed`, che è l'esito atteso per questa persona, quindi il comando esce con 0.
-`audit verify` poi controlla la catena di hash della run. Apri `demo-run/report.html` in un
-browser per la storia completa.
+`config` scrive la configurazione del server per quattro persone della demo (anna, architetta;
+vera e hugo, validatori; marco, gestore), e `tokens` stampa i loro token di accesso. L'ultimo
+comando avvia la Control Room solo sul tuo computer, in modalità demo: è sempre visibile una
+fascia rossa *DEMO, not for real use*.
+
+Poi:
+
+1. Apri <http://127.0.0.1:8000/visual#/guide> e incolla il token di anna.
+2. Scegli lo scenario **Da solo alla tastiera**.
+3. Avvia un'esecuzione di una linea dalla pagina Esecuzioni della Control Room. A ogni gate
+   premi **Fai decidere vera (persona simulata)**: non puoi approvare la tua esecuzione, quindi
+   decide una seconda persona simulata, e la catena di audit registra che era simulata.
+4. Segui la guida. Gli altri scenari mostrano un rifiuto con rilavorazione, la separazione dei
+   compiti, un validatore distratto fermato da un controllo deterministico, l'Andon e un
+   registro di audit manomesso.
+
+Il copione completo per presentarla ad altri: [copione della demo](docs/demo.it.md).
+
+### Oppure solo da riga di comando (5 minuti)
+
+```powershell
+.venv\Scripts\magister demo data --persona rubberstamp --out demo-run
+.venv\Scripts\magister audit verify --db demo-run/audit.db
+```
+
+(Su Linux e macOS: `magister demo data --persona rubberstamp --out demo-run`, poi
+`magister audit verify --db demo-run/audit.db`.) Un validatore distratto (`rubberstamp`)
+approva tutti i gate senza leggere. I dati contengono un errore piazzato apposta, quindi un
+controllo deterministico (`reconcile`) trova le differenze e l'ultimo passaggio si rifiuta di
+pubblicare. La run finisce `failed`, l'esito atteso per questa persona, quindi il comando esce
+con 0. `audit verify` controlla la catena di hash della run. Apri `demo-run/report.html` per la
+storia completa.
 
 Prossimi passi:
 
 - Prova gli altri validatori: `magister demo data --persona careful`, `hasty`, `absent`, oppure
-  `--chaos` per un picco di costo che ferma la linea. Vedi [Getting started](docs/getting-started.md) (in inglese).
-- Segui il [copione della demo](docs/demo.it.md) per presentare Magister ad altri, compresa la
-  Control Room web con persone vere ai gate. Una demo guidata e visuale dentro la Control Room
-  arriva con la [PR #28](https://github.com/ViciusLio/Magister/pull/28).
-- Usa un modello reale con la tua chiave API: [Real models](docs/models.md) (in inglese).
+  `--chaos` per un picco di costo che ferma la linea, e le altre demo (`magister demo spec`,
+  `magister demo pm`). Vedi [Getting started](docs/getting-started.md) (in inglese).
+- Usa un modello reale con la tua chiave API: [Modelli reali](docs/models.md) (in inglese) e
+  [modelli per stazione](docs/models.it.md).
 
 ## Come funziona, in un'immagine
 
@@ -94,8 +124,8 @@ Il motore non conosce alcun dominio. Ogni caso d'uso è un **pack** con la sua l
 | Consolidamento vendite giornaliero (dati) | `packs/data` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Dalla richiesta di modifica alla specifica approvata | `packs/spec` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Stato settimanale di progetto e registro RAID | `packs/pm` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
-| Dalla richiesta di modifica alla pull request (SDLC) | `packs/sdlc` | su `main`; solo Linux e macOS | modello e persone simulati | rifiutato oggi; un'opzione per Linux arriva con la [PR #19](https://github.com/ViciusLio/Magister/pull/19) |
-| Costo per output AI accettato (FinOps) | core: `magister costs` | su `main` | legge il registro | non applicabile |
+| Dalla richiesta di modifica alla pull request (SDLC) | `packs/sdlc` | su `main`; solo Linux e macOS | modello e persone simulati | opzione per Linux: i check girano come utente separato senza rete ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
+| Costo per output consegnato (FinOps) | core: `magister costs` | su `main` | legge il registro | non applicabile |
 | Sviluppo guidato dalle specifiche, governato | `packs/sdd` | arriva con la [PR #21](https://github.com/ViciusLio/Magister/pull/21) | | |
 | Selezione del personale, solo proposte | `packs/hr` | arriva con la [PR #25](https://github.com/ViciusLio/Magister/pull/25) | | |
 | Dalla richiesta al preventivo alla bozza di contratto | commerciale | pianificato, non iniziato | | |

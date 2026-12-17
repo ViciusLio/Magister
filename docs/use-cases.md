@@ -22,12 +22,12 @@ agents or inspectors, which can only read.
 | Use case | Pack | Status | Real model | Runs on |
 |---|---|---|---|---|
 | Retail sales consolidation (Data Factory) | `magister-data` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
-| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | refused on `main`; opt-in behind a minimal separate-user boundary coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19) (ADR 0014) | Linux, macOS (POSIX checks) |
+| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | opt-in on Linux behind a minimal separate-user boundary ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); refused otherwise | Linux, macOS (POSIX checks) |
 | Change request to approved specification | `magister-spec` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
 | Weekly status and RAID log | `magister-pm` | on `main`, ADR 0018 Proposed | yes, opt-in, your key | Windows, macOS, Linux |
 | Governed spec-driven development | `packs/sdd` | coming in [PR #21](https://github.com/ViciusLio/Magister/pull/21) (ADR 0015) | to be decided | Linux, Codespace |
 | Hiring round, propose-only | `packs/hr` | coming in [PR #25](https://github.com/ViciusLio/Magister/pull/25) (ADR 0017) | to be decided | |
-| Cost per accepted artifact (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
+| Cost per delivered output (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
 
 ## Retail sales consolidation (data pack)
@@ -67,15 +67,16 @@ and its hash, and `open_pr` rebuilds it and refuses any difference or a failed c
 written to a local outbox standing in for Bitbucket. `magister demo sdlc` (careful and
 rubberstamp personas), simulated model only.
 
-**Not today.** The check is **not a sandbox**: the approved code runs as your user and can read
+**By default** the check is **not a sandbox**: the approved code runs as your user and can read
 files, the environment and the network; only the person at `gate_code` stops a malicious patch.
-So the pack **refuses real models**. POSIX only.
+So, by default, the pack **refuses real models**. POSIX only.
 
-**Coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19)** (ADR 0014, Proposed, not on `main` yet): an opt-in for Linux in which the checks run as a separate, unprivileged OS
+**Opt-in on Linux** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted 2026-12-17): the checks run as a separate, unprivileged OS
 user with no network, and then a real model is allowed. It is a **minimal boundary**, not a
 container, a namespace or a VM: code under check can still read files any user may read, write
 in `/tmp`, see the process list and reach abstract Unix sockets
-(ADR 0014 lists what it does not stop).
+([what it does not stop](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not);
+how to set it up: [the SDLC pack README](../packs/sdlc/README.md#run-it-with-a-real-model-linux-opt-in)).
 The boundary is proven before any key is loaded and again right before `open_pr`. Without the
 firewall rule, live runs are always refused: there is no override.
 
@@ -139,11 +140,13 @@ checks again before writing Markdown, HTML and JSON to a local outbox. `magister
 
 **Out of scope.** Sending the report: the outbox stands in for e-mail or a wiki.
 
-## Cost per accepted artifact (FinOps)
+## Cost per delivered output (FinOps)
 
 **Today.** `magister costs report|recommend` reads the audit trail and nothing else: spend,
-tokens, failed calls, first-pass approval rate, cost per accepted AI artifact, rework cost
-(attempts a gate rejected or redid), by run, line, station, provider or model. Every run is
+tokens, failed calls, first-pass approval rate, how many runs delivered an output, cost per
+delivered output, and spend split into useful, rework (attempts a gate rejected or redid),
+prevented (a check stopped bad work) and no output, by run, line, station, provider or model
+(report format `/2`). Every run is
 verified before a number is read from it; an altered chain contributes nothing and makes the
 command exit 2. Recommendations are advice with their evidence and thresholds; a person
 decides, Magister applies nothing. See [FinOps](finops.md).

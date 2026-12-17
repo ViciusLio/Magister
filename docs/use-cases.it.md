@@ -22,12 +22,12 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Caso d'uso | Pack | Stato | Modello reale | Gira su |
 |---|---|---|---|---|
 | Consolidamento vendite retail (Data Factory) | `magister-data` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | rifiutato su `main`; abilitabile dietro un confine minimo con utente separato, in arrivo con la [PR #19](https://github.com/ViciusLio/Magister/pull/19) (ADR 0014) | Linux, macOS (check POSIX) |
+| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | abilitabile su Linux dietro un confine minimo con utente separato ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); altrimenti rifiutato | Linux, macOS (check POSIX) |
 | Dalla richiesta di modifica alla specifica approvata | `magister-spec` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
 | Stato settimanale e registro RAID | `magister-pm` | su `main`, ADR 0018 Proposed | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
 | Sviluppo guidato dalle specifiche, governato | `packs/sdd` | arriva con la [PR #21](https://github.com/ViciusLio/Magister/pull/21) (ADR 0015) | da decidere | Linux, Codespace |
 | Selezione del personale, solo proposte | `packs/hr` | arriva con la [PR #25](https://github.com/ViciusLio/Magister/pull/25) (ADR 0017) | da decidere | |
-| Costo per artefatto accettato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
+| Costo per output consegnato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
 
 ## Consolidamento vendite retail (data pack)
@@ -69,16 +69,17 @@ esatto della PR e il suo hash, e `open_pr` lo ricostruisce e rifiuta ogni differ
 fallito. La PR viene scritta in una cartella locale al posto di Bitbucket. `magister demo sdlc`
 (personaggi careful e rubberstamp), solo modello simulato.
 
-**Non oggi.** Il check **non è una sandbox**: il codice approvato gira come il tuo utente e può
-leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo
-il pack **rifiuta i modelli reali**. Solo POSIX.
+**Di base** il check **non è una sandbox**: il codice approvato gira come il tuo utente e può
+leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo,
+di base, il pack **rifiuta i modelli reali**. Solo POSIX.
 
-**In arrivo con la [PR #19](https://github.com/ViciusLio/Magister/pull/19)** (ADR 0014, Proposed, non ancora su `main`): un'abilitazione esplicita per Linux in cui i check girano come
+**Abilitazione esplicita su Linux** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted il 17-12-2026): i check girano come
 un utente del sistema operativo separato, senza privilegi e senza rete, e allora un modello reale
 è ammesso. È un **confine minimo**, non un container, un namespace o una VM: il codice sotto
 check può ancora leggere i file leggibili da qualunque utente, scrivere in `/tmp`, vedere
 l'elenco dei processi e raggiungere i socket Unix astratti
-(l'ADR 0014 elenca cosa non ferma).
+([cosa non ferma](adr/0014-sdlc-check-isolation-separate-user.md#what-this-guarantees-and-what-it-does-not);
+come attivarla: [il README dell'SDLC pack](../packs/sdlc/README.md#run-it-with-a-real-model-linux-opt-in), in inglese).
 Il confine viene dimostrato prima di caricare qualsiasi chiave e di nuovo subito prima di
 `open_pr`. Senza la regola del firewall i run dal vivo vengono sempre rifiutati: non c'è nessun
 override.
@@ -147,12 +148,13 @@ export JSON o CSV), e `--live` con la tua chiave
 
 **Fuori ambito.** Inviare il rapporto: la outbox sostituisce l'e-mail o una wiki.
 
-## Costo per artefatto accettato (FinOps)
+## Costo per output consegnato (FinOps)
 
 **Oggi.** `magister costs report|recommend` legge il registro di audit e nient'altro: spesa,
-token, chiamate fallite, quota di approvazioni al primo passaggio, costo per artefatto AI
-accettato, costo delle rilavorazioni (tentativi rifiutati o rifatti a un gate), per run, linea,
-stazione, provider o modello. Ogni run viene verificato prima di leggerne un numero; una catena
+token, chiamate fallite, quota di approvazioni al primo passaggio, quante run hanno consegnato
+un output, costo per output consegnato, e la spesa divisa in utile, rilavorazione (tentativi
+rifiutati o rifatti a un gate), prevenuta (un controllo ha fermato un lavoro sbagliato) e senza
+output, per run, linea, stazione, provider o modello (formato del rapporto `/2`). Ogni run viene verificato prima di leggerne un numero; una catena
 alterata non contribuisce nulla e fa uscire il comando con 2. Le raccomandazioni sono consigli
 con le loro evidenze e soglie; decide una persona, Magister non applica nulla. Vedi
 [FinOps](finops.it.md).

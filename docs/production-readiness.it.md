@@ -294,8 +294,8 @@ unita e il suo criterio è verificato.
   attacchi, ogni correzione coperta da un test di regressione (`tests/test_security.py`,
   `tests/server/`, `tests/live/test_review_fixes.py`, `packs/sdlc/tests/test_review_fixes.py`;
   [threat model](security/threat-model.md)). Ruff esegue le regole `S` (sicurezza). Nessuna
-  scansione delle vulnerabilità delle dipendenze, nessun fuzzing, nessun test esterno. `SECURITY.md`
-  dice ancora "pre-alpha".
+  scansione delle vulnerabilità delle dipendenze dei pacchetti, nessun fuzzing, nessun test
+  esterno. `SECURITY.md` chiama il progetto una beta, non pronta per la produzione.
 - **Requisito di produzione**: una scansione delle dipendenze e statica in CI; fuzzing dei parser
   che ricevono input non fidato (YAML delle linee, output dei modelli, API HTTP); un penetration
   test esterno della Control Room prima della prima release di produzione; un processo di
@@ -355,7 +355,7 @@ Tutte queste affermazioni richiedono una revisione legale umana.
 ## 15. Politica di supporto
 
 - **Beta oggi**: `SECURITY.md` chiede segnalazioni private e punta a una presa in carico entro 5
-  giorni lavorativi, e chiama il progetto pre-alpha. Non c'è una dichiarazione delle versioni
+  giorni lavorativi, e chiama il progetto una beta (0.1.0b1), non pronta per la produzione. Non c'è una dichiarazione delle versioni
   supportate, delle versioni di Python per release, o di per quanto tempo una release riceve
   correzioni. La CI prova Python da 3.10 a 3.13 su Ubuntu (più Windows per alcuni pack);
   [getting started](getting-started.md) documenta i limiti di piattaforma (per esempio le parti

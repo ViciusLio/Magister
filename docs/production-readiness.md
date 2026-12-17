@@ -277,8 +277,8 @@ merged and its criterion is checked.
 - **Beta today**: adversarial second-model reviews with reproducing probes, each fix covered by a
   regression test (`tests/test_security.py`, `tests/server/`, `tests/live/test_review_fixes.py`,
   `packs/sdlc/tests/test_review_fixes.py`; [threat model](security/threat-model.md)). Ruff runs
-  the `S` (security) rules. No dependency vulnerability scan, no fuzzing, no external test.
-  `SECURITY.md` still says "pre-alpha".
+  the `S` (security) rules. No dependency vulnerability scan of the packages, no fuzzing, no
+  external test. `SECURITY.md` calls the project a beta, not production-ready.
 - **Production requirement**: a dependency and static scan in CI; fuzzing of the parsers that
   take untrusted input (line YAML, model output, the HTTP API); an external penetration test of
   the Control Room before the first production release; a disclosure process with response
@@ -332,7 +332,7 @@ such statements need human legal review.
 ## 15. Support policy
 
 - **Beta today**: `SECURITY.md` asks for private reports and aims to acknowledge within 5 working
-  days, and calls the project pre-alpha. There is no statement of supported versions, Python
+  days, and calls the project a beta (0.1.0b1), not production-ready. There is no statement of supported versions, Python
   versions per release, or how long a release gets fixes. CI tests Python 3.10 to 3.13 on
   Ubuntu (plus Windows for some packs); [getting started](getting-started.md) documents
   platform limits (for example POSIX-only parts).

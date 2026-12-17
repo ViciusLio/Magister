@@ -328,25 +328,29 @@ line: the story is the same.
 ### 4. FinOps: what the work cost, and what was thrown away (3 minutes)
 
 `magister costs` reads the audit trail, verifies every run first, and reports cost against what
-people accepted ([FinOps](finops.md)). Add one more simulated run in which the validator sends
+the line delivered ([FinOps](finops.md)). Add one more simulated run in which the validator sends
 work back, then compare:
 
 ```powershell
 magister demo data --persona hasty --out demo\hasty
 magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by station
+magister costs report --db demo\careful\audit.db --db demo\hasty\audit.db --by line
 magister costs recommend --db demo\careful\audit.db --db demo\hasty\audit.db
 magister costs report --db demo-data\magister.db --key-file demo-data\identities\audit.key --by run
 ```
 
-*Tested.* **Expect**: `2 verified run(s)`, a row per station, and for
-`retail_sales_consolidation/propose_rules` a `rework_share` of about `0.31` (the rejected rules
-and their redo). The TOTAL row reads `0.002607` USD per accepted AI artifact. `recommend` lists
-signals such as `high_rework` and `cheaper_model_candidate` under "Signals with too little
+*Tested* (report format `/2`, two fresh runs). **Expect**: `2 verified run(s)` and a row per
+station; for `retail_sales_consolidation/propose_rules`, `rework_usd` `0.00311` of `spend_usd`
+`0.00992` (the rejected rules and their redo). In the `--by line` report the TOTAL row reads
+`delivered_outputs` `1` and `cost_per_output_usd` `0.01825`: the careful run delivered, the
+hasty run delivered nothing, so all its spend counts as `no_output_usd`. `recommend` lists
+`fix_process_first` (on `profile`) and `low_delivery` under "Recommendations", and
+`high_rework` on `propose_rules` (`rework_share=0.3135`) under "Signals with too little
 evidence", each with its evidence and thresholds. The last command reads the Control Room's
 database with its key; a run still waiting at a gate is listed as `OPEN` (numbers so far).
 
-**Say**: "the cost of a line is not its model bill, it is what you paid per result a person
-accepted, and what you paid for work that was thrown away. Every number comes from a verified
+**Say**: "the cost of a line is not its model bill, it is what you paid per result that left
+the line, and what you paid for work that was thrown away. Every number comes from a verified
 chain; an altered chain contributes nothing and makes the command exit 2. Simulated runs show
 the method, not prices. The recommendations are advice with their evidence: a person decides,
 Magister applies nothing."
@@ -397,11 +401,10 @@ would not". Read the last two aloud: they are the honest limit of this line.
 model and token counts. **Say**: "no prompt, answer, token or key goes into telemetry; the
 audit chain is the record."
 
-> **Slot: SDLC with a real model.** On `main` the SDLC pack refuses real models,
+> **Slot: SDLC with a real model.** By default the SDLC pack refuses real models,
 > because its check runs model-written code as your user ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md)).
-> PR #19 ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Proposed: the Architect has decided its open questions; the
-> second-model security review is pending) adds an opt-in for Linux. Use this slot only once
-> it is merged; the links in this box resolve after that.
+> [ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md) (Accepted 2026-12-17, merged in
+> PR #19) adds an opt-in for Linux.
 >
 > **Say it plainly: this is a minimal isolation boundary.** The checks run as a separate,
 > unprivileged OS user (`magister-check`) with a firewall rule that drops its network. It is

@@ -1,50 +1,66 @@
 # Roadmap
 
-Status legend: [ ] todo · [~] in progress or waiting for a decision · [x] done (on `main`)
+Status legend: [ ] todo · [~] in progress (an open pull request, or partly done) · [x] done (on `main`)
 
 This page records where the project stands and what comes next. It gives no dates: work is
 ordered, not scheduled. Last updated 2026-12-17.
 
 ## Where it stands
 
-**Beta 0.1.0b1, not production-ready.** The core, four reference packs (data, spec, pm, sdlc),
-the Control Room, real-model adapters, FinOps reports and the release workflow are on `main`.
-Version 0.1.0b1 is not tagged and not on PyPI yet: the owner does that by hand
-([Releasing](releasing.md)). Real model providers have been exercised only against a local fake
-server. Seven pull requests wait for the Architect's decision on their ADR (see below).
+**Beta 0.1.0b1, not production-ready.** On `main`: the core, four reference packs (data, spec,
+pm, sdlc), the Control Room with its guided demo, real-model adapters with per-station model
+selection, FinOps reports, opt-in persistence of run state, opt-in signed audit checkpoints, and
+production artefacts (image, Helm chart, observability) tested in CI only. Version 0.1.0b1 is not
+tagged and not on PyPI yet: the owner does that by hand ([Releasing](releasing.md)). Real model
+providers have been exercised only against a local fake server. What is still missing before
+production is in the [production-readiness checklist](production-readiness.md).
+
+## Still open
+
+| PR | ADR | What it would add |
+|---|---|---|
+| [#21](https://github.com/ViciusLio/Magister/pull/21) | 0015 (Proposed) | SDD pack: governed spec-driven development with traceability from requirement to check |
+| [#25](https://github.com/ViciusLio/Magister/pull/25) | 0017 (Proposed) | HR pack: a propose-only hiring round (no ranking, no automatic rejection) |
+| [#43](https://github.com/ViciusLio/Magister/pull/43) | touches 0019 | Contract suites for `RunStateStore` and the spend ledger; the in-memory ledger settles once by id |
+| [#45](https://github.com/ViciusLio/Magister/pull/45) | none | Line budgets that cover the worst case of a real run, in every pack (work in progress) |
+
+Nothing in these is on `main` until it merges.
 
 ## Merged on 2026-12-17
 
 | PR | What it added |
 |---|---|
+| [#13](https://github.com/ViciusLio/Magister/pull/13) | ADR 0012, implementation language and process boundaries (Accepted) |
 | [#15](https://github.com/ViciusLio/Magister/pull/15) | Test suites honest about platforms; supported platforms documented |
 | [#16](https://github.com/ViciusLio/Magister/pull/16) | Docker-free demo runbook (Windows and Codespace), use-case map, devcontainer, optional Compose stack |
 | [#17](https://github.com/ViciusLio/Magister/pull/17) | Packaging at 0.1.0b1, release workflow with Trusted Publishing, changelog |
+| [#18](https://github.com/ViciusLio/Magister/pull/18) | Persistent run state, pending gates and Andon across restarts, opt-in (ADR 0013) |
+| [#19](https://github.com/ViciusLio/Magister/pull/19) | SDLC live models behind a proven separate-user check boundary on Linux, opt-in (ADR 0014) |
 | [#20](https://github.com/ViciusLio/Magister/pull/20) | Data pack type check fixed under the current mypy |
 | [#22](https://github.com/ViciusLio/Magister/pull/22) | Spec pack: change request to approved specification (`magister-spec`) |
 | [#23](https://github.com/ViciusLio/Magister/pull/23) | FinOps: `magister costs report` and `magister costs recommend` |
 | [#24](https://github.com/ViciusLio/Magister/pull/24) | PM pack: weekly project status with a deterministic grounding check (`magister-pm`, ADR 0018) |
+| [#26](https://github.com/ViciusLio/Magister/pull/26) | AuditStore contract suite, experimental Postgres audit store, production-readiness checklist, ADR 0019 |
 | [#27](https://github.com/ViciusLio/Magister/pull/27) | Evidence-based comparison with Orca (EN/IT) |
+| [#28](https://github.com/ViciusLio/Magister/pull/28) | Read-only visual views and the guided demo in the Control Room (ADR 0020) |
 | [#29](https://github.com/ViciusLio/Magister/pull/29) | Presentation and demonstration (EN/IT), published to GitHub Pages |
+| [#30](https://github.com/ViciusLio/Magister/pull/30) | Documentation refresh, glossary (EN/IT), docs link checker |
+| [#31](https://github.com/ViciusLio/Magister/pull/31) | Production image and Helm chart, tested in CI only |
+| [#32](https://github.com/ViciusLio/Magister/pull/32) | Production observability as code: SLOs, alerts, dashboard, collector, runbooks |
+| [#33](https://github.com/ViciusLio/Magister/pull/33) | The making of Magister, a retrospective (EN/IT) |
+| [#34](https://github.com/ViciusLio/Magister/pull/34) | Dress-rehearsal fixes: busy-port message, demo timing, five distributions in releasing.md |
+| [#35](https://github.com/ViciusLio/Magister/pull/35) | Identity and secrets behind pluggable providers (ADR 0021) |
+| [#36](https://github.com/ViciusLio/Magister/pull/36) | Spec live budget from the line's worst case; a stopped run exits 3 |
+| [#37](https://github.com/ViciusLio/Magister/pull/37) | Ed25519 signed audit checkpoints and external anchors (ADR 0022) |
+| [#38](https://github.com/ViciusLio/Magister/pull/38) | FinOps counts delivered outputs, not gate approvals (format /2) |
+| [#39](https://github.com/ViciusLio/Magister/pull/39) | Alert on saved runs ended at restart |
+| [#40](https://github.com/ViciusLio/Magister/pull/40) | Cheaper CI without losing coverage ([CI cost](ci-cost.md)) |
+| [#41](https://github.com/ViciusLio/Magister/pull/41) | Data live budget from the line's worst case |
+| [#44](https://github.com/ViciusLio/Magister/pull/44) | Per-station model selection (ADR 0023) |
 
 Earlier work (2026-12-03 and 2026-12-04, PRs #1 to #12): the engine, the data pack, the Control
 Room, real-model adapters, run provenance, gate binding, live lines and the SDLC pack. The
 [changelog](../CHANGELOG.md) lists it.
-
-## Waiting for a decision
-
-Each of these is an open pull request with a *Proposed* ADR. Nothing in it is on `main` until the
-Architect decides.
-
-| PR | ADR | What it would add |
-|---|---|---|
-| [#13](https://github.com/ViciusLio/Magister/pull/13) | 0012 | Implementation language and process boundaries: the engine stays Python; a versioned protocol for out-of-process pack handlers; an optional independent audit verifier later |
-| [#18](https://github.com/ViciusLio/Magister/pull/18) | 0013 | Persistent run state: pending gates and the Andon survive a restart of the Control Room |
-| [#19](https://github.com/ViciusLio/Magister/pull/19) | 0014 | SDLC checks run as a separate, unprivileged OS user with no network (Linux opt-in); only then real models for the SDLC line |
-| [#21](https://github.com/ViciusLio/Magister/pull/21) | 0015 | SDD pack: governed spec-driven development with traceability from requirement to check |
-| [#25](https://github.com/ViciusLio/Magister/pull/25) | 0017 | HR pack: a propose-only hiring round (no ranking, no automatic rejection) |
-| [#26](https://github.com/ViciusLio/Magister/pull/26) | 0019 | Production-readiness checklist (EN/IT) and the rules that keep the step from beta to production cheap |
-| [#28](https://github.com/ViciusLio/Magister/pull/28) | 0020 | Read-only visual views and a guided demo in the Control Room |
 
 ## Decisions
 
@@ -61,11 +77,20 @@ Architect decides.
 | [0009](adr/0009-gates-bind-what-side-effects-act-on.md) | Gates bind what side-effect steps act on | Accepted |
 | [0010](adr/0010-control-room-live-lines.md) | Live lines in the Control Room | Proposed (implemented on `main`) |
 | [0011](adr/0011-sdlc-pack-change-request-to-pr.md) | SDLC pack | Proposed (implemented on `main`) |
+| [0012](adr/0012-implementation-language-and-process-boundaries.md) | Implementation language and process boundaries | Accepted 2026-12-17 |
+| [0013](adr/0013-persistent-run-state.md) | Persistent run state | Accepted 2026-12-17 |
+| [0014](adr/0014-sdlc-check-isolation-separate-user.md) | SDLC checks behind a separate-user boundary | Accepted 2026-12-17 |
+| 0015 | SDD pack | Proposed, in [PR #21](https://github.com/ViciusLio/Magister/pull/21) |
+| 0016 | not used | the number was left free while sessions claimed numbers; no ADR holds it |
+| 0017 | HR pack | Proposed, in [PR #25](https://github.com/ViciusLio/Magister/pull/25) |
 | [0018](adr/0018-pm-pack-weekly-status.md) | PM pack | Proposed (implemented on `main`) |
-| 0012, 0013, 0014, 0015, 0017, 0019, 0020 | see "Waiting for a decision" | Proposed, in open PRs |
+| [0019](adr/0019-beta-to-production-compatibility-rules.md) | Beta-to-production compatibility rules | Accepted 2026-12-17 |
+| [0020](adr/0020-control-room-visual-views.md) | Control Room visual views and guided demo | Accepted 2026-12-17 |
+| [0021](adr/0021-pluggable-identity-and-secrets.md) | Pluggable identity and secrets | Accepted 2026-12-17 |
+| [0022](adr/0022-signed-checkpoints-and-external-anchors.md) | Signed checkpoints and external anchors | Accepted 2026-12-17 |
+| [0023](adr/0023-per-station-model-selection.md) | Per-station model selection | Accepted 2026-12-17 |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
-ADR number 0016 is not used yet.
 
 ## Done
 
@@ -74,6 +99,8 @@ ADR number 0016 is not used yet.
   CODE_OF_CONDUCT
 - [x] `pyproject.toml`, `src/` layout, lint, type and test tooling, CI
 - [x] README in English and Italian; documentation index; glossary (EN/IT); docs link checker
+- [x] CI cost: concurrency, docs-only runs, caches, nightly full matrix ([CI cost](ci-cost.md);
+  PR #40 reports 136 runs and about 1,000 job-minutes in the two weeks before the change)
 
 ### Engine
 - [x] Line definition schema (YAML), validation, fingerprint
@@ -81,57 +108,79 @@ ADR number 0016 is not used yet.
 - [x] Human gates (approve, reject with notes, edit) with Architect, Validator and Manager roles;
   separation of duties; decisions bound to what the person saw
 - [x] Audit chain (append-only, tamper-evident) and provenance per artifact and per run
+- [x] Signed audit checkpoints (Ed25519) and external anchors, opt-in (ADR 0022)
+- [x] AuditStore contract suite; experimental Postgres audit store (ADR 0019)
 - [x] Andon: one run or all, manual or automatic on budget
+- [x] Persistent run state, pending gates and Andon across restarts, opt-in (ADR 0013)
 - [x] OpenTelemetry traces, metrics and logs
 - [x] Real models (`magister[live]`): OpenAI-compatible presets and native Anthropic, pre-call
   worst-case budget check, provider caps, persistent spend ledger, `magister models list|check`
-- [x] FinOps: `magister costs report|recommend`, read from verified audit chains only
+- [x] Per-station model selection and tiers (ADR 0023). Second-model review pending
+- [x] FinOps: `magister costs report|recommend`, read from verified audit chains only; metrics
+  count delivered outputs (format /2)
 
 ### Packs and demos
 - [x] Data pack: retail sales consolidation, `magister demo data`, personas, `--chaos`, `--live`
 - [x] Spec pack: change request to approved specification, `magister demo spec`
 - [x] PM pack: weekly status and RAID log, `magister demo pm`
-- [x] SDLC pack: change request to pull request, `magister demo sdlc` (simulated model only)
-- [x] Demo runbook (EN/IT), use-case map (EN/IT), devcontainer, presentation site (EN/IT)
+- [x] SDLC pack: change request to pull request, `magister demo sdlc`; real models only behind
+  the Linux separate-user boundary (ADR 0014)
+- [x] Live budgets of spec, pm and data computed from the line's worst case
+- [x] Demo runbook (EN/IT), use-case map (EN/IT), devcontainer, presentation site (EN/IT), the
+  making of Magister (EN/IT)
 
-### Control Room and release
+### Control Room and production
 - [x] Control Room v0: approvals, run detail with audit verification, Andon, EN/IT, light and dark
 - [x] `/api/v1` with an OpenAPI description; token identities, sessions with CSRF protection
 - [x] Live lines in the Control Room, opt-in (ADR 0010, Proposed)
+- [x] Visual views and the guided demo, demo mode with simulated people (ADR 0020)
+- [x] Identity and secrets behind providers (ADR 0021): token digests and environment variables
+  by default; SSO through an OIDC-fronting proxy (`trusted_header`) and secret files
+  (`secrets: {provider: file}`)
+- [x] Production-readiness checklist and ADR 0019; PR template with a *Production gap* section
+- [x] Production image and Helm chart, tested in CI only (never on a real cluster)
+- [x] Production observability as code: SLOs, alerts, dashboard, collector, runbooks, audit
+  probe
 - [x] Packaging of the core and every pack at one version; release workflow with Trusted
   Publishing to TestPyPI and PyPI behind manual approval
 
 ## Next
 
-In order of priority within each phase. Items marked [~] are in an open pull request.
+In order of priority within each phase. Items marked [~] are in an open pull request or partly
+done.
 
 ### Phase A: from beta to a first tagged release
 - [ ] Tag `v0.1.0b1` and publish to PyPI (owner's one-time setup in [Releasing](releasing.md))
-- [~] Production-readiness checklist (PR #26, ADR 0019)
-- [~] Persistent run state, pending gates and Andon across restarts (PR #18, ADR 0013)
+- [~] Line budgets that cover the worst case of a real run in every pack (PR #45)
+- [~] Contract suites for `RunStateStore` and the spend ledger (PR #43)
 - [ ] Exercise every live line against at least one real provider, with
   `magister models check` first, and record the result
+- [ ] Second-model review of per-station model selection (ADR 0023); per-line tier overrides in
+  `live_lines`
 - [ ] Retail line v2: `gate_publish` reviews a tool-made summary of the dataset and `catalogue`
   checks its hash (new line version, new fingerprint)
 
 ### Phase B: isolation and more packs
-- [~] Out-of-process handlers and process boundaries (PR #13, ADR 0012)
-- [~] SDLC checks behind a separate-user boundary, then real models for the SDLC line (PR #19,
-  ADR 0014)
+- [~] Out-of-process handlers and process boundaries (ADR 0012, Accepted 2026-12-17: the engine
+  stays Python; the untrusted-worker-output rule is a condition of the worker runner; an
+  independent verifier is declined for now). Stays open until the worker runner exists
 - [~] SDD pack (PR #21, ADR 0015)
 - [~] HR pack, propose-only (PR #25, ADR 0017)
 - [ ] Commercial pack: request, quote, margin check, contract draft
 - [ ] Per-pack AI Act mapping, flagged for legal review
 
 ### Phase C: hardening for production
-- [~] Visual views and guided demo in the Control Room (PR #28, ADR 0020)
-- [ ] Authenticated identities: OIDC/SSO (or an OIDC-fronting proxy), per-role read permissions
-- [ ] Waivers (architect-signed, time-limited gate skips) and Ed25519 signing of chain heads
-- [ ] External anchoring of audit heads; Postgres audit store; payload retention and redaction
+Area by area, with acceptance criteria: [production-readiness checklist](production-readiness.md).
+- [ ] Native OIDC/SSO and vault secrets providers; the audit key through `SecretsProvider` with
+  a key id; per-role read permissions
+- [ ] Postgres audit store out of experimental; Postgres for the run state; payload retention
+  and redaction
+- [ ] Waivers (architect-signed, time-limited gate skips)
 - [ ] Gate timeouts and error-rate Andon triggers
 - [ ] MCP tool support; streaming and tool calling; per-period provider budgets and a ledger
   reset command; background execution of live stations
 - [ ] Simulator: tool-timeout injection, dry-run and what-if
-- [ ] Quality metrics, incidents view and notifications in the Control Room; multi-tenant design
-- [ ] Helm chart
+- [ ] Quality metrics, incidents view and notifications in the Control Room; a Costs view with
+  `delivery_rate` and the four spend buckets; multi-tenant design
+- [ ] Image publishing and a first install on a real cluster
 - [ ] ADR 0005 stays Deferred; if a real line needs it, first an ADR for veto-only inputs

@@ -9,7 +9,9 @@
 
 Regulation (EU) 2026/1744 (the "omnibus") postponed the high-risk rules: **2 December 2027** for
 Annex III systems (which include several employment uses) and **2 August 2028** for Annex I
-products. Verify the current text before relying on a date. In Italy, Law 132/2025 has applied
+products. *To be verified against the Official Journal*: on 2026-12-17 these dates and the
+regulation number were checked only against secondary sources (law firms and AI Act trackers),
+not against the published text. Verify the current text before relying on a date. In Italy, Law 132/2025 has applied
 since 10 October 2025; its Article 11 concerns AI in the workplace, including informing workers.
 
 ## What Magister gives you

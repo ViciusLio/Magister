@@ -18,12 +18,13 @@ compliance (EU AI Act, audits).
 > so you install from this repository. Real model providers are supported, but they have been
 > tested only against a local fake server, not against a real provider. Every demo below runs
 > offline with a simulated model and simulated people. What the engine enforces today, and what
-> it does not, is in [Guarantees](docs/guarantees.md). The production-readiness checklist is
-> coming in [PR #26](https://github.com/ViciusLio/Magister/pull/26).
+> it does not, is in [Guarantees](docs/guarantees.md); what is missing before production is in
+> the [production-readiness checklist](docs/production-readiness.md).
 
-## Quick start (5 minutes, offline, no API key)
+## Quick start: the guided demo (10 minutes, offline, no API key)
 
-You need Python 3.10 or later and git.
+The first thing to try is the **guided demo**: the Control Room in your browser, with a coach
+that explains each step in plain words. You need Python 3.10 or later and git.
 
 **Windows (PowerShell)**
 
@@ -31,9 +32,11 @@ You need Python 3.10 or later and git.
 git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
-.venv\Scripts\python -m pip install -e . -e packs/data
-.venv\Scripts\magister demo data --persona rubberstamp --out demo-run
-.venv\Scripts\magister audit verify --db demo-run/audit.db
+.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+$env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
+.venv\Scripts\python deploy\magister_demo.py config
+.venv\Scripts\python deploy\magister_demo.py tokens
+.venv\Scripts\magister serve --demo --demo-tokens demo-data\identities\tokens.json --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
 
 **Linux and macOS**
@@ -41,24 +44,50 @@ python -m venv .venv
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e . -e packs/data
-magister demo data --persona rubberstamp --out demo-run
-magister audit verify --db demo-run/audit.db
+pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+export MAGISTER_DEMO_DATA="$PWD/demo-data"
+python deploy/magister_demo.py config
+python deploy/magister_demo.py tokens
+magister serve --demo --demo-tokens demo-data/identities/tokens.json --config demo-data/config/server.yaml --db demo-data/magister.db
 ```
 
-What you just saw: a careless validator (`rubberstamp`) approved every gate without reading.
-The data still had a planted error, so a deterministic check (`reconcile`) found mismatches and
-the last step refused to publish. The run ends as `failed`, which is the expected outcome for
-this persona, so the command exits 0. `audit verify` then checks the hash chain of the run.
-Open `demo-run/report.html` in a browser for the full story.
+`config` writes a server config for four demo people (anna, architect; vera and hugo,
+validators; marco, manager), and `tokens` prints their sign-in tokens. The last command starts
+the Control Room on your machine only, in demo mode: a red *DEMO, not for real use* banner is
+always shown.
+
+Then:
+
+1. Open <http://127.0.0.1:8000/visual#/guide> and paste anna's token.
+2. Choose the scenario **Alone at the keyboard** (in Italian, *Da solo alla tastiera*).
+3. Start a run of a line from the Control Room's Runs page. At each gate, press
+   **Let vera decide (simulated)**: you cannot approve your own run, so a simulated second
+   person decides, and the audit chain records that she was simulated.
+4. Follow the coach. The other scenarios show a rejection and rework, separation of duties,
+   a careless validator stopped by a deterministic check, the Andon and a tampered audit trail.
+
+The full script for presenting it to others: [demo runbook](docs/demo.md)
+([Italiano](docs/demo.it.md)).
+
+### Or on the command line only (5 minutes)
+
+```powershell
+.venv\Scripts\magister demo data --persona rubberstamp --out demo-run
+.venv\Scripts\magister audit verify --db demo-run/audit.db
+```
+
+(On Linux and macOS: `magister demo data --persona rubberstamp --out demo-run`, then
+`magister audit verify --db demo-run/audit.db`.) A careless validator (`rubberstamp`) approves
+every gate without reading. The data has a planted error, so a deterministic check
+(`reconcile`) finds mismatches and the last step refuses to publish. The run ends as `failed`,
+the expected outcome for this persona, so the command exits 0. `audit verify` checks the run's
+hash chain. Open `demo-run/report.html` for the full story.
 
 Next steps:
 
 - Try the other validators: `magister demo data --persona careful`, `hasty`, `absent`, or
-  `--chaos` for a cost spike that stops the line. See [Getting started](docs/getting-started.md).
-- Run the [demo script](docs/demo.md) ([Italiano](docs/demo.it.md)) to present Magister to
-  others, including the web Control Room with real people at the gates. A guided, visual demo
-  inside the Control Room is coming in [PR #28](https://github.com/ViciusLio/Magister/pull/28).
+  `--chaos` for a cost spike that stops the line, and the other demos (`magister demo spec`,
+  `magister demo pm`). See [Getting started](docs/getting-started.md).
 - Use a real model with your own API key: [Real models](docs/models.md).
 
 ## How it works, in one picture
@@ -90,8 +119,8 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 | Daily sales consolidation (data) | `packs/data` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Change request to approved specification | `packs/spec` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Weekly project status and RAID log | `packs/pm` | on `main` | simulated model and people | opt-in with your key (`--live`) |
-| Change request to pull request (SDLC) | `packs/sdlc` | on `main`; Linux and macOS only | simulated model and people | refused today; a Linux opt-in is coming in [PR #19](https://github.com/ViciusLio/Magister/pull/19) |
-| Cost per accepted AI output (FinOps) | core: `magister costs` | on `main` | reads the audit trail | not applicable |
+| Change request to pull request (SDLC) | `packs/sdlc` | on `main`; Linux and macOS only | simulated model and people | Linux opt-in: checks run as a separate user with no network ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
+| Cost per delivered output (FinOps) | core: `magister costs` | on `main` | reads the audit trail | not applicable |
 | Governed spec-driven development | `packs/sdd` | coming in [PR #21](https://github.com/ViciusLio/Magister/pull/21) | | |
 | Hiring round, propose-only | `packs/hr` | coming in [PR #25](https://github.com/ViciusLio/Magister/pull/25) | | |
 | Request to quote to contract draft | commercial | planned, not started | | |
