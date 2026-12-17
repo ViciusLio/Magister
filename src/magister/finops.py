@@ -24,6 +24,7 @@ from .audit import (
     SEALING_TYPES,
     SIMULATED_PROVIDER,
     AuditRecord,
+    AuditStore,
     SqliteAuditStore,
     run_provenance,
     verify_records,
@@ -31,6 +32,10 @@ from .audit import (
 from .errors import AuditIntegrityError
 
 DIMENSIONS = ("run", "line", "station", "provider", "model")
+# Versions of the JSON outputs. Bump the number on any change that removes or renames a key
+# or changes a meaning; adding a key keeps it (docs/finops.md, "JSON output").
+REPORT_FORMAT = "magister.finops.report/1"
+RECOMMENDATIONS_FORMAT = "magister.finops.recommendations/1"
 FORMATS = ("table", "json", "csv")
 _EPS = 1e-6  # tolerance (USD) when the per-call sum is reconciled with the closing record
 
@@ -580,51 +585,73 @@ def _started_after(run: RunStats, since: datetime) -> bool:
 
 
 def load_report(
-    dbs: Iterable[str | Path],
+    sources: Iterable[AuditStore | str | Path],
     *,
     run: str | None = None,
     line: str | None = None,
     since: datetime | None = None,
     key: bytes | None = None,
 ) -> Report:
-    """Read every run of the given SQLite audit databases (read-only use) into a Report.
+    """Read every run of the given audit stores into a Report. Reads only.
 
-    Filters by line and date apply to verified runs only: a run whose chain is broken is
-    always reported, because its line and start time cannot be trusted either."""
+    A source is any `AuditStore` (the caller keeps it open and closes it) or the path of a
+    SQLite audit database, which is opened and closed here. Filters by line and date apply to
+    verified runs only: a run whose chain is broken is always reported, because its line and
+    start time cannot be trusted either."""
     runs: list[RunStats] = []
-    for db in dbs:
-        path = Path(db)
-        if not path.is_file():
-            raise FileNotFoundError(f"no audit database at {path}")
-        store = SqliteAuditStore(path)
-        try:
-            ids = store.run_ids()
-            for run_id in ids:
-                if run is not None and run_id != run:
-                    continue
-                try:
-                    records = store.records(run_id)
-                except Exception as exc:
-                    runs.append(
-                        RunStats(
-                            run_id=run_id,
-                            source=str(path),
-                            trusted=False,
-                            integrity_error=f"unreadable audit record ({type(exc).__name__})",
-                        )
-                    )
-                    continue
-                stats = analyse_run(records, source=str(path), key=key)
-                if stats is None:
-                    continue
-                if stats.trusted and line is not None and stats.line != line:
-                    continue
-                if stats.trusted and since is not None and not _started_after(stats, since):
-                    continue
-                runs.append(stats)
-        finally:
-            store.close()
+    for n, source in enumerate(sources):
+        if isinstance(source, str | Path):
+            store = _open_sqlite(source)
+            try:
+                runs.extend(_read_store(store, str(source), run, line, since, key))
+            finally:
+                store.close()
+        else:
+            label = str(getattr(source, "source", "") or f"{type(source).__name__}#{n}")
+            runs.extend(_read_store(source, label, run, line, since, key))
     return Report(runs)
+
+
+def _open_sqlite(path: str | Path) -> SqliteAuditStore:
+    """Open an existing SQLite audit database; never create one by mistake."""
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"no audit database at {path}")
+    return SqliteAuditStore(path)
+
+
+def _read_store(
+    store: AuditStore,
+    label: str,
+    run: str | None,
+    line: str | None,
+    since: datetime | None,
+    key: bytes | None,
+) -> list[RunStats]:
+    runs: list[RunStats] = []
+    for run_id in store.run_ids():
+        if run is not None and run_id != run:
+            continue
+        try:
+            records = store.records(run_id)
+        except Exception as exc:
+            runs.append(
+                RunStats(
+                    run_id=run_id,
+                    source=label,
+                    trusted=False,
+                    integrity_error=f"unreadable audit record ({type(exc).__name__})",
+                )
+            )
+            continue
+        stats = analyse_run(records, source=label, key=key)
+        if stats is None:
+            continue
+        if stats.trusted and line is not None and stats.line != line:
+            continue
+        if stats.trusted and since is not None and not _started_after(stats, since):
+            continue
+        runs.append(stats)
+    return runs
 
 
 # ----------------------------------------------------------------- recommendations
@@ -930,6 +957,7 @@ def render_table(report: Report, dimension: str) -> str:
 
 def render_json(report: Report, dimension: str) -> str:
     payload = {
+        "format": REPORT_FORMAT,
         "dimension": dimension,
         "verified_runs": len(report.trusted),
         "trustworthy": not report.untrusted and not report.unreconciled,
@@ -969,6 +997,7 @@ def render_recommendations(
         return (
             json.dumps(
                 {
+                    "format": RECOMMENDATIONS_FORMAT,
                     "verified_runs": len(report.trusted),
                     "trustworthy": not report.untrusted and not report.unreconciled,
                     "untrusted_runs": [r.run_id for r in report.untrusted],

@@ -452,3 +452,26 @@ def test_odd_contents_in_a_consistent_chain(monkeypatch: pytest.MonkeyPatch) -> 
     bad = analyse_run(records)
     assert bad is not None and not bad.trusted
     assert bad.integrity_error == "unexpected record contents (TypeError)"
+
+
+def test_json_outputs_are_versioned(demo_db: Path) -> None:
+    report = load_report([demo_db])
+    assert json.loads(render(report, "run", "json"))["format"] == "magister.finops.report/1"
+    recs = json.loads(render_recommendations(report, recommend(report), "json"))
+    assert recs["format"] == "magister.finops.recommendations/1"
+
+
+def test_load_report_accepts_store_objects(tmp_path: Path) -> None:
+    from magister.audit import MemoryAuditStore
+
+    memory = MemoryAuditStore()
+    for rec in _recorded()[CAREFUL]:
+        memory.append(rec)
+    sqlite_store = SqliteAuditStore(_db(tmp_path, {HASTY: _recorded()[HASTY]}))
+    try:
+        report = load_report([memory, sqlite_store])
+        assert {r.run_id for r in report.trusted} == {CAREFUL, HASTY}
+        assert {r.source for r in report.trusted} == {"MemoryAuditStore#0", "SqliteAuditStore#1"}
+        assert sqlite_store.run_ids() == [HASTY]  # the caller's store is left open
+    finally:
+        sqlite_store.close()

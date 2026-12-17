@@ -77,6 +77,42 @@ Dimensioni: `run`, `line`, `station` (`linea/stazione`), `provider`, `model`
 provider e modello mostrano solo spesa, uso, `rework_usd` e `no_output_usd`. La catena di
 controllo del motore (Andon globale, avvii rifiutati) non ha spesa e viene saltata.
 
+## Output JSON e API Python
+
+Entrambi gli output JSON iniziano con la chiave `format`: `magister.finops.report/1` per
+`costs report`, `magister.finops.recommendations/1` per `costs recommend`. Il numero cambia
+quando una chiave viene tolta o rinominata o cambia un significato; nuove chiavi si possono
+aggiungere a parità di numero. Leggere `format` prima di tutto e rifiutare un numero che non si
+conosce. Il CSV non ha versione: per l'automazione usare il JSON.
+
+Da Python, `magister.finops.load_report(sources, run=, line=, since=, key=)` accetta qualunque
+`AuditStore` (lo apre e lo chiude chi chiama) o il percorso di un database di audit SQLite
+(aperto e chiuso qui), quindi lo stesso report funziona su ogni store che implementa il
+protocollo. `recommend(report, Thresholds(...))` dà i consigli; `render(...)` e
+`render_recommendations(...)` danno gli output qui sopra.
+
+## Contratto sui record
+
+Il report dipende da questi record e campi di audit, così come li scrive il motore
+([Registro di audit](audit.md)); tutto il resto è ignorato. Valori mancanti o di tipo sbagliato
+contano come zero o vengono saltati, mai come denaro. Una modifica a uno di essi deve cambiare
+questo modulo e i suoi test.
+
+| Record | Campi letti |
+|---|---|
+| ogni record | `seq`, `ts`, `run_id`, `type`, `actor`, `data`, `simulated`, `prev_hash`, `hash`, `mac` (verifica e provenienza) |
+| `run.started` | `line`, `budget_usd`, `control`, `model_simulated`, `people_simulated` |
+| `station.started` | `station`, `attempt`, `consumed` |
+| `llm.call` | `station`, `provider`, `model`, `cost_usd`, `tokens_in`, `tokens_out`, `latency_ms`, `cost_basis`, `cost_known` |
+| `llm.call_failed` | `station`, `provider`, `charged_usd` |
+| `station.failed` | `station`, `charged_usd` |
+| `artifact.proposed`, `artifact.released` | `artifact`, `ai_generated`; la stazione che lo produce da `actor` (`agent:<id>` o `tool:<id>`) |
+| `artifact.edited` | `artifact`, `replaces` |
+| `gate.decided` | `decision`, `artifacts`, `resulting` |
+| `andon.pulled` | `reason` |
+| `andon.released` | `budget_usd` |
+| `run.completed`, `run.ended` | `status`, `cost_usd` |
+
 ## Raccomandazioni
 
 `magister costs recommend` applica queste regole alle run verificate. Ogni voce indica la regola,

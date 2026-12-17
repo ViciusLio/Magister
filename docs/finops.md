@@ -76,6 +76,42 @@ Gate decisions belong to stations, not to models, so provider and model rows sho
 `rework_usd` and `no_output_usd` only. The engine's control chain (global Andon, refused starts)
 has no spend and is skipped.
 
+## JSON output and Python API
+
+Both JSON outputs start with a `format` key: `magister.finops.report/1` for `costs report`,
+`magister.finops.recommendations/1` for `costs recommend`. The number changes when a key is
+removed or renamed or a meaning changes; new keys can be added within the same number. Read
+`format` before anything else and refuse a number you do not know. CSV has no version: use JSON
+for automation.
+
+From Python, `magister.finops.load_report(sources, run=, line=, since=, key=)` takes any
+`AuditStore` (the caller keeps it open and closes it) or the path of a SQLite audit database
+(opened and closed for you), so the same report works on any store that implements the
+protocol. `recommend(report, Thresholds(...))` gives the advice; `render(...)` and
+`render_recommendations(...)` give the outputs above.
+
+## Record contract
+
+The report depends on these audit records and fields, as the engine writes them
+([Audit trail](audit.md)); anything else is ignored. Missing or wrongly typed values count as
+zero or are skipped, never as money. A change to any of them must change this module and its
+tests.
+
+| Record | Fields read |
+|---|---|
+| every record | `seq`, `ts`, `run_id`, `type`, `actor`, `data`, `simulated`, `prev_hash`, `hash`, `mac` (verification and provenance) |
+| `run.started` | `line`, `budget_usd`, `control`, `model_simulated`, `people_simulated` |
+| `station.started` | `station`, `attempt`, `consumed` |
+| `llm.call` | `station`, `provider`, `model`, `cost_usd`, `tokens_in`, `tokens_out`, `latency_ms`, `cost_basis`, `cost_known` |
+| `llm.call_failed` | `station`, `provider`, `charged_usd` |
+| `station.failed` | `station`, `charged_usd` |
+| `artifact.proposed`, `artifact.released` | `artifact`, `ai_generated`; the producing station from `actor` (`agent:<id>` or `tool:<id>`) |
+| `artifact.edited` | `artifact`, `replaces` |
+| `gate.decided` | `decision`, `artifacts`, `resulting` |
+| `andon.pulled` | `reason` |
+| `andon.released` | `budget_usd` |
+| `run.completed`, `run.ended` | `status`, `cost_usd` |
+
 ## Recommendations
 
 `magister costs recommend` applies these rules to the verified runs. Each item names the rule,
