@@ -1,0 +1,51 @@
+# Use-case card and guide hints for the Control Room's guided demo (/visual).
+version: 1
+pack: pm
+lines: [pm_weekly_status, pm_weekly_status_live]
+docs: docs/use-cases.md
+en:
+  title: Weekly project status report
+  problem: >-
+    Every week a project manager turns the ticket tracker into a status report for the
+    stakeholders. It takes hours, and a wrong number or an invented ticket damages trust.
+  agents: >-
+    Tools compute the metrics from the ticket export. Agents draft the status and the risk log,
+    then a short summary for stakeholders. A deterministic check makes sure every number and
+    ticket quoted really exists in the export.
+  humans: >-
+    The project manager decides at two gates: the report and what will be sent. A rejection
+    note goes back to the agent, which writes a new draft.
+  simulated: >-
+    In pm_weekly_status the model is simulated and the people are real. The _live variant calls
+    a real model and is billed.
+  watch: >-
+    The first draft says green, quotes a wrong number and cites a ticket that does not exist.
+    Reject it with a note saying the statements are not grounded, or approve it and watch the
+    grounding check stop the line.
+  hints:
+    gate_report: "Compare the draft with the grounding preview. To see the rework, reject with a note containing the word: grounded."
+    grounding_check: A deterministic tool re-checks every number and ticket key against the export and stops the line if anything is invented.
+    gate_send: This is what stakeholders will receive. After this gate the line writes the report to the outbox.
+it:
+  title: Stato settimanale del progetto
+  problem: >-
+    Ogni settimana un project manager trasforma il tracker dei ticket in un report di stato per
+    gli stakeholder. Richiede ore, e un numero sbagliato o un ticket inventato fa perdere fiducia.
+  agents: >-
+    Gli strumenti calcolano le metriche dall'export dei ticket. Gli agenti scrivono lo stato e il
+    registro dei rischi, poi un riassunto breve per gli stakeholder. Un controllo deterministico
+    verifica che ogni numero e ticket citato esista davvero nell'export.
+  humans: >-
+    Il project manager decide in due gate: il report e ciò che verrà inviato. Una nota di rifiuto
+    torna all'agente, che scrive una nuova bozza.
+  simulated: >-
+    In pm_weekly_status il modello è simulato e le persone sono reali. La variante _live usa un
+    modello reale, a pagamento.
+  watch: >-
+    La prima bozza dice verde, cita un numero sbagliato e un ticket che non esiste. Rifiutala con
+    una nota che dice che le affermazioni non sono fondate, oppure approvala e guarda il
+    controllo di fondatezza fermare la linea.
+  hints:
+    gate_report: "Confronta la bozza con l'anteprima del controllo. Per vedere la rilavorazione rifiuta con una nota che contenga la parola inglese: grounded."
+    grounding_check: Uno strumento deterministico ricontrolla ogni numero e ticket rispetto all'export e ferma la linea se qualcosa è inventato.
+    gate_send: Questo è ciò che riceveranno gli stakeholder. Dopo questo gate la linea scrive il report nella cartella di uscita.

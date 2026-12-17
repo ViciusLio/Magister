@@ -185,6 +185,66 @@ body.presenter .is-current { box-shadow: 0 0 0 6px var(--focus); transform: scal
 body.presenter .narration-big li { font-size: 1.05rem; }
 body.presenter .narration-big li:last-child { background: var(--surface-2); border-left-width: 10px; font-weight: 600; }
 body.presenter .card { border-width: 2px; }
+/* ------------------------------------------------------------- guided demo */
+.demo-banner { margin: 0; padding: 8px 16px; background: var(--bad-bg); color: var(--bad); border-bottom: 3px solid var(--bad); text-align: center; }
+.lead { font-size: 1.1rem; max-width: 70ch; }
+.how { max-width: 80ch; padding-left: 1.3em; }
+.how li { margin: 4px 0; }
+.scenario-menu { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.scenario-pick { width: 100%; height: 100%; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; }
+.scenario-pick:hover { border-color: var(--accent); }
+.scenario-pick.is-chosen { border-color: var(--accent); background: var(--info-bg); }
+.scenario-box { display: grid; gap: 8px; margin-top: 8px; }
+.checklist { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.checklist li { display: flex; gap: 8px; align-items: baseline; }
+.checklist .check { display: inline-block; width: 1.4em; text-align: center; font-weight: 700; color: var(--muted); }
+.checklist li.is-done .check { color: var(--ok); }
+.checklist li.is-done { color: var(--ok); }
+.checklist li.manual { align-items: center; }
+.scenario-compact { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+.scenario h3 { margin: 0; font-size: 1rem; }
+.coach { border-left: 6px solid var(--accent); }
+.coach h2 { margin-top: 0; }
+.coach-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.coach-list li { display: grid; grid-template-columns: 1.6em 7.5em 1fr auto; gap: 6px; align-items: baseline; }
+.coach-icon { text-align: center; }
+.coach-kind { font-weight: 700; color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .03em; }
+.coach-now .coach-text { font-weight: 600; }
+.coach-next .coach-text { font-weight: 600; color: var(--info); }
+.coach-warn .coach-text { color: var(--bad); font-weight: 600; }
+.coach-pack .coach-text { font-style: italic; }
+@media (max-width: 640px) {
+  .coach-list li { grid-template-columns: 1.6em 1fr auto; }
+  .coach-kind { grid-column: 2 / 4; }
+  .coach-text { grid-column: 2 / 3; }
+}
+.coach-big .coach-list li { font-size: 1.15rem; }
+.concept { display: inline-block; position: relative; vertical-align: baseline; }
+.concept > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; min-width: 1.5em; height: 1.5em; padding: 0 .35em; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: .8rem; font-weight: 700; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.concept > summary::-webkit-details-marker { display: none; }
+.concept[open] > summary { background: var(--accent); color: var(--accent-text); }
+.concept-pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: min(320px, 80vw); padding: 10px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 18px rgb(0 0 0 / 18%); font-size: .9rem; font-weight: 400; text-transform: none; letter-spacing: 0; line-height: 1.4; text-align: left; }
+.coach-list .concept-pop, .tile .concept-pop { left: auto; right: 0; }
+.concepts-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.uc { display: grid; grid-template-columns: 1fr; gap: 2px; margin: 0; }
+.uc dt { font-weight: 700; margin-top: 8px; }
+.uc dd { margin: 0; }
+.uc-card > summary { cursor: pointer; }
+.uc-card > summary strong { margin-right: .35em; }
+.uc-card h3 { margin-top: 0; }
+.glossary dt { font-weight: 700; margin-top: 10px; }
+.glossary dd { margin: 2px 0 0; }
+.cmd { white-space: pre-wrap; word-break: break-all; background: var(--surface-2, var(--bg)); padding: 8px; border-radius: 6px; }
+.token-field { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.token-field input { width: 14ch; font-family: ui-monospace, monospace; }
+.small-btn { padding: 2px 8px; font-size: .85rem; }
+tr.is-me td { background: var(--info-bg); }
+body.presenter .coach { border-left-width: 14px; }
+body.presenter .concept-pop { width: min(520px, 80vw); }
+@media (forced-colors: active) {
+  .demo-banner { border-bottom-color: CanvasText; }
+  .scenario-pick.is-chosen { outline: 3px solid Highlight; }
+}
 @media (prefers-reduced-motion: reduce) {
   body.presenter .is-current { transform: none; }
 }

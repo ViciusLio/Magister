@@ -1,0 +1,41 @@
+# Use-case card for the Control Room's guided demo (/visual). This line is not hosted by the
+# Control Room (it runs code in a sandbox, Linux only): the card says how to run it.
+version: 1
+pack: sdlc
+lines: []
+demo: magister demo sdlc
+docs: docs/use-cases.md
+en:
+  title: Ticket to pull request
+  problem: >-
+    A small change request has to become a reviewed, tested code change, without letting an AI
+    push code nobody has read.
+  agents: >-
+    Agents write a short spec and a patch. The tests run in a sandbox, an AI reviewer comments,
+    and a tool prepares the change summary and opens the pull request.
+  humans: >-
+    People decide at three gates: the spec, the code and the release. Nothing leaves the
+    sandbox before the last gate.
+  simulated: >-
+    The demo runs on the command line on Linux (for example in the Codespace) with a simulated
+    model; the Control Room does not host this line.
+  watch: >-
+    Run it twice, as a careful reviewer and as a rubber stamp, and compare where the tests and
+    the gates stop the bad patch.
+it:
+  title: Dal ticket alla pull request
+  problem: >-
+    Una piccola richiesta di modifica deve diventare una modifica al codice revisionata e
+    testata, senza lasciare che un'IA pubblichi codice che nessuno ha letto.
+  agents: >-
+    Gli agenti scrivono una breve specifica e una patch. I test girano in una sandbox, un
+    revisore IA commenta e uno strumento prepara il riepilogo e apre la pull request.
+  humans: >-
+    Le persone decidono in tre gate: la specifica, il codice e il rilascio. Nulla esce dalla
+    sandbox prima dell'ultimo gate.
+  simulated: >-
+    La demo gira da riga di comando su Linux (per esempio nel Codespace) con un modello simulato;
+    il Control Room non ospita questa linea.
+  watch: >-
+    Eseguila due volte, come revisore attento e come timbro automatico, e confronta dove i test e
+    i gate fermano la patch sbagliata.

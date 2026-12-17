@@ -1,0 +1,50 @@
+# Use-case card and guide hints for the Control Room's guided demo (/visual).
+# Read by magister.server.guide; plain language for people who are not developers.
+version: 1
+pack: data
+lines: [retail_sales, retail_sales_live]
+docs: docs/use-cases.md
+en:
+  title: Daily sales consolidation
+  problem: >-
+    Three shops send their daily sales files, each with its own defects. Someone has to clean
+    and merge them into one table the finance team can trust, every day.
+  agents: >-
+    An agent profiles the data quality, then proposes cleaning rules. Tools apply the rules,
+    reconcile the totals with the source files and publish the clean table.
+  humans: >-
+    A validator decides at three gates: the quality report, the cleaning rules and the
+    publication. The person who started the run cannot approve it.
+  simulated: >-
+    In retail_sales the model is simulated (no key, no cost) and the people are real. The
+    _live variant calls a real model and is billed.
+  watch: >-
+    Rule R5 in the first proposal drops negative amounts, but those are refunds. Reject it with
+    a note saying the negative rows are refunds and watch the agent fix the rule.
+  hints:
+    gate_profile: Look at who produced the report and the two fingerprints (SHA-256) of the content you approve.
+    gate_rules: "Find rule R5. To see the rework, reject with a note containing: the negative rows are refunds."
+    gate_publish: The inspector's verdict is AI-generated and advisory. After this gate the line writes the published table.
+    reconcile: A deterministic check compares the clean data with the source files; it stops the line if they disagree, whatever people approved.
+it:
+  title: Consolidamento delle vendite giornaliere
+  problem: >-
+    Tre negozi mandano ogni giorno i loro file di vendita, ognuno con i suoi difetti. Qualcuno
+    deve pulirli e unirli in un'unica tabella di cui l'amministrazione si possa fidare.
+  agents: >-
+    Un agente analizza la qualità dei dati e propone regole di pulizia. Gli strumenti applicano
+    le regole, riconciliano i totali con i file di origine e pubblicano la tabella pulita.
+  humans: >-
+    Un validatore decide in tre gate: il report di qualità, le regole di pulizia e la
+    pubblicazione. Chi ha avviato l'esecuzione non può approvarla.
+  simulated: >-
+    In retail_sales il modello è simulato (nessuna chiave, nessun costo) e le persone sono
+    reali. La variante _live usa un modello reale, a pagamento.
+  watch: >-
+    Nella prima proposta la regola R5 scarta gli importi negativi, ma sono resi. Rifiutala con
+    una nota che dice che le righe negative sono resi e guarda l'agente correggere la regola.
+  hints:
+    gate_profile: Guarda chi ha prodotto il report e le due impronte (SHA-256) del contenuto che approvi.
+    gate_rules: "Trova la regola R5. Per vedere la rilavorazione rifiuta con una nota in inglese che contenga: the negative rows are refunds."
+    gate_publish: Il giudizio dell'ispettore è generato dall'IA ed è solo un parere. Dopo questo gate la linea scrive la tabella pubblicata.
+    reconcile: Un controllo deterministico confronta i dati puliti con i file di origine; se non tornano ferma la linea, qualunque cosa abbiano approvato le persone.

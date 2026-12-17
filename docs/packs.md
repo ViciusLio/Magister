@@ -51,6 +51,37 @@ retail_sales = "magister_data.hosted:retail_sales"   # appears in the Control Ro
    paid run. Set `LineSpec.simulated` to match; it is what the lines page shows. A demo with personas starts its runs with
    `people_simulated=True`, so its records say so ([ADR 0008](adr/0008-run-provenance-model-and-people.md)).
 
+## Use-case card for the guided demo
+
+A pack may ship `magister_usecase.yaml` in its top-level package (next to its line files). The
+Control Room's guided demo (`/visual#/guide`, [Control Room](control-room.md#guided-demo)) shows
+it as a card, in plain language for people who are not developers, and adds the hints to its
+coach when a run reaches that station. The file is optional, read without importing the pack,
+validated (EN and IT required, at most 600 characters per text, no control characters) and
+skipped with a log line if it is wrong.
+
+```yaml
+version: 1
+pack: data
+lines: [retail_sales, retail_sales_live]   # line keys it describes ([] for a CLI-only demo)
+demo: magister demo data                  # optional: how to run it on the command line
+docs: docs/use-cases.md                   # optional: a page of this repository
+en:
+  title: Daily sales consolidation
+  problem: ...      # the business problem, one or two sentences
+  agents: ...       # what the agents and tools do
+  humans: ...       # where people decide
+  simulated: ...    # what is simulated and what is real
+  watch: ...        # what to watch for in the demo
+  hints:            # optional, per station or gate id
+    gate_rules: Find rule R5 ...
+it:
+  title: ...        # the same fields in Italian
+```
+
+The data, spec, PM and SDLC packs ship one. Packs still on their branches (SDD, HR) add theirs
+when they merge.
+
 ## Gates that release a side effect
 
 A gate placed before a `write` or `external` station is, in practice, the approval of that side

@@ -88,7 +88,8 @@ CASES: list[tuple[AuditRecord, list[str], str]] = [
     (rec(26, "gate.decision_denied", "marco", coalesced="role does not allow", repeats_not_recorded=4), ["4 more identical refusal(s) by marco"], "warn"),
     (rec(27, "run.restored", "magister"), ["restored after a server restart"], "system"),
     (rec(28, "station.interrupted", station="draft"), ["`draft` was interrupted by a server restart"], "warn"),
-    (rec(29, "something.new", "bot"), ["something.new by bot"], "system"),
+    (rec(29, "demo.started", "magister", tokens_shown=True, personas=["anna"]), ["DEMO mode (not for real use)", "shows the demo people's tokens"], "warn"),
+    (rec(30, "something.new", "bot"), ["something.new by bot"], "system"),
 ]  # fmt: skip
 
 

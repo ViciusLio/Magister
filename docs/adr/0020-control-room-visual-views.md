@@ -4,6 +4,9 @@
   (it adds a read rule to the Control Room).
 - Date: 2026-12-17
 - Depends on: ADR 0006 (Control Room), ADR 0008 (provenance), ADR 0010 (live lines)
+- **For the Architect**: decision 11 (demo mode) shows demo tokens in a page. It is opt-in,
+  loopback-only and recorded, and adds no way to act without a token, but it is a new way for a
+  token to be displayed, so it needs an explicit yes.
 
 ## Context
 The Control Room is a working console: queues, forms, timelines of raw records. To show how
@@ -49,6 +52,45 @@ the engine records; nothing new needs to be stored.
    per run through a small adapter (`visual.CostInsights`); without it those columns are hidden
    and the page says why.
 
+### Addendum: the guided demo (same date)
+A first try on `main` showed that people who are not developers could not follow a demo from
+the views alone ("you can't understand anything; the demo must be guided"). So:
+
+8. **Use-case cards from packs.** A pack may ship `magister_usecase.yaml` (docs/packs.md):
+   the business problem, what the agents do, where people decide, what is simulated, what to
+   watch for, and optional hints per station, in EN and IT. It is read without importing the
+   pack, validated and capped; new packs bring their own text, the core stays domain-agnostic.
+   `GET /api/v1/visual/usecases`.
+9. **A coach, read only** (`magister.server.guide`). `GET /api/v1/visual/runs/{id}/coach`
+   says, for the run and the person looking, what is happening now and what to do next, from
+   the station and gate kinds, the run's status, the audit records and the configured roles:
+   who may decide the pending gate (the rules of `Engine.decide`: role, separation of duties,
+   no self-approval of an edit), retries left, what the gate releases, Andon and budget stops,
+   refusals already recorded. It never calls an action; if its text and the engine ever
+   disagree, the engine wins and the refusal is recorded. Agent and system tokens get no
+   people's names and no free text (decision 5).
+10. **Scenarios with self-ticking checklists.** `GET /api/v1/visual/scenarios?run=` ticks the
+    steps of *happy path*, *reject and rework*, *separation of duties* and *Andon and budget
+    stop* from one run's audit records. *Tampered audit detected* is offline: a script
+    (`deploy/magister_tamper_demo.py`) changes one record in a **new copy** of a demo database
+    and `magister audit verify` fails; the server never touches its own database for it, so
+    those steps are ticked by hand.
+11. **Demo mode** (`magister serve --demo [--demo-tokens FILE]`).
+    - It adds a "DEMO, not for real use" banner on both pages and a panel listing the people
+      in the config, their roles and their permissions.
+    - It adds **no way to act as someone else**: every action still needs that person's own
+      token, checked as always. The panel says how to sign in as another person in a private
+      window.
+    - With `--demo-tokens FILE` (the JSON `deploy/magister_demo.py` writes), the panel also
+      shows each person's token. Only tokens whose SHA-256 is the digest the config holds for
+      that person are shown, never an agent's or a system's. They are shown only to a person
+      with a role, from a loopback client, with `Cache-Control: no-store`.
+    - The server refuses `--demo` with a non-loopback bind, `--allow-remote` or a non-loopback
+      public origin, and appends `demo.started` (whether tokens are shown, and whose) to the
+      engine's control chain at start. The tokens never go into the record.
+    - `GET /api/v1/visual/demo` (no sign-in) returns only whether demo mode is on, for the
+      banner.
+
 ## Consequences
 - A demo can be run from one screen (presenter mode: large type, high contrast, the current
   step in focus) and handed out afterwards as a self-contained HTML report with no scripts and
@@ -58,9 +100,21 @@ the engine records; nothing new needs to be stored.
 - Reading every chain for the overview and costs is linear in the audit database; fine for a
   team-sized server, to be revisited with persistence (ADR 0013) and pagination if needed.
 
+- The guide is presentation only: no engine, gate or audit code changed for it. One new
+  record type (`demo.started`) goes to the control chain; the narration and the audit viewer
+  name it.
+- With `--demo-tokens`, anyone at the presenter's machine who can sign in sees every demo
+  person's token. That is the point of a demo, and the reason it is loopback-only and refused
+  for real deployments.
+
 ## Alternatives considered
 - Adding the views to `app.js`: one file for everything, but conflicts with every other change
   to the console and mixes actions with a page meant to be projected.
 - Server-Sent Events: see 6.
 - Rendering narration in the browser: two copies of the templates (page and report); the
   server keeps one, tested per record type.
+- A "switch persona" button that acts as another person from one session: refused. It would
+  make one token act as another identity and break the guarantees of separation of duties and
+  of the audit trail (who decided).
+- Showing tokens without `--demo-tokens` (reading the demo data folder by convention): refused;
+  the presenter must name the file, and the server checks every token against the config.

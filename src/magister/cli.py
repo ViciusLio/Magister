@@ -41,6 +41,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="allow a non-loopback bind, only behind a TLS-terminating reverse proxy",
     )
     serve.add_argument(
+        "--demo",
+        action="store_true",
+        help="demo mode, loopback only: a 'DEMO, not for real use' banner and a panel listing "
+        "the demo people (recorded in the audit trail; see docs/demo.md)",
+    )
+    serve.add_argument(
+        "--demo-tokens",
+        metavar="FILE",
+        help="with --demo: also show each person's token from this JSON file, only those "
+        "matching the config's digests (deploy/magister_demo.py writes it)",
+    )
+    serve.add_argument(
         "--hash-token",
         action="store_true",
         help="print the SHA-256 digest of a token read from standard input "
@@ -173,6 +185,15 @@ def _hash_token() -> int:
     return 0
 
 
+def _demo_mode(args: argparse.Namespace, config: Any) -> Any:
+    """Demo mode settings, after its loopback-only checks (server/demo.py)."""
+    from .server.demo import DemoMode, check_demo, load_demo_tokens
+
+    check_demo(args.host, allow_remote=args.allow_remote, config=config)
+    tokens = load_demo_tokens(Path(args.demo_tokens), config) if args.demo_tokens else {}
+    return DemoMode(port=args.port, tokens=tokens)
+
+
 def _serve(args: argparse.Namespace) -> int:
     if args.hash_token:
         return _hash_token()
@@ -180,6 +201,9 @@ def _serve(args: argparse.Namespace) -> int:
 
     if not args.config:
         print("error: --config FILE is required (see docs/control-room.md)", file=sys.stderr)
+        return 2
+    if args.demo_tokens and not args.demo:
+        print("error: --demo-tokens needs --demo", file=sys.stderr)
         return 2
     try:
         config = load_config(args.config)
@@ -195,10 +219,17 @@ def _serve(args: argparse.Namespace) -> int:
         return 2
     db = Path(args.db) if args.db else (config.db or Path("magister.db"))
     try:
+        demo = _demo_mode(args, config) if args.demo else None
         app = app_from_config(config, db=db, remote=args.allow_remote)
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if demo is not None:
+        from .server.demo import enable_demo
+
+        enable_demo(app, demo)
+        print("DEMO MODE, not for real use: the page lists the demo people", end="")
+        print(" and their tokens." if demo.tokens_shown else ".")
     print(f"Magister Control Room on http://{args.host}:{args.port}  (audit database {db})")
     print("Run state is held in memory: stopping the server loses live runs (not their audit).")
     uvicorn.run(

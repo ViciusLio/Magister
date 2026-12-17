@@ -77,6 +77,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "line_tampered": "The line definition changed during the run: the run stops.",
         "run_start_denied": "Refused: {actor} may not start {line}{reason}.",
         "run_restored": "The run was restored after a server restart.",
+        "demo_started": "The server started in DEMO mode (not for real use){tokens}.",
+        "demo_tokens": "; the demo page shows the demo people's tokens",
         "station_interrupted": "`{station}` was interrupted by a server restart.",
         "coalesced": "{n} more identical refusal(s) by {actor} were counted together.",
         "repeats": " ({n} more identical refusal(s) counted)",
@@ -135,6 +137,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "line_tampered": "La definizione della linea è cambiata durante la run: la run si ferma.",
         "run_start_denied": "Rifiutato: {actor} non può avviare {line}{reason}.",
         "run_restored": "La run è stata ripristinata dopo un riavvio del server.",
+        "demo_started": "Il server è partito in modalità DEMO (non per uso reale){tokens}.",
+        "demo_tokens": "; la pagina della demo mostra i token delle persone della demo",
         "station_interrupted": "`{station}` è stata interrotta da un riavvio del server.",
         "coalesced": "Altri {n} rifiuti identici di {actor} sono stati contati insieme.",
         "repeats": " (altri {n} rifiuti identici contati)",
@@ -391,6 +395,9 @@ def narrate(
         tone = "warn"
     elif kind == "run.restored":
         text, tone = tpl["run_restored"], "system"
+    elif kind == "demo.started":
+        shown = tpl["demo_tokens"] if data.get("tokens_shown") is True else ""
+        text, tone = tpl["demo_started"].format(tokens=shown), "warn"
     elif kind == "station.interrupted":
         text, tone = tpl["station_interrupted"].format(station=_s(station)), "warn"
     else:

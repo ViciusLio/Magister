@@ -217,13 +217,14 @@ action to the engine, which decides.
 
 ## Visual views (`/visual`, read only)
 
-A second page, linked from the tabs as **Showcase ↗**, shows what the engine recorded as
+A second page, linked from the tabs as **Guided demo ↗**, shows what the engine recorded as
 pictures and plain sentences ([ADR 0020](adr/0020-control-room-visual-views.md), Proposed). It
 uses the same sign-in (the session cookie is shared; a token works too), the same language and
 theme settings, and never changes a run: decisions and the Andon stay on the main page.
 
 | View | What it shows |
 |---|---|
+| Guide | the guided demo, the page that opens first: scenarios to choose from, use-case cards, the demo people (in demo mode) and a glossary. See [Guided demo](#guided-demo) |
 | Overview | lines available; runs by status; gates waiting for a human, with how long (runs stopped by the Andon are not counted: they cannot be decided until it is released); the Andon (line-wide or per run); model spend today against the budgets of runs started today; for the newest 20 runs, the audit verification recomputed with the key and the head hash; simulated or real model per run (ADR 0008), always in words |
 | Live story | the line as a diagram (stations in order, kind, side effect, gates with their reject rule), each station's state written out (done, running, waiting for a human, approved, rejected, failed, stopped, not reached), model calls, tokens and cost per station; a "Now" box with the current step; the narration of every audit record in plain language; the history of each gate (round 1 rejected by vera with her note, round 2 approved by hugo); refreshed every 2 seconds |
 | Presenter mode | the story for a projector: large type, high contrast, the current step outlined, the last six events. Button in the header, or the **P** key; **Esc** leaves |
@@ -269,6 +270,55 @@ For a demo with the simulated data line: start a run and reject `gate_rules` wit
 says the negative rows are refunds (the careful reviewer), start a second run and approve every
 gate (the hasty one), then open **Compare**: the second run is stopped by the deterministic
 `reconcile`/`catalogue` check even though a person approved every gate.
+
+### Guided demo
+
+For people who are not developers. Three parts, all read only
+([ADR 0020](adr/0020-control-room-visual-views.md), decisions 8-11):
+
+- **Use-case cards.** One per installed pack, from the pack's `magister_usecase.yaml`
+  ([Packs](packs.md#use-case-card-for-the-guided-demo)): the business problem, what the agents do,
+  where people decide, what is simulated and what to watch for. The story shows the card of the
+  run's line.
+- **The coach** (in **Live story**, next to the diagram). What is happening now and what to do
+  next, for the person looking, from the station and gate kinds, the audit records and the
+  configured roles. For example:
+
+  > ▶ Gate `gate_clarify` is waiting for a person to decide on the work of `clarify`.
+  > ➜ You started this run, so you cannot approve it (separation of duties). Open the Control
+  > Room as hugo (validator) or vera (validator) to decide.
+  > 💡 Reject with a note to see the agent redo the work (2 of 2 retries left).
+  > 📘 Edit the questions to answer them (Q1: start with 'The last 36 months'...). *(the pack's hint)*
+  > ℹ Model simulated: no key, no cost. The people deciding are real.
+
+  Every concept (gate, agent, tool, inspector, side effect, separation of duties, Andon, budget,
+  audit chain, simulated or real, rework, roles) has a **?** that opens a short explanation and
+  a link to its doc. The coach says what the engine *would* accept; the engine still decides.
+- **Scenarios.** *Happy path*, *Reject and rework*, *Separation of duties*, *Andon and budget
+  stop*: each checklist ticks itself from the audit records of the run you follow (the newest
+  by default). *Tampered audit detected* runs on the command line on a copy of a demo database
+  (`deploy/magister_tamper_demo.py`, then `magister audit verify`), so it is ticked by hand.
+
+**Demo mode** (`magister serve --demo [--demo-tokens FILE]`, loopback only):
+
+| | Without `--demo` | `--demo` | `--demo --demo-tokens FILE` |
+|---|---|---|---|
+| Banner "DEMO, not for real use" on both pages | no | yes | yes |
+| Demo people panel (names, roles, permissions) | no | yes | yes |
+| Tokens in the panel | no | no | only tokens whose digest is in the config, people only |
+| `demo.started` in the engine's control chain | no | yes | yes (says tokens are shown, never the tokens) |
+
+The server refuses `--demo` with a non-loopback bind, `--allow-remote` or a public origin. The
+panel answers only a signed-in person whose browser is on the same machine
+(`GET /api/v1/visual/demo/personas`, `Cache-Control: no-store`). It adds **no way to act as
+someone else**: open `http://localhost:PORT` in a private window and paste that person's token.
+
+```bash
+curl -s -H "$H" "$B/visual/usecases?lang=it"
+curl -s -H "$H" "$B/visual/runs/RUN_ID/coach?lang=en"
+curl -s -H "$H" "$B/visual/scenarios?run=RUN_ID"
+curl -s $B/visual/demo                                  # {"demo": true|false}, no sign-in
+```
 
 ### How a decision is bound to what you saw
 

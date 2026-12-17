@@ -25,13 +25,15 @@ from datetime import datetime, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, FastAPI, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from ..audit import AuditRecord
 from ..errors import MagisterError
 from ..line import LineDef
-from ..principals import Principal, PrincipalKind
+from ..principals import Permission, Principal, PrincipalKind
 from .app import STATIC, ApiError, Auth, RunId, _state
+from .demo import demo_mode, loopback_client
+from .guide import CoachInput, UseCase, coach, discover_use_cases, scenario_progress, use_case_for
 from .models import RunSummary
 from .report import render_report
 from .room import ControlRoom, NotFound, well_formed
@@ -40,16 +42,22 @@ from .visual_models import (
     AuditEntry,
     AuditView,
     BurnPoint,
+    Coach,
     CompareView,
     CostItem,
     CostsView,
+    DemoPersonas,
+    DemoStatus,
     Divergence,
     GateWaiting,
     Overview,
+    Persona,
     RunCost,
     RunStory,
     RunVerification,
+    Scenarios,
     StatusCount,
+    UseCases,
 )
 
 log = logging.getLogger("magister.server")
@@ -398,6 +406,118 @@ def compare_view(room: ControlRoom, a: str, b: str, *, lang: str, detail: bool) 
     )
 
 
+# ------------------------------------------------------------------ guided demo
+def _directory(room: ControlRoom) -> dict[str, Principal]:
+    return dict(getattr(room.engine, "_directory", None) or {})
+
+
+def use_cases_view(room: ControlRoom, cases: Sequence[UseCase], lang: str) -> UseCases:
+    hosted = sorted(room.lines)
+    described = {k for c in cases for k in c.lines}
+    return UseCases(
+        cards=[c.card(lang, hosted) for c in cases],
+        lines_without_card=[k for k in hosted if k not in described],
+    )
+
+
+def coach_for(
+    room: ControlRoom,
+    run_id: str,
+    viewer: Principal,
+    cases: Sequence[UseCase],
+    *,
+    lang: str,
+    now: datetime | None = None,
+) -> Coach:
+    """The coach for one run and one viewer, from the same story the page shows."""
+    story = story_for(room, run_id, lang=lang, detail=may_read_payloads(viewer))
+    records = [] if story.run.status == "unreadable" else _records(room, run_id)
+    line = _line_for(room, run_id, records)
+    editors: set[str] = set()
+    if story.current is not None:
+        under_review = {
+            a
+            for g in story.gates
+            if g.gate == story.current and g.rounds
+            for a in g.rounds[-1].artifacts
+        }
+        editors = {
+            r.actor
+            for r in records
+            if r.type == "artifact.edited" and r.data.get("artifact") in under_review
+        }
+    since = _parse_ts(story.waiting_since)
+    now = now or datetime.now(timezone.utc)
+    return coach(
+        CoachInput(
+            story=story,
+            sod=line.separation_of_duties if line is not None else True,
+            directory=_directory(room),
+            viewer=viewer,
+            editors=frozenset(editors),
+            global_andon=room.global_andon() is not None,
+            andon_tried=any(r.type == "andon.pulled" for r in records),
+            use_case=use_case_for(cases, story.run.line),
+            age_seconds=(now - since).total_seconds() if since else None,
+        ),
+        lang,
+    )
+
+
+def scenarios_view(room: ControlRoom, run_id: str | None, *, lang: str) -> Scenarios:
+    """The scenario checklists for one run (default: the newest run), ticked from its chain."""
+    if run_id is None:
+        runs = [s for s in room.summaries() if not room.is_control(s.id)]
+        runs.sort(key=lambda s: s.started_at or "", reverse=True)
+        run_id = runs[0].id if runs else None
+    records: list[AuditRecord] = []
+    status = None
+    verified = False
+    if run_id is not None:
+        if room.is_control(run_id):
+            raise NotFound(f"'{run_id}' is the engine's control chain, not a run")
+        records = _records(room, run_id)
+        status = _summary(room, run_id, records).status
+        if status == "unreadable":
+            records = []
+        elif status == "completed":
+            verified = room.verify(run_id).ok
+    return Scenarios(
+        run_id=run_id,
+        items=scenario_progress(
+            records,
+            status=status,
+            verified=verified,
+            directory=_directory(room),
+            lang=lang,
+            run_id=run_id,
+        ),
+    )
+
+
+def personas_view(
+    room: ControlRoom, tokens: dict[str, str] | None, port: int | None
+) -> DemoPersonas:
+    people = [
+        p
+        for p in sorted(_directory(room).values(), key=lambda p: p.id)
+        if p.kind is PrincipalKind.HUMAN and p.role is not None
+    ]
+    return DemoPersonas(
+        personas=[
+            Persona(
+                id=p.id,
+                role=p.role.value if p.role else "",
+                can=[perm.value for perm in Permission if p.has(perm)],
+                token=(tokens or {}).get(p.id),
+            )
+            for p in people
+        ],
+        tokens_shown=bool(tokens),
+        port=port,
+    )
+
+
 # --------------------------------------------------------------------- router
 def visual_router() -> APIRouter:
     api = APIRouter(prefix="/api/v1/visual", tags=["visual"])
@@ -478,11 +598,58 @@ def visual_router() -> APIRouter:
             },
         )
 
+    @api.get("/usecases")
+    def get_use_cases(ctx: Auth, request: Request, lang: Lang = "en") -> UseCases:
+        """What each installed pack's line is for, in plain language (pack metadata)."""
+        cases = getattr(request.app.state, "magister_use_cases", [])
+        return use_cases_view(_state(request).room, cases, lang)
+
+    @api.get("/runs/{run_id}/coach")
+    def get_coach(run_id: RunId, ctx: Auth, request: Request, lang: Lang = "en") -> Coach:
+        """What is happening in the run now, what to do next, and tips, for this viewer."""
+        cases = getattr(request.app.state, "magister_use_cases", [])
+        return coach_for(_state(request).room, run_id, ctx.principal, cases, lang=lang)
+
+    @api.get("/scenarios")
+    def get_scenarios(
+        ctx: Auth,
+        request: Request,
+        run: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$")] = None,
+        lang: Lang = "en",
+    ) -> Scenarios:
+        """The guided scenarios and their checklists, ticked from the run's audit chain."""
+        return scenarios_view(_state(request).room, run, lang=lang)
+
+    @api.get("/demo")
+    def get_demo(request: Request) -> DemoStatus:
+        """Whether the server runs in demo mode, for the banner (no sign-in needed)."""
+        return DemoStatus(demo=demo_mode(request) is not None)
+
+    @api.get("/demo/personas", response_model=DemoPersonas)
+    def get_personas(ctx: Auth, request: Request) -> JSONResponse:
+        """Demo mode only, loopback only, people only: the demo people, their roles and, with
+        --demo-tokens, their tokens (to paste in a private window). Never cached."""
+        mode = demo_mode(request)
+        if mode is None:
+            raise ApiError(404, "not_found", "the server is not in demo mode")
+        if not loopback_client(request):
+            raise ApiError(403, "forbidden", "demo people are shown only on this machine")
+        if not may_read_payloads(ctx.principal):
+            raise ApiError(403, "forbidden", "only people see the demo people")
+        view = personas_view(_state(request).room, dict(mode.tokens), mode.port)
+        return JSONResponse(
+            view.model_dump(), headers={"Cache-Control": "no-store", "Pragma": "no-cache"}
+        )
+
     return api
 
 
 def mount_visual(app: FastAPI) -> None:
     """Add the visual API and its page to the Control Room app."""
+    cases, problems = discover_use_cases()
+    for problem in problems:
+        log.warning("%s", problem)
+    app.state.magister_use_cases = cases
     app.include_router(visual_router())
 
     @app.get("/visual", include_in_schema=False)

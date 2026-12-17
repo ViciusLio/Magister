@@ -199,3 +199,79 @@ class CompareView(BaseModel):
     b: RunStory
     same_line: bool
     divergence: Divergence
+
+
+# ------------------------------------------------------------------ guided demo
+class UseCaseCard(BaseModel):
+    """A pack's use case in plain language (`magister_usecase.yaml`, docs/packs.md)."""
+
+    pack: str
+    lines: list[str]  # line keys the card describes
+    hosted: list[str]  # those this Control Room hosts
+    demo: str | None  # a command-line demo, for lines the Control Room does not host
+    docs_url: str
+    title: str
+    problem: str
+    agents: str
+    humans: str
+    simulated: str
+    watch: str
+
+
+class UseCases(BaseModel):
+    cards: list[UseCaseCard]
+    lines_without_card: list[str]
+
+
+class CoachItem(BaseModel):
+    kind: str  # now, next, tip, why, warn, pack
+    text: str
+    concept: str | None  # a concept the page explains (gate, sod, andon, ...)
+
+
+class Coach(BaseModel):
+    run_id: str
+    status: str
+    line: str
+    current: str | None
+    version: str
+    items: list[CoachItem]
+
+
+class ScenarioStep(BaseModel):
+    id: str
+    text: str
+    done: bool
+    auto: bool  # ticked from the audit chain; False: the presenter ticks it
+    hint: str | None
+
+
+class Scenario(BaseModel):
+    id: str
+    title: str
+    about: str
+    steps: list[ScenarioStep]
+    done: bool
+    run_id: str | None
+
+
+class Scenarios(BaseModel):
+    run_id: str | None
+    items: list[Scenario]
+
+
+class DemoStatus(BaseModel):
+    demo: bool  # the server was started with --demo (loopback only)
+
+
+class Persona(BaseModel):
+    id: str
+    role: str
+    can: list[str]  # permission names
+    token: str | None  # only with --demo-tokens, to people on loopback
+
+
+class DemoPersonas(BaseModel):
+    personas: list[Persona]
+    tokens_shown: bool
+    port: int | None

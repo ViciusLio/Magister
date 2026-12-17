@@ -27,6 +27,8 @@
     presenter: false,
     audit: { run: "", types: "", offset: 0 },
     runs: null,
+    useCases: null,
+    demo: false,
   };
 
   // ------------------------------------------------------------------ storage
@@ -80,8 +82,8 @@
   const ATTRS = new Set(["id", "href", "type", "for", "name", "role", "title", "lang", "min", "max", "low", "high", "optimum",
     "tabindex", "aria-label", "aria-live", "aria-current", "aria-describedby", "aria-labelledby", "aria-pressed",
     "aria-hidden", "colspan", "scope", "datetime", "download"]);
-  // Links: internal routes, the Control Room page and the report download only.
-  const SAFE_HREF = /^(#\/|\/#\/|\/$|\/api\/v1\/visual\/runs\/[A-Za-z0-9_.%\-]+\/report\?lang=(en|it)$)/;
+  // Links: internal routes, the Control Room page, the report download and the project's docs.
+  const SAFE_HREF = /^(#\/|\/#\/|\/$|\/api\/v1\/visual\/runs\/[A-Za-z0-9_.%\-]+\/report\?lang=(en|it)$|https:\/\/github\.com\/ViciusLio\/Magister\/blob\/main\/docs\/[A-Za-z0-9_.\/-]+(#[a-z0-9-]+)?$)/;
 
   /** Build an element. Strings always become text nodes; unknown attributes are refused. */
   function h(tag, props, ...children) {
@@ -279,7 +281,7 @@
         state.me = me;
         state.csrf = me.csrf_token;
         renderChrome();
-        if (!location.hash || location.hash === "#/") location.hash = "#/overview";
+        if (!location.hash || location.hash === "#/") location.hash = "#/guide";
         else render();
       } catch (err) {
         input.value = "";
@@ -293,20 +295,20 @@
 
   // ------------------------------------------------------------------- router
   function parseHash() {
-    const raw = (location.hash || "#/overview").replace(/^#\/?/, "");
+    const raw = (location.hash || "#/guide").replace(/^#\/?/, "");
     try {
       return raw.split("/").filter(Boolean).map(decodeURIComponent);
     } catch (_) {
-      return ["overview"];
+      return ["guide"];
     }
   }
-  const VIEWS = { overview: renderOverview, story: renderStory, audit: renderAudit, costs: renderCosts, compare: renderCompare };
+  const VIEWS = { guide: renderGuide, overview: renderOverview, story: renderStory, audit: renderAudit, costs: renderCosts, compare: renderCompare };
 
   async function render(opts) {
     if (!state.me) return;
     const quiet = !!(opts && opts.quiet);
     const [view, ...args] = parseHash();
-    const name = VIEWS[view] ? view : "overview";
+    const name = VIEWS[view] ? view : "guide";
     const key = name + ":" + args.join("/");
     const seq = ++state.seq;
     for (const a of document.querySelectorAll("#tabs a[data-view]")) {
@@ -409,12 +411,12 @@
     state.lastVersion = version;
     const andonOn = !!o.global_andon;
     const kpis = h("div", { class: "tiles" },
-      tile(t("k_waiting"), String(o.gates_waiting.length), o.gates_waiting.length ? h("span", { class: "small" }, tf("oldest", { age: age(o.gates_waiting[0].age_seconds) })) : h("span", { class: "small muted" }, t("nobody_waiting")), { hero: true }),
+      tile([t("k_waiting"), " ", concept("gate")], String(o.gates_waiting.length), o.gates_waiting.length ? h("span", { class: "small" }, tf("oldest", { age: age(o.gates_waiting[0].age_seconds) })) : h("span", { class: "small muted" }, t("nobody_waiting")), { hero: true }),
       tile(t("k_lines"), String(o.lines.length), h("span", { class: "small muted" }, o.line_titles.join(" · "))),
       tile(t("k_runs"), String(o.runs_total), h("span", { class: "small muted" }, tf("runs_today", { n: o.runs_today }))),
-      tile(t("k_andon"), andonOn ? "⛔ " + t("andon_global_on") : o.runs_stopped.length ? "⛔ " + tf("andon_runs", { n: o.runs_stopped.length }) : "✔ " + t("andon_clear"),
+      tile([t("k_andon"), " ", concept("andon")], andonOn ? "⛔ " + t("andon_global_on") : o.runs_stopped.length ? "⛔ " + tf("andon_runs", { n: o.runs_stopped.length }) : "✔ " + t("andon_clear"),
         andonOn ? h("span", { class: "small" }, o.global_andon.reason, " · ", o.global_andon.automatic ? t("automatic") : t("by") + " " + o.global_andon.by) : null),
-      tile(t("k_spend_today"), money(o.spend_today_usd), spendMeter(o.spend_today_usd, o.budget_today_usd)));
+      tile([t("k_spend_today"), " ", concept("budget")], money(o.spend_today_usd), spendMeter(o.spend_today_usd, o.budget_today_usd)));
     const statusRows = o.by_status.map((c) => ({ label: statusText(c.status), icon: STATUS_ICON[c.status], value: c.count, display: String(c.count) }));
     const byStatus = card(t("runs_by_status"), statusRows.length ? barList(statusRows, { label: t("runs_by_status") }) : h("p", { class: "muted" }, t("no_runs")));
     const now = Date.now();
@@ -429,7 +431,7 @@
             h("td", { class: "stack" }, link(["story", g.run_id], t("watch")), h("a", { href: "/#/gates/" + enc(g.run_id) }, t("review_in_room"))))))))
         : h("p", { class: "muted" }, t("nobody_waiting")));
     const live = o.model_runs_live;
-    const provenance = card(t("provenance_title"),
+    const provenance = card([t("provenance_title"), " ", concept("provenance")],
       h("p", null, h("span", { class: "chips" }, chip("◇ " + tf("n_model_sim", { n: o.model_runs_simulated }), "sim"), chip("◆ " + tf("n_model_live", { n: live }), live ? "warn" : ""),
         o.provenance_undeclared ? chip("⚠ " + tf("n_undeclared", { n: o.provenance_undeclared }), "warn") : null)),
       h("p", { class: "muted small" }, t("provenance_text")));
@@ -441,7 +443,7 @@
         ? [h("span", { class: v.verify.ok ? "ok-text" : "error" }, v.verify.ok ? "✔ " + t("verify_ok") : "✖ " + t("verify_fail")), h("br"),
           h("span", { class: "mono small", title: v.verify.head || "" }, short(v.verify.head)), " · ", link(["audit", v.run_id], t("open_audit"))]
         : h("span", { class: "muted small" }, t("not_verified_here")))));
-    const verification = card(t("verification_title"),
+    const verification = card([t("verification_title"), " ", concept("audit")],
       h("p", { class: "muted small" }, tf("verified_newest", { n: o.verified_newest })),
       o.verification.length
         ? h("div", { class: "table-wrap" }, h("table", null,
@@ -545,12 +547,21 @@
   async function renderStory(args, quiet) {
     const runId = args[0];
     if (!runId) return pickRunView("story", "story_title");
-    const story = await api("GET", "/visual/runs/" + enc(runId) + "/story?lang=" + state.lang);
-    if (quiet && story.version === state.lastVersion) return null; // nothing new: keep the page still
+    const chosen = chosenScenario();
+    const [story, coachData, scen, cases] = await Promise.all([
+      api("GET", "/visual/runs/" + enc(runId) + "/story?lang=" + state.lang),
+      api("GET", "/visual/runs/" + enc(runId) + "/coach?lang=" + state.lang),
+      chosen ? scenariosFor(runId) : null,
+      useCases().catch(() => null),
+    ]);
+    const scenario = scen ? scen.items.find((x) => x.id === chosen) || null : null;
+    const version = [story.version, coachData.version, scenario ? JSON.stringify(scenario.steps.map((x) => x.done)) : ""].join("|");
+    if (quiet && version === state.lastVersion) return null; // nothing new: keep the page still
     const fresh = story.narration.slice(state.lastNarration);
     if (state.lastVersion && fresh.length) announce(fresh[fresh.length - 1].text);
-    state.lastVersion = story.version;
+    state.lastVersion = version;
     state.lastNarration = story.narration.length;
+    const lineCase = cases ? cases.cards.find((c) => c.lines.includes(story.run.line)) : null;
     const run = story.run;
     const header = h("section", { class: "card" },
       h("div", { class: "row spread" }, h("h1", { class: "mono break" }, run.id), statusChip(run.status)),
@@ -564,7 +575,8 @@
     const diagram = card(t("the_line"),
       story.stations_from === "audit" ? h("p", { class: "note small" }, t("from_audit")) : null,
       lineDiagram(story),
-      h("p", { class: "legend small muted" }, t("legend")));
+      h("p", { class: "legend small muted" }, t("legend")),
+      h("p", { class: "concepts-row small" }, t("explain"), " ", ["gate", "agent", "tool", "inspector", "side_effect", "rework"].map((k) => concept(k, t("c_" + k)))));
     const presenterItems = story.narration.slice(-6);
     const narration = card(t("narration_title"),
       story.payloads_visible ? null : h("p", { class: "note small" }, t("payloads_withheld")),
@@ -574,6 +586,8 @@
       state.presenter ? null : h("p", null, link(["story"], "← " + t("all_runs"))),
       state.presenter ? h("h1", { class: "presenter-title" }, run.line_title, h("span", { class: "mono muted" }, " · " + run.id)) : header,
       currentFocus(story),
+      coachPanel(coachData, scenario, state.presenter),
+      !state.presenter && lineCase ? useCaseCard(lineCase, { collapsed: true }) : null,
       diagram,
       h("div", { class: state.presenter ? "grid-2 presenter-grid" : "" }, narration, gates));
   }
@@ -779,6 +793,172 @@
       card(t("cost_per_station"), compareBars(c.a, c.b)));
   }
 
+  // ------------------------------------------------------------- guided demo
+  // Concepts the page explains in plain words; each links to its doc.
+  const DOCS = "https://github.com/ViciusLio/Magister/blob/main/docs/";
+  const CONCEPT_DOCS = {
+    gate: "concepts.md#gate", agent: "concepts.md#station", tool: "concepts.md#station", inspector: "concepts.md#station",
+    side_effect: "guarantees.md#enforced-today", sod: "guarantees.md#enforced-today", andon: "concepts.md#andon", budget: "models.md",
+    audit: "audit.md#how-it-is-built", provenance: "audit.md#provenance-simulated-model-and-people", rework: "concepts.md#gate",
+    roles: "concepts.md#the-three-human-roles", personas: "demo.md",
+  };
+  const CONCEPTS = Object.keys(CONCEPT_DOCS);
+  let conceptSeq = 0;
+  /** A "?" that opens a short plain-language explanation and a link to the doc. */
+  function concept(key, label) {
+    if (!CONCEPT_DOCS[key]) return null;
+    const id = "concept-" + ++conceptSeq;
+    return h("details", { class: "concept" },
+      h("summary", { "aria-label": t("what_is") + " " + t("c_" + key) + "?", title: t("c_" + key) }, label || "?"),
+      h("span", { class: "concept-pop", id, role: "note" },
+        h("strong", null, t("c_" + key)), ": ", t("c_" + key + "_t"), " ",
+        h("a", { href: DOCS + CONCEPT_DOCS[key] }, t("read_more"))));
+  }
+  /** Text with `code` spans, inserted as text. */
+  function codeText(text) {
+    return String(text).split("`").map((part, i) => (i % 2 ? h("code", null, part) : part));
+  }
+  const COACH_ICON = { now: "▶", next: "➜", tip: "💡", why: "ℹ", warn: "⚠", pack: "📘" };
+  function coachPanel(c, scenario, big) {
+    return h("section", { class: "card coach" + (big ? " coach-big" : ""), "aria-labelledby": "coach-title" },
+      h("h2", { id: "coach-title" }, "🧭 " + t("coach_title")),
+      h("ul", { class: "coach-list" }, c.items.filter((i) => !big || i.kind === "now" || i.kind === "next" || i.kind === "warn").map((i) => h("li", { class: "coach-" + i.kind },
+        h("span", { class: "coach-icon", "aria-hidden": "true" }, COACH_ICON[i.kind] || "•"),
+        h("span", { class: "coach-kind" }, t("ck_" + i.kind)),
+        h("span", { class: "coach-text" }, codeText(i.text)),
+        i.concept ? concept(i.concept) : null))),
+      scenario ? scenarioChecklist(scenario, { compact: true }) : null);
+  }
+  function scenarioChecklist(sc, opts) {
+    const done = sc.steps.filter((x) => x.done).length;
+    return h("div", { class: "scenario" + (opts && opts.compact ? " scenario-compact" : "") },
+      h("h3", null, tf("scenario_named", { title: sc.title }), " ", h("span", { class: "muted small" }, tf("steps_done", { n: done, total: sc.steps.length }))),
+      h("ol", { class: "checklist" }, sc.steps.map((st) => {
+        if (st.auto) {
+          return h("li", { class: st.done ? "is-done" : "" },
+            h("span", { class: "check", "aria-hidden": "true" }, st.done ? "✔" : "○"),
+            h("span", { class: "sr-only" }, st.done ? t("step_is_done") : t("step_is_open")), " ", codeText(st.text));
+        }
+        const key = "magister.check." + sc.id + "." + st.id;
+        const box = h("input", { type: "checkbox", id: "chk-" + st.id, checked: load(key) === "1", on: { change: () => save(key, box.checked ? "1" : "0") } });
+        return h("li", { class: "manual" }, box, " ", h("label", { for: "chk-" + st.id }, codeText(st.text)), st.hint ? h("span", { class: "muted small" }, " · " + st.hint) : null);
+      })),
+      sc.done ? h("p", { class: "ok-text" }, "✔ " + t("scenario_done")) : null);
+  }
+  async function useCases() {
+    if (!state.useCases || state.useCases.lang !== state.lang) {
+      state.useCases = { lang: state.lang, data: await api("GET", "/visual/usecases?lang=" + state.lang) };
+    }
+    return state.useCases.data;
+  }
+  function useCaseCard(c, opts) {
+    const rows = [["uc_problem", c.problem], ["uc_agents", c.agents], ["uc_humans", c.humans], ["uc_simulated", c.simulated], ["uc_watch", c.watch]];
+    const body = [
+      h("dl", { class: "uc" }, rows.map(([k, v]) => [h("dt", null, t(k), k === "uc_simulated" ? concept("provenance") : k === "uc_humans" ? concept("gate") : null), h("dd", null, codeText(v))])),
+      h("p", { class: "small" },
+        c.hosted.length ? [t("uc_hosted"), " ", c.hosted.map((k, i) => [i ? ", " : "", h("code", null, k)]), " · ", h("a", { href: "/" }, t("uc_start"))]
+          : c.demo ? [t("uc_cli"), " ", h("code", null, c.demo)] : t("uc_not_here"),
+        " · ", h("a", { href: c.docs_url }, t("read_more"))),
+    ];
+    if (opts && opts.collapsed) {
+      return h("details", { class: "card uc-card" }, h("summary", null, h("strong", null, "📘 " + t("uc_for_line") + ": "), c.title), body);
+    }
+    return h("section", { class: "card uc-card" }, h("h3", null, "📘 " + c.title), body);
+  }
+  async function scenariosFor(runId) {
+    return api("GET", "/visual/scenarios?lang=" + state.lang + (runId ? "&run=" + enc(runId) : ""));
+  }
+  function chosenScenario() {
+    const id = load("magister.scenario");
+    return id && /^[a-z]+$/.test(id) ? id : "";
+  }
+
+  async function renderGuide(args, quiet) {
+    const runId = args[0] || "";
+    const [cases, scen, runs] = await Promise.all([useCases(), scenariosFor(runId), runList()]);
+    const demo = state.demo ? await api("GET", "/visual/demo/personas").catch(() => null) : null;
+    const chosen = chosenScenario();
+    const version = JSON.stringify([scen, chosen, !!demo, demo && demo.personas.length, state.lang, runs.length]);
+    if (quiet && version === state.lastVersion) return null;
+    state.lastVersion = version;
+    const runForList = scen.run_id;
+    const menu = h("ul", { class: "scenario-menu" }, scen.items.map((sc) => h("li", null,
+      h("button", { type: "button", class: "scenario-pick" + (sc.id === chosen ? " is-chosen" : ""), "aria-pressed": sc.id === chosen ? "true" : "false",
+        on: { click: () => { save("magister.scenario", sc.id === chosen ? "" : sc.id); state.lastVersion = ""; render(); } } },
+      h("strong", null, (sc.done ? "✔ " : "") + sc.title), h("span", { class: "small" }, sc.about)))));
+    const current = scen.items.find((x) => x.id === chosen);
+    const picker = runs.length ? runPicker("guide-run", runs, runForList || "", (id) => { location.hash = id ? route("guide", id) : "#/guide"; }, "scenario_run") : null;
+    const step1 = card("1 · " + t("guide_step1"),
+      h("p", { class: "muted" }, t("guide_step1_text")),
+      menu,
+      current ? h("div", { class: "scenario-box" },
+        picker,
+        runForList ? h("p", { class: "small" }, t("checklist_for"), " ", link(["story", runForList], h("span", { class: "mono" }, runForList)), " · ", link(["story", runForList], t("watch_live"))) : h("p", { class: "muted small" }, t("scenario_no_run")),
+        scenarioChecklist(current)) : h("p", { class: "muted small" }, t("scenario_choose")));
+    const step2 = h("section", { class: "guide-cases" }, h("h2", null, "2 · " + t("guide_step2")),
+      h("p", { class: "muted" }, t("guide_step2_text")),
+      cases.cards.length ? h("div", { class: "grid-2" }, cases.cards.map((c) => useCaseCard(c))) : h("p", { class: "muted" }, t("uc_none")),
+      cases.lines_without_card.length ? h("p", { class: "muted small" }, t("uc_without"), " ", cases.lines_without_card.join(", ")) : null);
+    const step3 = card("3 · " + t("guide_step3"), personasBlock(demo));
+    const step4 = card("4 · " + t("guide_step4"),
+      h("dl", { class: "glossary" }, CONCEPTS.map((k) => [h("dt", null, t("c_" + k)), h("dd", null, t("c_" + k + "_t"), " ", h("a", { href: DOCS + CONCEPT_DOCS[k] }, t("read_more")))])));
+    return h("div", { class: "view-guide" },
+      h("h1", null, "🧭 " + t("guide_title")),
+      h("p", { class: "lead" }, t("guide_intro")),
+      h("ol", { class: "how small" }, ["how_1", "how_2", "how_3", "how_4"].map((k) => h("li", null, t(k)))),
+      step1, step2, step3, step4);
+  }
+  const PERMS = ["decide_gate", "pull_andon", "release_andon", "start_live_run", "edit_line"];
+  function personasBlock(demo) {
+    if (!state.demo) return [h("p", { class: "muted" }, t("personas_off")), h("pre", { class: "cmd" }, "magister serve --demo --config demo-data\\config\\server.yaml --db demo-data\\magister.db")];
+    if (!demo) return h("p", { class: "muted" }, t("personas_hidden"));
+    const origin = "http://localhost:" + (demo.port || location.port || "8000");
+    return [
+      h("p", null, tf("personas_intro", { url: origin })),
+      h("p", { class: "muted small" }, t("personas_origins")),
+      demo.tokens_shown ? h("p", { class: "warn-text small" }, "⚠ " + t("personas_tokens_note")) : h("p", { class: "muted small" }, t("personas_no_tokens"), " ", h("code", null, "python deploy\\magister_demo.py tokens")),
+      h("div", { class: "table-wrap" }, h("table", null,
+        h("thead", null, h("tr", null, h("th", { scope: "col" }, t("person")), h("th", { scope: "col" }, t("role_col")), h("th", { scope: "col" }, t("p_can")), demo.tokens_shown ? h("th", { scope: "col" }, t("token")) : null)),
+        h("tbody", null, demo.personas.map((p) => h("tr", { class: state.me && state.me.principal.id === p.id ? "is-me" : "" },
+          h("td", null, h("strong", null, p.id), state.me && state.me.principal.id === p.id ? h("span", { class: "muted small" }, " (" + t("you") + ")") : null),
+          h("td", null, t("role_" + p.role), " ", concept("roles")),
+          h("td", { class: "small" }, PERMS.filter((x) => p.can.includes(x)).map((x) => t("perm_" + x)).join(" · ") || "–"),
+          demo.tokens_shown ? h("td", null, p.token ? tokenField(p) : "–") : null))))),
+    ];
+  }
+  function tokenField(p) {
+    const input = h("input", { type: "password", id: "tok-" + p.id, value: p.token, "aria-label": tf("token_of", { who: p.id }) });
+    input.readOnly = true;
+    const show = h("button", { type: "button", class: "ghost small-btn", "aria-pressed": "false", on: { click: () => {
+      const on = input.type === "password";
+      input.type = on ? "text" : "password";
+      show.setAttribute("aria-pressed", on ? "true" : "false");
+    } } }, t("show"));
+    const copy = h("button", { type: "button", class: "ghost small-btn", on: { click: async () => {
+      try {
+        await navigator.clipboard.writeText(p.token);
+        announce(tf("copied", { who: p.id }));
+        copy.textContent = "✔ " + t("copy");
+      } catch (_) {
+        input.type = "text";
+        input.select();
+      }
+    } } }, t("copy"));
+    return h("span", { class: "token-field" }, input, show, copy);
+  }
+  async function loadDemoStatus() {
+    try {
+      const res = await fetch("/api/v1/visual/demo", { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store", redirect: "error" });
+      const data = res.ok ? await res.json() : null;
+      state.demo = !!(data && data.demo === true);
+    } catch (_) {
+      state.demo = false;
+    }
+    const banner = $("demo-banner");
+    banner.hidden = !state.demo;
+    banner.replaceChildren(h("strong", null, "⚠ " + t("demo_banner")), " ", t("demo_banner_text"));
+  }
+
   // --------------------------------------------------------------------- boot
   function applyTheme(theme) {
     if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
@@ -810,6 +990,7 @@
       save("magister.lang", state.lang);
       applyStatic();
       renderChrome();
+      loadDemoStatus();
       state.lastVersion = "";
       if (state.me) render();
       else renderLogin("");
@@ -827,6 +1008,7 @@
       else if (ev.key === "Escape" && state.presenter) setPresenter(false);
     });
     window.addEventListener("hashchange", () => render());
+    await loadDemoStatus();
     try {
       const me = await api("GET", "/session");
       state.me = me;
