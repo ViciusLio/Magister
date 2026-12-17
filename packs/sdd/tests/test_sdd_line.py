@@ -23,10 +23,10 @@ from magister import (
 from magister.audit import sha256_hex
 from magister.errors import LineDefinitionError
 from magister.llm import LLMResponse
+from magister_sdlc.api import shown_context
 
 from conftest import POSIX, runner
 from magister_sdd import demo
-from magister_sdd._sdlc import shown_context
 from magister_sdd.demo import REQUEST, STARTER, VALIDATOR, line, prepare_repo, run_demo, script
 from magister_sdd.handlers import Workspace, make_handlers
 
@@ -523,17 +523,21 @@ def test_release_and_pr_carry_a_versioned_format_id(tmp_path: Path) -> None:
     assert pr["format"] == "magister.sdd.pr/1"
 
 
-def test_sdlc_is_imported_only_through_the_shim() -> None:
-    src = Path(demo.__file__).parent
-    offenders = [
-        p.name
-        for p in src.glob("*.py")
-        if p.name != "_sdlc.py"
-        and any(
-            line.startswith(("from magister_sdlc", "import magister_sdlc"))
-            for line in p.read_text(encoding="utf-8").splitlines()
-        )
-    ]
+def test_sdlc_is_imported_only_from_its_public_api() -> None:
+    """Every import from the SDLC pack, in this pack's code and tests, goes through
+    `magister_sdlc.api` (ADR 0015, Architect decision 2): its other modules are internal."""
+    root = Path(demo.__file__).parents[2]
+    offenders = []
+    for p in [*root.glob("src/magister_sdd/*.py"), *root.glob("tests/*.py")]:
+        for text in p.read_text(encoding="utf-8").splitlines():
+            words = text.split()
+            if (
+                len(words) >= 2
+                and words[0] in ("from", "import")
+                and words[1].startswith("magister_sdlc")
+                and words[1] != "magister_sdlc.api"
+            ):
+                offenders.append(f"{p.name}: {text.strip()}")
     assert offenders == []
 
 

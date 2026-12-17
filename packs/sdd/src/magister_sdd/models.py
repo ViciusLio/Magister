@@ -2,8 +2,8 @@
 
 Model answers are untrusted data: they are parsed and validated here before they become
 artifacts, and re-validated by every step that acts on them (a person may edit them at a gate).
-Path rules and the patch format are the SDLC pack's (`magister_sdlc.paths`,
-`magister_sdlc.handlers.Patch`), imported so both packs refuse the same things.
+Path rules and the patch format are the SDLC pack's (`magister_sdlc.api`), imported so both
+packs refuse the same things.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal
 
+from magister_sdlc.api import check_relpath, check_unique
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -21,7 +22,6 @@ from pydantic import (
     model_validator,
 )
 
-from ._sdlc import check_relpath, check_unique
 from .ears import Pattern, classify
 
 MAX_REQUIREMENTS = 12

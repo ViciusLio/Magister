@@ -15,9 +15,8 @@ file; `checks` refuses a copy that differs, `publish` refuses a repository that 
 hash; `gate_release` approves that; `publish` rebuilds it, refuses any difference, and refuses
 to publish while the matrix has a blocker, whatever the gates said.
 
-Pieces reused from the SDLC pack by import: path rules (`magister_sdlc.paths`), the patch
-format and PR text sanitiser (`magister_sdlc.handlers`) and the out-of-process check runner
-(`magister_sdlc.checks.run_check`). The runner is not an isolation boundary (ADR 0011), so the
+Pieces reused from the SDLC pack's public API (`magister_sdlc.api`): path rules, the patch
+format and PR text sanitiser, and the out-of-process check runner (`run_check`). The runner is not an isolation boundary (ADR 0011), so the
 `implement` station refuses every live model. There is no flag to say otherwise (Architect
 decision, ADR 0015): a live model will be accepted only next to an audited, passing proof of
 the SDLC pack's check isolation boundary (ADR 0014), once this pack runs its checks behind it.
@@ -46,9 +45,7 @@ from magister.structured import (
     extract_json_object,
     parse_json_model,
 )
-from pydantic import BaseModel, ValidationError
-
-from ._sdlc import (
+from magister_sdlc.api import (
     MAX_FILE_BYTES,
     CheckSpec,
     CopyLimits,
@@ -63,6 +60,8 @@ from ._sdlc import (
     sanitise,
     sha256_bytes,
 )
+from pydantic import BaseModel, ValidationError
+
 from .checkfile import MAX_CHECK_FILE_BYTES, parse_traced_check
 from .models import (
     KEY_PATTERN,

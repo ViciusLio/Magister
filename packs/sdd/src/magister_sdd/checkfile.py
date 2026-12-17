@@ -3,7 +3,7 @@
 The format is the SDLC pack's `CHECK = {...}` literal (ADR 0011) with one more field per case,
 `verifies`: the acceptance-criterion ids (`REQ-1.AC-2`) the case is evidence for. The file is
 read with `ast.literal_eval` and never executed. Running it reuses the SDLC pack's runner
-(`magister_sdlc.checks.run_check`): the code under test runs in a separate process that gets
+(`magister_sdlc.api.run_check`): the code under test runs in a separate process that gets
 only the inputs, and the engine compares the results. The `verifies` lists never leave this
 process.
 """
@@ -13,9 +13,9 @@ from __future__ import annotations
 import ast
 from typing import Annotated, Literal
 
+from magister_sdlc.api import Case, CheckSpec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ._sdlc import Case, CheckSpec
 from .models import AC_ID
 
 MAX_CHECK_FILE_BYTES = 50_000

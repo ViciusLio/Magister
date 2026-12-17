@@ -21,8 +21,8 @@ record. The same review named three gaps in Magister's SDLC line (ADR 0011):
 
 ## Decision
 Add `packs/sdd` (`magister-sdd`, 0.1.0b1), depending on `magister-sdlc` and reusing by import
-its path rules (`magister_sdlc.paths`), patch format and PR text sanitiser
-(`magister_sdlc.handlers`) and out-of-process check runner (`magister_sdlc.checks.run_check`).
+its path rules, patch format, PR text sanitiser and out-of-process check runner (`run_check`),
+all from the SDLC pack's public API, `magister_sdlc.api`.
 No file of `packs/sdlc` and no core file changes. One line, `sdd_feature` v1:
 
 ```
@@ -102,7 +102,7 @@ Taken after the second-model review (Sonnet) of PR #21:
    refused for the code. A test asserts that the workspace has no such field.
 2. **Order of merge.** PR #21 merges after PR #19. When #19 is in, the pack imports the SDLC
    pack only from its public API, `magister_sdlc.api`, and the internal import shim
-   (`magister_sdd/_sdlc.py`, every name of which `magister_sdlc.api` exports) is deleted.
+   (`magister_sdd/_sdlc.py`) is deleted. Done after PR #19 was merged.
 3. **This ADR is accepted** with the decisions above.
 
 ## Proposed core change (not implemented): reviewer-chosen rework target
@@ -136,19 +136,16 @@ above apply.
 ## Consequences
 - A fifth pack. The demo runs offline with the simulated model; its tests that need the real
   runner are POSIX-only and run in `.github/workflows/sdd-pack.yml` on Linux.
-- The pack depends on names in `magister_sdlc` (`paths`, `checks.CheckSpec`/`Case`/`run_check`,
-  `handlers.Patch`/`patch_sha256`/`sanitise`/`MAX_FILE_BYTES`, `demo.shown_context`), imported
-  only in `magister_sdd/_sdlc.py` (a test enforces it). These are internal SDLC modules today;
-  when the SDLC pack publishes its public API (PR #19) the shim switches to it. A rename there
-  breaks this pack's tests, which is the intended early warning. Both dependencies are pinned
-  `>=0.1.0b1,<0.2`.
+- The pack depends on names of `magister_sdlc.api` (path rules, `CheckSpec`/`Case`/`run_check`,
+  `Patch`/`patch_sha256`/`sanitise`/`MAX_FILE_BYTES`, `shown_context`) and on no other SDLC
+  module (a test enforces it, in code and tests). A rename there breaks this pack's tests, which
+  is the intended early warning. Both dependencies are pinned `>=0.1.0b1,<0.2`.
 - The JSON this pack writes into approved artifacts carries a versioned format id
   (`magister.sdd.traceability/1`, `self-report/1`, `release/1`, `pr/1`). The id is part of the
   hashed content, so a later change of shape gets a new id instead of silently changing what an
   approved hash means.
-- Next steps: switch to `magister_sdlc.api` and delete the shim when PR #19 is merged; run
-  `checks` behind the ADR 0014 boundary and record its proof in the run, then allow `--live`
-  with a low budget; reviewer-chosen rework target (above).
+- Next steps: run `checks` behind the ADR 0014 boundary and record its proof in the run, then
+  allow `--live` with a low budget; reviewer-chosen rework target (above).
 
 ## Alternatives considered
 - Extend the SDLC line instead of a new pack: rejected for now, the SDLC line is owned by

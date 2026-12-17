@@ -47,8 +47,8 @@ from magister import (
     load_line,
 )
 from magister.line import LineDef
+from magister_sdlc.api import shown_context
 
-from ._sdlc import shown_context
 from .handlers import CheckRunner, Workspace, make_handlers
 
 STARTER = Principal.human("marco", Role.MANAGER)
