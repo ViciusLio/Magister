@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magister-pm"
+dynamic = ["version"]
+description = "Magister PM pack: the 'Weekly project status' reference line, grounded in a Jira-like export, with an offline demo."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Magister contributors" }]
+keywords = ["ai-agents", "human-in-the-loop", "project-management", "magister"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+dependencies = [
+  "magister>=0.0.1,<0.2",
+  "pydantic>=2.6",
+  "pyyaml>=6",
+]
+
+[project.entry-points."magister.demos"]
+pm = "magister_pm.demo:main"
+
+[project.entry-points."magister.lines"]
+pm_weekly_status = "magister_pm.hosted:pm_weekly_status"
+# ADR 0010: a live variant; the Control Room hosts it only when live_lines names it.
+pm_weekly_status_live = "magister_pm.hosted:pm_weekly_status_live"
+
+[project.urls]
+Homepage = "https://github.com/ViciusLio/Magister"
+
+[tool.hatch.version]
+path = "src/magister_pm/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magister_pm"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+ignore = ["UP042"]  # (str, Enum) keeps Python 3.10 support
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+"src/magister_pm/render.py" = ["E501"]  # the HTML template has long CSS and meta lines
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
