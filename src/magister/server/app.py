@@ -21,7 +21,6 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..audit import AuditStore, SqliteAuditStore
@@ -71,6 +70,8 @@ from .models import (
     VerifyOut,
     VerifyPage,
 )
+from .nocache import NO_CACHE, RevalidatedStaticFiles
+from .readers import andon_state_for, detail_for, summary_for
 from .room import (
     Busy,
     ConfirmationRequired,
@@ -353,7 +354,7 @@ def _api_router() -> APIRouter:
     # ------------------------------------------------------------------- runs
     @api.get("/runs", tags=["runs"])
     def runs(ctx: Auth, request: Request) -> list[RunSummary]:
-        return _state(request).room.summaries()
+        return [summary_for(ctx.principal, s) for s in _state(request).room.summaries()]
 
     @api.post("/runs", tags=["runs"], status_code=201)
     def start_run(body: StartRunIn, ctx: Auth, request: Request) -> RunSummary:
@@ -382,7 +383,8 @@ def _api_router() -> APIRouter:
         """One page of the timeline, oldest first; `types` filters by record type prefixes,
         comma-separated (`gate.,andon.`)."""
         prefixes = tuple(t for t in types.split(",") if t)
-        return _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+        detail = _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+        return detail_for(ctx.principal, detail)
 
     # ------------------------------------------------------------------ gates
     @api.get("/gates", tags=["gates"])
@@ -435,7 +437,7 @@ def _api_router() -> APIRouter:
 
     @api.get("/andon", tags=["andon"])
     def andon(ctx: Auth, request: Request) -> AndonStateOut:
-        return andon_state(_state(request).room)
+        return andon_state_for(ctx.principal, andon_state(_state(request).room))
 
     @api.post("/andon", tags=["andon"])
     def pull_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:
@@ -552,6 +554,9 @@ def create_app(
     )
     _install_error_handlers(app)
     app.include_router(_api_router())
+    from .visual import mount_visual  # read-only visual views (docs/control-room.md)
+
+    mount_visual(app)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> HealthOut:
@@ -565,9 +570,11 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+        return FileResponse(
+            STATIC / "index.html", media_type="text/html; charset=utf-8", headers=NO_CACHE
+        )
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=STATIC), name="static")
     app.add_middleware(TelemetryMiddleware)
     app.add_middleware(
         SecurityMiddleware,

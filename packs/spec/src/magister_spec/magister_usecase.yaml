@@ -1,0 +1,53 @@
+# Use-case card and guide hints for the Control Room's guided demo (/visual).
+version: 1
+pack: spec
+lines: [change_request_spec, change_request_spec_live]
+docs: docs/use-cases.md
+en:
+  title: Change request to approved specification
+  problem: >-
+    A change request arrives vague and incomplete. Before anyone builds it, the team needs a
+    clear specification with numbered requirements and testable acceptance criteria.
+  agents: >-
+    Agents list the open questions, write the requirements and the acceptance criteria. A
+    deterministic tool checks that every requirement has a criterion before anything is
+    published. No model-written code is ever run.
+  humans: >-
+    People decide at four gates. At the first one the product owner answers the questions by
+    editing them, and a second person approves the edit: nobody approves their own work.
+  simulated: >-
+    In change_request_spec the model is simulated and the people are real. The _live variant
+    calls a real model and is billed.
+  watch: >-
+    The first acceptance criteria leave requirement R4 untested. Reject them with a note that
+    names R4 and the agent adds the missing criterion; approve blindly and publish refuses.
+  hints:
+    gate_clarify: "Edit the questions to answer them (Q1: start with 'The last 36 months'; Q3: start with 'Yes'). An edit does not approve: a second person must."
+    gate_requirements: Read the numbered requirements R1, R2 and so on. Each one will need an acceptance criterion.
+    gate_criteria: Check that every requirement has a criterion. R4 has none in the first draft; reject with a note naming R4.
+    gate_spec: This report comes from a deterministic check, not from the AI. Rejecting here ends the run.
+    publish: Publish re-runs the checks and refuses any difference from what people approved.
+it:
+  title: Dalla richiesta di modifica alla specifica approvata
+  problem: >-
+    Una richiesta di modifica arriva vaga e incompleta. Prima di svilupparla serve una
+    specifica chiara, con requisiti numerati e criteri di accettazione verificabili.
+  agents: >-
+    Gli agenti elencano le domande aperte, scrivono i requisiti e i criteri di accettazione. Uno
+    strumento deterministico controlla che ogni requisito abbia un criterio prima di pubblicare.
+    Nessun codice scritto dal modello viene mai eseguito.
+  humans: >-
+    Le persone decidono in quattro gate. Nel primo il product owner risponde alle domande
+    modificandole, e una seconda persona approva la modifica: nessuno approva il proprio lavoro.
+  simulated: >-
+    In change_request_spec il modello è simulato e le persone sono reali. La variante _live usa
+    un modello reale, a pagamento.
+  watch: >-
+    I primi criteri di accettazione lasciano scoperto il requisito R4. Rifiutali con una nota
+    che nomina R4 e l'agente aggiunge il criterio; se approvi alla cieca, la pubblicazione rifiuta.
+  hints:
+    gate_clarify: "Modifica le domande per rispondere (Q1: inizia con 'The last 36 months'; Q3: inizia con 'Yes'). Una modifica non approva: serve una seconda persona."
+    gate_requirements: Leggi i requisiti numerati R1, R2 e così via. Ognuno avrà bisogno di un criterio di accettazione.
+    gate_criteria: Controlla che ogni requisito abbia un criterio. Nella prima bozza R4 non ne ha; rifiuta con una nota che nomina R4.
+    gate_spec: Questo report viene da un controllo deterministico, non dall'IA. Rifiutare qui chiude l'esecuzione.
+    publish: La pubblicazione ripete i controlli e rifiuta qualunque differenza da ciò che le persone hanno approvato.

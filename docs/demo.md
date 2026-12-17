@@ -34,11 +34,11 @@ git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -e ".[server,live]" -e packs/data -e packs/sdlc -e packs/spec
+pip install -e ".[server,live]" -e packs/data -e packs/pm -e packs/sdlc -e packs/spec
 magister demo
 ```
 
-*Tested.* The last line prints `installed demos: data, sdlc, spec`. If `Activate.ps1` is blocked,
+*Tested.* The last line prints `installed demos: data, pm, sdlc, spec`. If `Activate.ps1` is blocked,
 run `Set-ExecutionPolicy -Scope Process RemoteSigned` first (this window only).
 
 First run, simulated (no key; about 10-20 seconds on a laptop, the first time longer):
@@ -100,16 +100,28 @@ audit key, and prints their tokens:
 $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 python deploy\magister_demo.py config
 python deploy\magister_demo.py tokens
-magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
+magister serve --demo --demo-tokens demo-data\identities\tokens.json --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
 
 *Tested.* `tokens` prints one line per person (`anna` architect, `vera` and `hugo` validators,
 `marco` manager). Tokens and the HMAC key are in `demo-data\identities`; the config holds only
-SHA-256 digests. Keep this window open: the server runs in it.
+SHA-256 digests. Keep this window open: the server runs in it. It prints `DEMO MODE, not for
+real use`.
 
-- Open <http://127.0.0.1:8000> and paste anna's token.
-- Open <http://localhost:8000> in a private window and paste vera's token. (`127.0.0.1` and
-  `localhost` are different origins, so the two sessions do not share a cookie.)
+- Open <http://127.0.0.1:8000/visual#/guide> and paste anna's token. This is the **guided
+  demo**: a red banner says *DEMO, not for real use*, and the **Demo people** panel lists each
+  person, their role, what they can do and their token, with a Copy button.
+- Copy vera's token. Open <http://localhost:8000> in a private window and paste it. (`127.0.0.1`
+  and `localhost` are different origins, so the two sessions do not share a cookie.)
+
+**What demo mode is, and is not.** `--demo` adds the banner and the people panel; it adds no way
+to act as someone else: every action still needs that person's own token. The server refuses
+`--demo` unless it is bound to loopback without `--allow-remote` or a public origin, shows
+tokens only to a signed-in person whose browser runs on the same machine, shows only tokens
+whose digest is in the config, and writes `demo.started` to the audit trail
+([ADR 0020](adr/0020-control-room-visual-views.md)). Never use it with real people's tokens.
+Without `--demo-tokens` the panel lists people and roles and says how to print the tokens;
+without `--demo` there is no banner and no panel, and the guide still works.
 
 For the real-model segment in the Control Room, stop the server (Ctrl+C), then:
 
@@ -146,6 +158,30 @@ The Codespace has no model key unless you add one as a Codespaces secret. The SD
 none, and it should not see one: its checks run code that can read the environment. Run it as
 shown below, with `env -i`, if you added a secret.
 
+## The guided mode in one minute
+
+The **Guide** tab (`/visual#/guide`, also *Guided demo ↗* on the Control Room page) is made for
+people who are not developers:
+
+- **Choose what to show**: six scenarios, each one guarantee. *Happy path*, *Reject and
+  rework*, *Separation of duties*, *The validator rubber-stamps: the check still stops it*,
+  *Andon and budget stop* tick their checklist by themselves
+  from the audit trail of the run you follow; *Tampered audit detected* is a command-line
+  exercise on a copy of a database, ticked by hand.
+- **The use cases**: one card per installed pack, in plain words: the business problem, what
+  the agents do, where people decide, what is simulated, and what to watch for. Packs ship the
+  text in `magister_usecase.yaml` ([Packs](packs.md#use-case-card-for-the-guided-demo)).
+- **Live story → Guide**: next to the line diagram, a coach says what is happening now and what
+  to do next, for the person who is looking. For example: *"Gate `gate_profile` is waiting for
+  a person to decide on the work of `profile`. You started this run, so someone else must decide
+  (separation of duties)... sign in as hugo (validator) or vera (validator)."*, or the tip *"Reject with a note to see the agent redo the work (2 of 2 retries
+  left)."*
+- Every word with a **?** (gate, Andon, budget, audit chain, simulated or real, roles...) opens
+  a two-line explanation with a link to its page. Press **P** for presenter mode.
+
+The guide only reads: it says what the engine would accept or refuse, and the engine still
+decides.
+
 ## The script (26 minutes)
 
 | Time | Segment | Path |
@@ -160,7 +196,8 @@ shown below, with `env -i`, if you added a secret.
 
 ### 1. How it works (3 minutes)
 
-**Show** anna's Lines screen: the stations of `retail_sales`, the three gates highlighted.
+**Show** the Guide tab: the card *Daily sales consolidation*. Read its problem aloud, then
+open anna's Lines screen: the stations of `retail_sales`, the three gates highlighted.
 
 **Say**: "Magister runs lines of AI agents like a factory runs a production line. Agents
 produce; people hold the cord. Three human roles: the architect defines the line, the
@@ -179,7 +216,14 @@ Show `demo-data\config\server.yaml` and `magister.models.yaml` for a few seconds
 negative amounts and are legitimate. The agent's first cleaning rules hide a mistake: rule R5
 drops every negative row, which overstates revenue.
 
-1. **Show** (anna): Runs → start `retail_sales`. Point at the "simulated model" chip.
+0. **Show** (anna, Guide tab): choose the scenario **Reject and rework**. Its checklist is
+   empty for now.
+1. **Show** (anna): Runs → start `retail_sales`. Point at the "simulated model" chip. Then
+   open the run in **Live story** and press **P**: this is the screen the audience follows.
+   The guide says the gate is waiting and that anna, who started the run, cannot approve it
+   (separation of duties). *Optional*: open the gate as anna in the Control Room: Approve,
+   Reject and Edit are off and the page says why, before anyone clicks. The engine would refuse
+   an attempt anyway, and record it.
 2. **Show** (vera): Approvals → `gate_profile`. The data-quality report, who produced it, and
    two SHA-256 values: recorded by the engine, computed by the page. Approve.
    **Say**: "the approval is bound to these exact bytes; if they change, the engine refuses it."
@@ -211,6 +255,19 @@ drops every negative row, which overstates revenue.
    *Tested.* **Expect**: `OK    retail-careful-seed7  42 records ...` and one `OK` line per
    Control Room run (`model simulated, people real`). **Say**: "anyone with the key can
    recompute the chain; changing or deleting a record breaks it."
+7. **Show** it breaking (scenario *Tampered audit detected*), on a **copy**: the Control Room's
+   database is never touched.
+
+   ```powershell
+   python deploy\magister_tamper_demo.py demo\careful\audit.db demo\tampered.db
+   magister audit verify --db demo\tampered.db
+   ```
+
+   *Tested.* **Expect**: `Tampered copy: run retail-careful-seed7, record 9: approval at
+   gate_profile changed to a rejection`, then `FAIL  retail-careful-seed7  record 9
+   (gate.decided) was altered` and exit code 2. **Say**: "someone rewrote history: an
+   approval became a rejection. The fingerprints no longer match, and verification says
+   which record."
 
 ### 3. Use case 1 with a real model (5 minutes)
 
@@ -258,7 +315,9 @@ ledger file. The provider's own spend limit is the only cap that holds everywher
 **Control Room** (*not run with a real provider*): anna starts `retail_sales_live`; the page
 shows provider, model and budget and asks for a second click. With the 0.25 USD budget and
 calls charged at their cap, the budget Andon may stop the run part-way: that is the manager's
-moment. Sign in as marco, open Andon, release the run with a reason and a small extra budget.
+moment. The guide says *"The budget stop fired"* and ticks the optional step of the scenario
+*Andon and budget stop*; with simulated lines, show that scenario with marco pulling and
+releasing the Andon by hand. Sign in as marco, open Andon, release the run with a reason and a small extra budget.
 vera cannot start it (the engine refuses validators: HTTP 403, recorded as
 `run.start_denied`). Decide at the gates as in segment 2. Spend: `magister models --ledger demo-data\magister.db list`.
 
@@ -399,6 +458,19 @@ run exits 1 and prints its own "What stopped it" (the deterministic checks in `p
 "What would not" (a complete but wrong spec). The live run uses the same models config as
 segment 3; it was not run here (no key).
 
+**Show** the same lesson in the Control Room (scenario *The validator rubber-stamps*): start
+`change_request_spec` as marco, then approve every gate as vera with the note "ok". At
+`gate_spec` the page warns before the click: *"the `consistency` report shows N problem(s)… if
+you approve, `publish` will refuse"*. Approve anyway: the run ends with *"Not published: the
+`consistency` check found 4 unanswered questions, 1 requirement without a criterion and 2 TODOs
+left in the text. Approving without fixing them does not get past the deterministic check."*
+The engine's own text stays under "Technical detail".
+
+**Alone?** Start the run yourself and, at each gate, press **Let vera decide (simulated)** with
+*Rubber stamp*: the engine decides as vera, the record says she was simulated, and the check
+still stops the run. With *Careful* she rejects at `gate_spec` with the report's problems as the
+note. The Guide's *Alone at the keyboard* scenario follows along.
+
 **Exit codes** of `magister demo data`, `pm` and `spec`: 0 published, or (simulated data and
 pm runs) the persona's story ended as scripted; 1 failed or rejected, or the audit chain failed
 verification; 2 the live model could not be set up; 3 the Andon stopped the run (budget,
@@ -409,12 +481,13 @@ line: $X`). For pm that is $1.80 with the unpriced config above, more than its 1
 live needs a cap of at least 1.80 USD, or a priced config; otherwise the cap stops it (exit 3)
 by design.
 
-**Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
-built in this beta, what is planned. Slots for packs still in progress:
 
-> **Slot: SDD pack** (`feat/sdd-pack`, Codespace). **Slot: HR pack** (`feat/hr-pack`,
-> propose-only, synthetic data). **Slot: PM pack** (`feat/pm-pack`, weekly status and RAID
-> log). Use only those merged on `main` on the day.
+**Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
+built in this beta, what is planned. The PM pack (weekly status grounded in a Jira-like
+export) is on `main`: `magister demo pm`. Slots for packs still in progress:
+
+> **Slot: SDD pack** (#21, Codespace). **Slot: HR pack** (#25, propose-only, synthetic data).
+> Use only those merged on `main` on the day.
 
 **Say** (from [Guarantees](guarantees.md)):
 
@@ -425,7 +498,7 @@ built in this beta, what is planned. Slots for packs still in progress:
   chains stay). Static tokens; no SSO; no TLS of its own.
 - The live adapters were tested against a fake server; each provider is unverified until
   `magister models check` passes with your key.
-- Pre-alpha. The [AI Act page](ai-act.md) maps features to obligations; it is not legal advice,
+- Beta. The [AI Act page](ai-act.md) maps features to obligations; it is not legal advice,
   and these use cases have not been assessed under the Act.
 
 ## If something fails
@@ -434,6 +507,7 @@ built in this beta, what is planned. Slots for packs still in progress:
 |---|---|
 | No network at the venue | Everything simulated runs offline once installed. The real-model and Codespace segments need the network: skip to the simulated story and show the rehearsal's `report.html` files (self-contained, open offline). |
 | `Activate.ps1` cannot be loaded | `Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again. |
+| `--demo` refused | Demo mode runs only on loopback: drop `--host` and `--allow-remote`, and remove `public_origin` from the config. `no token in the demo tokens file matches` means the tokens file is not the one the config was written from: run `python deploy\magister_demo.py config` again, or leave out `--demo-tokens`. |
 | Port 8000 busy | `magister serve` stops with `port 8000 is in use ...`: use `magister serve ... --port 8001`, and open `http://127.0.0.1:8001`. |
 | `400 unexpected Host header`, or approve buttons disabled | Open the page as `http://127.0.0.1:PORT` or `http://localhost:PORT`: the server accepts only loopback names, and the page needs a secure context to hash. |
 | Token refused | Print them again: `python deploy\magister_demo.py tokens` (same `MAGISTER_DEMO_DATA`). If you hash your own token in Windows PowerShell 5.1, do not pipe it into `magister serve --hash-token`: PowerShell adds a byte-order mark and the digest is wrong. Run `magister serve --hash-token` on its own (it prints a new token and its digest). |

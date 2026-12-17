@@ -191,6 +191,7 @@ class ControlRoom:
         self._key = audit_key
         self.workspace_dir = workspace_dir
         self._runs: dict[str, Run] = {}
+        self.demo = False  # set by magister serve --demo (demo.enable_demo): runs are marked
         self._run_line: dict[str, str] = {}
         self._run_model: dict[str, tuple[str, str]] = {}  # live runs: provider, model
         self._refusal_log: dict[tuple[str, str, str], list[float]] = {}
@@ -321,6 +322,7 @@ class ControlRoom:
                 handlers=bundle.handlers,
                 llm=adapter,
                 people_simulated=False,  # real people decide here (ADR 0008)
+                demo=self.demo,
                 host_data=_host_data(line_key, live),
             )
         except Exception:
@@ -358,6 +360,7 @@ class ControlRoom:
                 handlers=bundle.handlers,
                 llm=bundle.llm,
                 people_simulated=False,  # real people decide here (ADR 0008)
+                demo=self.demo,
                 host_data=_host_data(line_key, None),
             )
         except Exception:
@@ -435,6 +438,7 @@ class ControlRoom:
         replacements: Mapping[str, str] | None,
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: list[str] | None = None,
+        simulated_person: Mapping[str, str] | None = None,
     ) -> Run:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
@@ -450,6 +454,7 @@ class ControlRoom:
             seen_sha256=dict(seen_sha256),
             seen_context_sha256=dict(seen_context_sha256) if seen_context_sha256 else None,
             unseen_context=list(unseen_context) if unseen_context else None,
+            simulated_person=simulated_person,
         )
 
     def pull_andon(self, run_id: str, principal: Principal, reason: str) -> Run:
@@ -526,6 +531,8 @@ class ControlRoom:
             simulated=run.model_simulated and run.people_simulated,
             model_simulated=run.model_simulated,
             people_simulated=run.people_simulated,
+            demo=run.demo,
+            simulated_decisions=run.simulated_decisions,
             provenance_declared=True,
             model_provider=model[0] if model else None,
             model_name=model[1] if model else None,
@@ -620,6 +627,12 @@ class ControlRoom:
             model_simulated=provenance.model_simulated,
             people_simulated=provenance.people_simulated and provenance.declared,
             provenance_declared=provenance.declared,
+            demo=first.data.get("demo") is True,
+            simulated_decisions=sum(
+                1
+                for r in records
+                if r.type == "gate.decided" and r.data.get("simulated_person") is True
+            ),
             model_provider=_str(real_call.data.get("provider")) or None if real_call else None,
             model_name=_str(real_call.data.get("model")) or None if real_call else None,
             triggered_by=first.actor,
@@ -861,6 +874,7 @@ class ControlRoom:
                     simulated=summary.simulated,
                     model_simulated=summary.model_simulated,
                     people_simulated=summary.people_simulated,
+                    demo=summary.demo,
                 )
             )
         return items

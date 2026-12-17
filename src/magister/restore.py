@@ -519,6 +519,11 @@ def _rebuild_from(
         model_simulated=model_simulated,
         people_simulated=people_simulated,
         host_data=dict(host_data),
+        # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
+        demo=started.get("demo") is True,
+        simulated_decisions=sum(
+            1 for r in known if r.type == "gate.decided" and r.data.get("simulated_person") is True
+        ),
     )
 
 

@@ -171,6 +171,11 @@ class Run:
     # declared by the caller. The record flag `simulated` is true only when both are.
     model_simulated: bool = False
     people_simulated: bool = False
+    # Started on a server in demo mode (`magister serve --demo`): a demonstration, never
+    # evidence of separation of duties (the Architect's decision of 2026-12-17, ADR 0020).
+    demo: bool = False
+    # Gate decisions a demo server took for a simulated person (ADR 0020, 2026-12-17)
+    simulated_decisions: int = 0
     # What the host needs to re-bind the run after a restart (ADR 0013): JSON, never secrets.
     host_data: dict[str, Any] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
@@ -743,6 +748,7 @@ class Engine:
         llm: LLMAdapter | None = None,
         simulated: bool | None = None,
         people_simulated: bool | None = None,
+        demo: bool = False,
         host_data: Mapping[str, Any] | None = None,
     ) -> Run:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
@@ -808,6 +814,7 @@ class Engine:
             llm=llm,
             model_simulated=model_simulated,
             people_simulated=people_simulated,
+            demo=demo,
             host_data=host,
         )
         # Written only when the flag is false, so full rehearsals keep their exact bytes.
@@ -826,6 +833,8 @@ class Engine:
             budget_usd=line.budget_usd,
             initial_sha256=sha256_hex(initial_data),
             **provenance,
+            # Written only for a demo run, so every other chain keeps its exact bytes.
+            **({"demo": True} if demo else {}),
             **({"model_routing": routing} if routing else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
@@ -1042,6 +1051,7 @@ class Engine:
         seen_sha256: Mapping[str, str] | None = None,
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: Sequence[str] | None = None,
+        simulated_person: Mapping[str, str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
@@ -1052,6 +1062,9 @@ class Engine:
         refused. The key `@initial` binds the run's initial data. `unseen_context` lists
         artifacts the page listed without showing them (too large); they must exist in the
         run. Both are recorded in `gate.decided` only when given.
+        `simulated_person` (demo servers only, ADR 0020): the decision was taken for
+        `principal` by a script on the request of `requested_by`, with a `behaviour`. Every
+        check above still applies to `principal`; `gate.decided` records the three facts.
         An edit does not approve: the edited artifact returns to the gate for a second person.
         """
         try:
@@ -1152,7 +1165,18 @@ class Engine:
                 note=note,
                 **({"seen_context_sha256": context} if context else {}),
                 **({"unseen_context": unseen} if unseen else {}),
+                **(
+                    {
+                        "simulated_person": True,
+                        "behaviour": str(simulated_person.get("behaviour", ""))[:40],
+                        "requested_by": str(simulated_person.get("requested_by", ""))[:80],
+                    }
+                    if simulated_person is not None
+                    else {}
+                ),
             )
+            if simulated_person is not None:
+                run.simulated_decisions += 1
             for aid in request.artifact_ids:
                 artifact = run.artifacts.get(aid)
                 artifact.status = ArtifactStatus.SUPERSEDED if aid in planned else new_status

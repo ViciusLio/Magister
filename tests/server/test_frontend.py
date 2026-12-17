@@ -283,3 +283,113 @@ def test_the_publication_gate_shows_and_binds_what_catalogue_reads(tmp_path: Pat
         assert decided["data"]["seen_context_sha256"] == bound
     finally:
         next(served, None)
+
+
+def test_the_starter_sees_the_buttons_off_and_why_before_clicking(live_server: str) -> None:
+    """Separation of duties is said before a click: the engine still refuses (and records)
+    any attempt, but the person who started the run is not invited to try."""
+    import httpx
+
+    anna = {"Authorization": f"Bearer {TOKENS['anna']}"}  # architect: may decide, not here
+    run = httpx.post(f"{live_server}/api/v1/runs", json={"line": "toy"}, headers=anna).json()
+    rid = run["id"]
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(live_server + "/")
+        page.evaluate("localStorage.setItem('magister.lang', 'en')")
+        page.fill("#token", TOKENS["anna"])
+        page.click("button[type=submit]")
+        page.wait_for_selector("#tabs:not([hidden])")
+        # Approvals: the gate is marked and not counted as hers to decide.
+        page.goto(f"{live_server}/#/gates")
+        page.wait_for_selector(".gate-blocked")
+        assert "Started by you: needs another person" in page.inner_text("main")
+        assert page.locator("#gate-count").is_hidden()
+        # Gate review: every decision button is off, with the reason beside them.
+        page.goto(f"{live_server}/#/gates/{rid}")
+        page.wait_for_selector("#blocked-why")
+        assert "You started this run, so someone else must decide" in page.inner_text(
+            "#blocked-why"
+        )
+        buttons = page.locator(".decision-actions button")
+        assert buttons.count() >= 3
+        for i in range(buttons.count()):
+            if buttons.nth(i).is_visible():
+                assert buttons.nth(i).is_disabled()
+        assert "separation of duties: the person who started" not in page.inner_text("main")
+        assert errors == []
+    finally:
+        browser.close()
+        pw.stop()
+    # A validator still sees the gate as theirs: nothing changed for them.
+    vera = {"Authorization": f"Bearer {TOKENS['vera']}"}
+    assert any(
+        g["run_id"] == rid for g in httpx.get(f"{live_server}/api/v1/gates", headers=vera).json()
+    )
+
+
+def test_every_engine_refusal_the_page_translates_still_exists() -> None:
+    """The page maps the engine's refusal texts to plain words (the raw text stays in a
+    details toggle). If the engine rewords one, this fails instead of the page silently
+    showing raw text again."""
+    code = (STATIC / "app.js").read_text(encoding="utf-8")
+    block = code[
+        code.index("const ENGINE_REASONS") : code.index("];", code.index("const ENGINE_REASONS"))
+    ]
+    pairs = re.findall(r'\["([^"]+)", "([a-z_]+)"\]', block)
+    assert len(pairs) >= 4
+    engine = (Path(__file__).parents[2] / "src" / "magister" / "engine.py").read_text(
+        encoding="utf-8"
+    )
+    en, it = _keys("en"), _keys("it")
+    for needle, key in pairs:
+        assert needle in engine, needle
+        assert key in en and key in it, key
+    # The decision form never shows a raw engine message on its own.
+    form = code[code.index("function decisionForm") : code.index("function confirmDialog")]
+    assert "alertBox(err.message)" not in form and "refusalBox(err)" in form
+
+
+def test_the_chosen_line_survives_the_refresh_and_is_the_one_started(live_server: str) -> None:
+    """Dress-rehearsal blocker: the Runs page refresh rebuilt the start form and reset the
+    line to the first one, so a click a moment later started another line."""
+    import httpx
+
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
+        page.goto(live_server + "/")
+        page.evaluate("localStorage.setItem('magister.intro.seen', '1')")
+        page.fill("#token", TOKENS["marco"])
+        page.click("button[type=submit]")
+        page.wait_for_selector("#start-line")
+        options = page.eval_on_selector_all("#start-line option", "els => els.map(e => e.value)")
+        assert len(options) >= 3
+        third = options[2]
+        page.select_option("#start-line", third)
+        page.locator("main h1").first.click()  # focus leaves the select, so the refresh runs
+        # Two refresh cycles: count the page's own GET /runs requests.
+        seen: list[str] = []
+        page.on(
+            "request",
+            lambda r: (
+                seen.append(r.url) if r.url.endswith("/api/v1/runs") and r.method == "GET" else None
+            ),
+        )
+        deadline = time.time() + 30  # the page refreshes every 5 s
+        while len(seen) < 2 and time.time() < deadline:
+            page.wait_for_timeout(250)
+        assert len(seen) >= 2, "the page did not refresh twice"
+        assert page.input_value("#start-line") == third
+        page.click("#start-run")
+        page.wait_for_url("**/#/runs/*")
+        rid = page.url.rsplit("/", 1)[-1]
+        auth = {"Authorization": f"Bearer {TOKENS['marco']}"}
+        run = httpx.get(f"{live_server}/api/v1/runs/{rid}", headers=auth).json()
+        assert run["line"] == third
+    finally:
+        browser.close()
+        pw.stop()

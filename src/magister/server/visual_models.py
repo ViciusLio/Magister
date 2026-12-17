@@ -1,0 +1,293 @@
+"""Response models of the visual views (overview, run story, audit viewer, costs, compare).
+
+Read-only views built from what the engine already records: the audit chain, the run state
+and the spend in `llm.call` records. Nothing here changes a run.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel
+
+from .models import AndonOut, RunSummary, VerifyOut
+
+
+class Narration(BaseModel):
+    """One audit record told in plain language. `text` is in the requested language;
+    `tone` is a hint for the page (info, ai, human, ok, warn, bad, system), never the
+    only carrier of meaning (the text says it)."""
+
+    seq: int
+    ts: str
+    type: str
+    actor: str
+    station: str | None
+    tone: str
+    text: str
+
+
+class StationState(BaseModel):
+    id: str
+    kind: str  # agent, tool, inspector, gate
+    side_effect: str  # read, write, external
+    inputs: list[str]
+    reviews: list[str]
+    on_reject: str | None
+    max_retries: int | None
+    # pending, running, done, waiting, approved, rejected, failed, stopped
+    state: str
+    attempts: int
+    calls: int
+    tokens: int
+    cost_usd: float
+    current: bool
+
+
+class GateRound(BaseModel):
+    request: str
+    requested_seq: int
+    requested_at: str
+    artifacts: list[str]
+    decision: str | None  # approve, reject, edit, or None while waiting
+    by: str | None
+    note: str | None  # None when the reader may not see free text
+    decided_at: str | None
+    refusals: list[str]  # principal ids refused at this round
+    simulated: bool = False  # decided by a simulated demo person (ADR 0020)
+
+
+class GateHistory(BaseModel):
+    gate: str
+    max_retries: int | None
+    on_reject: str | None
+    rounds: list[GateRound]
+
+
+class BurnPoint(BaseModel):
+    seq: int
+    ts: str
+    cost_usd: float  # cumulative
+
+
+class RunStory(BaseModel):
+    run: RunSummary
+    version: str  # changes whenever the story changes (records, status)
+    stations: list[StationState]
+    stations_from: str  # "line" (the definition) or "audit" (rebuilt from the records)
+    gates: list[GateHistory]
+    narration: list[Narration]
+    current: str | None
+    waiting_since: str | None
+    burn: list[BurnPoint]
+    payloads_visible: bool
+    lang: str
+
+
+class GateWaiting(BaseModel):
+    run_id: str
+    line_title: str
+    gate_id: str
+    since: str | None
+    age_seconds: float | None
+
+
+class StatusCount(BaseModel):
+    status: str
+    count: int
+
+
+class RunVerification(BaseModel):
+    run_id: str
+    line_title: str
+    status: str
+    model_simulated: bool
+    people_simulated: bool
+    provenance_declared: bool
+    model_provider: str | None
+    model_name: str | None
+    verify: VerifyOut | None  # None: not verified on this page (older than the newest N)
+    demo: bool = False
+
+
+class Overview(BaseModel):
+    lines: list[str]
+    line_titles: list[str]
+    runs_total: int
+    by_status: list[StatusCount]
+    gates_waiting: list[GateWaiting]
+    global_andon: AndonOut | None
+    runs_stopped: list[str]
+    spend_today_usd: float
+    budget_today_usd: float | None
+    runs_today: int
+    model_runs_simulated: int
+    model_runs_live: int
+    provenance_undeclared: int
+    verification: list[RunVerification]
+    verified_newest: int
+    now: str
+
+
+class AuditEntry(BaseModel):
+    seq: int
+    ts: str
+    type: str
+    actor: str
+    simulated: bool
+    prev_hash: str
+    hash: str
+    data: dict[str, Any] | None  # None: withheld for the reader's role
+    text: str
+
+
+class AuditView(BaseModel):
+    run_id: str
+    verify: VerifyOut
+    payloads_visible: bool
+    types: list[str]  # every record type in the chain, for the filter
+    total: int
+    offset: int
+    next_offset: int | None
+    entries: list[AuditEntry]
+    demo: bool = False  # the run started on a server in demo mode
+
+
+class CostItem(BaseModel):
+    key: str
+    calls: int
+    tokens: int
+    cost_usd: float
+
+
+class RunCost(BaseModel):
+    run_id: str
+    line_title: str
+    status: str
+    model_simulated: bool
+    cost_usd: float
+    budget_usd: float | None
+    demo: bool = False
+    # Present only with the FinOps module (PR #23): None otherwise.
+    first_pass_rate: float | None = None
+    rework_usd: float | None = None
+    reconciles: bool | None = None
+
+
+class CostsView(BaseModel):
+    runs: list[RunCost]
+    stations: list[CostItem]
+    models: list[CostItem]
+    total_usd: float
+    burn_run: str | None
+    burn: list[BurnPoint]
+    burn_budget_usd: float | None
+    finops: bool  # the FinOps module is installed: extra metrics are filled
+
+
+class Divergence(BaseModel):
+    step: int | None  # index in the step sequence where the runs first differ
+    a_step: str | None
+    b_step: str | None
+    a_outcome: str
+    b_outcome: str
+    a_stopped_by: str | None
+    b_stopped_by: str | None
+    # gate, check (a deterministic tool), agent, andon, integrity, other; None if not stopped
+    a_stopped_kind: str | None = None
+    b_stopped_kind: str | None = None
+
+
+class CompareView(BaseModel):
+    a: RunStory
+    b: RunStory
+    same_line: bool
+    divergence: Divergence
+
+
+# ------------------------------------------------------------------ guided demo
+class UseCaseCard(BaseModel):
+    """A pack's use case in plain language (`magister_usecase.yaml`, docs/packs.md)."""
+
+    pack: str
+    lines: list[str]  # line keys the card describes
+    hosted: list[str]  # those this Control Room hosts
+    demo: str | None  # a command-line demo, for lines the Control Room does not host
+    docs_url: str
+    title: str
+    problem: str
+    agents: str
+    humans: str
+    simulated: str
+    watch: str
+    # Per-station hints for tips and the coach, in the requested language (English if missing)
+    hints: dict[str, str] = {}
+    # Suggested rejection notes per gate (what a simulated script waits for), same language rule
+    notes: dict[str, str] = {}
+
+
+class UseCases(BaseModel):
+    cards: list[UseCaseCard]
+    lines_without_card: list[str]
+
+
+class CoachItem(BaseModel):
+    kind: str  # now, next, tip, why, warn, pack
+    text: str
+    concept: str | None  # a concept the page explains (gate, sod, andon, ...)
+
+
+class Coach(BaseModel):
+    run_id: str
+    status: str
+    line: str
+    current: str | None
+    version: str
+    items: list[CoachItem]
+    # A failed run's reason in plain words, and the station's own text (people only)
+    reason: str | None = None
+    reason_raw: str | None = None
+    # At a gate whose work under review is a failing check report: said before approving
+    check_warning: str | None = None
+
+
+class ScenarioStep(BaseModel):
+    id: str
+    text: str
+    done: bool
+    auto: bool  # ticked from the audit chain; False: the presenter ticks it
+    hint: str | None
+
+
+class Scenario(BaseModel):
+    id: str
+    title: str
+    about: str
+    steps: list[ScenarioStep]
+    done: bool
+    run_id: str | None
+
+
+class Scenarios(BaseModel):
+    run_id: str | None
+    items: list[Scenario]
+    # The scenario to open when the presenter has not picked one: in demo mode with one person
+    # signed in, "alone" (a simulated second person decides)
+    suggested: str | None = None
+
+
+class DemoStatus(BaseModel):
+    demo: bool  # the server was started with --demo (loopback only)
+
+
+class Persona(BaseModel):
+    id: str
+    role: str
+    can: list[str]  # permission names
+    token: str | None  # only with --demo-tokens, to people on loopback
+
+
+class DemoPersonas(BaseModel):
+    personas: list[Persona]
+    tokens_shown: bool
+    port: int | None
