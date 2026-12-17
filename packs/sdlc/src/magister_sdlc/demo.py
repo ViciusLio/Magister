@@ -10,13 +10,21 @@ outbox standing in for Bitbucket. Personas:
 
 Every decision is bound to what the person was shown: `seen_sha256` for the content under review
 and `seen_context_sha256` (ADR 0009) for what the side-effect steps after the gate will read.
+
+Opt-in (ADR 0013): `--check-user magister-check` runs the checks as that unprivileged OS user
+after proving the boundary, and `--live --provider NAME` (which requires `--check-user`) uses
+a real model from `magister.models.yaml` with a low budget. The gates, the personas and the
+refusals are the same: rubberstamp still cannot open a PR for a failing patch.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
+import sqlite3
+import sys
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -26,6 +34,8 @@ from pathlib import Path
 from magister import (
     Decision,
     Engine,
+    LineDef,
+    MagisterError,
     MemoryAuditStore,
     Principal,
     Role,
@@ -40,8 +50,13 @@ from magister.artifacts import CONSUMABLE
 from magister.audit import sha256_hex
 from magister.engine import INITIAL_KEY
 from magister.line import SideEffect
+from magister.llm import LLMAdapter
 
 from .handlers import Workspace, make_handlers
+from .isolation import SeparateUser, prove, summary
+
+LIVE_BUDGET_USD = 0.05
+CODESPACES_SECRETS = "/workspaces/.codespaces"  # holds the Codespace's tokens, if present
 
 STARTER = Principal.human("marco", Role.MANAGER)
 VALIDATOR = Principal.human("giulia", Role.VALIDATOR)
@@ -134,17 +149,26 @@ def shown_context(run: Run, gate_id: str) -> dict[str, str]:
     return context
 
 
-def run_demo(persona: str, root: Path) -> Result:
+def run_demo(
+    persona: str,
+    root: Path,
+    *,
+    isolation: SeparateUser | None = None,
+    llm: LLMAdapter | None = None,
+    budget_usd: float | None = None,
+) -> Result:
     repo = root / "repo"
     if not repo.exists():
         src = resources.files("magister_sdlc") / "fixture_repo"
         with resources.as_file(src) as p:
             shutil.copytree(p, repo, ignore=shutil.ignore_patterns("__pycache__"))
-    ws = Workspace(repo=repo, outbox=root / "bitbucket_outbox")
+    ws = Workspace(repo=repo, outbox=root / "bitbucket_outbox", isolation=isolation)
     line = load_line(str(resources.files("magister_sdlc") / "change_request.line.yaml"))
+    if budget_usd is not None:
+        line = LineDef.from_dict({**line.model_dump(), "budget_usd": budget_usd})
     engine = Engine(
         make_handlers(ws),
-        llm=script(),
+        llm=llm if llm is not None else script(),
         audit_store=MemoryAuditStore(),
         clock=SimClock(),
         people_simulated=True,
@@ -184,13 +208,121 @@ def run_demo(persona: str, root: Path) -> Result:
     return res
 
 
+def _budget(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("a number of US dollars") from None
+    if not math.isfinite(value) or value <= 0 or value > 1:
+        raise argparse.ArgumentTypeError("a positive number of US dollars, at most 1")
+    return value
+
+
+def _models_path(given: str | None) -> Path | None:
+    try:
+        from magister.live import default_models_path
+    except ImportError:  # pragma: no cover - the live module is part of the core
+        return Path(given) if given else None
+    return Path(given) if given else default_models_path()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="magister demo sdlc")
     ap.add_argument("--persona", choices=["careful", "rubberstamp"], default="careful")
     ap.add_argument("--workdir", type=Path, default=None)
+    ap.add_argument(
+        "--check-user",
+        metavar="USER",
+        help="run checks as this unprivileged OS user after proving the boundary (Linux, "
+        "one-time setup: packs/sdlc/scripts/setup-check-user.sh; ADR 0013)",
+    )
+    ap.add_argument(
+        "--allow-check-network",
+        action="store_true",
+        help="accept a check boundary without network isolation (recorded in every proof)",
+    )
+    live = ap.add_argument_group("live model (real, billed API calls with your own key)")
+    live.add_argument("--live", action="store_true", help="use a real model (needs --check-user)")
+    live.add_argument("--provider", help="provider name from the models config (with --live)")
+    live.add_argument("--model", help="override the provider's model (with --live)")
+    live.add_argument("--models", help="models config (default: ./magister.models.yaml)")
+    live.add_argument("--ledger", type=Path, help="SQLite spend ledger (with --live)")
+    live.add_argument(
+        "--budget-usd",
+        type=_budget,
+        default=LIVE_BUDGET_USD,
+        help=f"run budget for --live (default {LIVE_BUDGET_USD}, at most 1)",
+    )
     args = ap.parse_args(argv)
+    if not args.live and (args.provider or args.model or args.models or args.ledger):
+        ap.error("--provider, --model, --models and --ledger need --live")
+    if args.allow_check_network and not args.check_user:
+        ap.error("--allow-check-network needs --check-user")
+    if args.live and not args.provider:
+        ap.error("--live needs --provider NAME (see: magister models list)")
+    if args.live and not args.check_user:
+        print(
+            "error: --live runs model-written code; it needs an isolated check user "
+            "(--check-user magister-check, see packs/sdlc/README.md). Refused.",
+            file=sys.stderr,
+        )
+        return 2
+
+    isolation = None
+    if args.check_user:
+        secret_paths = [CODESPACES_SECRETS]
+        models = _models_path(args.models) if args.live else None
+        if models is not None:
+            secret_paths.append(str(models.resolve()))
+        isolation = SeparateUser(
+            user=args.check_user,
+            secret_paths=tuple(secret_paths),
+            allow_network=args.allow_check_network,
+        )
+        proof = prove(isolation)  # before any key is loaded or any call is made
+        print("·", summary(proof))
+        if proof.get("passed") is not True:
+            if args.live:
+                print("error: live model refused: the boundary is not proven.", file=sys.stderr)
+            else:
+                print("error: checks refused: the boundary is not proven.", file=sys.stderr)
+            return 2
+
+    adapter = None
+    registry = None
+    if args.live:
+        try:
+            from magister.live import ModelRegistry
+
+            registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
+            adapter = registry.adapter(args.provider, model=args.model)
+        except MagisterError as exc:
+            if registry is not None:
+                registry.close()
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        except sqlite3.Error as exc:
+            print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
+            return 2
+        print(
+            f"Live model: {adapter.provider} / {adapter.model}, budget ${args.budget_usd:.2f}. "
+            "This makes real, billed calls."
+        )
+
     root = args.workdir or Path(tempfile.mkdtemp(prefix="magister-sdlc-demo-"))
-    res = run_demo(args.persona, root)
+    try:
+        res = run_demo(
+            args.persona,
+            root,
+            isolation=isolation,
+            llm=adapter,
+            budget_usd=args.budget_usd if adapter is not None else None,
+        )
+    finally:
+        if adapter is not None:
+            adapter.close()
+        if registry is not None:
+            registry.close()
     for line in res.log:
         print("·", line)
     print(f"run {res.run.id}: {res.run.status.value}, cost ${res.run.cost_usd:.6f}")
@@ -202,7 +334,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         failed = [r.data for r in res.run.audit.records() if r.type == "station.failed"]
         for f in failed:
             print(f"  station {f.get('station')} refused: {f.get('error')}")
-    if args.persona == "rubberstamp":
+    if args.persona == "rubberstamp" and isolation is not None:
+        print(
+            "  What stopped it: the checks ran as a separate OS user and were judged by the\n"
+            "  engine, and open_pr refuses failed checks whatever the gates said. The boundary\n"
+            "  keeps the patch away from your keys and files; it does not stop a patch from\n"
+            "  hard-coding the cases: only a person reading the code at gate_code does (ADR 0013)."
+        )
+    elif args.persona == "rubberstamp":
         print(
             "  What stopped it: the checks ran in a separate process and were judged by the\n"
             "  engine, and open_pr refuses failed checks whatever the gates said. What would not:\n"

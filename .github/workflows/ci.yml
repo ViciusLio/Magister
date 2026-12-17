@@ -73,6 +73,62 @@ jobs:
           magister demo data --persona absent --out "$RUNNER_TEMP/demo-absent"
           magister audit verify --db "$RUNNER_TEMP/demo-absent/audit.db"
 
+  sdlc-isolation:
+    # The opt-in check boundary of the SDLC pack (ADR 0013): a separate unprivileged OS user
+    # with no network. Sets the boundary up on the runner, then proves it and attacks it.
+    # No provider is contacted and no key is used.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install with the live extra
+        run: python -m pip install -e ".[live]" -e packs/sdlc pytest
+      - name: Without the setup, the isolated demo and the live demo are refused (exit 2)
+        run: |
+          code=0; magister demo sdlc --check-user magister-check --workdir "$RUNNER_TEMP/none" || code=$?
+          test "$code" = 2
+          code=0; magister demo sdlc --live --provider groq --workdir "$RUNNER_TEMP/none2" || code=$?
+          test "$code" = 2
+      - name: One-time setup of the check user
+        run: sudo bash packs/sdlc/scripts/setup-check-user.sh "$(id -un)"
+      - name: Boundary tests (must run, never skip)
+        working-directory: packs/sdlc
+        env:
+          MAGISTER_SDLC_CHECK_USER: magister-check
+          MAGISTER_SDLC_REQUIRE_ISOLATION: "1"
+        run: python -m pytest -o addopts="" -rs tests/test_isolation.py -v
+      - name: The whole pack still passes with the boundary installed
+        working-directory: packs/sdlc
+        run: python -m pytest -o addopts="" -q
+      - name: Isolated demo, both personas, same outcomes
+        run: |
+          magister demo sdlc --persona careful --check-user magister-check --workdir "$RUNNER_TEMP/iso-careful"
+          test -f "$RUNNER_TEMP/iso-careful/bitbucket_outbox/SHOP-142.pr.json"
+          code=0
+          magister demo sdlc --persona rubberstamp --check-user magister-check --workdir "$RUNNER_TEMP/iso-rubberstamp" || code=$?
+          test "$code" = 1
+          test ! -e "$RUNNER_TEMP/iso-rubberstamp/bitbucket_outbox/SHOP-142.pr.json"
+      - name: A readable models file refuses the live demo before any call
+        env:
+          GROQ_API_KEY: ci-only-fake-key-0123456789
+        run: |
+          # a models file others can read, in a folder others can enter: the proof must fail
+          mkdir -m 755 /tmp/models-open
+          printf 'providers:\n  groq: {}\n' > /tmp/models-open/m.yaml
+          chmod 644 /tmp/models-open/m.yaml
+          code=0
+          magister demo sdlc --live --provider groq --models /tmp/models-open/m.yaml --check-user magister-check --workdir "$RUNNER_TEMP/live" > "$RUNNER_TEMP/live.txt" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/live.txt"
+          test "$code" = 2
+          grep -q "secret:" "$RUNNER_TEMP/live.txt"
+          ! grep -q "$GROQ_API_KEY" "$RUNNER_TEMP/live.txt"
+
   live:
     # Real-model adapters (ADR 0007), tested against a local fake HTTP server only: no network
     # to any provider and no keys in CI.

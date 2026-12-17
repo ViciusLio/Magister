@@ -8,8 +8,9 @@ outputs with the expected values. A run passes only when the runner wrote a repo
 this run's nonce with one result per case, every result equals the expected text, and the
 runner exited 0. An exit code alone never counts.
 
-This is *not* an isolation boundary: the runner runs as the engine's user (see
-docs/guarantees.md, "SDLC pack").
+By default this is *not* an isolation boundary: the runner runs as the engine's user (see
+docs/guarantees.md, "SDLC pack"). With a `SeparateUser` boundary (opt-in, ADR 0013) the runner
+is launched as another unprivileged OS user through `isolation.launch`; the judging is the same.
 """
 
 from __future__ import annotations
@@ -24,11 +25,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .paths import UnsafePathError
+
+if TYPE_CHECKING:
+    from .isolation import SeparateUser
 
 MAX_CHECK_FILE_BYTES = 50_000
 SANDBOX_TIMEOUT_S = 20
@@ -116,34 +120,45 @@ def _reap_marked(marker: str) -> int:
     return killed
 
 
-def run_check(work: Path, spec: CheckSpec) -> dict[str, Any]:
-    """Run the cases against the code in `work` in a separate process and compare here."""
+def runner_limits() -> dict[str, int]:
+    """Resource limits the runner sets on itself before any repository code is imported."""
+    return {
+        "cpu_s": SANDBOX_TIMEOUT_S,
+        "address_space_bytes": 1 << 30,
+        "file_size_bytes": OUTPUT_LIMIT_BYTES,
+        "open_files": 64,
+        "processes": 0,
+    }
+
+
+def _request(nonce: str, spec: CheckSpec) -> dict[str, Any]:
+    return {
+        "nonce": nonce,
+        "module": spec.module,
+        "function": spec.function,
+        "argument": spec.argument,
+        "inputs": [c.input for c in spec.cases],  # never the expected values
+        "limits": runner_limits(),
+    }
+
+
+def run_check(work: Path, spec: CheckSpec, boundary: SeparateUser | None = None) -> dict[str, Any]:
+    """Run the cases against the code in `work` in a separate process and compare here.
+    With `boundary`, the process runs as the boundary's OS user (ADR 0013)."""
     if os.name != "posix" or not hasattr(os, "killpg"):
         raise UnsafePathError("check runs need a POSIX host (process groups, rlimits)")
+    if boundary is not None:
+        from .isolation import launch
+
+        nonce = secrets.token_hex(16)
+        run = launch(boundary, _request(nonce, spec), repo=work, timeout_s=SANDBOX_TIMEOUT_S)
+        return _judge(spec, nonce, run.report, run.exit_code, run.timed_out, run.output_bytes)
     nonce = secrets.token_hex(16)
     marker = f"MAGISTER_SDLC_CHECK={nonce}"
     with tempfile.TemporaryDirectory(prefix="magister-sdlc-ctl-") as ctl_dir:
         ctl = Path(ctl_dir)
         request, result, output = ctl / "request.json", ctl / "result.json", ctl / "output.log"
-        request.write_text(
-            json.dumps(
-                {
-                    "nonce": nonce,
-                    "module": spec.module,
-                    "function": spec.function,
-                    "argument": spec.argument,
-                    "inputs": [c.input for c in spec.cases],  # never the expected values
-                    "limits": {
-                        "cpu_s": SANDBOX_TIMEOUT_S,
-                        "address_space_bytes": 1 << 30,
-                        "file_size_bytes": OUTPUT_LIMIT_BYTES,
-                        "open_files": 64,
-                        "processes": 0,
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
+        request.write_text(json.dumps(_request(nonce, spec)), encoding="utf-8")
         env = {
             "PATH": os.defpath,
             "LC_ALL": "C.UTF-8",

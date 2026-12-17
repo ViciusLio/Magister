@@ -15,8 +15,11 @@ What a run binds, end to end:
 - `change_summary` builds the exact pull request and its hash; `gate_release` reviews it;
   `open_pr` rebuilds it, refuses any difference, and writes exactly that payload.
 
-Live models are refused: the check runs model-written code as the engine's user, which is not
-an isolation boundary (docs/guarantees.md, "SDLC pack").
+Live models are refused by default: the check runs model-written code as the engine's user,
+which is not an isolation boundary (docs/guarantees.md, "SDLC pack"). With the opt-in
+`Workspace.isolation` (ADR 0013) the check runs as a separate unprivileged OS user; `ticket`
+proves that boundary before any model call and `sandbox_test` proves it again before every
+check run. A live model is accepted only by stations that see a passing proof.
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ from pydantic import (
 )
 
 from .checks import MAX_CHECK_FILE_BYTES, parse_check, run_check
+from .isolation import SeparateUser, prove, summary
 from .paths import (
     CopyLimits,
     UnsafePathError,
@@ -165,12 +169,18 @@ def _refuse(why: str) -> ValueError:
     return ValueError(f"refused: {why}")
 
 
-def _require_simulated(reply: LLMResponse) -> None:
-    if reply.provider != SIMULATED_PROVIDER:
+def _require_model_allowed(reply: LLMResponse, proof: Any) -> None:
+    """A real model's answer is accepted only when the run proved the check boundary."""
+    if reply.provider == SIMULATED_PROVIDER:
+        return
+    if not isinstance(proof, Mapping):
         raise _refuse(
             "this line runs model-written code on the host and accepts only the simulated "
-            "model until an out-of-process sandbox exists (ADR 0011)"
+            "model unless the checks run behind a proven isolation boundary (ADR 0011, "
+            "ADR 0013: Workspace.isolation, magister demo sdlc --check-user)"
         )
+    if proof.get("passed") is not True or proof.get("boundary") != "separate_user":
+        raise _refuse("the check isolation boundary was not proven; a live model is refused")
 
 
 _DATA_RULE = (
@@ -238,6 +248,9 @@ class Workspace:
     outbox: Path
     checks: tuple[str, ...] = DEFAULT_CHECKS
     copy_limits: CopyLimits = field(default_factory=CopyLimits)
+    # Opt-in check boundary (ADR 0013). None: checks run as the engine's user (ADR 0011) and
+    # live models are refused.
+    isolation: SeparateUser | None = None
 
 
 def _hash_file(root: Path, rel: str, limit: int) -> tuple[str | None, bytes | None]:
@@ -256,7 +269,17 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
     for rel in ws.checks:
         check_relpath(rel)
 
+    def proven() -> dict[str, Any] | None:
+        """The boundary proof, or None without isolation. A failing proof refuses."""
+        if ws.isolation is None:
+            return None
+        proof = prove(ws.isolation)
+        if proof.get("passed") is not True:
+            raise _refuse(summary(proof))
+        return proof
+
     def ticket(ctx: StationContext) -> Mapping[str, Any]:
+        isolation = proven()  # before anything else, so no model is called without it
         try:
             t = Ticket.model_validate(ctx.initial.get("ticket"))
         except ValidationError as exc:
@@ -281,7 +304,9 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
                 except UnicodeDecodeError:
                     raise _refuse(f"{rel!r} is not UTF-8 text") from None
         check_id = {"path": check, "sha256": check_digest}
+        extra = {} if isolation is None else {"isolation": isolation}
         return {
+            **extra,
             "key": t.key,
             "title": t.title,
             "description": t.description,
@@ -307,7 +332,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=lambda text: parse_json_model(text, Spec),
         )
-        _require_simulated(reply)
+        _require_model_allowed(reply, tk.get("isolation"))
         bad = set(result.files_to_change) - set(tk["allowed_paths"])
         if bad:
             raise _refuse(f"the spec names files outside the ticket scope: {sorted(bad)}")
@@ -328,7 +353,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=lambda text: parse_json_model(text, Patch),
         )
-        _require_simulated(reply)
+        _require_model_allowed(reply, tk.get("isolation"))
         out = result.model_dump()
         changes, rationale, _ = _validated_patch(tk, sp, out)
         # No hash here: a person may edit the changes at gate_code; the steps after the gate
@@ -336,9 +361,12 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
         return {"changes": changes, "rationale": rationale}
 
     def sandbox_test(ctx: StationContext) -> Mapping[str, Any]:
-        # Out of the engine's process, on a throw-away copy, with limits. NOT an isolation
-        # boundary (ADR 0011, docs/guarantees.md): the approved code runs as this user.
+        # Out of the engine's process, on a throw-away copy, with limits. By default NOT an
+        # isolation boundary (ADR 0011, docs/guarantees.md): the approved code runs as this
+        # user. With ws.isolation it runs as the check user, after a fresh proof (ADR 0013).
         tk, sp, p = ctx.inputs["ticket"], ctx.inputs["spec"], ctx.inputs["patch"]
+        if ws.isolation is not None and tk.get("isolation") is None:
+            raise _refuse("the run started without the isolation proof")
         changes, _, digest = _validated_patch(tk, sp, p)
         check_rel = tk["check"]["path"]
         check_digest, check_data = _hash_file(ws.repo, check_rel, MAX_CHECK_FILE_BYTES)
@@ -357,8 +385,11 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
                 fd = os.open(target, flags, 0o644)
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(c["content"].encode("utf-8"))
-            result = run_check(work, check)
+            isolation = proven()
+            result = run_check(work, check, ws.isolation)
+        extra = {} if isolation is None else {"isolation": isolation}
         return {
+            **extra,
             "patch_sha256": digest,
             "base_sha256": tk["base_sha256"],
             "check": tk["check"],
@@ -383,7 +414,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=lambda text: parse_json_model(text, ReviewNote),
         )
-        _require_simulated(reply)
+        _require_model_allowed(reply, t.get("isolation"))
         return {"advisory": True, **result.model_dump()}
 
     def build_pr(
@@ -457,6 +488,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             "checks_passed": t["passed"],
             "checks": f"{t['cases_passed']}/{t['cases_total']} cases passed",
             "checks_problem": t["problem"],
+            **({"isolation": summary(t["isolation"])} if "isolation" in t else {}),
         }
 
     def open_pr(ctx: StationContext) -> Mapping[str, Any]:
