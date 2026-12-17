@@ -176,14 +176,18 @@ groups:
           summary: "No Magister telemetry has reached Prometheus for 30 minutes"
           description: "Quiet systems also look like this. If runs are expected, check the collector (otel-collector.yaml) and the OTLP endpoint."
 
-  # TODO(enable after PR #18 merges; the supervisor will say when): runs restored from saved
-  # state. Metric name and attribute are as announced, not yet in main, so this stays commented
-  # (promtool tests and the lint check cannot know a name that does not exist).
-  # - name: magister-notify-restore
-  #   rules:
-  #     - alert: MagisterRestoredRunsEnded
-  #       expr: sum(increase(magister_runs_restored_total{outcome="ended"}[1h])) > 0
-  #       labels: {severity: notify, slo: run-success}
-  #       annotations:
-  #         summary: "Runs restored after a restart ended instead of continuing"
-  #         description: "{{ $value }} restored run(s) ended in the last hour. Check the restart and the saved state."
+  - name: magister-notify-restore
+    rules:
+      # Saved runs found at a restart (ADR 0013) that could not continue and were ended.
+      - alert: MagisterRestoredRunsEnded
+        # The counter is born at the restart with its final value, and increase() ignores the first
+        # sample of a series: the second branch counts a series that is new within the hour.
+        # `or`, not `+`: a new series that also grows would be counted twice.
+        expr: |
+          sum(increase(magister_runs_restored_total{outcome="ended"}[1h])) > 0
+          or
+          sum(magister_runs_restored_total{outcome="ended"} unless magister_runs_restored_total{outcome="ended"} offset 1h) > 0
+        labels: {severity: notify, slo: run-success}
+        annotations:
+          summary: "Runs saved before a restart were ended instead of continued"
+          description: "{{ $value | printf \"%.0f\" }} saved run(s) ended at restart in the last hour. Check the restart and the saved state."

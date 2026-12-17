@@ -29,6 +29,15 @@ class SideEffect(str, Enum):
     EXTERNAL = "external"
 
 
+# A model reference (ADR 0023): a tier name mapped in the models config (`small`), or
+# `provider/model` naming a configured provider and one of its models (`groq/llama-3.1-8b`).
+# Only the syntax is checked here: the line knows no models config. Whether the name exists is
+# checked when a live host binds the line to its models config, before any run starts.
+MODEL_REF_PATTERN = r"^[a-z][a-z0-9_-]{0,31}(/[\x21-\x7e]{1,200})?$"
+MAX_TOKENS_LIMIT = 200_000  # same bound as `max_tokens` in the models config
+_MODEL_FIELDS = ("model", "max_tokens")
+
+
 class StationDef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,9 +49,17 @@ class StationDef(BaseModel):
     reviews: tuple[str, ...] = ()  # gates only
     on_reject: str = "end"  # gates only: "end" or the id of the station to retry from
     max_retries: int = Field(default=2, ge=0)  # gates only
+    # AI stations only (ADR 0023): which model and how many output tokens. None: the line's
+    # default, then whatever the host chose (the CLI provider, the server's live binding).
+    model: str | None = Field(default=None, pattern=MODEL_REF_PATTERN)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
 
     @model_validator(mode="after")
     def _check_kind(self) -> StationDef:
+        if self.kind not in AI_KINDS and (self.model is not None or self.max_tokens is not None):
+            raise ValueError(
+                f"only AI stations (agent, inspector) can choose a model ('{self.id}')"
+            )
         if self.kind is StationKind.GATE:
             if self.handler or self.inputs:
                 raise ValueError(f"gate '{self.id}' cannot have a handler or inputs")
@@ -72,6 +89,9 @@ class LineDef(BaseModel):
     version: str | int = 1
     separation_of_duties: bool = True
     budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Defaults for the AI stations that do not choose (ADR 0023).
+    model: str | None = Field(default=None, pattern=MODEL_REF_PATTERN)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
     stations: tuple[StationDef, ...] = Field(min_length=1)
 
     # ------------------------------------------------------------------ lookup
@@ -83,6 +103,22 @@ class LineDef(BaseModel):
 
     def station(self, station_id: str) -> StationDef:
         return self.stations[self.index_of(station_id)]
+
+    def station_model(self, station_id: str) -> tuple[str | None, int | None]:
+        """The model reference and max output tokens an AI station asks for (ADR 0023):
+        the station's own, else the line's default. (None, None): the host's choice, as
+        before per-station models existed."""
+        st = self.station(station_id)
+        if st.kind not in AI_KINDS:
+            return None, None
+        model = st.model if st.model is not None else self.model
+        max_tokens = st.max_tokens if st.max_tokens is not None else self.max_tokens
+        return model, max_tokens
+
+    def referenced_models(self) -> list[str]:
+        """Every model reference the line's AI stations resolve to, sorted, no duplicates."""
+        refs = {self.station_model(s.id)[0] for s in self.stations if s.kind in AI_KINDS}
+        return sorted(r for r in refs if r is not None)
 
     def reviewing_gate(self, station_id: str) -> StationDef | None:
         for s in self.stations:
@@ -167,8 +203,17 @@ class LineDef(BaseModel):
                     )
 
     def fingerprint(self) -> str:
-        """Hash of the whole definition; the engine re-checks it while a run is live."""
-        return sha256_hex(self.model_dump(mode="json"))
+        """Hash of the whole definition; the engine re-checks it while a run is live.
+
+        The per-station model fields (ADR 0023) count when set, so choosing another model or
+        token limit makes another line; when unset they are left out, so every line written
+        before them keeps the fingerprint (and the audit chains) it always had."""
+        data = self.model_dump(mode="json")
+        for holder in (data, *data["stations"]):
+            for key in _MODEL_FIELDS:
+                if holder.get(key) is None:
+                    holder.pop(key, None)
+        return sha256_hex(data)
 
     # ----------------------------------------------------------------- loaders
     @classmethod

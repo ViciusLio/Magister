@@ -170,8 +170,9 @@ def test_a_decision_the_chain_refuses_leaves_the_run_unchanged(server: Server) -
     rid = server.start()["id"]
     n = len(server.store.records(rid))
     _insert(server.db, rid, n, {"seq": n, "foreign": True})  # someone wrote into the chain
-    with pytest.raises(sqlite3.IntegrityError):  # a 500 for the client
-        server.decide(rid, "vera", "approve")
+    # The store refuses the append (AuditIntegrityError, ADR 0019 contract): a 409, nothing changes
+    res = server.decide(rid, "vera", "approve")
+    assert res.status_code == 409 and "audit_integrity" in res.text
     run = room(server).run(rid)
     assert {a.status.value for a in run.artifacts.all()} == {"proposed"}
     assert run.pending_gate is not None and run.status.value == "awaiting_gate"

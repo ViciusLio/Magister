@@ -90,6 +90,8 @@ def test_an_ungrounded_executive_report_is_stopped_at_publish(tmp_path: Path) ->
     )
     bad_report["key_points"][0]["text"] = "47 tickets were completed this week."
     clean_draft = good["status_draft"][1]
+    if isinstance(clean_draft, tuple):  # alternatives (EN/IT notes): the same answer in each
+        clean_draft = clean_draft[0]
     assert isinstance(clean_draft, When)
     script["status_draft"] = [clean_draft.answer]
     script["raid"] = [str(script["raid"][1])]

@@ -95,13 +95,26 @@ def workspace_folder(root: Path, ctx: StationContext, key: str) -> Path:
     return root / rel
 
 
+def live_system(system: str, model: type[BaseModel]) -> str:
+    """The system message a real model gets: the instructions plus the answer's JSON Schema."""
+    schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
+    return f"{system}\nThe JSON object must validate against this JSON Schema: {schema}"
+
+
+# Each agent's system message and answer model, for the live budget's worst case.
+AGENT_SYSTEMS: dict[str, tuple[str, type[BaseModel]]] = {
+    "status_draft": (STATUS_SYSTEM, DraftReport),
+    "raid": (RAID_SYSTEM, RaidLog),
+    "stakeholder_report": (STAKEHOLDER_SYSTEM, StakeholderReport),
+}
+
+
 def _ask(ctx: StationContext, system: str, prompt: str, model: type[M], repairs: int) -> M:
     """One JSON answer, validated. With repairs (real models) the JSON Schema of the answer is
     added to the instructions and an invalid answer may be repaired (extra, audited call); the
     simulator path (repairs=0) sends exactly the prompts its script was written for."""
     if repairs:
-        schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
-        system = f"{system}\nThe JSON object must validate against this JSON Schema: {schema}"
+        system = live_system(system, model)
     answer, _ = complete_structured(
         ctx.llm,
         system=system,

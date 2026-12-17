@@ -26,6 +26,11 @@ on:
 permissions:
   contents: read
 
+# Cost control (docs/ci-cost.md): a new push cancels the pull request's earlier run.
+concurrency:
+  group: observability-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   PROMETHEUS_VERSION: "3.5.0"
   ALERTMANAGER_VERSION: "0.28.1"

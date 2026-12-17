@@ -139,6 +139,10 @@ class RunSummary(BaseModel):
     andon: AndonOut | None
     pending_gate: GateSummary | None
     end_reason: str | None
+    # Started on a server in demo mode: a demonstration, never evidence (ADR 0020)
+    demo: bool = False
+    # Gate decisions a demo server took for a simulated person (ADR 0020)
+    simulated_decisions: int = 0
 
 
 class CostRow(BaseModel):
@@ -232,6 +236,7 @@ class GateQueueItem(BaseModel):
     simulated: bool
     model_simulated: bool
     people_simulated: bool
+    demo: bool = False
 
 
 class VerifyOut(BaseModel):

@@ -21,7 +21,6 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..audit import AuditStore, SqliteAuditStore
@@ -40,9 +39,15 @@ from .auth import FailureLimiter, Session, SessionStore
 from .config import (
     ConfigError,
     ServerConfig,
-    TokenDirectory,
     constant_time_equals,
     load_audit_key,
+)
+from .identity import (
+    Credentials,
+    IdentityConfigError,
+    IdentityProvider,
+    TokenDigestIdentity,
+    build_identity,
 )
 from .middleware import SAFE_METHODS, SecurityMiddleware, TelemetryMiddleware
 from .models import (
@@ -65,6 +70,8 @@ from .models import (
     VerifyOut,
     VerifyPage,
 )
+from .nocache import NO_CACHE, RevalidatedStaticFiles
+from .readers import andon_state_for, detail_for, summary_for
 from .room import (
     Busy,
     ConfirmationRequired,
@@ -92,7 +99,7 @@ class ApiError(Exception):
 @dataclass(frozen=True)
 class AuthContext:
     principal: Principal
-    via: str  # "session" or "bearer"
+    via: str  # "session", "bearer" or "header" (a trusted proxy named the person)
     session: Session | None = None
     session_id: str | None = None
 
@@ -101,7 +108,7 @@ class AuthContext:
 class AppState:
     config: ServerConfig
     room: ControlRoom
-    tokens: TokenDirectory
+    identity: IdentityProvider
     sessions: SessionStore
     limiter: FailureLimiter
 
@@ -128,7 +135,7 @@ def _check_token(state: AppState, request: Request, token: str) -> Principal:
     """A correct token is always accepted: failures are counted per client address and
     only change the answer to further failures (429 instead of 401) and stop logging them.
     Tokens are 256-bit random values, so the limit is about noise, not about guessing."""
-    principal = state.tokens.lookup(token)
+    principal = state.identity.authenticate(_credentials(request, token))
     if principal is not None:
         return principal
     client = _client(request)
@@ -138,6 +145,13 @@ def _check_token(state: AppState, request: Request, token: str) -> Principal:
         raise ApiError(429, "rate_limited", "too many failed sign-in attempts; try again later")
     log.warning("authentication failed from %s", client)  # never the token
     raise ApiError(401, "unauthenticated", "invalid credentials")
+
+
+def _credentials(request: Request, token: str | None) -> Credentials:
+    headers: dict[str, tuple[str, ...]] = {}
+    for name, value in request.headers.items():
+        headers[name] = (*headers.get(name, ()), value)
+    return Credentials(token=token, headers=headers, peer=_client(request))
 
 
 def _bearer_token(request: Request) -> str | None:
@@ -159,6 +173,22 @@ def authenticate(request: Request) -> AuthContext:
     session_id = request.cookies.get(state.cookie(request)[0], "")
     polling = request.headers.get("x-magister-poll") == "1"
     session = state.sessions.get(session_id, touch=not polling)
+    # A trusted proxy may name the person (ADR 0021). The token provider never does, so
+    # with the default configuration this is always None.
+    credentials = _credentials(request, None)
+    ambient = state.identity.authenticate(credentials)
+    if ambient is None and state.identity.asserts_identity(credentials):
+        # A header claim that fails (unlisted person, untrusted address, sent twice) never
+        # falls back to the cookie: whoever had the session is not the one asking now.
+        if session is not None:
+            state.sessions.delete(session_id)
+        raise ApiError(401, "unauthenticated", "not signed in")
+    if ambient is not None and (session is None or session.principal != ambient):
+        if session is not None:  # someone else signed in at the proxy: drop the old session
+            state.sessions.delete(session_id)
+        if request.method not in SAFE_METHODS:  # changes need the session's CSRF token
+            raise ApiError(403, "csrf", "missing or invalid CSRF token")
+        return AuthContext(ambient, "header")
     if session is None:
         raise ApiError(401, "unauthenticated", "not signed in")
     if request.method not in SAFE_METHODS:
@@ -251,6 +281,26 @@ _ERRORS: dict[int | str, dict[str, Any]] = {
 }
 
 
+def _open_session(
+    state: AppState, request: Request, response: Response, principal: Principal
+) -> AuthContext:
+    name, secure = state.cookie(request)
+    old = request.cookies.get(name)
+    if old:
+        state.sessions.delete(old)
+    session_id, session = state.sessions.create(principal)
+    response.set_cookie(
+        name,
+        session_id,
+        max_age=state.config.session_max_hours * 3600,
+        path="/",
+        secure=secure,
+        httponly=True,
+        samesite="strict",
+    )
+    return AuthContext(principal, "session", session, session_id)
+
+
 def _api_router() -> APIRouter:
     api = APIRouter(prefix="/api/v1", responses=_ERRORS)
 
@@ -264,27 +314,20 @@ def _api_router() -> APIRouter:
             raise ApiError(
                 403, "forbidden", "only people sign in to the page; scripts use a Bearer token"
             )
-        name, secure = state.cookie(request)
-        old = request.cookies.get(name)
-        if old:
-            state.sessions.delete(old)
-        session_id, session = state.sessions.create(principal)
-        response.set_cookie(
-            name,
-            session_id,
-            max_age=state.config.session_max_hours * 3600,
-            path="/",
-            secure=secure,
-            httponly=True,
-            samesite="strict",
-        )
         return _session_out(
-            AuthContext(principal, "session", session, session_id), state.room.persistent
+            _open_session(state, request, response, principal), state.room.persistent
         )
 
     @api.get("/session", tags=["session"])
-    def whoami(ctx: Auth, request: Request) -> SessionOut:
-        return _session_out(ctx, _state(request).room.persistent)
+    def whoami(ctx: Auth, request: Request, response: Response) -> SessionOut:
+        state = _state(request)
+        if ctx.via == "header":  # named by the trusted proxy: open a session (and CSRF token)
+            site = request.headers.get("sec-fetch-site")
+            if site is not None and site not in ("same-origin", "none"):
+                # A cross-site navigation must not replace the person's session.
+                raise ApiError(403, "cross_origin", "open the Control Room from its own page")
+            ctx = _open_session(state, request, response, ctx.principal)
+        return _session_out(ctx, state.room.persistent)
 
     @api.delete("/session", tags=["session"], status_code=204)
     def sign_out(ctx: Auth, request: Request) -> Response:
@@ -311,7 +354,7 @@ def _api_router() -> APIRouter:
     # ------------------------------------------------------------------- runs
     @api.get("/runs", tags=["runs"])
     def runs(ctx: Auth, request: Request) -> list[RunSummary]:
-        return _state(request).room.summaries()
+        return [summary_for(ctx.principal, s) for s in _state(request).room.summaries()]
 
     @api.post("/runs", tags=["runs"], status_code=201)
     def start_run(body: StartRunIn, ctx: Auth, request: Request) -> RunSummary:
@@ -340,7 +383,8 @@ def _api_router() -> APIRouter:
         """One page of the timeline, oldest first; `types` filters by record type prefixes,
         comma-separated (`gate.,andon.`)."""
         prefixes = tuple(t for t in types.split(",") if t)
-        return _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+        detail = _state(request).room.detail(run_id, offset=offset, limit=limit, types=prefixes)
+        return detail_for(ctx.principal, detail)
 
     # ------------------------------------------------------------------ gates
     @api.get("/gates", tags=["gates"])
@@ -393,7 +437,7 @@ def _api_router() -> APIRouter:
 
     @api.get("/andon", tags=["andon"])
     def andon(ctx: Auth, request: Request) -> AndonStateOut:
-        return andon_state(_state(request).room)
+        return andon_state_for(ctx.principal, andon_state(_state(request).room))
 
     @api.post("/andon", tags=["andon"])
     def pull_global(body: AndonIn, ctx: Auth, request: Request) -> AndonStateOut:
@@ -455,14 +499,18 @@ def create_app(
     providers: Sequence[ProviderOut] = (),
     on_shutdown: Sequence[Callable[[], None]] = (),
     state_store: RunStateStore | None = None,
+    identity: IdentityProvider | None = None,
 ) -> FastAPI:
     """HSTS is on with `hsts` or whenever the config's public origin is not loopback.
     `live`: lines opted in to a real model (ADR 0010); `providers`: what `/models` shows.
     `state_store` (ADR 0013): live runs are saved there and the runs saved by an earlier
-    process are restored now, before the app serves anything."""
+    process are restored now, before the app serves anything.
+    `identity`: who is making a request (ADR 0021); default: the config's token digests."""
     hsts = hsts or config.remote
+    if identity is None:
+        identity = TokenDigestIdentity(config.principals)
     room = ControlRoom(
-        principals=config.principal_list(),
+        principals=list(identity.principals()),
         lines=lines,
         store=store,
         audit_key=audit_key,
@@ -495,7 +543,7 @@ def create_app(
     app.state.magister = AppState(
         config=config,
         room=room,
-        tokens=TokenDirectory(config.principals),
+        identity=identity,
         sessions=SessionStore(
             idle_seconds=config.session_idle_minutes * 60,
             max_age_seconds=config.session_max_hours * 3600,
@@ -506,6 +554,9 @@ def create_app(
     )
     _install_error_handlers(app)
     app.include_router(_api_router())
+    from .visual import mount_visual  # read-only visual views (docs/control-room.md)
+
+    mount_visual(app)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> HealthOut:
@@ -519,9 +570,11 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+        return FileResponse(
+            STATIC / "index.html", media_type="text/html; charset=utf-8", headers=NO_CACHE
+        )
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=STATIC), name="static")
     app.add_middleware(TelemetryMiddleware)
     app.add_middleware(
         SecurityMiddleware,
@@ -533,9 +586,28 @@ def create_app(
 
 
 def app_from_config(
-    config: ServerConfig, *, db: Path, environ: Mapping[str, str] | None = None, remote: bool
+    config: ServerConfig,
+    *,
+    db: Path,
+    environ: Mapping[str, str] | None = None,
+    remote: bool,
+    bind_host: str | None = None,
+    peer_is_direct: bool = False,
 ) -> FastAPI:
-    """Assemble the app from a config file's settings: key, audit store, installed lines."""
+    """Assemble the app from a config file's settings: key, audit store, installed lines.
+    `bind_host`: the address the server listens on. `peer_is_direct`: the launcher states
+    that the ASGI server will not rewrite the client address from X-Forwarded-For (needed
+    by the trusted-header identity, ADR 0021; `magister serve` sets it)."""
+    try:
+        identity = build_identity(
+            config.identity,
+            config.principals,
+            bind_host=bind_host,
+            peer_is_direct=peer_is_direct,
+            environ=environ,
+        )
+    except (IdentityConfigError, ValueError) as exc:
+        raise ConfigError(str(exc)) from None
     key = load_audit_key(config, environ)
     found, problems = discover_lines()
     for problem in problems:
@@ -567,6 +639,7 @@ def app_from_config(
         providers=providers,
         on_shutdown=closers,
         state_store=state_store,
+        identity=identity,
     )
 
 
@@ -638,6 +711,8 @@ def _bind_live_lines(
         try:
             provider = registry.provider(entry.provider)
             probe = registry.adapter(entry.provider, model=entry.model)  # key, URL, model
+            # ADR 0023: every model a station of the line names must resolve, at startup.
+            registry.router(entry.provider, model=entry.model).check_line(chosen_spec.line)
         except ModelsConfigError as exc:
             raise ConfigError(f"live_lines: line '{key}': {exc}") from None
         model = str(getattr(probe, "model", "") or entry.model or provider.model or "")
@@ -649,7 +724,7 @@ def _bind_live_lines(
             )
 
         def make(name: str = entry.provider, chosen: str | None = entry.model) -> Any:
-            return registry.adapter(name, model=chosen)
+            return registry.router(name, model=chosen)  # one adapter per station model
 
         live[key] = LiveBinding(
             provider=entry.provider,
