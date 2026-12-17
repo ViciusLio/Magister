@@ -295,10 +295,20 @@ For people who are not developers. Three parts, all read only
   Every concept (gate, agent, tool, inspector, side effect, separation of duties, Andon, budget,
   audit chain, simulated or real, rework, roles) has a **?** that opens a short explanation and
   a link to its doc. The coach says what the engine *would* accept; the engine still decides.
-- **Scenarios.** *Happy path*, *Reject and rework*, *Separation of duties*, *Andon and budget
-  stop*: each checklist ticks itself from the audit records of the run you follow (the newest
+- **Scenarios.** *Happy path*, *Reject and rework*, *Separation of duties*, *The validator
+  rubber-stamps: the check still stops it*, *Andon and budget stop*: each checklist ticks itself from the audit records of the run you follow (the newest
   by default). *Tampered audit detected* runs on the command line on a copy of a demo database
   (`deploy/magister_tamper_demo.py`, then `magister audit verify`), so it is ticked by hand.
+
+- **Check reports.** A deterministic check that writes `{"passed": false, "problems": [{"code",
+  "detail"}]}` (or `{"verdict": "fail", "checks": [...]}`) is read by convention. At a gate whose
+  work is such a report, and only when a writing step reads it, the coach and the gate page say
+  before the click that the step will refuse. A run that a check stopped ends with the reason in
+  plain words (counts per kind of problem); the engine's text stays in a "Technical detail"
+  toggle, for people only.
+- **Before the click.** If you started the run (separation of duties) or edited the work, the
+  gate page turns Approve, Reject and Edit off and says why; the Approvals badge counts only the
+  gates you can decide. The engine still checks and records every attempt.
 
 **Demo mode** (`magister serve --demo [--demo-tokens FILE]`, loopback only):
 

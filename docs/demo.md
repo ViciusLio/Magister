@@ -163,8 +163,9 @@ shown below, with `env -i`, if you added a secret.
 The **Guide** tab (`/visual#/guide`, also *Guided demo ↗* on the Control Room page) is made for
 people who are not developers:
 
-- **Choose what to show**: five scenarios, each one guarantee. *Happy path*, *Reject and
-  rework*, *Separation of duties*, *Andon and budget stop* tick their checklist by themselves
+- **Choose what to show**: six scenarios, each one guarantee. *Happy path*, *Reject and
+  rework*, *Separation of duties*, *The validator rubber-stamps: the check still stops it*,
+  *Andon and budget stop* tick their checklist by themselves
   from the audit trail of the run you follow; *Tampered audit detected* is a command-line
   exercise on a copy of a database, ticked by hand.
 - **The use cases**: one card per installed pack, in plain words: the business problem, what
@@ -451,6 +452,14 @@ magister demo spec --live --provider groq --budget-usd 0.10 --workdir demo\spec-
 run exits 1 and prints its own "What stopped it" (the deterministic checks in `publish`) and
 "What would not" (a complete but wrong spec). The live run uses the same models config as
 segment 3; it was not run here (no key).
+
+**Show** the same lesson in the Control Room (scenario *The validator rubber-stamps*): start
+`change_request_spec` as marco, then approve every gate as vera with the note "ok". At
+`gate_spec` the page warns before the click: *"the `consistency` report shows N problem(s)… if
+you approve, `publish` will refuse"*. Approve anyway: the run ends with *"Not published: the
+`consistency` check found 4 unanswered questions, 1 requirement without a criterion and 2 TODOs
+left in the text. Approving without fixing them does not get past the deterministic check."*
+The engine's own text stays under "Technical detail".
 
 **Show** [Use cases](use-cases.md): the line shape of each, what is real today, what is being
 built in this beta, what is planned. Slots for packs still in progress:

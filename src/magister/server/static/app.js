@@ -199,6 +199,24 @@
     if ((gate.artifacts || []).some && gate.artifacts.some((a) => a.edited_by === me.id)) return "sod_edited";
     return null;
   }
+  const plain = (text) => String(text).replace(/`/g, ""); // the guide marks names with backticks
+  /** The guide's coach for a run (plain-language reason, check warning), or null. Read only. */
+  async function coachFor(runId) {
+    try {
+      return await api("GET", "/visual/runs/" + enc(runId) + "/coach?lang=" + enc(state.lang));
+    } catch (_) {
+      return null;
+    }
+  }
+  /** Why a run ended, in plain words when the guide knows them; the raw text in a toggle. */
+  function endReason(run, coach) {
+    if (coach && coach.reason) {
+      return h("div", { class: "end-reason" },
+        h("p", null, plain(coach.reason)),
+        run.end_reason ? h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, run.end_reason)) : null);
+    }
+    return run.end_reason ? h("p", { class: "muted small" }, run.end_reason) : null;
+  }
   async function demoDeciders(gate) {
     // Demo mode only (magister serve --demo): names of people who could decide instead.
     try {
@@ -481,7 +499,7 @@
     return wrap;
   }
 
-  function runCard(run) {
+  function runCard(run, coach) {
     const title = link(["runs", run.id], run.id);
     const card = h(
       "article",
@@ -500,7 +518,7 @@
           link(["gates", run.id], t("review")))
       );
     }
-    if (run.end_reason && !run.pending_gate) card.append(h("p", { class: "muted small" }, run.end_reason));
+    if (run.end_reason && !run.pending_gate) card.append(endReason(run, coach));
     return card;
   }
 
@@ -583,12 +601,16 @@
 
   async function renderRuns() {
     const [runs, form] = await Promise.all([api("GET", "/runs"), startForm()]);
+    const coaches = {};
+    await Promise.all(runs.filter((r) => r.status === "failed").slice(0, 12).map(async (r) => {
+      coaches[r.id] = await coachFor(r.id);
+    }));
     return h(
       "div",
       null,
       form,
       h("h1", null, t("runs_title")),
-      runs.length ? h("div", { class: "grid" }, runs.map(runCard)) : h("p", { class: "muted" }, t("no_runs"))
+      runs.length ? h("div", { class: "grid" }, runs.map((r) => runCard(r, coaches[r.id]))) : h("p", { class: "muted" }, t("no_runs"))
     );
   }
 
@@ -674,6 +696,7 @@
     if (state.timeline.run !== runId) state.timeline = { run: runId, offset: 0, types: "" };
     const query = "?offset=" + state.timeline.offset + "&limit=" + TIMELINE_PAGE + "&types=" + enc(state.timeline.types);
     const [run, verify] = await Promise.all([api("GET", "/runs/" + enc(runId) + query), api("GET", "/runs/" + enc(runId) + "/audit/verify")]);
+    const coach = run.status === "failed" ? await coachFor(runId) : null;
     const summary = h(
       "section",
       { class: "card" },
@@ -682,7 +705,7 @@
         h("dt", null, t("line")), h("dd", null, run.line_title),
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
-        run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, run.end_reason)] : null),
+        run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, endReason(run, coach))] : null),
       h("div", { class: "chips" }, provenanceChips(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
@@ -853,6 +876,10 @@
         gate.context.map((a) => artifactCard(a, { review: false }))));
     }
     const blocked = blockedReason(gate, await linesByKey());
+    const gateCoach = await coachFor(gate.run_id);
+    if (gateCoach && gateCoach.check_warning) {
+      wrap.append(h("p", { class: "error check-warning", role: "alert" }, "⚠ ", plain(gateCoach.check_warning)));
+    }
     const deciders = blocked ? await demoDeciders(gate) : null;
     wrap.append(decisionForm(gate, seen, seenContext, unseen, consistent && !blocked, { blocked, deciders }));
     return wrap;

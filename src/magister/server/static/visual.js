@@ -19,6 +19,7 @@
     csrf: null,
     lang: "en",
     seq: 0,
+    shownKey: "",
     view: "",
     key: "",
     polling: false,
@@ -306,10 +307,12 @@
 
   async function render(opts) {
     if (!state.me) return;
-    const quiet = !!(opts && opts.quiet);
     const [view, ...args] = parseHash();
     const name = VIEWS[view] ? view : "guide";
     const key = name + ":" + args.join("/");
+    // A background refresh may keep the page still only once this route has been drawn:
+    // otherwise it could supersede the navigation's own render and leave "Loading…".
+    const quiet = !!(opts && opts.quiet) && state.shownKey === key;
     const seq = ++state.seq;
     for (const a of document.querySelectorAll("#tabs a[data-view]")) {
       if (a.dataset.view === name) a.setAttribute("aria-current", "page");
@@ -317,6 +320,7 @@
     }
     const main = $("main");
     if (state.key !== key) {
+      state.shownKey = "";
       state.lastVersion = "";
       state.lastNarration = 0;
       main.replaceChildren(h("p", { class: "muted" }, t("loading")));
@@ -329,6 +333,7 @@
       if (content) {
         const focusId = document.activeElement && main.contains(document.activeElement) ? document.activeElement.id : "";
         main.replaceChildren(content);
+        state.shownKey = key;
         if (focusId && $(focusId)) $(focusId).focus();
       }
     } catch (err) {
@@ -520,7 +525,7 @@
         return m;
       })() : null);
   }
-  function currentFocus(story) {
+  function currentFocus(story, coachData) {
     const st = story.stations.find((x) => x.current);
     const last = story.narration[story.narration.length - 1];
     let headline;
@@ -532,7 +537,10 @@
       h("p", { class: "focus-label" }, t("now")),
       h("p", { class: "focus-headline" }, (STATUS_ICON[story.run.status] || "•") + " " + headline),
       story.waiting_since ? h("p", { class: "small" }, tf("waiting_since", { age: age((Date.now() - new Date(story.waiting_since).getTime()) / 1000) })) : null,
-      last ? h("p", { class: "focus-last" }, last.text) : null,
+      coachData && coachData.reason
+        ? [h("p", { class: "focus-last focus-reason" }, codeText(coachData.reason)),
+          coachData.reason_raw ? h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, coachData.reason_raw)) : null]
+        : last ? h("p", { class: "focus-last" }, last.text) : null,
       story.run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", story.run.andon.reason, " (", story.run.andon.automatic ? t("automatic") : t("by") + " " + story.run.andon.by, ")") : null);
   }
 
@@ -585,7 +593,7 @@
     return h("div", { class: "view-story" },
       state.presenter ? null : h("p", null, link(["story"], "← " + t("all_runs"))),
       state.presenter ? h("h1", { class: "presenter-title" }, run.line_title, h("span", { class: "mono muted" }, " · " + run.id)) : header,
-      currentFocus(story),
+      currentFocus(story, coachData),
       coachPanel(coachData, scenario, state.presenter),
       !state.presenter && lineCase ? useCaseCard(lineCase, { collapsed: true }) : null,
       diagram,

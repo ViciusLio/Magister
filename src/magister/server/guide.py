@@ -247,6 +247,14 @@ COACH: dict[str, dict[str, str]] = {
         "tip_andon": "The Andon stops every run at once. Sign in as a manager and try it "
         "in the Control Room (Andon), then release it.",
         "tip_compare": "Start a second run and decide differently, then compare the two.",
+        "not_published": "Not published: the `{check}` check found {problems}. Approving "
+        "without fixing them does not get past the deterministic check.",
+        "rubber_lesson": "This is the rubber-stamp lesson: people approved, but the check does "
+        "not depend on people. Start again, answer the questions and fix the work at the gates "
+        "(edit), then approve.",
+        "check_warn": "Before you approve: the `{check}` report shows {n} problem(s): "
+        "{problems}. If you approve, `{next}` will refuse and nothing is published (the "
+        "rubber-stamp lesson). Reject with a note, or go back and fix the work.",
     },
     "it": {
         "global_andon": "L'Andon globale è tirato: ogni esecuzione è ferma finché un manager o "
@@ -316,6 +324,14 @@ COACH: dict[str, dict[str, str]] = {
         "tip_andon": "L'Andon ferma tutte le esecuzioni insieme. Entra come "
         "manager e provalo nel Control Room (Andon), poi rilascialo.",
         "tip_compare": "Avvia una seconda esecuzione, decidi in modo diverso e confronta le due.",
+        "not_published": "Non pubblicato: il controllo `{check}` ha trovato {problems}. "
+        "Approvare senza correggerli non supera il controllo deterministico.",
+        "rubber_lesson": "È la lezione del timbro di gomma: le persone hanno approvato, ma il "
+        "controllo non dipende dalle persone. Ricomincia, rispondi alle domande e correggi il "
+        "lavoro ai gate (modifica), poi approva.",
+        "check_warn": "Prima di approvare: il report `{check}` mostra {n} problema/i: "
+        "{problems}. Se approvi, `{next}` rifiuterà e non verrà pubblicato nulla (la lezione "
+        "del timbro di gomma). Respingi con una nota, oppure torna indietro e correggi.",
     },
 }
 
@@ -359,6 +375,96 @@ def _humans(directory: Mapping[str, Principal]) -> list[Principal]:
     )
 
 
+# ------------------------------------------------------------- check reports
+# A deterministic check reports its result as data. Two shapes are read, by convention, from
+# any pack: {"passed": false, "problems": [{"code", "detail"}, ...]} (optionally under
+# "report"), and {"verdict": "fail", "checks": [{"id", "passed", "detail"}, ...]}. Only counts
+# per code leave this module: never the details.
+CHECK_WORDS: dict[str, dict[str, tuple[str, str]]] = {
+    "en": {
+        "open_question": ("unanswered question", "unanswered questions"),
+        "uncovered_requirement": (
+            "requirement without a criterion",
+            "requirements without a criterion",
+        ),
+        "open_marker": ("TODO left in the text", "TODOs left in the text"),
+        "duplicate_requirement": ("duplicated requirement", "duplicated requirements"),
+        "duplicate_criterion": ("duplicated criterion", "duplicated criteria"),
+        "orphan_criterion": (
+            "criterion naming a missing requirement",
+            "criteria naming a missing requirement",
+        ),
+    },
+    "it": {
+        "open_question": ("domanda senza risposta", "domande senza risposta"),
+        "uncovered_requirement": (
+            "requisito senza criterio",
+            "requisiti senza criterio",
+        ),
+        "open_marker": ("TODO rimasto nel testo", "TODO rimasti nel testo"),
+        "duplicate_requirement": ("requisito duplicato", "requisiti duplicati"),
+        "duplicate_criterion": ("criterio duplicato", "criteri duplicati"),
+        "orphan_criterion": (
+            "criterio che nomina un requisito inesistente",
+            "criteri che nominano un requisito inesistente",
+        ),
+    },
+}
+_CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
+_FROM_ERROR = re.compile(r"(\d+) ([a-z][a-z ]{0,40}?) \(e\.g\.")
+
+
+def failing_check(payload: object) -> dict[str, int] | None:
+    """Problem counts per code if `payload` is a failing check report, else None."""
+    if not isinstance(payload, dict):
+        return None
+    inner = payload.get("report")
+    report: dict[str, Any] = inner if isinstance(inner, dict) else payload
+    rows: list[Any]
+    if report.get("passed") is False and isinstance(report.get("problems"), list):
+        rows = [p.get("code") if isinstance(p, dict) else None for p in report["problems"]]
+    elif report.get("verdict") == "fail" and isinstance(report.get("checks"), list):
+        rows = [
+            c.get("kind") or c.get("id")
+            for c in report["checks"]
+            if isinstance(c, dict) and c.get("passed") is False
+        ]
+    else:
+        return None
+    counts: dict[str, int] = {}
+    for raw in rows:
+        code = raw if isinstance(raw, str) and _CODE.match(raw) else "problem"
+        counts[code] = counts.get(code, 0) + 1
+    return counts or {"problem": 1}
+
+
+def counts_from_error(error: str | None) -> dict[str, int] | None:
+    """Problem counts from a check's refusal text ("4 open question (e.g. ...); ...")."""
+    if not error:
+        return None
+    counts: dict[str, int] = {}
+    for n, words in _FROM_ERROR.findall(error):
+        code = words.strip().replace(" ", "_")
+        counts[code] = counts.get(code, 0) + int(n)
+    return counts or None
+
+
+def problems_phrase(counts: Mapping[str, int], lang: str) -> str:
+    """ "4 unanswered questions, 1 requirement without a criterion and 2 TODOs"."""
+    lang = _lang(lang)
+    words = CHECK_WORDS[lang]
+    parts = []
+    for code, n in counts.items():
+        one, many = words.get(code, (code.replace("_", " "), code.replace("_", " ")))
+        parts.append(f"{n} {one if n == 1 else many}")
+    if len(parts) <= 1:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + OR_AND[lang] + parts[-1]
+
+
+OR_AND = {"en": " and ", "it": " e "}
+
+
 @dataclass
 class CoachInput:
     """What the coach reads: the story, the line's separation-of-duties flag, the configured
@@ -373,6 +479,10 @@ class CoachInput:
     andon_tried: bool = False
     use_case: UseCase | None = None
     age_seconds: float | None = None
+    # Failing check reports among the current artifacts, as counts per code (only read for a
+    # viewer who may read payloads), and the last station failure's own text.
+    checks: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    failed_error: str | None = None
 
 
 def deciders(inp: CoachInput) -> list[Principal]:
@@ -414,6 +524,8 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
     story, run = inp.story, inp.story.run
     names_visible = inp.viewer.kind is PrincipalKind.HUMAN and inp.viewer.role is not None
     items: list[CoachItem] = []
+    reason: str | None = None
+    warning: list[str] = []  # the gate's check warning, if any (one)
 
     def add(kind: str, key: str, concept: str | None = None, **values: Any) -> None:
         items.append(CoachItem(kind=kind, text=_t(lang, key, **values), concept=concept))
@@ -426,6 +538,10 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
         add("now", "global_andon", "andon")
         _release(inp, lang, add, names_visible)
     elif status == "awaiting_gate" and current is not None:
+        text = _check_warning(inp, current, lang)
+        if text is not None:
+            warning.append(text)
+            items.append(CoachItem(kind="warn", text=text, concept="gate"))
         _waiting(inp, current, lang, add, names_visible)
     elif status == "running":
         if current is None:
@@ -457,7 +573,15 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
         add("next", "completed_next", "audit")
     elif status == "failed":
         st = current
-        if st is not None and st.kind == "tool":
+        found = _failed_check(inp, st)
+        if st is not None and st.kind == "tool" and found is not None:
+            check, counts = found
+            reason = _t(lang, "not_published", check=check, problems=problems_phrase(counts, lang))
+            items.append(CoachItem(kind="now", text=reason, concept="tool"))
+            approved = any(r.decision == "approve" for g in story.gates for r in g.rounds)
+            if approved:
+                add("why", "rubber_lesson", "gate")
+        elif st is not None and st.kind == "tool":
             add("now", "failed_check", "tool")
         elif st is not None and st.kind in ("agent", "inspector"):
             add("now", "failed_agent", "agent")
@@ -497,6 +621,9 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
         current=story.current,
         version=f"{story.version}:{int(inp.global_andon)}:{int(inp.andon_tried)}",
         items=items,
+        reason=reason,
+        reason_raw=inp.failed_error if names_visible and reason else None,
+        check_warning=warning[0] if warning else None,
     )
 
 
@@ -555,6 +682,45 @@ def _waiting(inp: CoachInput, gate: StationState, lang: str, add: Any, names_vis
         )
 
 
+def _failed_check(inp: CoachInput, st: StationState | None) -> tuple[str, Mapping[str, int]] | None:
+    """The check that made a tool station refuse: a failing report among its inputs, or
+    the counts its own refusal names."""
+    if st is None:
+        return None
+    for sid in st.inputs:
+        if sid in inp.checks:
+            return sid, inp.checks[sid]
+    counts = counts_from_error(inp.failed_error)
+    return (st.id, counts) if counts else None
+
+
+def _check_warning(inp: CoachInput, gate: StationState, lang: str) -> str | None:
+    """At a gate whose work under review is a failing check report: say, before anyone
+    approves, that the step reading it will refuse."""
+    for sid in gate.reviews:
+        counts = inp.checks.get(sid)
+        if not counts:
+            continue
+        after = [
+            s
+            for s in inp.story.stations
+            if sid in s.inputs and s.kind == "tool" and s.side_effect in ("write", "external")
+        ]
+        if not after:
+            # Nothing that writes reads this report (an advisory inspector, say): no claim
+            # that a later step will refuse.
+            continue
+        return _t(
+            lang,
+            "check_warn",
+            check=sid,
+            n=sum(counts.values()),
+            problems=problems_phrase(counts, lang),
+            next=after[0].id,
+        )
+    return None
+
+
 def _release(inp: CoachInput, lang: str, add: Any, names_visible: bool) -> None:
     names = ""
     if names_visible:
@@ -572,7 +738,13 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "everything is recorded.",
         "plan": "Who does what: start the run as {starters}; then open the Control Room in "
         "a private window and decide as {deciders}. The person who starts a run cannot "
-        "approve it.",
+        "approve it: if {someone} starts, {others} decides.",
+        "rubber": "The validator rubber-stamps: the check still stops it",
+        "rubber_about": 'Approve every gate of the spec line with a note like "ok", without '
+        "answering the questions: people approve, the deterministic check still refuses.",
+        "rubber_start": "Start a run of the spec line (change_request_spec).",
+        "rubber_approve": "Approve every gate without fixing the work (no rejection, no edit).",
+        "rubber_stopped": "The check stops it: the run fails and nothing is published.",
         "happy_start": "Start a run of a line (Control Room, Runs).",
         "happy_first": "Approve the first gate as a validator.",
         "happy_end": "Approve every gate until the run completes.",
@@ -614,7 +786,15 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "tutto viene registrato.",
         "plan": "Chi fa cosa: avvia l'esecuzione come {starters}; poi apri il Control Room "
         "in una finestra privata e decidi come {deciders}. Chi avvia un'esecuzione non può "
-        "approvarla.",
+        "approvarla: se avvia {someone}, decide {others}.",
+        "rubber": "Il validatore mette il timbro: il controllo lo ferma lo stesso",
+        "rubber_about": 'Approva ogni gate della linea spec con una nota come "ok", senza '
+        "rispondere alle domande: le persone approvano, il controllo deterministico rifiuta "
+        "lo stesso.",
+        "rubber_start": "Avvia un'esecuzione della linea spec (change_request_spec).",
+        "rubber_approve": "Approva ogni gate senza correggere il lavoro (nessun rifiuto, "
+        "nessuna modifica).",
+        "rubber_stopped": "Il controllo la ferma: l'esecuzione fallisce e non si pubblica nulla.",
         "happy_start": "Avvia un'esecuzione di una linea (Control Room, Esecuzioni).",
         "happy_first": "Approva il primo gate come validatore.",
         "happy_end": "Approva ogni gate finché l'esecuzione si completa.",
@@ -653,7 +833,7 @@ SCENARIO_TEXT: dict[str, dict[str, str]] = {
         "manual": "Spuntalo tu: succede fuori dal Control Room.",
     },
 }
-SCENARIOS = ("happy", "rework", "sod", "andon", "tamper")
+SCENARIOS = ("happy", "rework", "sod", "rubber", "andon", "tamper")
 
 
 def _data(r: AuditRecord) -> Mapping[str, Any]:
@@ -679,8 +859,13 @@ def _plan(directory: Mapping[str, Principal], lang: str) -> str | None:
     deciders = [p for p in people if p.role is not None and p.role.value == "validator"]
     if not starters or not deciders:
         return None
+    someone = deciders[-1]
+    others = [p for p in people if p.has(Permission.DECIDE_GATE) and p.id != someone.id]
     return SCENARIO_TEXT[lang]["plan"].format(
-        starters=_people(starters, lang), deciders=_people(deciders, lang)
+        starters=_people(starters, lang),
+        deciders=_people(deciders, lang),
+        someone=someone.id,
+        others=_people(others, lang) if others else "?",
     )
 
 
@@ -785,6 +970,26 @@ def scenario_progress(
         step("andon_resume", resumed is not None),
         step("andon_budget", budget is not None),
     ]
+    # rubber stamp: approvals only, then a failed station after the last approval
+    spec_line = started is not None and str(_data(started).get("line", "")).startswith(
+        "change_request"
+    )
+    edited = any(r.type == "artifact.edited" for r in records)
+    last_ok = approves[-1] if approves else None
+    refused_after = (
+        _first(records, lambda r: r.type == "station.failed", after=last_ok.seq)
+        if last_ok is not None
+        else None
+    )
+    stamped = bool(approves) and not rejects and not edited
+    rubber = [
+        step("rubber_start", spec_line),
+        step("rubber_approve", spec_line and stamped),
+        step(
+            "rubber_stopped",
+            spec_line and stamped and refused_after is not None and status == "failed",
+        ),
+    ]
     tamper = [
         step(s, False, auto=False)
         for s in ("tamper_run", "tamper_copy", "tamper_ok", "tamper_fail")
@@ -795,6 +1000,7 @@ def scenario_progress(
         ("happy", happy),
         ("rework", rework),
         ("sod", sod),
+        ("rubber", rubber),
         ("andon", andon),
         ("tamper", tamper),
     ):

@@ -170,8 +170,9 @@ l'ambiente. Se hai aggiunto un secret, lanciala come sotto, con `env -i`.
 La scheda **Guida** (`/visual#/guide`, anche *Demo guidata ↗* nella pagina della Control Room) è
 fatta per chi non è sviluppatore:
 
-- **Scegli cosa mostrare**: cinque scenari, ognuno una garanzia. *Percorso felice*, *Rifiuto e
-  rilavorazione*, *Separazione dei compiti*, *Andon e stop di budget* spuntano la loro lista da
+- **Scegli cosa mostrare**: sei scenari, ognuno una garanzia. *Percorso felice*, *Rifiuto e
+  rilavorazione*, *Separazione dei compiti*, *Il validatore mette il timbro: il controllo lo
+  ferma lo stesso*, *Andon e stop di budget* spuntano la loro lista da
   soli dal registro di audit del run che segui; *Audit manomesso scoperto* è un esercizio da riga
   di comando su una copia di un database, da spuntare a mano.
 - **I casi d'uso**: una scheda per ogni pacchetto installato, a parole semplici: il problema,
@@ -471,6 +472,14 @@ magister demo spec --sample CRM-58 --workdir demo\spec-it                       
 esce con 1 e stampa il suo "What stopped it" (i controlli deterministici in `publish`) e "What
 would not" (una specifica completa ma sbagliata). Il run dal vivo usa la stessa configurazione
 dei modelli del segmento 3; qui non è stato eseguito (nessuna chiave).
+
+**Mostra** la stessa lezione nel Control Room (scenario *Il validatore mette il timbro*): avvia
+`change_request_spec` come marco, poi approva ogni gate come vera con la nota "ok". A
+`gate_spec` la pagina avvisa prima del clic: *"il report `consistency` mostra N problema/i… se
+approvi, `publish` rifiuterà"*. Approva lo stesso: l'esecuzione finisce con *"Non pubblicato: il
+controllo `consistency` ha trovato 4 domande senza risposta, 1 requisito senza criterio e 2 TODO
+rimasti nel testo. Approvare senza correggerli non supera il controllo deterministico."* Il testo
+del motore resta sotto "Dettaglio tecnico".
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
 cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per i pack ancora in

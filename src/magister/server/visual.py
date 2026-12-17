@@ -33,7 +33,15 @@ from ..line import LineDef
 from ..principals import Permission, Principal, PrincipalKind
 from .app import STATIC, ApiError, Auth, RunId, _state
 from .demo import demo_mode, loopback_client
-from .guide import CoachInput, UseCase, coach, discover_use_cases, scenario_progress, use_case_for
+from .guide import (
+    CoachInput,
+    UseCase,
+    coach,
+    discover_use_cases,
+    failing_check,
+    scenario_progress,
+    use_case_for,
+)
 from .models import RunSummary
 from .report import render_report
 from .room import ControlRoom, NotFound, well_formed
@@ -448,6 +456,7 @@ def coach_for(
         }
     since = _parse_ts(story.waiting_since)
     now = now or datetime.now(timezone.utc)
+    failed = next((r for r in reversed(records) if r.type == "station.failed"), None)
     return coach(
         CoachInput(
             story=story,
@@ -459,9 +468,36 @@ def coach_for(
             andon_tried=any(r.type == "andon.pulled" for r in records),
             use_case=use_case_for(cases, story.run.line),
             age_seconds=(now - since).total_seconds() if since else None,
+            checks=_failing_checks(room, run_id, story) if may_read_payloads(viewer) else {},
+            failed_error=(
+                str(failed.data.get("error") or "")
+                if failed is not None and isinstance(failed.data, dict)
+                else None
+            ),
         ),
         lang,
     )
+
+
+def _failing_checks(room: ControlRoom, run_id: str, story: RunStory) -> dict[str, dict[str, int]]:
+    """Failing check reports among each station's current artifacts, as counts per code.
+    Read only while the run is held in memory; nothing here changes it."""
+    try:
+        run = room.run(run_id)
+    except NotFound:
+        return {}
+    out: dict[str, dict[str, int]] = {}
+    for st in story.stations:
+        if st.kind not in ("tool", "inspector"):
+            continue
+        for artifact in run.artifacts.current(st.id):
+            try:
+                counts = failing_check(artifact.payload)
+            except Exception:  # a damaged artifact: the review page says so, not the coach
+                counts = None
+            if counts:
+                out[st.id] = counts
+    return out
 
 
 def scenarios_view(room: ControlRoom, run_id: str | None, *, lang: str) -> Scenarios:

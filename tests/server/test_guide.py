@@ -22,12 +22,24 @@ from magister.server.guide import (
     COACH,
     SCENARIO_TEXT,
     USECASE_FILE,
+    counts_from_error,
+    failing_check,
     load_use_case_file,
     parse_use_case,
+    problems_phrase,
 )
 from magister.server.story import TEMPLATES
 
-from .conftest import AUDIT_KEY, BASE, TOKENS, Server, bearer, config_data
+from .conftest import (
+    AUDIT_KEY,
+    BASE,
+    TOKENS,
+    MakeServer,
+    Server,
+    bearer,
+    config_data,
+    toy_lines,
+)
 
 V = "/api/v1/visual"
 ROOT = Path(__file__).resolve().parents[2]
@@ -601,3 +613,172 @@ def test_tamper_demo_changes_only_a_new_copy_and_verification_catches_it(
 def test_hash_token_matches_the_demo_script() -> None:
     # deploy/magister_demo.py writes digests with the same function the demo mode checks.
     assert hash_token("abc") == hash_token("abc") and len(hash_token("abc")) == 64
+
+
+# ============================================================ the rubber stamp
+# A line shaped like the spec pack: an agent drafts, a deterministic check reports problems,
+# a person approves the report anyway, and the publishing step refuses.
+STAMP = """
+name: change_request_stamp
+version: 1
+separation_of_duties: true
+stations:
+  - {id: draft, kind: agent, handler: draft}
+  - {id: gate_draft, kind: gate, reviews: [draft], on_reject: draft, max_retries: 2}
+  - {id: consistency, kind: tool, handler: consistency, inputs: [draft], side_effect: read}
+  - {id: gate_spec, kind: gate, reviews: [consistency], on_reject: end}
+  - {id: publish, kind: tool, handler: publish, inputs: [draft, consistency], side_effect: write}
+"""
+PROBLEMS = [
+    {"code": "open_question", "detail": f"Q{n} is neither answered nor accepted"}
+    for n in (1, 2, 3, 4)
+] + [
+    {"code": "uncovered_requirement", "detail": "R4 has no criterion"},
+    {"code": "open_marker", "detail": "R2 still says 'TODO'"},
+    {"code": "open_marker", "detail": "R3 still says 'TBD'"},
+]
+REFUSAL = (
+    "refused: the consistency checks failed, nothing is published: 4 open question (e.g. Q1 is "
+    "neither answered nor accepted); 1 uncovered requirement (e.g. R4 has no criterion); "
+    "2 open marker (e.g. R2 still says 'TODO')"
+)
+
+
+def _stamp_line() -> Any:
+    from magister import LineDef, SimulatedLLM, StationContext
+    from magister.hosting import LineSpec, RunBundle
+
+    def build(workspace: Path) -> RunBundle:
+        def draft(ctx: StationContext) -> dict[str, Any]:
+            return {"text": ctx.llm.complete(system="s", prompt="p").text}
+
+        def consistency(ctx: StationContext) -> dict[str, Any]:
+            return {"report": {"passed": False, "problems": PROBLEMS}}
+
+        def publish(ctx: StationContext) -> dict[str, Any]:
+            raise ValueError(REFUSAL)
+
+        return RunBundle(
+            handlers={"draft": draft, "consistency": consistency, "publish": publish},
+            llm=SimulatedLLM({"draft": ["a spec"] * 3}),
+            initial={},
+        )
+
+    return LineSpec(
+        name="stamp",
+        title="Stamp line",
+        description="A spec-shaped line for tests.",
+        line=LineDef.from_yaml(STAMP),
+        simulated=True,
+        build=build,
+    )
+
+
+@pytest.fixture
+def stamp(make_server: MakeServer) -> Server:
+    return make_server(lines={**toy_lines(), "stamp": _stamp_line()})
+
+
+def test_check_reports_are_read_by_convention() -> None:
+    assert failing_check({"report": {"passed": False, "problems": PROBLEMS}}) == {
+        "open_question": 4,
+        "uncovered_requirement": 1,
+        "open_marker": 2,
+    }
+    data_verdict = {
+        "verdict": "fail",
+        "checks": [
+            {"id": "T1", "kind": "revenue_reconciles", "passed": False},
+            {"id": "T2", "passed": False},
+            {"id": "T3", "kind": "rows", "passed": True},
+        ],
+    }
+    assert failing_check(data_verdict) == {"revenue_reconciles": 1, "T2": 1}
+    assert failing_check({"report": {"passed": True, "problems": []}}) is None
+    assert failing_check({"passed": False, "problems": [{"code": "<b>x</b>"}]}) == {"problem": 1}
+    assert failing_check("text") is None and failing_check({"text": "x"}) is None
+    assert counts_from_error(REFUSAL) == {
+        "open_question": 4,
+        "uncovered_requirement": 1,
+        "open_marker": 2,
+    }
+    assert counts_from_error("refused: something else") is None
+    phrase = problems_phrase(counts_from_error(REFUSAL) or {}, "en")
+    assert phrase == (
+        "4 unanswered questions, 1 requirement without a criterion and 2 TODOs left in the text"
+    )
+    assert "4 domande senza risposta" in problems_phrase({"open_question": 4}, "it")
+
+
+def test_the_validator_is_warned_before_approving_a_failing_check(stamp: Server) -> None:
+    run = stamp.start(line="stamp", who="marco")
+    assert stamp.decide(run["id"], "vera", "approve", note="ok").status_code == 200
+    coach = _coach(stamp, run["id"], "vera")
+    assert coach["current"] == "gate_spec"
+    warning = coach["check_warning"]
+    assert warning and warning.startswith("Before you approve: the `consistency` report")
+    assert "7 problem(s)" in warning and "`publish` will refuse" in warning
+    assert "rubber-stamp" in warning
+    assert warning in _texts(coach, "warn")
+    it = _coach(stamp, run["id"], "vera", lang="it")["check_warning"]
+    assert it and it.startswith("Prima di approvare")
+    # Agent and system tokens read no payloads: no counts from the report reach them.
+    assert _coach(stamp, run["id"], "bot")["check_warning"] is None
+
+
+def test_no_warning_when_nothing_that_writes_reads_the_report(make_server: MakeServer) -> None:
+    line = _stamp_line()
+    advisory = STAMP.replace(
+        "inputs: [draft, consistency], side_effect: write", "inputs: [draft], side_effect: write"
+    )
+    from magister import LineDef
+
+    line = type(line)(**{**line.__dict__, "line": LineDef.from_yaml(advisory)})
+    srv = make_server(lines={"stamp": line})
+    run = srv.start(line="stamp", who="marco")
+    assert srv.decide(run["id"], "vera", "approve", note="ok").status_code == 200
+    coach = _coach(srv, run["id"], "vera")
+    assert coach["current"] == "gate_spec" and coach["check_warning"] is None
+
+
+def test_a_rubber_stamped_run_says_why_nothing_was_published(stamp: Server) -> None:
+    run = stamp.start(line="stamp", who="marco")
+    assert stamp.decide(run["id"], "vera", "approve", note="ok").status_code == 200
+    assert stamp.decide(run["id"], "vera", "approve", note="ok").status_code == 200
+    coach = _coach(stamp, run["id"], "anna")
+    assert coach["status"] == "failed"
+    assert coach["reason"] == (
+        "Not published: the `consistency` check found 4 unanswered questions, 1 requirement "
+        "without a criterion and 2 TODOs left in the text. Approving without fixing them does "
+        "not get past the deterministic check."
+    )
+    assert coach["reason"] in _texts(coach, "now")
+    assert "rubber-stamp lesson" in _texts(coach, "why")
+    assert coach["reason_raw"] and coach["reason_raw"].startswith("refused: the consistency")
+    assert _coach(stamp, run["id"], "bot")["reason_raw"] is None  # no free text for agents
+    it = _coach(stamp, run["id"], "anna", lang="it")
+    assert it["reason"] and it["reason"].startswith("Non pubblicato: il controllo `consistency`")
+    # The scenario ticks itself.
+    rubber = _scenarios(stamp, run["id"])["rubber"]
+    assert _ticks(rubber) == [True, True, True] and rubber["done"]
+
+
+def test_the_rubber_stamp_scenario_needs_approvals_only(stamp: Server) -> None:
+    run = stamp.start(line="stamp", who="marco")
+    assert stamp.decide(run["id"], "vera", "reject", note="answer Q1").status_code == 200
+    assert _ticks(_scenarios(stamp, run["id"])["rubber"]) == [True, False, False]
+    toy = stamp.start(who="marco")  # not a spec-shaped line
+    assert _ticks(_scenarios(stamp, toy["id"])["rubber"]) == [False, False, False]
+
+
+def test_the_plan_names_people_in_both_directions(server: Server) -> None:
+    about = _scenarios(server)["happy"]["about"]
+    assert "if vera starts, anna (architect) or hugo (validator) decides" in about
+    it = _scenarios(server, lang="it")["happy"]["about"]
+    assert "se avvia vera, decide anna (architetto) o hugo (validatore)" in it
+
+
+def test_a_validator_who_started_is_sent_to_the_others(server: Server) -> None:
+    run = server.start(who="vera")
+    nxt = _texts(_coach(server, run["id"], "vera"), "next")
+    assert "anna (architect) or hugo (validator)" in nxt

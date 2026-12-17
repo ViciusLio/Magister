@@ -236,6 +236,11 @@ class Coach(BaseModel):
     current: str | None
     version: str
     items: list[CoachItem]
+    # A failed run's reason in plain words, and the station's own text (people only)
+    reason: str | None = None
+    reason_raw: str | None = None
+    # At a gate whose work under review is a failing check report: said before approving
+    check_warning: str | None = None
 
 
 class ScenarioStep(BaseModel):
