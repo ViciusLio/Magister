@@ -288,14 +288,14 @@ def live_refusal() -> str:
         return (
             "--live is refused: the SDLC pack has no isolated sandbox yet "
             "(magister_sdlc.sandbox), and a live model's code would run on this host with "
-            "your user's rights. Run the offline demo, or see ADR 0016 for what is missing."
+            "your user's rights. Run the offline demo, or see ADR 0015 for what is missing."
         )
     if not callable(getattr(sandbox, "self_test", None)):
         return "--live is refused: magister_sdlc.sandbox has no self_test()."
     return (
         "--live is refused: an SDLC sandbox is installed, but this version of the SDD pack "
         "still runs its checks with the in-process-group runner, not through the sandbox. "
-        "Routing the checks through it comes first (ADR 0016)."
+        "Routing the checks through it comes first (ADR 0015)."
     )
 
 

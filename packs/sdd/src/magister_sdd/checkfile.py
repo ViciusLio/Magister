@@ -1,4 +1,4 @@
-"""Architect check files that say which acceptance criteria they verify (ADR 0016).
+"""Architect check files that say which acceptance criteria they verify (ADR 0015).
 
 The format is the SDLC pack's `CHECK = {...}` literal (ADR 0011) with one more field per case,
 `verifies`: the acceptance-criterion ids (`REQ-1.AC-2`) the case is evidence for. The file is

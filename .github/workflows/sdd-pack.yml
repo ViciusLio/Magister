@@ -1,6 +1,6 @@
 name: SDD pack
 
-# The SDD pack (ADR 0016) runs model-written code through the SDLC pack's out-of-process check
+# The SDD pack (ADR 0015) runs model-written code through the SDLC pack's out-of-process check
 # runner, which needs POSIX process groups and rlimits: its tests run here, on Linux.
 
 on:

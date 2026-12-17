@@ -1,4 +1,4 @@
-"""Station handlers of the `sdd_feature` line (ADR 0016).
+"""Station handlers of the `sdd_feature` line (ADR 0015).
 
 Tools are deterministic Python; agents ask the model for one JSON object and validate it with
 pydantic before it becomes an artifact. Every step that acts on an AI artifact re-validates it
@@ -543,7 +543,7 @@ def _require_isolation(reply: LLMResponse, ws: Workspace) -> None:
     if reply.provider != SIMULATED_PROVIDER and not ws.live_sandbox_verified:
         raise _refuse(
             "the checks run model-written code on the host; this line accepts a live model "
-            "for the code only after an isolated sandbox passed its self-test (ADR 0016)"
+            "for the code only after an isolated sandbox passed its self-test (ADR 0015)"
         )
 
 

@@ -1,4 +1,4 @@
-"""The published spec as Markdown: `requirements.md`, `design.md`, `tasks.md` (ADR 0016).
+"""The published spec as Markdown: `requirements.md`, `design.md`, `tasks.md` (ADR 0015).
 
 The layout follows the folder convention of AWS Kiro (`.kiro/specs/<name>/` with these three
 file names); the content format is Magister's own (ids like REQ-1.AC-2 and T-3, EARS

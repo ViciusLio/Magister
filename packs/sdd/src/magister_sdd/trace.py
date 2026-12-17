@@ -1,4 +1,4 @@
-"""The traceability matrix: requirement -> criteria -> tasks -> files -> check cases (ADR 0016).
+"""The traceability matrix: requirement -> criteria -> tasks -> files -> check cases (ADR 0015).
 
 Deterministic: computed from approved artifacts and check results only, never by a model. The
 same function decides whether a release may be published (`blockers`), so the matrix the person

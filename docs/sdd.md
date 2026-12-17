@@ -3,7 +3,7 @@
 Spec-driven development (SDD) writes down *what* to build (requirements), *how* (design) and
 *in which steps* (tasks) before an agent writes code, and keeps those documents next to the
 code. Several tools now support it. This page says what two of them do today, what Magister
-adds, and how the `sdd_feature` line of the SDD pack (`packs/sdd`, [ADR 0016](adr/0016-governed-sdd-pack.md),
+adds, and how the `sdd_feature` line of the SDD pack (`packs/sdd`, [ADR 0015](adr/0015-governed-sdd-pack.md),
 Proposed) uses those ideas.
 
 The comparison below was written from the tools' public documentation, **read on
@@ -168,7 +168,7 @@ request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [ga
 **Spec rework.** `gate_design` and `gate_code` send a rejection back to `requirements`;
 `gate_tasks` back to `design`; `gate_requirements` to `requirements`. Each gate allows two
 rejections, the third ends the run. The engine gives each gate one fixed target; letting the
-reviewer choose the target is proposed in ADR 0016. The reviewer's note reaches the target
+reviewer choose the target is proposed in ADR 0015. The reviewer's note reaches the target
 agent, and the pack carries it in the approved artifact (`rework_notes`) to every later agent.
 
 **Release rule.** `publish` refuses when any criterion has no check case, any case for a

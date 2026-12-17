@@ -378,7 +378,7 @@ def _v2_llm() -> SimulatedLLM:
 def test_live_is_refused_with_a_clear_message(capsys: pytest.CaptureFixture[str]) -> None:
     assert demo.main(["--live"]) == 2
     out = capsys.readouterr().out
-    assert "--live is refused" in out and "ADR 0016" in out
+    assert "--live is refused" in out and "ADR 0015" in out
 
 
 def test_implement_refuses_a_live_model_without_a_verified_sandbox(tmp_path: Path) -> None:

@@ -2,7 +2,7 @@
 
 Governed spec-driven development: a feature request becomes requirements, a design, tasks and
 code, each approved by a person, and is published only when every acceptance criterion has a
-passing check. Design and limits: [ADR 0016](../../docs/adr/0016-governed-sdd-pack.md)
+passing check. Design and limits: [ADR 0015](../../docs/adr/0015-governed-sdd-pack.md)
 (Proposed); comparison with AWS Kiro and GitHub Spec Kit: [docs/sdd.md](../../docs/sdd.md).
 
 ```
@@ -108,5 +108,5 @@ CHECK = {
 ## What is not guaranteed
 The checks run the approved code with the SDLC runner, which is **not a sandbox** (ADR 0011):
 it runs as your user. The pack therefore refuses live models for the code. A check proves only
-its listed cases, and the EARS check is structural. See ADR 0016, "What this does not
+its listed cases, and the EARS check is structural. See ADR 0015, "What this does not
 guarantee".

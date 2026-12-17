@@ -1,4 +1,4 @@
-# Governed spec-driven development: "sdd_feature" (ADR 0016).
+# Governed spec-driven development: "sdd_feature" (ADR 0015).
 #
 # request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [gate_design] ─ tasks ─
 #   [gate_tasks] ─ implement ─ [gate_code] ─ checks ─ traceability ─ [gate_release] ─ publish
@@ -12,7 +12,7 @@
 #   runs again and every gate after it decides again on the new versions. The note reaches the
 #   target agent as feedback; the pack carries it on as `rework_notes` so the later agents see
 #   it too. The engine picks one target per gate: letting the reviewer choose is proposed in
-#   ADR 0016, not implemented.
+#   ADR 0015, not implemented.
 # - steering reads the project's steering files (product, tech, structure) and hashes them;
 #   the artifact and its hash are in the audit chain, and agents get the text as data.
 # - checks runs the approved patch against the architect's check files on a throw-away copy,

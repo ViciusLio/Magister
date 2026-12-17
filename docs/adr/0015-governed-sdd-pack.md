@@ -1,4 +1,4 @@
-# ADR 0016 — SDD pack: governed spec-driven development with traceability and spec rework
+# ADR 0015 — SDD pack: governed spec-driven development with traceability and spec rework
 
 - Status: **Proposed** (2026-12-17), awaiting Architect approval. Not yet reviewed by a second
   model (AGENTS.md asks for one: the line runs model-written code and declares two `external`

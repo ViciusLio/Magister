@@ -1,4 +1,4 @@
-"""What each station of the `sdd_feature` line accepts (ADR 0016).
+"""What each station of the `sdd_feature` line accepts (ADR 0015).
 
 Model answers are untrusted data: they are parsed and validated here before they become
 artifacts, and re-validated by every step that acts on them (a person may edit them at a gate).
