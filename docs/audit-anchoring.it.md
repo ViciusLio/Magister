@@ -88,6 +88,13 @@ ogni run fallisce quando:
 Una riga `OK` termina per esempio con `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
 e, se ci sono record dopo l'ultimo checkpoint, quanti sono: tagliarli non verrebbe rilevato.
 Senza `--public-key` dice `signatures not checked` (firme non controllate).
+
+> **Senza `--public-key` le firme non vengono controllate affatto.** Il risultato si regge allora
+> solo sull'archivio delle ancore: vale quanto la garanzia che nessuno che possa riscrivere la
+> catena possa anche scrivere in quell'archivio. Chi può aggiungere all'ancora (anche a un file in
+> sola aggiunta) può aggiungere checkpoint per una catena falsa, pur senza poter togliere quelli
+> autentici. Per avere una prova, passate sempre `--public-key` con una chiave ottenuta per un
+> canale che il server non controlla.
 `--anchors` e `--public-key` si possono ripetere (più ancore, chiavi ruotate).
 
 ## Chiavi

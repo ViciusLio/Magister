@@ -91,7 +91,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--anchors",
         action="append",
         help="anchored checkpoints (a JSON Lines file or a directory, repeatable): fail when "
-        "the chain disagrees with them, a run has none, or an anchored run is missing (ADR 0022)",
+        "the chain disagrees with them, a run has none, or an anchored run is missing (ADR 0022); "
+        "without --public-key signatures are not checked and the anchor store alone is trusted",
     )
     verify.add_argument(
         "--public-key",

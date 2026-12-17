@@ -83,7 +83,13 @@ run it fails when:
 
 An `OK` line ends with, for example, `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
 and, when some records come after the last checkpoint, how many: cutting those off would not be
-detected. Without `--public-key` it says `signatures not checked`. `--anchors` and `--public-key` can be repeated (several anchors, rotated keys).
+detected. Without `--public-key` it says `signatures not checked`.
+
+> **Without `--public-key`, signatures are not checked at all.** The result then rests on the
+> anchor store alone: it is only as good as the guarantee that nobody who can rewrite the chain
+> can also write that store. Anyone who can add to the anchor (even an append-only file) can add
+> checkpoints for a forged chain, though not remove the genuine ones. For evidence, always pass
+> `--public-key` with a key you obtained through a channel the server does not control. `--anchors` and `--public-key` can be repeated (several anchors, rotated keys).
 
 ## Keys
 

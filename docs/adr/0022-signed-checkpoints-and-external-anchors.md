@@ -178,7 +178,7 @@ CI checks both: the core without the package, then `tests/test_anchoring.py` and
 | Anchor store writable by the writer (beta file sink on the same host) | n/a | no gain against that writer; beta only |
 | Anchor unavailable | n/a | writes continue (logged, counted, retried; the seal a few times); a sealed run whose seal was never anchored fails verification; records after the last checkpoint of a run that never reached its seal stay in the window |
 | Junk appended to the anchor | n/a | verification fails (fail closed: a denial of service, never a false OK) |
-| Checkpoints read without `--public-key` | n/a | only consistency is checked; the result says "signatures not checked" |
+| Checkpoints read without `--public-key` | n/a | signatures are not checked at all: the result trusts the anchor store alone (says "signatures not checked") |
 | Checkpoint `ts` | n/a | writer's clock, not evidence; use the storage's timestamps |
 
 Unchanged: handlers are trusted code; the HMAC is still useful against people without the key;
