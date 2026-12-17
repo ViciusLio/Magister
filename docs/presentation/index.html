@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magister</title>
+<meta name="description" content="Magister: factories of AI agents under human control. The presentation and the demonstration told from a real run, in English and in Italian.">
+<style>
+:root { color-scheme: dark; --bg: #0f1115; --panel: #171b23; --line: #2e3644; --text: #ebeef3; --muted: #a0aabb; --accent: #8b9cff; --accent-2: #ffb454; }
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: light; --bg: #f6f7fa; --panel: #ffffff; --line: #d6dbe5; --text: #151b26; --muted: #556275; --accent: #3a49c9; --accent-2: #a85f00; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 2rem 1.25rem; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { width: min(42rem, 100%); }
+h1 { font-size: clamp(2rem, 6vw, 3.2rem); margin: 0 0 .2em; letter-spacing: -.01em; }
+.tag { color: var(--accent-2); font-weight: 700; margin: 0 0 .9em; }
+p { color: var(--muted); margin: 0 0 1.4em; }
+.links { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+a.card { display: block; padding: 1.1rem 1.25rem; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-decoration: none; }
+a.card:hover, a.card:focus-visible { border-color: var(--accent); outline: none; }
+a.card b { display: block; color: var(--accent); margin-bottom: .2rem; }
+.small { font-size: .88rem; margin-top: 1.6rem; }
+.small a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Magister</h1>
+  <p class="tag">Agents run the line. Humans hold the cord.</p>
+  <p>Factories of AI agents under human control. Open source, beta 0.1.0b1, not production-ready, not yet run against a real AI provider.</p>
+  <div class="links">
+    <a class="card" href="magister.en.html"><b>The presentation, in English</b>What it does, how it works and where it stands, for people who are not developers.</a>
+    <a class="card" href="magister.it.html" lang="it"><b>La presentazione, in italiano</b>Che cosa fa, come funziona e a che punto è, per chi non è tecnico.</a>
+    <a class="card" href="demo.en.html"><b>One run of the retail line</b>The demonstration, told scene by scene from a real offline run, with a simulated model.</a>
+    <a class="card" href="demo.it.html" lang="it"><b>Un'esecuzione della linea vendite</b>La dimostrazione, scena per scena da un'esecuzione vera offline, con un modello simulato.</a>
+  </div>
+  <p class="small">The code and the documentation: <a href="https://github.com/ViciusLio/Magister">github.com/ViciusLio/Magister</a>.<br>Magister helps with EU AI Act duties. It does not provide legal advice.</p>
+</main>
+</body>
+</html>
