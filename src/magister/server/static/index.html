@@ -8,8 +8,12 @@
   <title>Magister Control Room</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/demo-banner.css">
+  <link rel="stylesheet" href="/static/tips.css">
   <script src="/static/i18n.js" defer></script>
+  <script src="/static/tips.js" defer></script>
   <script src="/static/app.js" defer></script>
+  <script src="/static/demo-banner.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
@@ -22,6 +26,9 @@
         <option value="en">EN</option>
         <option value="it">IT</option>
       </select>
+      <button id="help" class="icon-btn" type="button" hidden data-i18n-label="help_open" aria-label="How this page works" aria-controls="intro">
+        <span aria-hidden="true">?</span>
+      </button>
       <button id="theme" class="icon-btn" type="button" data-i18n-label="theme_toggle" aria-label="Switch light/dark theme">
         <span aria-hidden="true">&#9680;</span>
       </button>
@@ -33,7 +40,10 @@
     <a href="#/gates" data-view="gates"><span data-i18n="nav_gates">Approvals</span> <span id="gate-count" class="count" hidden></span></a>
     <a href="#/andon" data-view="andon" data-i18n="nav_andon">Andon</a>
     <a href="#/lines" data-view="lines" data-i18n="nav_lines">Lines</a>
+    <a href="/visual#/guide" data-i18n="nav_visual">Guided demo ↗</a>
   </nav>
+  <p id="next-step" class="next-strip" role="status" aria-live="polite" hidden></p>
+  <section id="intro" class="card intro" aria-labelledby="intro-title" hidden></section>
   <div id="global-andon" class="andon-banner" role="alert" hidden></div>
   <p id="memory-note" class="note" data-i18n="memory_note">Live run state is kept in memory: a server restart loses the runs in progress. The audit trail is saved and can still be verified.</p>
   <main id="main" tabindex="-1" aria-live="polite"></main>

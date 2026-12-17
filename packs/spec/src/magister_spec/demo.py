@@ -323,6 +323,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="run budget for --live (default: the line's worst case with that model, "
         "printed at start)",
     )
+    ap.add_argument(
+        "--allow-low-budget",
+        action="store_true",
+        help="accept a --budget-usd below the line's worst case (the run may then stop at "
+        "the Andon before it ends)",
+    )
     args = ap.parse_args(list(argv) if argv is not None else None)
     if not args.live and (args.provider or args.model or args.models or args.ledger):
         ap.error("--provider, --model, --models and --ledger need --live")
@@ -342,7 +348,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             from magister.live import ModelRegistry
 
             registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
-            adapter = registry.adapter(args.provider, model=args.model)
+            adapter = registry.router(args.provider, model=args.model)  # ADR 0023
         except MagisterError as exc:
             if registry is not None:
                 registry.close()
@@ -357,6 +363,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.budget_usd = round(worst.total_usd + 0.0001, 4)
         print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
         print(f"  {worst.describe()}; run budget ${args.budget_usd:.4f}")
+        if args.budget_usd < worst.total_usd and not args.allow_low_budget:
+            print(
+                "error: --budget-usd is below the line's worst case, so a normal run could "
+                "stop before it ends: raise it, or pass --allow-low-budget",
+                file=sys.stderr,
+            )
+            if registry is not None:
+                registry.close()
+            return 2
         if args.budget_usd < worst.total_usd:
             print(
                 "  the budget is below the worst case: the run may stop at the Andon "

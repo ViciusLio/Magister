@@ -1,0 +1,64 @@
+/* Contextual tips (tips.js) and the help layer shared by the Control Room and the visual views. */
+.has-tip { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+button.has-tip, a.has-tip, select.has-tip, .chip.has-tip, .badge.has-tip, .node.has-tip { text-decoration: none; }
+.chip.has-tip, .badge.has-tip { border-bottom: 1px dotted currentColor; }
+.has-tip:focus-visible { outline: 3px solid #1f43c4; outline-offset: 2px; }
+
+.tip-box {
+  position: absolute;
+  z-index: 1000;
+  max-width: min(340px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #1d2330;
+  color: #ffffff;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+.tip-box[hidden] { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tip-box { background: #e8ebf2; color: #0b0d12; }
+}
+:root[data-theme="dark"] .tip-box { background: #e8ebf2; color: #0b0d12; }
+@media (forced-colors: active) {
+  .tip-box { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+  .has-tip:focus-visible { outline-color: Highlight; }
+}
+
+/* "What do I do now": one line under the tabs. */
+.next-strip {
+  margin: 8px auto 0;
+  max-width: 1100px;
+  padding: 8px 14px;
+  border-left: 4px solid #1f43c4;
+  border-radius: 6px;
+  background: rgba(31, 67, 196, 0.08);
+  font-size: 0.95rem;
+}
+.next-strip[hidden] { display: none; }
+.next-strip.next-wait { border-left-color: #b45309; background: rgba(180, 83, 9, 0.08); }
+.next-strip.next-stop { border-left-color: #b91c1c; background: rgba(185, 28, 28, 0.08); }
+.next-strip a { margin-left: 0.4em; font-weight: 600; }
+
+/* First-visit intro */
+.card.intro { max-width: 720px; margin: 12px auto; border-left: 4px solid #1f43c4; }
+.intro::backdrop { background: rgba(0, 0, 0, 0.35); }
+.intro h2 { margin-top: 0; }
+.intro .intro-step { color: inherit; opacity: 0.75; font-size: 0.85rem; margin: 0 0 6px; }
+.intro .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+
+/* A run started on a --demo server (ADR 0020): never mistaken for real evidence. */
+.chip-demo { background: #fde68a; color: #78350f; border-color: #b45309; font-weight: 600; }
+:root[data-theme="dark"] .chip-demo { background: #78350f; color: #fef3c7; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chip-demo { background: #78350f; color: #fef3c7; } }
+@media (forced-colors: active) { .chip-demo { border: 2px solid CanvasText; } }
+
+/* The start form line selector: long line names must not push the page wider than a phone. */
+#start-form select { min-width: 0; max-width: 100%; }
+
+/* "Use the suggested note": a button that looks like a link */
+.link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.intro { position: relative; }
+.intro .intro-close { position: absolute; z-index: 1; top: 6px; right: 8px; font-size: 1.2rem; line-height: 1; padding: 2px 8px; }

@@ -14,6 +14,7 @@ from magister import MagisterError
 from magister.hosting import LineSpec, RunBundle
 from magister.llm import LLMAdapter
 
+from .budget import ASKS_PER_RUN, prompt_bytes
 from .generator import DEFAULT_SEED, generate
 from .handlers import make_handlers
 from .scenario import INITIAL, load_line
@@ -83,4 +84,7 @@ def pm_weekly_status_live() -> LineSpec:
         simulated=False,
         build=_needs_a_model,
         build_live=build_live,
+        live_prompt_bytes=prompt_bytes(),
+        live_asks_per_run=ASKS_PER_RUN,
+        live_json_repairs=LIVE_JSON_REPAIRS,
     )

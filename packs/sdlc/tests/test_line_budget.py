@@ -1,26 +1,31 @@
-"""The line's `budget_usd` covers the worst case of one real run (docs/models.md, "Line budgets").
+"""The live budget of this line covers its worst case (docs/models.md, "Line budgets").
 
-A budget tuned on the simulator would stop a real run before it ends: the engine stops before
-any call when what was spent plus that call's worst case exceeds the budget. Here the worst case
-is computed from the line itself (how often each agent can run) and from the real adapters'
-own bound (`estimate_max_cost_usd`) for the reference configs: the default models of three
-presets with their published prices, and a provider without prices. Change the reference
-prompt size, `max_tokens` or the line, and this test says whether the budget still covers it.
+The line's own `budget_usd` is the simulator's demo budget. A live run defaults to the line's
+worst case (`magister.budget`), each station priced with the model it is routed to. These
+tests check that default against an independent count under the reference configs (the
+default models of three presets at their published prices, and a provider without prices),
+and that routing a station to a dearer model raises it.
 """
 
 from __future__ import annotations
 
-from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import pytest
-from magister import load_line as load_line_file
+from magister.budget import default_budget_usd
 from magister.line import AI_KINDS, LineDef, StationKind
+
+from magister_sdlc import demo
+from magister_sdlc.demo import line_definition as load_line
 
 pytest.importorskip("httpx")
 
+# The demo's fixture repository: its largest request is under 2,000 bytes.
+REFERENCE_REQUEST_BYTES = 4_000
+
 # Published standard prices, USD per 1M tokens, read on 2026-12-17:
-# - claude-haiku-5-5: 0.10 / 0.50 (prompts up to 100,000 tokens)
+# - claude-haiku-5-5: 0.10 / 0.50 (prompts up to 100,000 tokens); claude-sonnet-5-5: 2 / 10
 #   https://platform.claude.com/docs/en/about-claude/pricing
 # - gpt-6-luna: 0.10 / 0.50 (up to 272,000 input tokens)
 #   https://developers.openai.com/api/docs/pricing
@@ -30,7 +35,9 @@ REFERENCE_MODELS = """version: 1
 providers:
   anthropic:
     max_tokens: 2048
-    prices: {claude-haiku-5-5: {input: 0.10, output: 0.50}}
+    prices:
+      claude-haiku-5-5: {input: 0.10, output: 0.50}
+      claude-sonnet-5-5: {input: 2.00, output: 10.00}
   openai:
     max_tokens: 2048
     prices: {gpt-6-luna: {input: 0.10, output: 0.50}}
@@ -39,12 +46,24 @@ providers:
     prices: {gemini-3.8-flash: {input: 1.50, output: 7.50}}
   groq: {max_tokens: 1024}  # no prices: every call is charged its cap, 0.05 USD
 """
+DEARER_TIERS = "tiers: {small: anthropic/claude-sonnet-5-5, large: anthropic/claude-sonnet-5-5}\n"
+PROVIDERS = ("anthropic", "openai", "gemini", "groq")
 KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY")
 
 
+def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str = "") -> Any:
+    from magister.live import ModelRegistry
+
+    for key in KEYS:
+        monkeypatch.setenv(key, "sk-reference-0123456789")
+    config = tmp_path / f"reference{len(extra)}.models.yaml"
+    config.write_text(REFERENCE_MODELS + extra, encoding="utf-8")
+    return ModelRegistry.from_file(config)
+
+
 def runs_per_agent(line: LineDef) -> dict[str, int]:
-    """How often each AI station can run: once, plus `max_retries` for every later gate that
-    sends a rejection back to it or to an earlier station."""
+    """Counted here again, independently of magister.budget: once, plus `max_retries` for
+    every later gate that sends a rejection back to the station or to an earlier one."""
     runs: dict[str, int] = {}
     for at, st in enumerate(line.stations):
         if st.kind not in AI_KINDS:
@@ -60,39 +79,50 @@ def runs_per_agent(line: LineDef) -> dict[str, int]:
     return runs
 
 
-def per_call_worst_usd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt_bytes: int) -> float:
-    """The most one call can be charged, over the reference configs."""
-    from magister.live import ModelRegistry
-
-    for key in KEYS:
-        monkeypatch.setenv(key, "sk-reference-0123456789")
-    config = tmp_path / "reference.models.yaml"
-    config.write_text(REFERENCE_MODELS, encoding="utf-8")
-    registry = ModelRegistry.from_file(config)
-    prompt = "x" * prompt_bytes
-    return float(
-        max(
-            registry.adapter(name).estimate_max_cost_usd(system="", prompt=prompt)
-            for name in ("anthropic", "openai", "gemini", "groq")
+def reference_worst_usd(line: LineDef, router: Any, calls_per_run: int) -> float:
+    """Each station: runs x calls per run x its routed adapter's bound for a reference request."""
+    total = 0.0
+    for station_id, runs in runs_per_agent(line).items():
+        model, max_tokens = line.station_model(station_id)
+        each = (
+            router
+            if model is None and max_tokens is None
+            else router.routed(model=model, max_tokens=max_tokens)
         )
-    )
+        per_call = float(
+            each.estimate_max_cost_usd(system="", prompt="x" * REFERENCE_REQUEST_BYTES)
+        )
+        total += runs * calls_per_run * per_call
+    return total
 
 
-# The demo's repository is a tiny fixture (its requests are about 1,100 bytes) and says little
-# about real code: the reference allows a spec plus a few source files per request.
-REFERENCE_PROMPT_BYTES = 24_000
+def dearer(line: LineDef) -> LineDef:
+    """The same line with its first AI station routed to the `small` tier."""
+    data = line.model_dump()
+    first = next(st for st in data["stations"] if st["kind"] in ("agent", "inspector"))
+    first["model"] = "small"
+    return LineDef.from_dict(data)
 
 
-def load_line() -> LineDef:
-    return load_line_file(str(resources.files("magister_sdlc") / "change_request.line.yaml"))
-
-
-def test_budget_covers_the_worst_case_of_a_real_run(
+def test_the_live_default_covers_the_worst_case_under_the_reference_configs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     line = load_line()
     assert runs_per_agent(line) == {"spec": 3, "patch": 3, "review": 1}
-    calls = sum(runs_per_agent(line).values()) * 2  # complete_structured repairs once
-    assert calls == 14
-    worst = calls * per_call_worst_usd(tmp_path, monkeypatch, REFERENCE_PROMPT_BYTES)
-    assert line.budget_usd is not None and line.budget_usd >= worst, (line.budget_usd, worst)
+    reg = registry(tmp_path, monkeypatch)
+    for name in PROVIDERS:
+        router = reg.router(name)
+        worst = demo.live_worst_case(router, line)
+        assert worst.calls == 14
+        default = default_budget_usd(worst)
+        assert default >= reference_worst_usd(line, router, 2), name
+        assert default > worst.total_usd
+
+
+def test_routing_a_station_to_a_dearer_model_raises_the_worst_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line = dearer(load_line())
+    cheap = registry(tmp_path, monkeypatch).router("anthropic")  # no tiers: the host's Haiku
+    dear = registry(tmp_path, monkeypatch, DEARER_TIERS).router("anthropic")  # small = Sonnet
+    assert demo.live_worst_case(dear, line).total_usd > demo.live_worst_case(cheap, line).total_usd

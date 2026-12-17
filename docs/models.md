@@ -37,7 +37,7 @@ All presets: **unverified until `magister models check` passes for you.**
 | `openai` | openai | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `gpt-6-luna` | no |
 | `anthropic` | anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | no |
 | `gemini` | openai | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | `gemini-3.8-flash` | free tier (AI Studio key) |
-| `groq` | openai | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | free tier |
+| `groq` | openai | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `openai/gpt-oss-120b` | free tier |
 | `openrouter` | openai | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `openrouter/free` | `:free` models, `openrouter/free` router |
 | `mistral` | openai | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | `mistral-small-latest` | check Mistral's plans |
 | `cloudflare` | openai | `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1` | `CLOUDFLARE_API_KEY` | `@cf/meta/llama-3.1-8b-instruct` | daily free allocation |
@@ -64,6 +64,12 @@ server works with `kind: openai` and a `base_url` (HTTPS, or HTTP to a loopback 
 
 Free tiers change: check each provider's own page before relying on one.
 
+On 2026-12-17 the `groq` default became `openai/gpt-oss-120b`: Groq shut down
+`llama-3.3-70b-versatile` (and `llama-3.1-8b-instant`) on 2026-08-16 for free and developer
+tiers and names `openai/gpt-oss-120b` as the replacement
+([deprecations](https://console.groq.com/docs/deprecations)). A config that still sets the old
+`model` gets an error from Groq: change it.
+
 ## The config file
 
 ```yaml
@@ -72,7 +78,7 @@ providers:
   groq:                         # a preset name: base_url, key env and model come from it
     budget_usd: 2.00            # cap for this provider in one process (see Cost and budgets)
     prices:                     # USD per 1M tokens; free tier = 0
-      llama-3.3-70b-versatile: {input: 0, output: 0}
+      openai/gpt-oss-120b: {input: 0, output: 0}
   anthropic:
     model: claude-sonnet-5-5
     max_tokens: 1024
@@ -105,7 +111,10 @@ providers:
 
 ### Keys
 
-Prefer `api_key_env`. If you put an `api_key` inline, Magister refuses to read the file unless
+Prefer `api_key_env`. The name is looked up in the environment by default; with
+`secrets: {provider: file, dir: <folder>}` it is the file of that name in a private folder
+instead, as written by Kubernetes secrets, Vault Agent or a CSI driver (see
+[identity and secrets](security/identity-and-secrets.md), ADR 0021). If you put an `api_key` inline, Magister refuses to read the file unless
 it belongs to you, is not accessible by group or others (`chmod 600 magister.models.yaml`) and
 sits in a folder others cannot write to: it fails closed instead of warning. A key must be 8 to
 4096 printable ASCII characters; a pasted smart quote, zero-width space or line break makes
@@ -189,52 +198,126 @@ base64-encoded); other secrets in model output are not redacted.
 
 ## Line budgets
 
-Each pack line sets `budget_usd`, the most one run may spend. It must cover the **worst case
-of one real run**, or the engine stops a normal run before it ends (it stops before any call
-when what was spent plus that call's worst case would exceed the budget). The budgets used to
-be tuned on the simulator ($0.03 to $0.25); they are now computed from the line:
+A line's own `budget_usd` (in its YAML file) is the **simulator's demo budget**: a few cents,
+tuned so the simulated stories (the `--chaos` cost spike, for example) stop where they should.
+It is part of the line's fingerprint and of every recorded chain head, so it stays as it is.
 
-worst case = model calls x the most one call can be charged
+A run with a **real model** needs a budget that covers what the line can spend, or the engine
+stops a normal run before it ends (it stops before any call whose worst case does not fit in
+what is left). So every live entry point computes the line's **worst case** and uses it as the
+default run budget: `magister demo data|pm|spec|sdlc --live`, the Control Room's `live_lines`
+when they set no `budget_usd`, and `deploy/` (leave `MAGISTER_DEMO_LIVE_BUDGET_USD` empty). It
+is printed at start (`worst case for this line: $X`; the Control Room logs it). An explicit
+budget below it is **refused** unless you pass `--allow-low-budget` (Control Room:
+`allow_low_budget: true` on that line): the run may then stop at the Andon (exit 3).
 
-- **Model calls**: every agent runs once, plus `max_retries` for every later gate that sends a
-  rejection back to it or to an earlier station; each run asks once (pm: twice, the grounding
-  re-ask) and each ask may need one JSON repair.
-- **Per call**: the adapter's own bound (see *Cost and budgets*) for the reference configs: the
-  default model of three presets with its published price, `max_tokens: 2048`, and a provider
-  without prices (`max_tokens: 1024`, so 0.05 USD a call). The reference prompt is twice the
-  largest request of the pack's demo, rounded up (sdlc: 24,000 bytes, since its demo repository
-  is tiny). One byte counts as one token, an upper bound.
+worst case = sum over AI stations of runs x asks per run x (1 + JSON repairs) x per-call bound
 
+- **Runs**: once, plus `max_retries` for every later gate that sends a rejection back to the
+  station or to an earlier one. Each run asks once (pm: twice, the grounding re-ask), and each
+  ask may need one JSON repair.
+- **Per-call bound**: the adapter's own bound (see *Cost and budgets*) for the largest request
+  the pack can send, using the model **each station is routed to** (ADR 0023: its own model and
+  `max_tokens`). A `tiers:` section that sends a station to a dearer model raises the worst
+  case. Code: `magister.budget` (core) and each pack's `budget.py`.
+- **Largest request**: pm and spec take your input, so they use their schema limits (200,000
+  and 100,000 characters plus the system message); data always works on its generated exports
+  and sdlc on its fixture repository, so they use twice the demo's largest request.
+
+Live default per run, with the default model of three presets at their published prices
+(`max_tokens: 2048`) and with a provider without prices (`max_tokens: 1024`, 0.05 USD a call).
 Prices, USD per 1M tokens input / output, standard tier, read on 2026-12-17 (they change; check
 before you rely on them): `claude-haiku-5-5` 0.10 / 0.50
 ([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)), `gpt-6-luna`
 0.10 / 0.50 ([OpenAI](https://developers.openai.com/api/docs/pricing)), `gemini-3.8-flash`
 1.50 / 7.50 from 2027-01-01, 0.75 / 3.75 until 2026-12-31
-([Google](https://aistudio.google.com/docs/pricing)). For comparison, larger models:
-`claude-sonnet-5-5` 2 / 10, `gpt-6-sol` 2 / 10.
+([Google](https://aistudio.google.com/docs/pricing)). For comparison, a larger model as the
+host's model: `claude-sonnet-5-5` 2 / 10.
 
-| Line | Calls | Prompt (bytes) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | No prices | Sonnet 5.5 | Budget |
+| Line | Calls | Largest request (bytes) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | No prices | Sonnet 5.5 | YAML (simulator) |
 |---|---|---|---|---|---|---|---|---|
-| data `retail_sales_consolidation` | 12 | 14,000 | $0.05 | $0.03 | $0.44 | $0.60 | $0.92 | **$0.65** (was $0.03) |
-| spec `change_request_to_spec` | 18 | 12,000 | $0.06 | $0.04 | $0.60 | $0.90 | $1.24 | **$0.95** (was $0.05) |
-| pm `weekly_project_status` | 36 | 24,000 | $0.21 | $0.12 | $1.85 | $1.80 | $4.20 | **$1.90** (was $0.25) |
-| sdlc `change_request_to_pr` | 14 | 24,000 | $0.08 | $0.05 | $0.72 | $0.70 | $1.63 | **$0.75** (was $0.05) |
-
-Each pack has `tests/test_line_budget.py`, which recomputes the worst case with the real
-adapters and fails if the budget no longer covers it (data, spec and pm also check that the
-reference prompt is still twice the demo's largest request), so the two cannot drift apart.
+| data `retail_sales_consolidation` | 12 | 17,798 | $0.05 | $0.03 | $0.46 | $0.60 | $1.04 | $0.03 |
+| spec `change_request_to_spec` | 18 | 101,236 | $0.38 | $0.20 | $3.01 | $0.90 | $7.66 | $0.05 |
+| pm `weekly_project_status` | 36 | 202,455 | $1.50 | $0.77 | $11.49 | $1.80 | $29.90 | $0.25 |
+| sdlc `change_request_to_pr` | 14 | 12,000 | $0.05 | $0.03 | $0.47 | $0.70 | $0.96 | $0.05 |
 
 What this means:
 
-- These are **bounds, not expected bills**: a run that uses every gate retry and every repair,
-  with every answer as long as `max_tokens`. A normal run costs much less.
-- A larger model, a larger `max_tokens` or larger inputs need a larger budget: in the Control
-  Room set `budget_usd` for that line in `live_lines`; `magister demo data|pm|spec --live`
-  compute it for your model at start (with the schema limits as prompt size, so higher).
-  With Sonnet 5.5 the pm line needs about $4.20.
-- The provider's cap (`budget_usd` in the models config) applies too, shared by every run.
-- sdlc: `magister demo sdlc --live` still passes its own `--budget-usd` (default 0.05, at most
-  1), which overrides the line's budget.
+- These are **bounds, not expected bills**: every gate retry and repair used, one token per
+  byte of the largest possible request, every answer as long as `max_tokens`. A normal run
+  costs much less. With prices, pm and spec bounds are large because their inputs are yours;
+  pass a smaller `--budget-usd` with `--allow-low-budget` if you accept that a long run stops.
+- The provider's cap (`budget_usd` in the models config) applies too, shared by every run:
+  with the runbook's 1.00 USD cap, pm's 1.80 USD default is stopped by the cap (exit 3).
+- `magister demo sdlc --live` keeps its own limit of 1 USD per run (it executes model-written
+  code); a worst case above it is refused unless you pass `--allow-low-budget`.
+- Each pack's `tests/test_line_budget.py` checks the live default against an independent count
+  under these reference configs, and that routing a station to a dearer model raises it.
+
+## A model per station
+
+A line can ask for a different model, and a different output limit, per AI station
+([ADR 0023](adr/0023-per-station-model-selection.md), Accepted). Both fields are optional; a
+line without them runs exactly as before. *[Italiano](models.it.md)*
+
+```yaml
+# in the line file
+model: small              # optional default for every AI station of the line
+stations:
+  - id: generate_tests
+    kind: agent
+    handler: data.generate_tests
+    model: small          # a tier of your models config ...
+    max_tokens: 512       # ... and at most this many output tokens
+  - id: profile
+    kind: agent
+    handler: data.profile
+    model: anthropic/claude-sonnet-5-5   # ... or provider/model
+```
+
+```yaml
+# in magister.models.yaml: what each tier means on your account
+tiers:
+  small: groq/openai/gpt-oss-20b     # provider/model
+  large: anthropic                   # a provider alone: its configured model
+```
+
+- **Who decides.** For each agent or inspector: the station's own `model`, else the line's
+  `model`, else the host's (`--provider`/`--model` of a demo, the `live_lines` entry of the
+  Control Room). `max_tokens` follows the same order, then the provider's `max_tokens`. A station
+  that sets only `max_tokens` keeps the host's model. Tools and gates cannot set either.
+- **Budgets use the station's own model.** The worst case checked before each call is that
+  station's model price (or its `assume_price`, or the per-call cap) times that station's
+  `max_tokens`. Each provider's `budget_usd` cap counts every station that routes to it. A line
+  without its own `budget_usd` needs a cap on every provider its stations use, or the run is
+  refused before it starts.
+- **Unknown names are refused before any run.** Tiers are checked when the models file loads
+  (the target provider must be configured). The Control Room refuses to start when a live
+  line names a tier or provider the file does not have; a demo and `Engine.start` refuse
+  before the first record. A `model` that is not a tier name or `provider/model` is refused
+  when the line loads.
+- **A models file with no `tiers:` section** predates per-station models: the cost tiers
+  `small`, `large` and `default` then run on the host's model (one warning per tier in the log),
+  with the station's `max_tokens`; any other tier (`local`, `eu`, ...) is refused, since it may
+  say where a model must run. Add a `tiers:` section to choose; from then on every tier a line
+  names must be in it.
+- **Output limits per model.** A provider entry may set `max_output_tokens: {model: N}`; a
+  `max_tokens` above it for that model is refused before the run starts.
+- **Restarts.** A restored run whose tiers now resolve to other models is ended, with the
+  reason in its chain.
+- **What is recorded.** Each `llm.call` names the provider and model that the station actually
+  called, and `run.started` records the routing table resolved at start (`model_routing`:
+  station → tier, max_tokens, provider, model). The line fingerprint (`line_sha256` in `run.started`) covers the fields, so choosing
+  another tier makes another line; what a tier resolves to lives in your models file.
+- **In simulation** the simulator records a station that names `small` as `sim-1:small` at its
+  usual price, and fails a scripted answer longer than the station's `max_tokens` (in words).
+- The data pack's line asks for `small` and 512 tokens on `generate_tests` and `inspect`.
+  `magister costs recommend` proposes such a change for you as a hypothesis
+  ([FinOps](finops.md#recommendations)); it never applies it.
+- In Python, hosts pass `ModelRegistry.router(provider, model=...)` where they passed
+  `ModelRegistry.adapter(...)`: a router is an adapter (the host's default) that builds one
+  adapter per station choice on first use. A real adapter that cannot route is refused when a
+  station names a model.
 
 ## What a live run records
 

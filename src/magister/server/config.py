@@ -23,6 +23,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictFloat,
     StrictInt,
     ValidationError,
@@ -31,6 +32,7 @@ from pydantic import (
 )
 
 from ..principals import Principal, PrincipalKind, Role
+from .identity_config import IdentityConfig
 
 MIN_TOKEN_CHARS = 32
 MAX_TOKEN_CHARS = 512
@@ -90,6 +92,10 @@ class LiveLineConfig(BaseModel):
     budget_usd: (
         Annotated[StrictFloat | StrictInt, Field(gt=0, le=1_000_000, allow_inf_nan=False)] | None
     ) = None
+    # Without budget_usd the run budget is the line's worst case with this model (logged at
+    # startup). A budget_usd below it is refused unless this is true: the run may then stop
+    # at the Andon before it ends.
+    allow_low_budget: StrictBool = False
 
 
 class ServerConfig(BaseModel):
@@ -117,6 +123,8 @@ class ServerConfig(BaseModel):
     # Save live run state in the database and restore it at start (ADR 0013). Needs an
     # explicit workspace_dir, so restored runs find their files.
     persist_runs: bool = False
+    # Who is making a request (ADR 0021). Default: bearer token digests, as above.
+    identity: IdentityConfig = Field(default_factory=IdentityConfig)
 
     @field_validator("public_origin")
     @classmethod

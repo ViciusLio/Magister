@@ -15,6 +15,7 @@ from magister import MagisterError, SimulatedLLM
 from magister.hosting import LineSpec, RunBundle
 from magister.llm import LLMAdapter
 
+from .budget import ASKS_PER_RUN, prompt_bytes
 from .demo import LIVE_JSON_REPAIRS, copy_sample, line_definition
 from .handlers import Workspace, make_handlers
 from .stories import DEFAULT_SAMPLE, STORIES
@@ -89,4 +90,7 @@ def change_request_spec_live() -> LineSpec:
         simulated=False,
         build=_needs_a_model,
         build_live=build_live,
+        live_prompt_bytes=prompt_bytes(),
+        live_asks_per_run=ASKS_PER_RUN,
+        live_json_repairs=LIVE_JSON_REPAIRS,
     )

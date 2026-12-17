@@ -85,8 +85,13 @@ magister demo sdlc --persona rubberstamp --check-user magister-check   # still e
 
 ```bash
 chmod 600 magister.models.yaml
-magister demo sdlc --live --provider anthropic --check-user magister-check   # budget 0.05 USD
+magister demo sdlc --live --provider anthropic --check-user magister-check
 ```
+
+The run budget defaults to the line's worst case with your model, printed at start (`worst case
+for this line: $X`; 14 calls, 0.70 USD for a provider without prices), at most 1 USD.
+`--budget-usd` sets another (at most 1); one below the worst case, or a worst case above 1 USD,
+is refused unless you pass `--allow-low-budget`.
 
 Before loading any key, the demo proves the boundary: a probe started exactly like a check must
 fail to read the engine's environment, a private file and your models file, to write into the

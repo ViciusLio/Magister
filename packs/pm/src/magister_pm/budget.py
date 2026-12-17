@@ -1,75 +1,51 @@
-"""The live run budget, computed from the line instead of guessed.
+"""The live run budget of this pack's line: the core's worst case (`magister.budget`) with this
+pack's bounds. Every station is priced with the model it is routed to (ADR 0023).
 
-Duplicated on purpose from `magister_spec.budget`: packs do not depend on each other, and the
-core has no such helper yet. Keep the two in step (or move one into the core).
+- `ASKS_PER_RUN`: how often one run of an agent asks the model: the answer, and once more
+  with the grounding findings (live only).
+- `MAX_PROMPT_CHARS`: the largest prompt this pack can send (the demo project's prompts are
+  far smaller); the longest live system message (instructions plus the answer's JSON
+  Schema) is added to it.
 
-Worst case = the most model calls the line can make x the most one call can be charged.
-
-- Calls: every agent station runs once, plus once more for each rejection a gate may send back
-  to it or to an earlier station (`max_retries`). In this pack one run of an agent may ask the
-  model twice (the second time with the grounding findings, `ASKS_PER_RUN`), and each ask is one
-  call plus at most `json_repairs` repair calls. An edit at a gate does not re-run anything.
-- Per call: the adapter's own worst case (`estimate_max_cost_usd`) for a prompt of
-  `MAX_PROMPT_CHARS`. A provider without prices is charged its per-call cap whatever the prompt,
-  so this is exact there. With prices, an export large enough to make a longer prompt costs more
-  per call than computed: the engine still checks every call against the budget and stops the
-  run before it (exit 3), it never overspends.
+A provider without prices is charged its per-call cap whatever the prompt, so the worst case is
+exact there. With prices it is an upper bound: one token per byte, every answer as long as
+`max_tokens`, every gate retry and JSON repair used. The engine still checks every call against
+the run budget and stops the run before it (exit 3); it never overspends.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from magister.line import AI_KINDS, LineDef, StationKind
-from magister.llm import BudgetAware
+from magister.budget import WorstCase, default_budget_usd
+from magister.budget import max_model_calls as _max_model_calls
+from magister.budget import worst_case as _worst_case
+from magister.line import LineDef
+from magister.llm import LLMAdapter
 
 from .handlers import AGENT_SYSTEMS, live_system
 
-ASKS_PER_RUN = 2  # the answer, and once more with the grounding findings (live only)
-MAX_PROMPT_CHARS = 200_000  # the demo project's prompts are far smaller; see the docstring
+__all__ = ["WorstCase", "default_budget_usd", "max_model_calls", "prompt_bytes", "worst_case"]
+
+ASKS_PER_RUN = 2
+MAX_PROMPT_CHARS = 200_000
+
+
+def prompt_bytes() -> int:
+    """The largest request: the longest live system message plus `MAX_PROMPT_CHARS`."""
+    system = max(len(live_system(s, m).encode()) for s, m in AGENT_SYSTEMS.values())
+    return system + MAX_PROMPT_CHARS
 
 
 def max_model_calls(line: LineDef, json_repairs: int, asks_per_run: int = ASKS_PER_RUN) -> int:
     """The most model calls one run of `line` can make."""
-    total = 0
-    for at, st in enumerate(line.stations):
-        if st.kind not in AI_KINDS:
-            continue
-        runs = 1
-        for gi, gate in enumerate(line.stations):
-            if gate.kind is not StationKind.GATE or gate.on_reject == "end" or gi <= at:
-                continue
-            if line.index_of(gate.on_reject) <= at:  # a rejection there re-runs this station
-                runs += gate.max_retries
-        total += runs * asks_per_run * (1 + json_repairs)
-    return total
+    return _max_model_calls(line, asks_per_run=asks_per_run, json_repairs=json_repairs)
 
 
-@dataclass(frozen=True)
-class WorstCase:
-    calls: int
-    per_call_usd: float
-
-    @property
-    def total_usd(self) -> float:
-        return round(self.calls * self.per_call_usd, 6)
-
-    def describe(self) -> str:
-        return (
-            f"worst case for this line: ${self.total_usd:.4f} "
-            f"({self.calls} model calls x ${self.per_call_usd:.4f} each at most)"
-        )
-
-
-def worst_case(line: LineDef, adapter: object, json_repairs: int) -> WorstCase:
-    """The line's worst case with this adapter (an adapter that cannot bound a call counts as
-    free here; the engine refuses it under a budget anyway)."""
-    per_call = 0.0
-    if isinstance(adapter, BudgetAware):
-        prompt = "x" * MAX_PROMPT_CHARS
-        for system, model in AGENT_SYSTEMS.values():
-            estimate = adapter.estimate_max_cost_usd(
-                system=live_system(system, model), prompt=prompt
-            )
-            per_call = max(per_call, float(estimate))
-    return WorstCase(calls=max_model_calls(line, json_repairs), per_call_usd=per_call)
+def worst_case(line: LineDef, adapter: LLMAdapter, json_repairs: int) -> WorstCase:
+    """The worst case of one run of `line` with `adapter` (a model router, or one adapter)."""
+    return _worst_case(
+        line,
+        adapter,
+        prompt_bytes=prompt_bytes(),
+        asks_per_run=ASKS_PER_RUN,
+        json_repairs=json_repairs,
+    )

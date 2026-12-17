@@ -38,13 +38,19 @@ class LineSpec:
     A **live variant** (ADR 0010) has `simulated=False` and a `build_live(workspace, adapter)`
     that binds the run to the real model adapter the host built for it (the host, not the
     pack, chooses provider, model, key and spend ledger). Hosts expose a live variant only when
-    their configuration opts it in explicitly.
+    their configuration opts it in explicitly. The adapter may be a model router (ADR 0023,
+    `magister.live.ModelRouter`) that serves the line's per-station models: the pack passes it
+    on to the engine unchanged, like any adapter.
 
     `resume(workspace, adapter)` (ADR 0013) binds handlers and a model again to the existing
     workspace of a run restored after a restart, without preparing any data: a simulated line
     gets `None` and returns its own simulated adapter, a live variant gets the host's adapter
     and must return it. The bundle's `initial` is ignored (the saved initial data is used).
-    Lines without it cannot be resumed: their live runs are ended at a restart."""
+    Lines without it cannot be resumed: their live runs are ended at a restart.
+
+    The live budget (`magister.budget`): a host that gets no run budget for a live variant
+    uses the line's worst case, computed with `live_prompt_bytes` (the largest request the
+    pack can send), `live_asks_per_run` and `live_json_repairs`."""
 
     name: str
     title: str
@@ -54,6 +60,9 @@ class LineSpec:
     build: Callable[[Path], RunBundle]
     build_live: Callable[[Path, LLMAdapter], RunBundle] | None = None
     resume: Callable[[Path, LLMAdapter | None], RunBundle] | None = None
+    live_prompt_bytes: int = 200_000
+    live_asks_per_run: int = 1
+    live_json_repairs: int = 1
 
     @property
     def live_variant(self) -> bool:

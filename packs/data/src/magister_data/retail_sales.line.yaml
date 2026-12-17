@@ -14,16 +14,13 @@
 #   `catalogue` refuses to publish on any mismatch, even if a validator approved every gate.
 #   It is only as good as those known schemas: an export it does not know fails it.
 #   The inspector stays as the advisory AI check for humans.
+# - Per-station models (ADR 0023): generate_tests picks from five fixed test kinds and inspect
+#   comments on results the code computed, so they ask for the `small` tier and short answers.
+#   The models config says what `small` is (docs/models.md); with no `tiers:` section there,
+#   they run on the host's model as before. profile and propose_rules keep the host's model.
 name: retail_sales_consolidation
 version: 1
-# Run budget = the worst case of one real run with the reference configs in docs/models.md
-# ("Line budgets"), checked by tests/test_line_budget.py:
-#   12 model calls = (profile 1 + propose_rules 3 (gate_rules retries 2) + generate_tests 1
-#   + inspect 1) runs x 2 (one JSON repair)
-#   x the most one call can be charged, with prompts up to 14,000 bytes and max_tokens 2048:
-#   Gemini 3.8 Flash at 1.50/7.50 USD per 1M tokens (12 x 0.0365 = 0.44), or 0.05 USD for a
-#   provider without prices (max_tokens 1024): 12 x 0.05 = 0.60.
-budget_usd: 0.65
+budget_usd: 0.03
 separation_of_duties: true
 stations:
   - id: ingest
@@ -61,10 +58,14 @@ stations:
     kind: agent
     handler: data.generate_tests
     inputs: [propose_rules, transform]
+    model: small
+    max_tokens: 512
   - id: inspect
     kind: inspector
     handler: data.inspect
     inputs: [ingest, propose_rules, transform, generate_tests]
+    model: small
+    max_tokens: 512
   - id: gate_publish
     kind: gate
     reviews: [inspect]

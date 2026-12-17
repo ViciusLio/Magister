@@ -36,11 +36,11 @@ git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -e ".[server,live]" -e packs/data -e packs/sdlc -e packs/spec
+pip install -e ".[server,live]" -e packs/data -e packs/pm -e packs/sdlc -e packs/spec
 magister demo
 ```
 
-*Provato.* L'ultima riga stampa `installed demos: data, sdlc, spec`. Se `Activate.ps1` è bloccato,
+*Provato.* L'ultima riga stampa `installed demos: data, pm, sdlc, spec`. Se `Activate.ps1` è bloccato,
 esegui prima `Set-ExecutionPolicy -Scope Process RemoteSigned` (vale solo per questa finestra).
 
 Primo run, simulato (nessuna chiave; circa 10-20 secondi su un portatile, la prima volta di più):
@@ -55,7 +55,7 @@ magister demo data --out demo\careful
   final status    completed (expected for 'careful': completed)
   published       yes
   model cost      $0.0110 over 5 calls
-  audit chain     verified, head 2793137138357b7a (42 records)
+  audit chain     verified, head a3b76ae4b34e9b39 (42 records)
 ```
 
 Un modello reale: copia la configurazione d'esempio, tieni un provider, metti la chiave
@@ -73,7 +73,7 @@ version: 1
 providers:
   groq:
     api_key_env: GROQ_API_KEY
-    model: llama-3.3-70b-versatile
+    model: openai/gpt-oss-120b
     budget_usd: 1.00   # tetto per questo provider nel registro della spesa
     # Niente prezzi, di proposito: ogni chiamata è addebitata al suo tetto (0,05 USD a chiamata
     # con il max_tokens di default), un limite superiore e mai zero, così lo stop sul budget del
@@ -105,23 +105,38 @@ demo e una chiave di audit, e stampa i loro token:
 $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 python deploy\magister_demo.py config
 python deploy\magister_demo.py tokens
-magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
+magister serve --demo --demo-tokens demo-data\identities\tokens.json --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
 
 *Provato.* `tokens` stampa una riga per persona (`anna` architect, `vera` e `hugo` validator,
 `marco` manager). Token e chiave HMAC stanno in `demo-data\identities`; la configurazione
-contiene solo i digest SHA-256. Tieni aperta questa finestra: il server gira lì.
+contiene solo i digest SHA-256. Tieni aperta questa finestra: il server gira lì. Stampa `DEMO
+MODE, not for real use`.
 
-- Apri <http://127.0.0.1:8000> e incolla il token di anna.
-- Apri <http://localhost:8000> in una finestra privata e incolla il token di vera. (`127.0.0.1`
-  e `localhost` sono origini diverse, quindi le due sessioni non condividono il cookie.)
+- Apri <http://127.0.0.1:8000/visual#/guide> e incolla il token di anna. È la **demo
+  guidata**: un banner rosso dice *DEMO, non per uso reale*, e il pannello **Persone della
+  demo** elenca ogni persona, il suo ruolo, cosa può fare e il suo token, con un pulsante Copia.
+- Copia il token di vera. Apri <http://localhost:8000> in una finestra privata e incollalo.
+  (`127.0.0.1` e `localhost` sono origini diverse, quindi le due sessioni non condividono il
+  cookie.)
+
+**Cosa è la modalità demo, e cosa no.** `--demo` aggiunge il banner e il pannello delle persone;
+non aggiunge alcun modo di agire come un altro: ogni azione richiede comunque il token di quella
+persona. Il server rifiuta `--demo` se non è in ascolto su loopback senza `--allow-remote` né
+un'origine pubblica, mostra i token solo a una persona autenticata il cui browser gira sullo
+stesso computer, mostra solo i token il cui digest è nella configurazione e scrive
+`demo.started` nel registro di audit ([ADR 0020](adr/0020-control-room-visual-views.md)). Mai
+usarla con i token di persone reali. Senza `--demo-tokens` il pannello elenca persone e ruoli e
+dice come stampare i token; senza `--demo` non ci sono né banner né pannello, e la guida
+funziona lo stesso.
 
 Per il segmento con modello reale nella Control Room, ferma il server (Ctrl+C), poi:
 
 ```powershell
 $env:GROQ_API_KEY = "<la tua chiave>"
 $env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
-$env:MAGISTER_DEMO_LIVE_BUDGET_USD = "0.25"   # budget del run; tetto del provider 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
+# budget del run: il caso peggiore della linea, qui 0,60 USD (MAGISTER_DEMO_LIVE_BUDGET_USD per
+# fissarne un altro); tetto del provider 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
 python deploy\magister_demo.py config      # ora dice: Live models: ON for retail_sales_live
 magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
@@ -151,6 +166,33 @@ Il Codespace non ha chiavi di modelli a meno che tu ne aggiunga una come secret 
 La demo SDLC non ne ha bisogno, e non deve vederne: i suoi check eseguono codice che può leggere
 l'ambiente. Se hai aggiunto un secret, lanciala come sotto, con `env -i`.
 
+## La modalità guidata in un minuto
+
+La scheda **Guida** (`/visual#/guide`, anche *Demo guidata ↗* nella pagina della Control Room) è
+fatta per chi non è sviluppatore:
+
+- **Scegli cosa mostrare**: sei scenari, ognuno una garanzia. *Percorso felice*, *Rifiuto e
+  rilavorazione*, *Separazione dei compiti*, *Il validatore mette il timbro: il controllo lo
+  ferma lo stesso*, *Andon e stop di budget* spuntano la loro lista da
+  soli dal registro di audit del run che segui; *Audit manomesso scoperto* è un esercizio da riga
+  di comando su una copia di un database, da spuntare a mano.
+- **I casi d'uso**: una scheda per ogni pacchetto installato, a parole semplici: il problema,
+  cosa fanno gli agenti, dove decidono le persone, cosa è simulato e a cosa fare attenzione. I
+  pacchetti forniscono il testo in `magister_usecase.yaml`
+  ([Pacchetti](packs.md#use-case-card-for-the-guided-demo)).
+- **Storia dal vivo → Guida**: accanto al disegno della linea, una guida dice cosa succede ora e
+  cosa fare dopo, per la persona che guarda. Per esempio: *"Il gate `gate_profile` aspetta che
+  una persona decida sul lavoro di `profile`. Hai avviato tu questa esecuzione, quindi deve
+  decidere un'altra persona (separazione dei compiti)... entra come hugo (validatore) o vera
+  (validatore)."*, oppure il suggerimento *"Rifiuta con una nota per vedere l'agente
+  rifare il lavoro (2 tentativi su 2 rimasti)."*
+- Ogni parola con un **?** (gate, Andon, budget, catena di audit, simulato o reale, ruoli...)
+  apre una spiegazione di due righe con il link alla sua pagina. Premi **P** per la modalità
+  presentazione.
+
+La guida legge soltanto: dice cosa il motore accetterebbe o rifiuterebbe, e a decidere resta il
+motore.
+
 ## Il copione (26 minuti)
 
 | Ora | Segmento | Percorso |
@@ -165,7 +207,9 @@ l'ambiente. Se hai aggiunto un secret, lanciala come sotto, con `env -i`.
 
 ### 1. Come funziona (3 minuti)
 
-**Mostra** la schermata Lines di anna: le stazioni di `retail_sales`, i tre gate evidenziati.
+**Mostra** la scheda Guida: la scheda *Consolidamento delle vendite giornaliere*. Leggi ad alta
+voce il problema, poi apri la schermata Lines di anna: le stazioni di `retail_sales`, i tre gate
+evidenziati.
 
 **Di'**: "Magister fa girare linee di agenti AI come una fabbrica fa girare una linea di
 produzione. Gli agenti producono; le persone tengono la corda. Tre ruoli umani: l'architect
@@ -185,7 +229,14 @@ usare un modello reale." Mostra per qualche secondo `demo-data\config\server.yam
 sono importi negativi e sono legittimi. Le prime regole di pulizia dell'agente nascondono un
 errore: la regola R5 scarta tutte le righe negative, e così il fatturato risulta gonfiato.
 
-1. **Mostra** (anna): Runs → avvia `retail_sales`. Indica il chip "simulated model".
+0. **Mostra** (anna, scheda Guida): scegli lo scenario **Rifiuto e rilavorazione**. Per ora
+   la sua lista è vuota.
+1. **Mostra** (anna): Runs → avvia `retail_sales`. Indica il chip "simulated model". Poi apri
+   il run in **Storia dal vivo** e premi **P**: è lo schermo che segue il pubblico. La guida
+   dice che il gate aspetta e che anna, che ha avviato il run, non può approvarlo
+   (separazione dei compiti). *Facoltativo*: apri il gate come anna nella Control Room:
+   Approva, Respingi e Modifica sono spenti e la pagina dice perché, prima di ogni clic. Il
+   motore rifiuterebbe comunque un tentativo, e lo registrerebbe.
 2. **Mostra** (vera): Approvals → `gate_profile`. Il report di qualità dei dati, chi l'ha
    prodotto e due SHA-256: registrato dal motore, calcolato dalla pagina. Approva.
    **Di'**: "l'approvazione è legata a questi byte esatti; se cambiano, il motore la rifiuta."
@@ -218,6 +269,19 @@ errore: la regola R5 scarta tutte le righe negative, e così il fatturato risult
    *Provato.* **Aspettati**: `OK    retail-careful-seed7  42 records ...` e una riga `OK` per
    ogni run della Control Room (`model simulated, people real`). **Di'**: "chiunque abbia la
    chiave può ricalcolare la catena; modificare o cancellare un record la rompe."
+7. **Mostra** come si rompe (scenario *Audit manomesso scoperto*), su una **copia**: il database
+   della Control Room non viene mai toccato.
+
+   ```powershell
+   python deploy\magister_tamper_demo.py demo\careful\audit.db demo\tampered.db
+   magister audit verify --db demo\tampered.db
+   ```
+
+   *Provato.* **Aspettati**: `Tampered copy: run retail-careful-seed7, record 9: approval at
+   gate_profile changed to a rejection`, poi `FAIL  retail-careful-seed7  record 9
+   (gate.decided) was altered` e codice di uscita 2. **Di'**: "qualcuno ha riscritto la storia:
+   un'approvazione è diventata un rifiuto. Le impronte non tornano più, e la verifica dice quale
+   record."
 
 ### 3. Caso d'uso 1 con un modello reale (5 minuti)
 
@@ -233,7 +297,7 @@ GROQ_API_KEY is not set`, exit 2).
 
 ```powershell
 $env:GROQ_API_KEY = "segnaposto-non-una-chiave"   # solo per questo stop; per il run qui sotto usa la chiave vera
-magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
+magister demo data --live --provider groq --budget-usd 0.01 --allow-low-budget --ledger demo\spend.db --out demo\live-stop
 ```
 
 **Aspettati** (senza prezzi, il caso peggiore di ogni chiamata è il suo tetto di 0,05 USD, più
@@ -250,7 +314,7 @@ dell'intero budget, e il motore si ferma prima della prima chiamata):
 partito nulla, non si è speso nulla, e lo stop è nel registro di audit." Poi il run reale:
 
 ```powershell
-magister demo data --live --provider groq --budget-usd 0.50 --ledger demo\spend.db --out demo\live
+magister demo data --live --provider groq --budget-usd 0.65 --ledger demo\spend.db --out demo\live
 magister models --ledger demo\spend.db list
 magister audit verify --db demo\live\audit.db
 ```
@@ -266,7 +330,9 @@ vale ovunque."
 **Control Room** (*non eseguito con un provider reale*): anna avvia `retail_sales_live`; la
 pagina mostra provider, modello e budget e chiede un secondo clic. Con un budget di 0,25 USD e
 le chiamate addebitate al loro tetto, l'Andon sul budget può fermare il run a metà: è il momento
-del manager. Entra come marco, apri Andon, rilascia il run con un motivo e un piccolo budget
+del manager. La guida dice *"È scattato lo stop di budget"* e spunta il passo facoltativo dello
+scenario *Andon e stop di budget*; con le linee simulate, mostra quello scenario con marco che
+tira e rilascia l'Andon a mano. Entra come marco, apri Andon, rilascia il run con un motivo e un piccolo budget
 extra. vera non può avviarlo (il motore rifiuta i validator: HTTP 403, registrato come
 `run.start_denied`). Decidi ai gate come nel segmento 2. Spesa:
 `magister models --ledger demo-data\magister.db list`.
@@ -414,6 +480,19 @@ esce con 1 e stampa il suo "What stopped it" (i controlli deterministici in `pub
 would not" (una specifica completa ma sbagliata). Il run dal vivo usa la stessa configurazione
 dei modelli del segmento 3; qui non è stato eseguito (nessuna chiave).
 
+**Mostra** la stessa lezione nel Control Room (scenario *Il validatore mette il timbro*): avvia
+`change_request_spec` come marco, poi approva ogni gate come vera con la nota "ok". A
+`gate_spec` la pagina avvisa prima del clic: *"il report `consistency` mostra N problema/i… se
+approvi, `publish` rifiuterà"*. Approva lo stesso: l'esecuzione finisce con *"Non pubblicato: il
+controllo `consistency` ha trovato 4 domande senza risposta, 1 requisito senza criterio e 2 TODO
+rimasti nel testo. Approvare senza correggerli non supera il controllo deterministico."* Il testo
+del motore resta sotto "Dettaglio tecnico".
+
+**Da solo?** Avvia tu l'esecuzione e, a ogni gate, premi **Fai decidere vera (persona
+simulata)** con *Timbro*: il motore decide come vera, il record dice che era simulata, e il
+controllo ferma comunque l'esecuzione. Con *Attenta* respinge a `gate_spec` con i problemi del
+report come nota. Lo scenario della Guida *Da solo alla tastiera* ti accompagna.
+
 **Codici di uscita** di `magister demo data`, `pm` e `spec`: 0 pubblicato, oppure (run simulati
 di data e pm) la storia della persona è finita come da copione; 1 fallito o respinto, oppure la
 catena di audit non si verifica; 2 il modello dal vivo non si è potuto configurare; 3 l'Andon ha
@@ -426,12 +505,12 @@ di almeno 1,80 USD, oppure una configurazione con i prezzi; altrimenti il tetto 
 (uscita 3), per progetto.
 
 **Mostra** [Casi d'uso](use-cases.it.md): la forma della linea di ciascuno, cosa è reale oggi,
-cosa si sta costruendo in questa beta, cosa è pianificato. Spazi per i pack ancora in
+cosa si sta costruendo in questa beta, cosa è pianificato. Il PM pack (stato settimanale
+basato su un export in stile Jira) è su `main`: `magister demo pm`. Spazi per i pack ancora in
 costruzione:
 
-> **Spazio: SDD pack** (`feat/sdd-pack`, Codespace). **Spazio: HR pack** (`feat/hr-pack`, solo
-> proposte, dati sintetici). **Spazio: PM pack** (`feat/pm-pack`, stato settimanale e registro
-> RAID). Usa solo quelli già su `main` il giorno della demo.
+> **Spazio: SDD pack** (#21, Codespace). **Spazio: HR pack** (#25, solo proposte, dati
+> sintetici). Usa solo quelli già su `main` il giorno della demo.
 
 **Di'** (da [Garanzie](guarantees.md)):
 
@@ -443,7 +522,7 @@ costruzione:
   catene di audit restano). Token statici; niente SSO; niente TLS proprio.
 - Gli adapter per i modelli reali sono stati provati contro un server finto; ogni provider è non
   verificato finché `magister models check` non passa con la tua chiave.
-- Pre-alpha. La [pagina sull'AI Act](ai-act.md) collega funzioni e obblighi; non è consulenza
+- Beta. La [pagina sull'AI Act](ai-act.md) collega funzioni e obblighi; non è consulenza
   legale, e questi casi d'uso non sono stati valutati rispetto al regolamento.
 
 ## Se qualcosa non va
@@ -452,6 +531,7 @@ costruzione:
 |---|---|
 | Niente rete in sala | Tutto ciò che è simulato gira offline una volta installato. I segmenti con modello reale e Codespace richiedono la rete: passa alla storia simulata e mostra i `report.html` della prova (autosufficienti, si aprono offline). |
 | `Activate.ps1` non si carica | `Set-ExecutionPolicy -Scope Process RemoteSigned`, poi riattiva. |
+| `--demo` rifiutato | La modalità demo funziona solo su loopback: togli `--host` e `--allow-remote`, e rimuovi `public_origin` dalla configurazione. `no token in the demo tokens file matches` vuol dire che il file dei token non è quello da cui è stata scritta la configurazione: riesegui `python deploy\magister_demo.py config`, oppure ometti `--demo-tokens`. |
 | Porta 8000 occupata | `magister serve` si ferma con `port 8000 is in use ...`: usa `magister serve ... --port 8001`, e apri `http://127.0.0.1:8001`. |
 | `400 unexpected Host header`, o pulsanti di approvazione disattivati | Apri la pagina come `http://127.0.0.1:PORTA` o `http://localhost:PORTA`: il server accetta solo nomi di loopback, e la pagina ha bisogno di un contesto sicuro per calcolare gli hash. |
 | Token rifiutato | Ristampali: `python deploy\magister_demo.py tokens` (stessa `MAGISTER_DEMO_DATA`). Se calcoli il digest di un token tuo in Windows PowerShell 5.1, non passarlo con una pipe a `magister serve --hash-token`: PowerShell aggiunge un byte-order mark e il digest viene sbagliato. Esegui `magister serve --hash-token` da solo (stampa un token nuovo e il suo digest). |

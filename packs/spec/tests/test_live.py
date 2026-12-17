@@ -60,7 +60,9 @@ def test_live_budget_stops_before_any_call(
 ) -> None:
     monkeypatch.setenv("FAKE_KEY", KEY)
     argv = ["--live", "--provider", "fakeai", "--models", str(models_config(tmp_path, fake))]
-    code = demo.main([*argv, "--workdir", str(tmp_path / "r"), "--budget-usd", "0.001"])
+    low = [*argv, "--workdir", str(tmp_path / "r"), "--budget-usd", "0.001"]
+    assert demo.main(low) == 2  # below the worst case: refused before any call
+    code = demo.main([*low, "--allow-low-budget"])
     assert code == demo.EXIT_STOPPED  # stopped is not success
     assert fake.requests == []
     pulled = [r for r in _rows(tmp_path / "r" / "audit.db") if r["type"] == "andon.pulled"]
@@ -116,7 +118,7 @@ def client(tmp_path: Path) -> Iterator[Any]:
                 {"id": n, "role": r, "token_sha256": hash_token(TOKENS[n])}
                 for n, r in ROLES.items()
             ],
-            "live_lines": {LIVE_NAME: {"provider": "fakeai", "budget_usd": 0.5}},
+            "live_lines": {LIVE_NAME: {"provider": "fakeai"}},  # budget: the worst case
             "models_config": str(models),
         }
     )
@@ -216,7 +218,7 @@ def test_worst_case_is_computed_from_the_line(
                       "--workdir", str(tmp_path / "w")])  # fmt: skip
     out = capsys.readouterr().out
     assert code == 0, out  # the default budget covers the whole run
-    assert "worst case for this line: $0.9000 (18 model calls x $0.0500 each at most)" in out
+    assert "worst case for this line: $0.9000 (18 model calls, at most $0.0500 each)" in out
     assert _rows(tmp_path / "w" / "audit.db")[0]["data"]["budget_usd"] == 0.9001
 
 
@@ -229,7 +231,8 @@ def test_a_budget_below_the_worst_case_stops_with_exit_3(
     models = tmp_path / "m.yaml"
     models.write_text(UNPRICED.format(url=fake.url), encoding="utf-8")
     code = demo.main(["--live", "--provider", "fakeai", "--models", str(models),
-                      "--budget-usd", "0.10", "--workdir", str(tmp_path / "w")])  # fmt: skip
+                      "--budget-usd", "0.10", "--allow-low-budget",
+                      "--workdir", str(tmp_path / "w")])  # fmt: skip
     out = capsys.readouterr().out
     assert code == demo.EXIT_STOPPED == 3
     assert "below the worst case" in out and "budget_exceeded" in out

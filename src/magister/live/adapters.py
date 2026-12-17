@@ -225,6 +225,12 @@ class _HTTPAdapter:
             )
         self._trust_env = not is_loopback(host)  # local models: never through a proxy
         self._max_tokens = max_tokens or self._cfg.max_tokens
+        cap = self._cfg.max_output_tokens.get(self.model)
+        if cap is not None and self._max_tokens > cap:
+            raise ModelsConfigError(
+                f"provider {provider.name}: max_tokens {self._max_tokens} is above the "
+                f"max_output_tokens of model {self.model[:80]!r} ({cap})"
+            )
         self._tokens_field = provider.max_tokens_field
         self._price: Price | None = provider.price(self.model)
         self._ledger: Ledger = ledger if ledger is not None else SpendLedger(self._cfg.budget_usd)
@@ -233,6 +239,11 @@ class _HTTPAdapter:
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(provider={self.provider!r}, model={self.model!r})"
+
+    @property
+    def max_tokens(self) -> int:
+        """The output limit of every call of this adapter (its worst case uses it)."""
+        return self._max_tokens
 
     def close(self) -> None:  # clients are per attempt; nothing stays open
         pass

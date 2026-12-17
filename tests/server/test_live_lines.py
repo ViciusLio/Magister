@@ -207,8 +207,8 @@ def test_a_live_variant_given_directly_without_a_binding_is_refused_as_before(
         ({"toy": {"provider": "fakeai"}}, None, None, "'toy' has no live variant"),
         ({"paid": {"provider": "ghost"}}, None, None, "provider 'ghost' is not in the models"),
         ({"paid": {"provider": "fakeai"}}, None, {}, "FAKE_API_KEY is not set"),
-        ({"paid": {"provider": "nocap"}}, {"paid": "nobudget"}, {"OTHER_KEY": "k" * 20},
-         "has no run budget and provider 'nocap' has no budget_usd cap"),
+        ({"paid": {"provider": "fakeai", "budget_usd": 0.5}}, None, None,
+         "budget_usd 0.5 is below the line's worst case"),
     ],
 )  # fmt: skip
 def test_live_config_errors_stop_the_server(
@@ -272,7 +272,8 @@ def test_a_manager_starts_a_live_run_labelled_truthfully(make_live: MakeLive) ->
     )
     assert (run["model_provider"], run["model_name"]) == ("fakeai", "fake-model")
     assert run["cost_usd"] == pytest.approx((100 * 1.0 + 20 * 10.0) / 1_000_000)
-    assert run["budget_usd"] == 1.0
+    # not the line's own (simulator) budget: the line's worst case with this model
+    assert run["budget_usd"] == paid["budget_usd"] and run["budget_usd"] > 1.0
     records = room.server.store.records(run["id"])
     assert records[0].data["model_simulated"] is False
     assert records[0].data["people_simulated"] is False
@@ -334,7 +335,8 @@ def test_the_bundle_must_use_the_adapter_the_room_built(make_live: MakeLive) -> 
 
 
 def test_a_budget_override_is_the_budget_runs_get(make_live: MakeLive) -> None:
-    room = make_live(live_lines={"paid": {"provider": "fakeai", "budget_usd": 0.5}})
+    low = {"provider": "fakeai", "budget_usd": 0.5, "allow_low_budget": True}
+    room = make_live(live_lines={"paid": low})  # below the worst case, explicitly allowed
     lines = {line["name"]: line for line in room.call("GET", "/lines", "marco").json()}
     assert lines["paid"]["budget_usd"] == 0.5
     room.fake.replies = [openai_ok()]

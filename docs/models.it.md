@@ -1,57 +1,134 @@
-# Modelli reali: budget delle linee
+# Modelli per stazione e budget delle linee
 
-Questa pagina riporta in italiano solo la sezione sui budget delle linee. Il resto (provider,
-file di configurazione, costi, cosa registra un run) è in [models.md](models.md).
+*[English](models.md#a-model-per-station)*
+
+Questa pagina copre solo la scelta del modello per stazione e i budget delle linee. Provider, chiavi, prezzi e budget
+sono descritti in [Real models](models.md) (in inglese). Decisione e compromessi:
+[ADR 0023](adr/0023-per-station-model-selection.md), **Accepted**.
+
+Una linea può chiedere un modello diverso, e un limite di output diverso, per ogni stazione AI.
+Entrambi i campi sono facoltativi: una linea che non li usa funziona esattamente come prima.
+
+```yaml
+# nel file della linea
+model: small              # facoltativo: default per tutte le stazioni AI della linea
+stations:
+  - id: generate_tests
+    kind: agent
+    handler: data.generate_tests
+    model: small          # un livello (tier) del file dei modelli ...
+    max_tokens: 512       # ... e al massimo questi token di output
+  - id: profile
+    kind: agent
+    handler: data.profile
+    model: anthropic/claude-sonnet-5-5   # ... oppure provider/modello
+```
+
+```yaml
+# in magister.models.yaml: che cosa vuol dire ogni tier sul proprio account
+tiers:
+  small: groq/openai/gpt-oss-20b     # provider/modello
+  large: anthropic                   # solo il provider: il suo modello configurato
+```
+
+- **Chi decide.** Per ogni agent o inspector: il `model` della stazione, altrimenti quello della
+  linea, altrimenti quello dell'host (`--provider`/`--model` di una demo, la voce `live_lines`
+  della Control Room). `max_tokens` segue lo stesso ordine, poi il `max_tokens` del provider.
+  Una stazione che indica solo `max_tokens` tiene il modello dell'host. Tool e gate non possono
+  indicare né l'uno né l'altro.
+- **I budget usano il modello della stazione.** Il caso peggiore controllato prima di ogni
+  chiamata è il prezzo del modello di quella stazione (o il suo `assume_price`, o il tetto per
+  chiamata) per il suo `max_tokens`. Il tetto `budget_usd` di ogni provider conta tutte le
+  stazioni che vanno su quel provider. Una linea senza `budget_usd` proprio ha bisogno di un
+  tetto su ogni provider usato dalle sue stazioni, altrimenti la run è rifiutata prima di
+  partire.
+- **I nomi sconosciuti sono rifiutati prima di ogni run.** I tier si controllano quando si
+  carica il file dei modelli (il provider di destinazione deve esserci). La Control Room non
+  parte se una linea live indica un tier o un provider che il file non ha; una demo e
+  `Engine.start` rifiutano prima del primo record. Un `model` che non è né un nome di tier né
+  `provider/modello` è rifiutato quando si carica la linea.
+- **Un file dei modelli senza sezione `tiers:`** è precedente a questa funzione: i tier di costo
+  `small`, `large` e `default` girano allora sul modello dell'host (un avviso per tier nel log),
+  con il `max_tokens` della stazione; ogni altro tier (`local`, `eu`, ...) è rifiutato, perché
+  può dire dove un modello deve girare. Aggiungendo `tiers:` si sceglie; da quel momento ogni
+  tier indicato da una linea deve esserci.
+- **Limiti di output per modello.** Un provider può indicare `max_output_tokens: {modello: N}`;
+  un `max_tokens` superiore per quel modello è rifiutato prima che la run parta.
+- **Riavvii.** Una run ripristinata i cui tier ora portano ad altri modelli viene chiusa, con il
+  motivo nella sua catena.
+- **Che cosa si registra.** Ogni `llm.call` indica il provider e il modello che la stazione ha
+  davvero chiamato, e `run.started` registra la tabella di instradamento risolta alla partenza
+  (`model_routing`: stazione → tier, max_tokens, provider, modello). L'impronta della linea
+  (`line_sha256` in `run.started`) comprende i campi: scegliere un altro tier fa un'altra linea. Che cosa vuol dire un tier sta nel proprio file
+  dei modelli.
+- **In simulazione** il simulatore registra una stazione che indica `small` come `sim-1:small`
+  al solito prezzo, e fa fallire una risposta scriptata più lunga del `max_tokens` della
+  stazione (in parole).
+- La linea del pack data chiede `small` e 512 token su `generate_tests` e `inspect`.
+  `magister costs recommend` propone una modifica di questo tipo come ipotesi
+  ([FinOps](finops.it.md)); non la applica mai.
 
 ## Budget delle linee
 
-Ogni linea dei pack fissa `budget_usd`, il massimo che un run può spendere. Deve coprire il
-**caso peggiore di un run reale**, altrimenti il motore ferma un run normale prima della fine
-(si ferma prima di ogni chiamata se quanto speso più il caso peggiore di quella chiamata supera
-il budget). I budget erano tarati sul simulatore (da 0,03 a 0,25 USD); ora sono calcolati
-dalla linea:
+Il `budget_usd` di una linea (nel suo file YAML) è il **budget delle demo simulate**: pochi
+centesimi, tarati perché le storie simulate (per esempio il picco di costo di `--chaos`) si
+fermino dove devono. Fa parte dell'impronta della linea e di ogni testa di catena registrata,
+quindi resta com'è.
 
-caso peggiore = chiamate al modello x il massimo addebitabile per una chiamata
+Un run con un **modello reale** ha bisogno di un budget che copra quanto la linea può spendere,
+altrimenti il motore ferma un run normale prima della fine (si ferma prima di ogni chiamata il
+cui caso peggiore non sta in quanto resta). Per questo ogni punto di ingresso dal vivo calcola
+il **caso peggiore** della linea e lo usa come budget di default: `magister demo
+data|pm|spec|sdlc --live`, le `live_lines` della Control Room senza `budget_usd`, e `deploy/`
+(lascia vuoto `MAGISTER_DEMO_LIVE_BUDGET_USD`). Viene stampato all'avvio (`worst case for this
+line: $X`; la Control Room lo scrive nel log). Un budget esplicito più basso viene **rifiutato**
+a meno di `--allow-low-budget` (Control Room: `allow_low_budget: true` su quella linea): il run
+può allora fermarsi all'Andon (uscita 3).
 
-- **Chiamate**: ogni agente gira una volta, più `max_retries` per ogni gate successivo che
-  rimanda un rifiuto a lui o a una stazione precedente; ogni run chiede una volta (pm: due, la
-  seconda richiesta sul grounding) e ogni richiesta può avere una riparazione del JSON.
-- **Per chiamata**: il limite dell'adattatore stesso (vedi *Cost and budgets* in models.md) per
-  le configurazioni di riferimento: il modello di default di tre preset al prezzo pubblicato,
-  `max_tokens: 2048`, e un provider senza prezzi (`max_tokens: 1024`, quindi 0,05 USD a
-  chiamata). Il prompt di riferimento è il doppio della richiesta più grande della demo del
-  pack, arrotondato (sdlc: 24.000 byte, perché il suo repository di esempio è minuscolo). Un byte
-  conta come un token, un limite superiore.
+caso peggiore = somma sulle stazioni AI di run x richieste per run x (1 + riparazioni JSON) x
+limite per chiamata
 
+- **Run**: una volta, più `max_retries` per ogni gate successivo che rimanda un rifiuto alla
+  stazione o a una precedente. Ogni run chiede una volta (pm: due, la seconda richiesta sul
+  grounding) e ogni richiesta può avere una riparazione del JSON.
+- **Limite per chiamata**: il limite dell'adattatore (vedi *Cost and budgets* in models.md) per
+  la richiesta più grande che il pack può inviare, con il modello **a cui è instradata ogni
+  stazione** (ADR 0023: il suo modello e il suo `max_tokens`). Una sezione `tiers:` che manda
+  una stazione su un modello più caro alza il caso peggiore. Codice: `magister.budget` (core) e
+  il `budget.py` di ogni pack.
+- **Richiesta più grande**: pm e spec prendono il tuo input, quindi usano i limiti dei loro
+  schemi (200.000 e 100.000 caratteri più il messaggio di sistema); data lavora sempre sugli
+  export generati e sdlc sul suo repository di esempio, quindi usano il doppio della richiesta
+  più grande della demo.
+
+Default dal vivo per run, con il modello di default di tre preset al prezzo pubblicato
+(`max_tokens: 2048`) e con un provider senza prezzi (`max_tokens: 1024`, 0,05 USD a chiamata).
 Prezzi, USD per 1M di token input / output, fascia standard, letti il 2026-12-17 (cambiano:
 verificali prima di contarci): `claude-haiku-5-5` 0,10 / 0,50
 ([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)), `gpt-6-luna`
 0,10 / 0,50 ([OpenAI](https://developers.openai.com/api/docs/pricing)), `gemini-3.8-flash`
 1,50 / 7,50 dal 2027-01-01, 0,75 / 3,75 fino al 2026-12-31
-([Google](https://aistudio.google.com/docs/pricing)). Per confronto, modelli più grandi:
-`claude-sonnet-5-5` 2 / 10, `gpt-6-sol` 2 / 10.
+([Google](https://aistudio.google.com/docs/pricing)). Per confronto, un modello più grande come
+modello dell'host: `claude-sonnet-5-5` 2 / 10.
 
-| Linea | Chiamate | Prompt (byte) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | Senza prezzi | Sonnet 5.5 | Budget |
+| Linea | Chiamate | Richiesta più grande (byte) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | Senza prezzi | Sonnet 5.5 | YAML (simulatore) |
 |---|---|---|---|---|---|---|---|---|
-| data `retail_sales_consolidation` | 12 | 14.000 | 0,05 | 0,03 | 0,44 | 0,60 | 0,92 | **0,65** (era 0,03) |
-| spec `change_request_to_spec` | 18 | 12.000 | 0,06 | 0,04 | 0,60 | 0,90 | 1,24 | **0,95** (era 0,05) |
-| pm `weekly_project_status` | 36 | 24.000 | 0,21 | 0,12 | 1,85 | 1,80 | 4,20 | **1,90** (era 0,25) |
-| sdlc `change_request_to_pr` | 14 | 24.000 | 0,08 | 0,05 | 0,72 | 0,70 | 1,63 | **0,75** (era 0,05) |
+| data `retail_sales_consolidation` | 12 | 17.798 | 0,05 | 0,03 | 0,46 | 0,60 | 1,04 | 0,03 |
+| spec `change_request_to_spec` | 18 | 101.236 | 0,38 | 0,20 | 3,01 | 0,90 | 7,66 | 0,05 |
+| pm `weekly_project_status` | 36 | 202.455 | 1,50 | 0,77 | 11,49 | 1,80 | 29,90 | 0,25 |
+| sdlc `change_request_to_pr` | 14 | 12.000 | 0,05 | 0,03 | 0,47 | 0,70 | 0,96 | 0,05 |
 
-Importi in USD. Ogni pack ha `tests/test_line_budget.py`, che ricalcola il caso peggiore con
-gli adattatori veri e fallisce se il budget non lo copre più (data, spec e pm verificano anche
-che il prompt di riferimento sia ancora il doppio della richiesta più grande della demo): i due
-non possono più divergere.
+Importi in USD. Cosa significa:
 
-Cosa significa:
-
-- Sono **limiti, non bollette attese**: un run che usa ogni ritentativo dei gate e ogni
-  riparazione, con ogni risposta lunga quanto `max_tokens`. Un run normale costa molto meno.
-- Un modello più grande, un `max_tokens` più alto o input più grandi richiedono un budget più
-  alto: nella Control Room imposta `budget_usd` per quella linea in `live_lines`;
-  `magister demo data|pm|spec --live` lo calcolano all'avvio per il tuo modello (con i limiti
-  degli schemi come dimensione del prompt, quindi più alto). Con Sonnet 5.5 la linea pm
-  richiede circa 4,20 USD.
-- Vale anche il tetto del provider (`budget_usd` nel file dei modelli), condiviso da tutti i run.
-- sdlc: `magister demo sdlc --live` passa ancora il proprio `--budget-usd` (default 0,05, al
-  massimo 1), che prevale sul budget della linea.
+- Sono **limiti, non bollette attese**: ogni ritentativo e riparazione usati, un token per byte
+  della richiesta più grande possibile, ogni risposta lunga quanto `max_tokens`. Un run normale
+  costa molto meno. Con i prezzi, i limiti di pm e spec sono alti perché gli input sono tuoi;
+  passa un `--budget-usd` più basso con `--allow-low-budget` se accetti che un run lungo si fermi.
+- Vale anche il tetto del provider (`budget_usd` nel file dei modelli), condiviso da tutti i run:
+  con il tetto di 1,00 USD del runbook, il default di 1,80 USD di pm viene fermato dal tetto
+  (uscita 3).
+- `magister demo sdlc --live` mantiene il proprio limite di 1 USD per run (esegue codice scritto
+  dal modello); un caso peggiore più alto viene rifiutato a meno di `--allow-low-budget`.
+- Il `tests/test_line_budget.py` di ogni pack verifica il default dal vivo contro un conteggio
+  indipendente con queste configurazioni di riferimento, e che instradare una stazione su un
+  modello più caro lo alzi.

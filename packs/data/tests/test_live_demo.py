@@ -34,7 +34,10 @@ class FakeModel:
     def __init__(self, invalid_first: set[str]) -> None:
         script = load_script()
         self.answers: dict[str, list[str]] = {
-            station: [e.answer if isinstance(e, When) else str(e) for e in entries]
+            station: [
+                e.answer if isinstance(e, When) else e[0].answer if isinstance(e, tuple) else str(e)
+                for e in entries
+            ]
             for station, entries in script.items()
         }
         self.invalid_first = set(invalid_first)
@@ -134,7 +137,10 @@ def test_live_demo_budget_stops_before_calls(
     monkeypatch.setenv("FAKE_KEY", KEY)
     out = tmp_path / "run"
     argv = ["--live", "--provider", "fakeai", "--models", str(config(tmp_path, fake))]
-    code = demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"])
+    # below the worst case: refused before any call, unless explicitly allowed
+    assert demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"]) == 2
+    assert fake.requests == []
+    code = demo.main([*argv, "--out", str(out), "--budget-usd", "0.001", "--allow-low-budget"])
     assert code == 3  # stopped by the Andon, waiting for a manager: nothing published, not success
     assert fake.requests == []
     conn = sqlite3.connect(out / "audit.db")
@@ -205,7 +211,36 @@ def test_live_default_budget_is_the_lines_worst_case(
     argv = ["--live", "--provider", "fakeai", "--models", str(unpriced)]
     assert demo.main([*argv, "--out", str(tmp_path / "run")]) == 0
     out = capsys.readouterr().out
-    assert "worst case for this line: $0.6000 (12 model calls x $0.0500 each at most)" in out
+    assert "worst case for this line: $0.6000 (12 model calls, at most $0.0500 each)" in out
     assert "run budget $0.6001" in out
     with pytest.raises(SystemExit):
         demo.main(["--budget-usd", "1"])  # --budget-usd needs --live
+
+
+def test_the_worst_case_counts_each_stations_own_model(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0023: generate_tests and inspect ask for `small`; if small is the dearer model, the
+    line's worst case per call is small's (at their max_tokens: 512), not the host model's."""
+    from magister.live import ModelRegistry
+
+    from magister_data.budget import MAX_PROMPT_CHARS, worst_case
+    from magister_data.scenario import load_line
+
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    path = config(
+        tmp_path,
+        fake,
+        "      fake-dear: {input: 10.0, output: 40.0}\ntiers:\n  small: fakeai/fake-dear\n",
+    )
+    registry = ModelRegistry.from_file(path)
+    router = registry.router("fakeai")
+    line = load_line()
+    dear = router.routed(model="small", max_tokens=512)
+    host = registry.adapter("fakeai")
+    prompt = "x" * MAX_PROMPT_CHARS
+    dear_call = dear.estimate_max_cost_usd(system="s", prompt=prompt)
+    assert dear_call > host.estimate_max_cost_usd(system="s", prompt=prompt)
+    assert worst_case(line, router, 1).max_call_usd >= dear_call
+    cheap = ModelRegistry.from_file(config(tmp_path, fake)).router("fakeai")  # no tiers
+    assert worst_case(line, router, 1).total_usd > worst_case(line, cheap, 1).total_usd

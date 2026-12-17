@@ -57,9 +57,9 @@ providers:
 # https://console.groq.com/docs/openai
 #   groq:
 #     api_key_env: GROQ_API_KEY
-#     model: llama-3.3-70b-versatile
+#     model: openai/gpt-oss-120b
 #     prices:
-#       llama-3.3-70b-versatile: {input: 0, output: 0}
+#       openai/gpt-oss-120b: {input: 0, output: 0}
 #
 # --- OpenRouter ("openrouter/free" picks a free model; "<model>:free" pins one) --------------
 # https://openrouter.ai/docs/guides/routing/routers/free-router
@@ -133,3 +133,11 @@ providers:
 #     model: some-model
 #     assume_price: {input: 5, output: 15}
 #     # api_key: "only inline if you must, and chmod 600 this file"
+#
+# --- Model tiers (ADR 0023, docs/models.md "A model per station") ------------------------------
+# A line may ask for a tier per station (`model: small`); this section says what each tier is on
+# your account: a configured provider ("groq": its model) or provider/model. Without a tiers:
+# section, only small, large and default run on the provider you start the line with (a warning
+# is logged) and other tiers are refused; with one, every tier a line names must be here. A
+# provider may also cap output per model: max_output_tokens: {model: N}.
+# tiers: {small: groq/openai/gpt-oss-20b, large: anthropic}

@@ -59,7 +59,7 @@ def _private_dir(path: Path) -> None:
     path.chmod(0o700)
 
 
-def _budget(name: str, default: float) -> float:
+def _budget(name: str, default: float | None) -> float | None:
     raw = os.environ.get(name, "").strip()
     if not raw:
         return default
@@ -132,10 +132,12 @@ def live_config() -> tuple[dict[str, object], dict[str, object] | None]:
         entry["model"] = model
     # No prices: Magister then charges every call its cap (docs/models.md), never zero.
     models = {"version": 1, "providers": {provider: entry}}
-    line: dict[str, object] = {
-        "provider": provider,
-        "budget_usd": _budget("MAGISTER_DEMO_LIVE_BUDGET_USD", 0.5),
-    }
+    line: dict[str, object] = {"provider": provider}
+    # Without a run budget the Control Room uses the line's worst case with this model
+    # (0.60 USD with no prices) and logs it; a budget below it is refused there.
+    budget = _budget("MAGISTER_DEMO_LIVE_BUDGET_USD", None)
+    if budget is not None:
+        line["budget_usd"] = budget
     if model:
         line["model"] = model
     return {

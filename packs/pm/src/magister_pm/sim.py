@@ -323,7 +323,11 @@ def build_script(inbox: Path) -> dict[str, list[ScriptEntry]]:
     return {
         "status_draft": [
             _json(bad_draft(m, keys)),
-            When(_json(good_draft(m)), ["grounded"], section="feedback"),
+            # The reviewer's note may be English or Italian: any one fragment is enough.
+            tuple(
+                When(_json(good_draft(m)), [f], section="feedback")
+                for f in ("grounded", "Grounded", "export", "fondat", "Fondat", "basat", "Basat")
+            ),
         ],
         "raid": [_json(bad_raid(m, export)), _json(good_raid(m, export))],
         "stakeholder_report": [_json(stakeholder(m))],

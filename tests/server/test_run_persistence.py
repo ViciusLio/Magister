@@ -177,3 +177,32 @@ def test_the_retail_line_survives_a_restart_at_each_gate(site: Site) -> None:
     assert verify["ok"] and verify["sealed"]
     timeline = _run(server, rid)["timeline"]
     assert sum(r["type"] == "run.restored" for r in timeline) == 4
+
+
+def test_a_demo_run_keeps_its_mark_after_a_restart(site: Site) -> None:
+    """ADR 0020 (Architect, 2026-12-17): a run started on a --demo server is marked demo. The
+    mark is read back from its run.started record at restore, never from the saved document; and
+    the demo.started record on the control chain does not trouble the control chain's restore."""
+    from magister.server.demo import DemoMode, enable_demo
+
+    first = site.boot()
+    enable_demo(first.client.app, DemoMode())  # type: ignore[arg-type]
+    rid = first.start("toy")["id"]
+    first.gate(rid)
+    assert _run(first, rid)["demo"] is True
+
+    second = site.boot()  # restarted without --demo: the run is still a demo run
+    run = _run(second, rid)
+    assert run["live"] is True and run["demo"] is True
+    andon = second.client.get("/api/v1/andon", headers=bearer("anna")).json()
+    assert andon["global_andon"] is None  # the control chain with demo.started restored cleanly
+    assert second.decide(rid, "vera", "approve", note="fine").json()["status"] == "completed"
+    assert _run(second, rid)["demo"] is True
+
+    third = site.boot()  # a demo server again: the new demo.started joins the reopened chain
+    enable_demo(third.client.app, DemoMode())  # type: ignore[arg-type]
+    other = third.start("toy")["id"]
+    third.gate(other)
+    fourth = site.boot()
+    assert _run(fourth, other)["demo"] is True
+    assert fourth.client.get("/api/v1/andon", headers=bearer("anna")).json()["global_andon"] is None

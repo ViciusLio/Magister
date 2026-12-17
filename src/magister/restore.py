@@ -39,6 +39,7 @@ from .engine import (
     Run,
     RunStatus,
     declares_simulated,
+    model_routing_table,
 )
 from .errors import AuditIntegrityError, MagisterError
 from .line import LineDef
@@ -468,6 +469,17 @@ def _rebuild_from(
     adapter = engine.effective_llm(binding.llm)
     if model_simulated != (adapter is None or declares_simulated(adapter)):
         raise _Refused("the host's model adapter does not match the run's model (ADR 0008)")
+    # ADR 0023, Architect decision B: the stations must still route to the models the run
+    # started with (a changed tier mapping would move its calls to another model or place).
+    try:
+        routing = model_routing_table(adapter, line)
+    except MagisterError as exc:
+        raise _Refused(f"the run's model routing cannot be resolved again: {exc}"[:300]) from exc
+    if routing != (started.get("model_routing") or {}):
+        raise _Refused(
+            "the model routing differs from the one the run started with (ADR 0023): "
+            "restore the models config's tiers, or start a new run"
+        )
     calls = Counter(str(r.data.get("station")) for r in records if r.type == "llm.call")
     forward = getattr(adapter, "fast_forward", None)
     if callable(forward) and declares_simulated(adapter):
@@ -507,6 +519,11 @@ def _rebuild_from(
         model_simulated=model_simulated,
         people_simulated=people_simulated,
         host_data=dict(host_data),
+        # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
+        demo=started.get("demo") is True,
+        simulated_decisions=sum(
+            1 for r in known if r.type == "gate.decided" and r.data.get("simulated_person") is True
+        ),
     )
 
 
