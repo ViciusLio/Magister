@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install (the live extra: the pack tests run --live against a fake HTTP server)
+      - name: Install with the live extra (pack tests run --live against a fake HTTP server)
         run: python -m pip install -e ".[live]" -e packs/pm pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
       - name: Lint
         working-directory: packs/pm
