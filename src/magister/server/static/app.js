@@ -234,7 +234,15 @@
         h("p", null, plain(coach.reason)),
         run.end_reason ? h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, run.end_reason)) : null);
     }
-    return run.end_reason ? h("p", { class: "muted small" }, run.end_reason) : null;
+    return run.end_reason ? h("p", { class: "muted small" }, knownReason(run.end_reason)) : null;
+  }
+  /** The engine's fixed outcome texts, in the page's language; anything else as written. */
+  function knownReason(text) {
+    if (text === "all stations done") return t("reason_all_done");
+    if (text === "the line definition changed during the run") return t("reason_line_changed");
+    const rejected = /^rejected at gate '([^']+)'$/.exec(text);
+    if (rejected) return tf("reason_rejected_at", { gate: rejected[1] });
+    return text;
   }
   /** Demo mode only (magister serve --demo): the demo people, or null. Read once. */
   function demoPeople() {
