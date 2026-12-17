@@ -3,8 +3,8 @@
 All notable changes to Magister are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [PEP 440](https://peps.python.org/pep-0440/). One file covers every distribution released
-together: `magister` (core) and the packs `magister-data`, `magister-spec`, `magister-pm` and
-`magister-sdlc`. They share a version, and each pack depends on a compatible core
+together: `magister` (core) and the packs `magister-data`, `magister-spec`, `magister-pm`,
+`magister-sdlc`, `magister-sdd` and `magister-hr`. They share a version, and each pack depends on a compatible core
 (`magister>=0.1.0b1,<0.2`).
 
 While the version is below 1.0, any minor release (0.1 to 0.2) may change the Python API, the
@@ -13,14 +13,15 @@ stay verifiable.
 
 ## [Unreleased]
 
-Planned as **0.1.0b1**, the first beta. **Not tagged and not on PyPI yet**: until then, install
-from the repository (see the [README](README.md#quick-start-5-minutes-offline-no-api-key)).
-When the owner tags the release, this section becomes `## [0.1.0b1] - <date>`, as
-[docs/releasing.md](docs/releasing.md) describes; the release workflow checks for that heading.
-Before it, Magister was only available from source (0.0.x, pre-alpha). Once published, install
-with `pip install magister magister-data` (add `magister-spec`, `magister-pm` or
-`magister-sdlc` for their demos, `magister[server]` for the Control Room, `magister[live]` for
-real models).
+Planned as **0.1.0b1**, the first beta. **Not tagged, and not published on PyPI**: on
+2026-12-17 the owner decided that Magister does not go on PyPI for now (it may later). Install
+from the repository: `git clone`, then `pip install -e .` and the packs in `packs/*`, or open it
+in a Codespace or the devcontainer (see the
+[README](README.md#quick-start-the-guided-demo-10-minutes-offline-no-api-key)). The release
+workflow is ready, not used. If the owner tags a release, this section becomes
+`## [0.1.0b1] - <date>`, as [docs/releasing.md](docs/releasing.md) describes; the release
+workflow checks for that heading. Before this, Magister was only available from source (0.0.x,
+pre-alpha).
 
 ### Merged pull requests
 
@@ -30,16 +31,64 @@ real models).
   adapters (#6); architecture page (#7); run provenance, fail-closed spend, gates that bind what
   side effects act on (#10); live lines in the Control Room, who may spend, persistent spend
   ledger (#11); SDLC pack (#12).
-- 2026-12-17: honest test suites per platform (#15); demo runbook, use-case map, devcontainer
-  (#16); packaging and release workflow (#17); data pack type check fix (#20); spec pack (#22);
-  FinOps `magister costs` (#23); PM pack (#24); comparison with Orca (#27); presentation on
-  GitHub Pages (#29); this documentation refresh, glossary and docs link checker.
+- 2026-12-17: ADR 0012, implementation language and process boundaries (#13); honest test
+  suites per platform (#15); demo runbook, use-case map, devcontainer (#16); packaging and
+  release workflow (#17); persistent run state (#18); SDLC live models behind a separate-user
+  check boundary (#19); data pack type check fix (#20); spec pack (#22); FinOps `magister costs`
+  (#23); PM pack (#24); Postgres audit store, AuditStore contract, production-readiness
+  checklist (#26); comparison with Orca (#27); visual views and guided demo in the Control Room
+  (#28); presentation on GitHub Pages (#29); documentation refresh, glossary and docs link
+  checker (#30); production image and Helm chart (#31); production observability as code
+  (#32); the making of Magister (#33); dress-rehearsal fixes (#34); pluggable identity and
+  secrets (#35); spec live budget from the line's worst case (#36); signed audit checkpoints
+  and external anchors (#37); FinOps format /2 (#38); alert on saved runs ended at restart
+  (#39); cheaper CI (#40); data live budget from the line's worst case (#41); per-station model
+  selection (#44); SDD pack (#21); HR pack (#25); RunStateStore and Ledger contract suites
+  (#43); presentation update with the guided demo (#46); a test for the HR card in the guided
+  demo (#47); a simulated person decides only in a demo run with a simulated model (#49).
 
-Open pull requests that wait for a decision are listed in the [roadmap](docs/ROADMAP.md#waiting-for-a-decision);
-they are not part of this release until they merge.
+Still open, and not part of this release until it merges: line budgets that cover the worst
+case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Added
 
+- **Guided demo and visual views in the Control Room** (ADR 0020, Accepted): read-only views at
+  `/visual` (overview, live story, audit, costs, compare, report and more) built only from what
+  the engine already records, a guide with seven scenarios and a coach, one use-case card per pack
+  (`magister_usecase.yaml`), and a demo mode (`magister serve --demo [--demo-tokens FILE]`,
+  loopback only, with a *DEMO, not for real use* banner) in which a simulated second person can
+  decide at a gate, recorded as simulated. `deploy/magister_demo.py config|tokens` prepares the
+  demo people.
+- **Persistent run state** (ADR 0013, Accepted; opt-in with `persist_runs: true` and an explicit
+  `workspace_dir`): live runs, pending gates and the Andon survive a restart of `magister serve`.
+  A station that was interrupted is never run again: the run ends failed. New record types
+  `run.restored`, `station.interrupted` and `engine.restored`; no existing record changes.
+- **SDLC pack with a real model on Linux** (ADR 0014, Accepted; opt-in): the checks run as a
+  separate, unprivileged OS user with no network, proven before any key is loaded and again
+  before `open_pr`. A minimal boundary, not a container or a VM.
+- **Pluggable identity and secrets** (ADR 0021, Accepted). The Control Room asks an
+  `IdentityProvider` who is making a request, and model keys come from a `SecretsProvider`. The
+  defaults (token digests, environment variables) are unchanged. New and off by default:
+  `identity: {provider: trusted_header, header: ..., trusted_proxies: [...]}` for single sign-on
+  through a proxy such as oauth2-proxy, and `secrets: {provider: file, dir: ...}` in the models
+  config for secret files written by Kubernetes, Vault Agent or a CSI driver. See
+  [docs/security/identity-and-secrets.md](docs/security/identity-and-secrets.md).
+- **Per-station model selection** (ADR 0023, Accepted): optional `model` and `max_tokens` per AI
+  station and per line, `tiers:` in the models config, `ModelRegistry.router()`; budget worst
+  case per station; `costs recommend` emits a line patch (hypothesis) for
+  `cheaper_model_candidate`; the data line uses `small` on `generate_tests` and `inspect`.
+- **AuditStore contract suite** (memory, SQLite, Postgres), and an **experimental Postgres audit
+  store** (`magister[postgres]`) with `migrate()` split from a verify-only open.
+- **Production packaging, built and tested in CI only**: a hardened image
+  (`deploy/prod/Dockerfile`) and a Helm chart (`deploy/helm/magister/`), with SBOM, Trivy,
+  kubeconform and a kind smoke test. Never run on a real cluster. See
+  [docs/deploy-production.md](docs/deploy-production.md).
+- **Production observability as code**: SLOs, recording rules and alerts (including one for
+  saved runs ended at restart), a collector config, a Grafana dashboard, runbooks and an audit
+  verification probe. See [docs/observability-production.md](docs/observability-production.md).
+- **Production-readiness checklist** (EN/IT) and ADR 0019 (Accepted), the rules that keep the
+  step from beta to production cheap, and a PR template with a mandatory *Production gap*
+  section.
 - **Signed audit checkpoints and external anchors** (ADR 0022, Accepted; opt-in, nothing anchored by default): `magister.anchoring`
   with Ed25519 checkpoints over a run's head (extra `magister[signing]`), the `AnchorSink`
   protocol with a JSON Lines file anchor and a one-file-per-checkpoint directory anchor,
@@ -99,37 +148,83 @@ they are not part of this release until they merge.
   Jira-like export to a status report and a RAID log. A deterministic grounding check recomputes
   every number and ticket key and stops the line if anything is not grounded, whatever the gate
   decided. Run by `magister demo pm`.
+- **SDD pack** (`magister-sdd`, ADR 0015, Accepted): governed spec-driven development. A
+  feature request becomes EARS requirements, a design, tasks and code, each approved by a
+  person, and is published only when every acceptance criterion has a passing check: `publish`
+  recomputes the traceability matrix and refuses otherwise. Builds on the SDLC pack (same path
+  rules, patch format and out-of-process check runner). Run by `magister demo sdd`; Linux and
+  macOS only; `--live` is refused until the checks run behind the ADR 0014 boundary.
+- **HR pack** (`magister-hr`, ADR 0017, Accepted): a propose-only *hiring round* on synthetic,
+  pseudonymised candidates. Agents draft, quote and suggest; people decide; the line has no way
+  to score, rank or reject a candidate. Ships as a demo only: not to be used on real
+  candidates, and its AI Act and GDPR mapping needs review by counsel. Run by
+  `magister demo hr` (`--lang it` for Italian data); the live variant `hiring_round_live` is
+  hidden unless a Control Room configuration opts it in.
+- **Contract suites for `RunStateStore` and the spend `Ledger`**: every implementation of the
+  run-state store and of the spend ledger must pass the same tests.
 - **FinOps** (`magister costs report|recommend`): spend, usage, first-pass approval rate, cost
-  per accepted AI artifact and rework cost, read only from audit chains that verify.
-  Recommendations are explained advice; nothing is applied automatically.
+  per delivered output (outputs that left the line), and spend split into useful, rework,
+  prevented (a check stopped bad work) and no-output; report and recommendations JSON format
+  `/2`. Read only from audit chains that verify. Recommendations are explained advice; nothing
+  is applied automatically.
 - **Documentation**: a demo runbook and a use-case map (EN/IT), a comparison with Orca (EN/IT),
-  a presentation site on GitHub Pages (EN/IT), a glossary (EN/IT), a documentation index by
-  reader, and a CI check of relative links and anchors in every Markdown file.
+  a presentation site on GitHub Pages (EN/IT), the making of Magister (EN/IT), a glossary
+  (EN/IT), a documentation index by reader, a page on CI cost, and a CI check of relative links
+  and anchors in every Markdown file.
 - **Packaging**: a wheel and an sdist for the core and for every pack under `packs/`, all at
   one version. Wheels include the line YAML, the demo scripts and fixtures, and the Control Room's
-  static files. A release workflow builds on a `v*` tag, attaches the files to the GitHub
-  release, and publishes to TestPyPI and then PyPI through Trusted Publishing, with the PyPI
-  step behind manual approval (see `docs/releasing.md`).
+  static files. A release workflow, ready but not used (no PyPI publication for now), would build
+  on a `v*` tag, attach the files to the GitHub release, and publish to TestPyPI and then PyPI
+  through Trusted Publishing, with the PyPI step behind manual approval (see
+  `docs/releasing.md`).
+
+### Changed
+
+- `MemoryAuditStore` refuses out-of-sequence appends (`AuditIntegrityError`), returns sorted run
+  ids and is thread-safe. `SqliteAuditStore` raises `AuditIntegrityError` instead of
+  `sqlite3.IntegrityError` for sequence violations; the Control Room now answers
+  `409 audit_integrity` instead of 500.
+- With `--live` and no `--budget-usd`, `magister demo spec`, `pm` and `data` use the line's
+  computed worst case as the run budget and print it at start. `--budget-usd` requires `--live`.
+  A run stopped by the Andon exits 3 (spec); simulated demos exit 0 when the persona's scripted
+  outcome happened.
+- `magister serve` refuses a busy port with `error: port N is in use: try --port N+1` (exit 2).
+- CI: concurrency cancels superseded PR runs; docs-only changes run only the link check; PRs
+  test Python 3.10 and 3.13, main and a nightly run test 3.10-3.13; pip and Playwright caches.
+
+### Fixed
+
+- A simulated person can decide a gate only in a run started as a demo run with a simulated
+  model; the engine refuses it otherwise and records `gate.decision_denied` (before, only the
+  server checked demo mode, so a run restored on a server restarted with `--demo` could take a
+  simulated person). The Control Room console shows the engine's outcome texts in Italian too.
+- Spend ledgers settle a reservation once, by id, for the amount they recorded; an unknown
+  reservation is charged what it cost (never silently nothing).
 
 ### Known limitations
 
 Read [docs/guarantees.md](docs/guarantees.md) before using this beyond a trial. In short:
 
-- **Handlers are trusted code** and run in the engine's process. There is no sandbox yet.
+- **Handlers are trusted code** and run in the engine's process. There is no sandbox yet; the
+  out-of-process worker runner of ADR 0012 is not built.
 - **Identity comes from the caller** unless a directory of principals is configured. The
-  Control Room uses tokens, and there is no OIDC/SSO yet.
-- **Run state and the global Andon are kept in memory**: a restart loses live runs. Their audit
-  chains and the spend ledger survive.
-- **Truncation or rewrite of the audit database** cannot be detected without an external anchor
-  for run heads, which is not implemented yet.
+  Control Room uses tokens by default; single sign-on works only through an OIDC-fronting proxy
+  (`trusted_header`), and there is no native OIDC yet.
+- **Run state and the global Andon are kept in memory by default**: without `persist_runs`, a
+  restart loses live runs. Their audit chains and the spend ledger survive.
+- **Truncation or rewrite of the audit database** is detected only if you turn on signed
+  checkpoints and an external anchor (ADR 0022); nothing is anchored by default.
+- **The Postgres audit store is experimental**, and the production image and Helm chart have
+  been tested in CI only, never on a real cluster.
 - **Waivers, gate timeouts and error-rate Andon** are designed but not implemented. MCP tools,
   streaming and tool calling are not supported yet.
 - **Real models were tested only against a local fake server**, not against the real providers.
   Spend accounting relies on the usage each provider reports, so an overrun is recorded, not
   prevented.
-- **SDLC pack**: the check is not an isolation boundary. The approved code runs as the engine's
-  user and can read its environment, including API keys. The pack refuses live models until an
-  out-of-process sandbox exists. Its check runner needs a POSIX system, so the SDLC demo runs on
+- **SDLC pack**: by default the check is not an isolation boundary. The approved code runs as
+  the engine's user and can read its environment, including API keys, so the pack refuses live
+  models unless the Linux separate-user opt-in (ADR 0014) is set up and proven; that boundary is
+  minimal, not a container. Its check runner needs a POSIX system, so the SDLC demo runs on
   Linux and macOS, not on Windows. Run it only where running the approved code is acceptable.
 - **AI Act**: Magister helps with some duties, but it does not make a deployment compliant by
   itself, and the mapping in [docs/ai-act.md](docs/ai-act.md) has not had a legal review.

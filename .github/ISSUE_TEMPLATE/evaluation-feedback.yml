@@ -1,0 +1,89 @@
+name: Evaluation feedback
+description: You tried Magister following the guide for evaluators (docs/evaluate.md). Tell us what you think. Italian answers are welcome.
+title: "[Evaluation] "
+labels: ["evaluation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying Magister. Short answers are fine, and so are answers in Italian.
+        The guide is in [docs/evaluate.md](https://github.com/ViciusLio/Magister/blob/main/docs/evaluate.md)
+        ([Italiano](https://github.com/ViciusLio/Magister/blob/main/docs/evaluate.it.md)).
+        **This issue is public: do not paste API keys, tokens, or details of your company you
+        cannot share.**
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: how
+    attributes:
+      label: How did you run it?
+      options:
+        - label: Clone and virtual environment on my machine
+        - label: GitHub Codespace or devcontainer
+        - label: Guided demo in the Control Room (/visual)
+        - label: Command-line demos (magister demo ...)
+        - label: A real model with my own API key
+  - type: input
+    id: scenarios
+    attributes:
+      label: Which scenarios or demos did you try?
+      placeholder: "e.g. Alone at the keyboard, Andon, tampered audit; magister demo hr"
+  - type: textarea
+    id: value
+    attributes:
+      label: Is the value clear?
+      description: After trying it, could you explain to a colleague what Magister is for?
+    validations:
+      required: true
+  - type: dropdown
+    id: would-use
+    attributes:
+      label: Would you use it?
+      options:
+        - "Yes"
+        - Under some conditions
+        - "No"
+        - Not sure yet
+    validations:
+      required: true
+  - type: textarea
+    id: process
+    attributes:
+      label: For which process?
+      description: A real process in your team where agents plus human gates would help.
+  - type: textarea
+    id: missing
+    attributes:
+      label: What is missing?
+      description: What would that process need that Magister does not do today?
+  - type: textarea
+    id: confusing
+    attributes:
+      label: What confused you?
+      description: Words, steps, screens, error messages.
+  - type: checkboxes
+    id: blockers
+    attributes:
+      label: What would block adoption in your company?
+      options:
+        - label: Security
+        - label: Legal or compliance
+        - label: Cost
+        - label: Something else (explain below)
+  - type: textarea
+    id: blockers-detail
+    attributes:
+      label: Tell us more about what would block adoption
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?

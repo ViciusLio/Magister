@@ -45,8 +45,8 @@ machine, and a hosted provider receives the prompts ([Real models](models.md)).
 Not yet. It is a beta (0.1.0b1). Run state is in memory, handlers are trusted in-process code,
 identity is basic, and real model providers have been tested only against a local fake server.
 The [threat model](security/threat-model.md) lists the limits; the [roadmap](ROADMAP.md) lists
-what closes them. A production-readiness checklist is coming in
-[PR #26](https://github.com/ViciusLio/Magister/pull/26).
+what closes them, and the [production-readiness checklist](production-readiness.md) lists,
+area by area, what the beta lacks for production.
 
 ## "What is the licence?"
 Apache-2.0. The core and reference packs are open source; enterprise modules, if any, are distributed separately.

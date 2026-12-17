@@ -8,9 +8,10 @@
 - Date: 2026-12-04
 - Depends on: ADR 0001 (foundations), ADR 0002 (engine, audit), ADR 0007 (live adapters),
   ADR 0010 (Control Room live lines and ledger, Proposed) and ADR 0011 (SDLC pack,
-  Proposed); both are on `main`. Related, still Proposed in open PRs: ADR 0013 (run state
-  survives a restart, PR #18) and ADR 0014 (SDLC checks behind a separate-user boundary on
-  Linux, PR #19)
+  Proposed); both are on `main`. Related (Proposed in open PRs when this was written, both
+  Accepted on 2026-12-17): [ADR 0013](0013-persistent-run-state.md) (run state survives a
+  restart, PR #18) and [ADR 0014](0014-sdlc-check-isolation-separate-user.md) (SDLC checks
+  behind a separate-user boundary on Linux, PR #19)
 - Origin: the Architect asked whether Python is the best language for Magister, and whether
   parts could be rewritten in another language and run in containers while staying modular.
 
@@ -39,8 +40,8 @@ The repository's own list of weak points is mostly about the second problem:
 - `side_effect` is self-declared by the line author and handlers are trusted, so a `read` tool
   can still exfiltrate (threat model item 9).
 - Run state and the global Andon are in memory: a restart loses live runs (threat model item 4).
-  ADR 0013 (Proposed, PR #18) addresses this by persistence, and
-  ADR 0014 (Proposed, PR #19) gives the SDLC check
+  [ADR 0013](0013-persistent-run-state.md) (PR #18) addresses this by persistence, and
+  [ADR 0014](0014-sdlc-check-isolation-separate-user.md) (PR #19) gives the SDLC check
   a first, minimal boundary on Linux (a separate unprivileged OS user plus a firewall rule, not
   a container). Neither needs a language change,
   and neither replaces the out-of-process protocol below: ADR 0014 is the interim for one pack.
@@ -258,11 +259,11 @@ the independent verifier.
    keeps the check file and the comparison and launches the model-written code in the sandbox
    instead of a local subprocess ([ADR 0011](0011-sdlc-pack-change-request-to-pr.md) decision
    4 unchanged, no new protocol). This is what lets that pack accept live models later.
-   ADR 0014 (Proposed, PR #19) is the first
+   [ADR 0014](0014-sdlc-check-isolation-separate-user.md) (PR #19) is the first
    version of this step: a separate unprivileged OS user plus a firewall rule on Linux,
    proven before each run, explicitly *not* a container, namespace or VM. A container, namespace
    or VM profile stays the next version of this step. ADR 0013
-   (persistent run state, Proposed, PR #18) is independent of
+   (persistent run state, PR #18) is independent of
    it and does not change the migration order.
 2. Record what that taught, and only then write the handler protocol ADR, evaluating MCP
    (stdio transport, with sampling for model calls) first.
