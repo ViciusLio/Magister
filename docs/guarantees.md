@@ -35,7 +35,7 @@ AI output from a station that no gate reviews is `released` and **can feed read-
 5. **Waivers, gate timeouts and error-rate Andon** are designed but not implemented.
 6. **Provenance is declared by trusted code.** Whether the people are simulated is declared by the host (the Control Room says real people); whether the model is, by the adapter (`simulated = True`). Chains written before ADR 0008 by the Control Room or `--live` say `simulated: true` although real people decided or real money was spent ([Audit trail](audit.md#provenance-simulated-model-and-people)).
 7. **Magister helps you meet AI Act duties; it does not make a deployment compliant by itself.** See [AI Act](ai-act.md).
-8. **SDLC pack: running checks on model-written code is not sandboxed** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). See below.
+8. **SDLC pack: running checks on model-written code is not sandboxed by default** ([ADR 0011](adr/0011-sdlc-pack-change-request-to-pr.md), Proposed). An opt-in, proven separate-user boundary exists on Linux ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted). See below.
 9. **Some guarantees depend on the platform.** Linux and macOS are supported. On Windows the SDLC pack's checks refuse to run (they need POSIX process groups and rlimits) and the spend ledger does not recover reservations after a crash (they stay counted, so it over-counts, never under-counts). See [Supported platforms](getting-started.md#supported-platforms).
 
 ## SDLC pack (`magister-sdlc`)
@@ -60,9 +60,25 @@ What it does **not** guarantee:
 - **A passing check is not proof of correctness**, and a malicious patch can cheat it from the
   outside (read the expected values from the original repository, write a fake PR file). Only the
   person at `gate_code` stops that: read the code before approving it.
-- **Live models are refused** by the pack until an out-of-process sandbox exists (the refusal
-  comes after the first answer, so one bounded call may be billed). Run the demo, or a simulated
-  line, only on hosts and repositories where running the approved code is acceptable.
+- **Live models are refused** by default (the refusal comes after the first answer, so one
+  bounded call may be billed). Run the demo, or a simulated line, only on hosts and
+  repositories where running the approved code is acceptable.
+
+### With the opt-in check boundary ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted, Linux)
+
+| Guarantee | How |
+|---|---|
+| The check cannot read the engine's keys or private files | It runs as a dedicated unprivileged user (`sudo -n -u`, empty environment): the kernel refuses `/proc/<engine pid>/environ` and files without "other" permission |
+| It cannot change the engine's files | It works on a copy it owns; engine folders are not writable by others |
+| No network | A per-user firewall rule rejects every IP packet of that user (installed once by the setup script) |
+| Nothing survives the run | Forks are refused (per-user process limit), and every process of the check user is killed after the run |
+| Nothing above is assumed | A self-test through the same launcher must fail to read the environment, a sentinel and the secret files, to write and to connect, with positive controls; run at `ticket` (before any model call), before every check and right before `open_pr` writes the PR, each stored as an `isolation` artifact. A failure refuses the run (or the PR); without the firewall rule it always fails, there is no override |
+| Live models only behind it | Each AI station accepts a real model's answer only next to a passing proof that also probed at least one secret (the models file); a secret readable by others fails the proof |
+
+Not covered: files readable by others (a default repository checkout, so a patch can still read
+the check file there and hard-code the cases), world-writable folders such as `/tmp`, the
+process list, abstract Unix sockets and kernel bugs: it is a minimal boundary (one OS user and a
+firewall rule), not a container or a namespace. The person at `gate_code` is still the only control against a patch that cheats.
 
 The complete list, with reproduced attacks and fixes, is in the [threat model](security/threat-model.md).
 

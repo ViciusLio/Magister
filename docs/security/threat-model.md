@@ -93,9 +93,31 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     file. It is not an isolation boundary: the code can still read the engine's environment through
     `/proc/<ppid>/environ`, read and write the user's files (the original repository, the outbox),
     and use the network; as root the process limit does not apply. The pack refuses live models
-    until checks run in a container or VM. The check result proves that the listed inputs gave the
-    expected text in a process that did not know them, nothing more; a malicious patch is stopped
-    only by the person at `gate_code`.
+    unless the opt-in boundary below is proven. The check result proves that the listed inputs gave
+    the expected text in a process that did not know them, nothing more; a malicious patch is
+    stopped only by the person at `gate_code`.
+
+    **Opt-in separate-user boundary (ADR 0014, Accepted), Linux only.** With
+    `Workspace.isolation = SeparateUser(...)` (`magister demo sdlc --check-user magister-check`)
+    the runner runs as a dedicated unprivileged user through `sudo -n -u`, with an empty
+    environment, on a copy it owns, with no IP network (a per-user `iptables`/`ip6tables` reject
+    rule installed once by `packs/sdlc/scripts/setup-check-user.sh`), and every process of that
+    user is killed after the run. It is a minimal boundary (one OS user, not a container or a
+    namespace). The engine *proves* it at the start of the run, before every check and right
+    before the pull request (a probe through the same launcher must fail to read the engine's
+    `/proc/<pid>/environ`, a private sentinel and the configured secret files, to create files in
+    engine folders and to open sockets; the engine checks its own listeners and positive
+    controls) and stores each proof as an `isolation` artifact (hash in the chain). Only then,
+    and only if the proof probed at least one secret path (the models file) and found no secret
+    readable by others, does the pack accept a live model. Still open with the boundary: files readable by others
+    (a default repository checkout, `/etc`) and world-writable folders (`/tmp`), the process list,
+    abstract Unix sockets and the shared kernel. Without the firewall rule the proof fails and live
+    runs are refused, with no override. The engine's user can run anything as the check user; one engine
+    per check user. Tested on GitHub's Ubuntu runners only; not usable on Kubernetes as it stands
+    (no `sudo`, no `CAP_NET_ADMIN` in a typical pod: the proof fails and live runs are refused).
+    Other boundaries plug in through the `Boundary` Protocol; a boundary implementation is
+    trusted code, and the pack only checks that its proof passed, claims isolation and names
+    the configured kind.
 
 ## SDLC pack review (2026-12-04)
 A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without
