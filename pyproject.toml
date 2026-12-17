@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "magister"
-version = "0.0.1"
+dynamic = ["version"]
 description = "Run factories of AI agents under human control. Agents run the line, humans hold the cord."
 readme = "README.md"
 license = "Apache-2.0"
@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 authors = [{ name = "Magister contributors" }]
 keywords = ["ai-agents", "human-in-the-loop", "orchestration", "ai-act", "observability", "mcp"]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -50,11 +50,25 @@ dev = [
   "httpx>=0.27",  # FastAPI TestClient, for the server tests
 ]
 
+[tool.hatch.version]
+path = "src/magister/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/magister"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["/packs", "/dist", "/.github", "/.coverage"]  # packs ship as their own distributions
+# An explicit list, not an exclude list: untracked files in the tree (venvs, .claude/worktrees,
+# local model configs) must never reach an sdist. Packs ship as their own distributions.
+include = [
+  "/src",
+  "/tests",
+  "/docs",
+  "/README.md",
+  "/CHANGELOG.md",
+  "/LICENSE",
+  "/NOTICE",
+  "/magister.models.example.yaml",
+]
 
 [tool.ruff]
 line-length = 100

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import magister
 from magister import (
     AuditIntegrityError,
     AuditLog,
@@ -116,4 +117,5 @@ def test_cli_verify_ok_and_fail(tmp_path: Path, capsys: pytest.CaptureFixture[st
 
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["version"]) == 0
-    assert capsys.readouterr().out.strip() == "0.0.1"
+    # the CLI prints the package's one version string, the same one the wheel's metadata carries
+    assert capsys.readouterr().out.strip() == magister.__version__ == "0.1.0b1"
