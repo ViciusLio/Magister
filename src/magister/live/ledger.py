@@ -54,7 +54,8 @@ class BudgetExceededError(ProviderError, ModelBudgetExceeded):
 
 @dataclass(frozen=True)
 class Reservation:
-    """One attempt's reserved worst case. `id` is empty for the in-memory ledger."""
+    """One attempt's reserved worst case. Ledgers settle it by `id`, once, using the amount
+    they recorded: the amount written here is never trusted."""
 
     amount_usd: float
     id: str = ""
@@ -114,6 +115,7 @@ class SpendLedger:
         self.cap_usd = _cap(cap_usd)
         self._spent = 0.0
         self._reserved = 0.0
+        self._open: dict[str, float] = {}  # reservation id -> amount, for the attempt API
         self._lock = threading.Lock()
 
     @property
@@ -153,14 +155,30 @@ class SpendLedger:
             return self.cap_usd - self._spent - self._reserved
 
     # the attempt-level interface shared with the persistent ledger
+    # (same rules as SqliteSpendLedger: settling twice, or a reservation this ledger did not
+    # make, charges nothing and frees nothing)
     def reserve_attempt(self, usd: float) -> Reservation:
-        return Reservation(self.reserve(_amount(usd)))
+        rid = uuid.uuid4().hex
+        amount = _amount(usd)
+        with self._lock:
+            if self.cap_usd is not None and self._spent + self._reserved + amount > self.cap_usd:
+                raise _refused(amount, self.cap_usd - self._spent - self._reserved, self.cap_usd)
+            self._reserved += amount
+            self._open[rid] = amount
+        return Reservation(amount, rid)
 
     def settle_attempt(self, reservation: Reservation, actual_usd: float) -> None:
-        self.settle(reservation.amount_usd, actual_usd)
+        actual = _amount(actual_usd)
+        with self._lock:
+            amount = self._open.pop(reservation.id, None)
+            if amount is None:
+                log.warning("spend ledger: settle of an unknown reservation ignored")
+                return
+            self._reserved = max(self._reserved - amount, 0.0)
+            self._spent += actual
 
     def release_attempt(self, reservation: Reservation) -> None:
-        self.release(reservation.amount_usd)
+        self.settle_attempt(reservation, 0.0)
 
 
 _SCHEMA = """

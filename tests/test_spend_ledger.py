@@ -174,7 +174,7 @@ def test_amounts_must_be_finite(db: Path) -> None:
 def test_the_in_memory_ledger_keeps_its_float_api_and_the_attempt_api() -> None:
     ledger = SpendLedger(1.0)
     r = ledger.reserve_attempt(0.4)
-    assert r.amount_usd == pytest.approx(0.4) and r.id == ""
+    assert r.amount_usd == pytest.approx(0.4) and r.id  # settled by id (contract suite)
     ledger.settle_attempt(r, 0.1)
     ledger.release_attempt(ledger.reserve_attempt(0.5))
     assert ledger.spent_usd == pytest.approx(0.1) and ledger.remaining() == pytest.approx(0.9)

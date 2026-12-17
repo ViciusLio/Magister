@@ -70,7 +70,8 @@ merged and its criterion is checked.
   an experimental `PostgresAuditStore` (`src/magister/postgres.py`, extra `magister[postgres]`,
   with a schema version table), the last in CI only (`.github/workflows/store-contracts.yml`,
   Postgres 14 and 17). No host can select it yet: the CLI and the Control Room build
-  `SqliteAuditStore` directly. Ledger and run state have no Postgres store and no contract suite.
+  `SqliteAuditStore` directly. Run state and the ledger each have a contract
+  suite over memory and SQLite (`tests/contracts/`), but no Postgres store.
 - **Production requirement**: a server-grade database (Postgres, as ADR 0002 decided) for audit,
   ledger and run state, each behind its Protocol; every stored format carries a version; schema
   changes go through numbered migrations that run forward and are tested.

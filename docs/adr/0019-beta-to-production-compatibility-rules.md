@@ -148,11 +148,16 @@ already have in its architecture every service we know it will need
   the Protocol alone did not show. The same suite fixed the exception: a sequence violation is
   `AuditIntegrityError` in every backend (the `AuditStore` docstring says so), not a
   backend-specific error.
+- **Under contract since**: `RunStateStore` (ADR 0013, `src/magister/state.py:37`; memory and
+  SQLite, `tests/contracts/test_run_state_store.py`) and the adapter-facing spend `Ledger`
+  (`src/magister/live/ledger.py:63`; `SpendLedger` and `SqliteSpendLedger`,
+  `tests/contracts/test_ledger.py`). The ledger suite found a second difference: the memory
+  ledger charged a reservation settled twice, and trusted the amount written on it; it now
+  settles by id, once, like SQLite.
 - **Open items under this rule** (not swappable until their suites pass):
-  - `RunStateStore` (ADR 0013, `src/magister/state.py:37`): two implementations on `main`
-    (memory, SQLite); its contract suite on the same pattern is a follow-up.
-  - The spend `Ledger` (`src/magister/live/ledger.py:63`), and the store under it
-    (`SqliteLedgerStore`, which has no Protocol yet): first a store Protocol, then the suite.
+  - The store under the ledger (`SqliteLedgerStore`, with crash recovery): no Protocol yet;
+    first a store Protocol, then a suite with the recovery cases.
+  - Postgres implementations of run state and the ledger: added to the existing suites.
   - `LLMAdapter` (`src/magister/llm.py:30`): the fake-server tests become a contract suite.
   - Identity, secrets, isolation, signing and anchoring, connectors: no interface yet; each
     starts with a Protocol and its suite ([target production architecture](../architecture-production.md)).
