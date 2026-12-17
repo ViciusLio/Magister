@@ -1,0 +1,54 @@
+name: PM pack
+
+# Separate from ci.yml on purpose: the PM pack is a reference pack and has its own gate.
+
+on:
+  push:
+    branches: [main]
+    paths: ["packs/pm/**", "src/magister/**", ".github/workflows/pm-pack.yml"]
+  pull_request:
+    paths: ["packs/pm/**", "src/magister/**", ".github/workflows/pm-pack.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  pm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install with the live extra (pack tests run --live against a fake HTTP server)
+        run: python -m pip install -e ".[live]" -e packs/pm pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+      - name: Lint
+        working-directory: packs/pm
+        run: ruff check . && ruff format --check .
+      - name: Type check (strict)
+        working-directory: packs/pm
+        run: mypy
+      - name: Tests
+        working-directory: packs/pm
+        run: pytest --cov=magister_pm --cov-report=term-missing
+      - name: Demo smoke run (offline, every persona)
+        run: |
+          magister demo pm --persona careful --out "$RUNNER_TEMP/pm-careful"
+          magister audit verify --db "$RUNNER_TEMP/pm-careful/audit.db" --require-sealed
+          test -f "$RUNNER_TEMP/pm-careful/outbox/weekly_status_2026-11-27.md"
+          test -f "$RUNNER_TEMP/pm-careful/outbox/weekly_status_2026-11-27.html"
+          # rubberstamp approves every gate: the grounding check must still stop the line
+          magister demo pm --persona rubberstamp --out "$RUNNER_TEMP/pm-rubberstamp"
+          magister audit verify --db "$RUNNER_TEMP/pm-rubberstamp/audit.db" --require-sealed
+          test ! -e "$RUNNER_TEMP/pm-rubberstamp/outbox"
+          # a run waiting at a gate is still open: verify the chain without requiring a seal
+          magister demo pm --persona absent --out "$RUNNER_TEMP/pm-absent"
+          magister audit verify --db "$RUNNER_TEMP/pm-absent/audit.db"
+      - name: The line is discoverable by a host
+        run: python -c "from magister.hosting import discover_lines; l, p = discover_lines(); assert {'pm_weekly_status', 'pm_weekly_status_live'} <= set(l), (l, p)"
+      - name: Build the distribution
+        run: python -m pip install build twine && python -m build packs/pm && twine check packs/pm/dist/*

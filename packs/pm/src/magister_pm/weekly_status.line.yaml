@@ -1,0 +1,59 @@
+# Project Management reference line: "Weekly project status".
+#
+# Engine rules this line relies on (all enforced at load time or at run time):
+# - AI stations (agent) are side-effect `read`; tools declare side_effect explicitly.
+# - Nothing reads a proposed artifact, so a station that reads an AI output sits after the gate
+#   that reviews it. That is why `grounding_check` runs AFTER gate_report, not before it: the
+#   person at gate_report sees the same check as a *preview* that the agents attach to their own
+#   output (advisory, computed from the same code), and `grounding_check` then recomputes it
+#   from the export and stops the line (station failure) if anything is not grounded, even if
+#   the person approved. `publish` (write) recomputes it again for everything it writes,
+#   including the executive report that only gate_send reviews.
+# - gate_report sends a rejection back to status_draft; raid is re-run too (both are read).
+# - Nothing after gate_send runs until a person approves; publish never overwrites a file.
+name: weekly_project_status
+version: 1
+budget_usd: 0.25
+separation_of_duties: true
+stations:
+  - id: tickets
+    kind: tool
+    handler: pm.tickets
+    side_effect: read
+  - id: metrics
+    kind: tool
+    handler: pm.metrics
+    inputs: [tickets]
+    side_effect: read
+  - id: status_draft
+    kind: agent
+    handler: pm.status_draft
+    inputs: [tickets, metrics]
+  - id: raid
+    kind: agent
+    handler: pm.raid
+    inputs: [tickets, metrics]
+  - id: gate_report
+    kind: gate
+    reviews: [status_draft, raid]
+    on_reject: status_draft
+    max_retries: 2
+  - id: grounding_check
+    kind: tool
+    handler: pm.grounding_check
+    inputs: [tickets, metrics, status_draft, raid]
+    side_effect: read
+  - id: stakeholder_report
+    kind: agent
+    handler: pm.stakeholder_report
+    inputs: [tickets, metrics, status_draft, grounding_check]
+  - id: gate_send
+    kind: gate
+    reviews: [stakeholder_report]
+    on_reject: stakeholder_report
+    max_retries: 2
+  - id: publish
+    kind: tool
+    handler: pm.publish
+    inputs: [tickets, metrics, status_draft, raid, grounding_check, stakeholder_report]
+    side_effect: write

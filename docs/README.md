@@ -14,6 +14,9 @@ Start here. Each page stands on its own; read in this order if you are new.
 | Use or write a domain pack | [Packs](packs.md) |
 | Give validators and managers a web page | [Control Room](control-room.md) |
 | Run a line on a real model with my own API key | [Real models](models.md) |
+| See what my lines cost and how much of their output people accepted | [FinOps](finops.md) |
+| See which use cases it covers today, in progress and planned | [Use cases](use-cases.md) · [Italiano](use-cases.it.md) |
+| Present it live: Windows for the data line, a Codespace for the SDLC line and traces | [Demo runbook](demo.md) · [Italiano](demo.it.md) |
 | Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
 | Know where the project is going | [Roadmap](ROADMAP.md) |
 
@@ -23,6 +26,8 @@ For contributors and reviewers:
   Proposed, 0005 is Deferred), and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md).
 - [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
 - [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
+- [Releasing](releasing.md): how a tag becomes a GitHub release and a PyPI upload, and the
+  owner's one-time setup. What changed in each version: [CHANGELOG](../CHANGELOG.md).
 
-> Status: pre-alpha (0.0.x). Docs describe what exists today; planned work is marked as such and
+> Status: beta (0.1.0b1). Docs describe what exists today; planned work is marked as such and
 > lives in the [roadmap](ROADMAP.md).
