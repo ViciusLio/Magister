@@ -101,6 +101,20 @@ lists below.
 8. **The live demo** (`magister demo sdlc --live --provider NAME --check-user magister-check`)
    uses the user's own key from `magister.models.yaml` (ADR 0007), a run budget of 0.05 USD by
    default (`--budget-usd`, at most 1), and refuses `--live` without `--check-user`.
+9. **The boundary is a Protocol, not a type the security check names** (production-readiness
+   review, ADR 0019). `magister_sdlc.isolation.Boundary` declares `kind`, `isolating`,
+   `does_not_stop`, `secret_paths`, `launch(request, repo, timeout_s)` and `prove()`.
+   `Workspace.isolation` accepts any implementation; the live-model check accepts a real
+   model's answer only next to a proof where `passed` and `isolating` are true and `boundary`
+   equals the configured boundary's `kind`, and `prove()` re-checks those fields around the
+   implementation's own self-test. `SeparateUser` is one implementation (through
+   `ProcessBoundary`, a command-prefix boundary that also gives the probe-based proof); a
+   container, `bwrap` or VM boundary can be added without editing the stations or the check.
+   Every proof records the boundary's `does_not_stop` list. Whoever writes a boundary is
+   trusted: the pack cannot verify that `isolating: True` is honest, only that the proof says so.
+10. **A public API for other packs.** `magister_sdlc.api` (`__all__`) lists what other packs
+   may reuse (schemas, path rules, the check runner, the Boundary Protocol, the PR payload
+   builder, `shown_context`); the rest of the package is internal.
 
 ## What this guarantees, and what it does not
 Guaranteed when the proof passes, on the host and at the moment it ran:
@@ -143,6 +157,11 @@ Residual risks, honestly:
   needs `useradd`, `sudo` and `iptables`; a Codespace container may lack `CAP_NET_ADMIN`
   (the proof then fails on the network and live runs are refused there). The proof, not this
   text, decides on each host.
+- **Not available on Kubernetes as it stands.** A pod usually has no `sudo`, no second user
+  created at runtime and no `CAP_NET_ADMIN`; `SeparateUser` then fails its proof and live runs
+  are refused. A hosted line on Kubernetes needs another `Boundary` (a separate pod or
+  sandboxed container per check, gVisor via a RuntimeClass, network policy instead of
+  `iptables`), behind the same Protocol and the same fail-closed proof.
 
 ## Alternatives considered
 - **A container per check** (ADR 0012's long-run boundary): stronger (own mount, PID and

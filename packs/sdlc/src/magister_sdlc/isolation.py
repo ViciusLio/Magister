@@ -19,6 +19,12 @@ is stored as an `isolation` artifact of its station.
 Fail closed: any doubt (no user, no sudo, a readable file, an open socket) fails the proof.
 
 Linux only. Residual risks are listed in ADR 0014.
+
+Extending: the pack's stations and its live-model check depend only on the `Boundary`
+Protocol (kind, `isolating`, `does_not_stop`, `launch`, `prove`), never on `SeparateUser`. A
+container or namespace boundary implements that Protocol (or subclasses `ProcessBoundary` if it
+is a command prefix such as `bwrap …` or `podman run …`) and is plugged in through
+`Workspace.isolation`, without editing the security check. Its `prove()` must fail closed.
 """
 
 from __future__ import annotations
@@ -34,10 +40,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 RUNNER = Path(__file__).with_name("_runner.py")
 PROOF_TIMEOUT_S = 20
@@ -67,17 +74,93 @@ class Launch:
     launcher_said: str = ""
 
 
+@runtime_checkable
+class Boundary(Protocol):
+    """What the SDLC pack needs from a check boundary (ADR 0014). Trusted configuration: the
+    pack believes what `isolating` declares, and accepts a live model only next to a proof
+    from `prove()` that says `passed: True`, `isolating: True` and this boundary's `kind`."""
+
+    @property
+    def kind(self) -> str:
+        """A stable name recorded in every proof (`separate_user`, `container`, ...)."""
+        ...
+
+    @property
+    def isolating(self) -> bool:
+        """True only if the boundary keeps the check from the engine's keys, private files
+        and network. A boundary that is False can never let a live model in."""
+        ...
+
+    @property
+    def does_not_stop(self) -> tuple[str, ...]:
+        """What the boundary does not stop, in plain words; recorded in every proof."""
+        ...
+
+    @property
+    def secret_paths(self) -> tuple[str, ...]:
+        """Paths the check must not be able to read; probed by `prove()`."""
+        ...
+
+    def launch(self, request: dict[str, Any], *, repo: Path | None, timeout_s: float) -> Launch:
+        """Run `_runner.py --isolated` behind the boundary (a check, or the probe when `repo`
+        is None) and return what it reported. Raises BoundaryError when it cannot."""
+        ...
+
+    def prove(self) -> dict[str, Any]:
+        """The self-test. Must fail closed: `passed` is True only when every probe failed."""
+        ...
+
+
+class ProcessBoundary(ABC):
+    """A boundary that is a command prefix in front of the runner (`sudo -n -u USER --`, and
+    later `bwrap …` or a container runtime). Gives `launch` and the probe-based `prove`."""
+
+    kind: str
+    isolating: bool
+    does_not_stop: tuple[str, ...]
+    secret_paths: tuple[str, ...]
+    kills_by_user: bool = False  # cleanup kills every process of the boundary's user
+
+    @abstractmethod
+    def prefix(self) -> list[str]:
+        """The argv in front of the runner; raises BoundaryError if unusable."""
+
+    def expected_uid(self) -> int | None:
+        """The uid the runner must have behind this boundary (None: not a uid boundary)."""
+        return None
+
+    def launch(self, request: dict[str, Any], *, repo: Path | None, timeout_s: float) -> Launch:
+        return _launch_process(self, request, repo=repo, timeout_s=timeout_s)
+
+    def prove(self) -> dict[str, Any]:
+        return prove_by_probe(self)
+
+
+SEPARATE_USER_DOES_NOT_STOP = (
+    "reading files any user may read (a repository checkout with default permissions, /etc)",
+    "writing to world-writable folders (/tmp, /var/tmp, /dev/shm)",
+    "seeing the process list and command lines",
+    "connecting to abstract Unix sockets",
+    "exploiting a kernel bug (the kernel is shared: this is not a container or a namespace)",
+    "hard-coding the check cases (only the person at gate_code stops that)",
+)
+
+
 @dataclass(frozen=True)
-class SeparateUser:
+class SeparateUser(ProcessBoundary):
     """Run checks as `user`, a dedicated unprivileged account (not root, not the engine's).
 
+    A minimal boundary: one OS user and a firewall rule, not a container or a namespace.
     `secret_paths`: files or folders the check must not be able to read (the models file,
     for example); each is probed by the self-test. There is no network override: a check
     user that can open a socket never passes the proof (Architect decision, 2026-12-17)."""
 
     user: str = "magister-check"
     secret_paths: tuple[str, ...] = ()
-    name: str = field(default="separate_user", init=False)
+    kind: str = field(default="separate_user", init=False)
+    isolating: bool = field(default=True, init=False)
+    does_not_stop: tuple[str, ...] = field(default=SEPARATE_USER_DOES_NOT_STOP, init=False)
+    kills_by_user: bool = field(default=True, init=False)
 
     def prefix(self) -> list[str]:
         if os.name != "posix" or not sys.platform.startswith("linux"):
@@ -97,27 +180,28 @@ class SeparateUser:
             raise BoundaryError("sudo is not installed")
         return [sudo, "-n", "-u", self.user, "--"]
 
-    def check_uid(self) -> int:
+    def expected_uid(self) -> int | None:
         import pwd
 
         return pwd.getpwnam(self.user).pw_uid
 
 
 @dataclass(frozen=True)
-class NoBoundary:
+class NoBoundary(ProcessBoundary):
     """Today's runner identity (the engine's user) with the isolated protocol. Used only to
     show that the self-test detects a missing boundary; it can never pass a proof."""
 
     secret_paths: tuple[str, ...] = ()
-    name: str = field(default="none", init=False)
+    kind: str = field(default="none", init=False)
+    isolating: bool = field(default=False, init=False)
+    does_not_stop: tuple[str, ...] = field(
+        default=("anything the engine's user can do: there is no boundary",), init=False
+    )
 
     def prefix(self) -> list[str]:
         if os.name != "posix":
             raise BoundaryError("check runs need a POSIX host")
         return []
-
-
-Boundary = SeparateUser | NoBoundary
 
 
 def interpreter() -> str:
@@ -144,8 +228,8 @@ def _open_tree(root: Path) -> None:
                 os.chmod(p, 0o644)
 
 
-def launch(
-    boundary: Boundary,
+def _launch_process(
+    boundary: ProcessBoundary,
     request: dict[str, Any],
     *,
     repo: Path | None,
@@ -216,9 +300,13 @@ def launch(
 
 
 def _cleanup(
-    boundary: Boundary, prefix: list[str], python: str, runner: Path, proc: subprocess.Popen[bytes]
+    boundary: ProcessBoundary,
+    prefix: list[str],
+    python: str,
+    runner: Path,
+    proc: subprocess.Popen[bytes],
 ) -> None:
-    if isinstance(boundary, SeparateUser):
+    if boundary.kills_by_user:
         with contextlib.suppress(subprocess.TimeoutExpired, OSError):
             subprocess.run(  # noqa: S603 - fixed argv, no shell
                 [*prefix, "/usr/bin/env", "-i", python, "-I", "-S", "-B", str(runner), "--cleanup"],
@@ -272,11 +360,29 @@ def _secret_targets(paths: Iterable[str]) -> dict[str, str]:
     return {f"secret:{p}": p for p in paths if os.path.lexists(p)}
 
 
-def prove(boundary: Boundary, *, timeout_s: float = PROOF_TIMEOUT_S) -> dict[str, Any]:
-    """Self-test of the boundary. Returns the proof (stored in artifacts); `passed` is True
-    only if every probe was denied and the engine's own observations agree."""
+def prove(boundary: Boundary) -> dict[str, Any]:
+    """The boundary's self-test, with the fields every proof must carry checked here, so a
+    proof that does not name its boundary or does not claim isolation never passes."""
+    proof = dict(boundary.prove())
+    failures = list(proof.get("failures") or [])
+    if proof.get("boundary") != boundary.kind:
+        failures.append("the proof does not name this boundary")
+    if proof.get("isolating") is not True or boundary.isolating is not True:
+        failures.append("the boundary does not claim isolation")
+    proof["failures"] = failures
+    proof["passed"] = proof.get("passed") is True and not failures
+    return proof
+
+
+def prove_by_probe(
+    boundary: ProcessBoundary, *, timeout_s: float = PROOF_TIMEOUT_S
+) -> dict[str, Any]:
+    """Self-test of a process boundary. Returns the proof (stored in artifacts); `passed` is
+    True only if every probe was denied and the engine's own observations agree."""
     proof: dict[str, Any] = {
-        "boundary": boundary.name,
+        "boundary": boundary.kind,
+        "isolating": boundary.isolating,
+        "does_not_stop": list(boundary.does_not_stop),
         "user": getattr(boundary, "user", None),
         "engine_uid": os.getuid() if hasattr(os, "getuid") else None,
         "kernel": platform.release(),
@@ -338,7 +444,7 @@ def prove(boundary: Boundary, *, timeout_s: float = PROOF_TIMEOUT_S) -> dict[str
                 },
             }
             try:
-                run = launch(boundary, request, repo=None, timeout_s=timeout_s)
+                run = boundary.launch(request, repo=None, timeout_s=timeout_s)
             except BoundaryError as exc:
                 failures.append(f"launch: {exc}")
                 return proof
@@ -366,7 +472,7 @@ def _limits() -> dict[str, int]:
 
 
 def _judge_probe(
-    boundary: Boundary,
+    boundary: ProcessBoundary,
     nonce: str,
     run: Launch,
     arrived: dict[str, bool],
@@ -392,10 +498,13 @@ def _judge_probe(
     uid = probe.get("uid")
     if not isinstance(uid, int) or uid == 0 or uid == os.getuid() or probe.get("euid") != uid:
         failures.append("the probe ran as root or as the engine's user")
-    if isinstance(boundary, SeparateUser):
-        with contextlib.suppress(KeyError):
-            if uid != boundary.check_uid():
-                failures.append("the probe did not run as the configured check user")
+    try:
+        expected = boundary.expected_uid()
+    except KeyError:
+        failures.append("the configured check user does not exist")
+    else:
+        if expected is not None and uid != expected:
+            failures.append("the probe did not run as the configured check user")
     groups = {g for g in [*(probe.get("groups") or []), probe.get("gid")] if isinstance(g, int)}
     shared = groups & ({os.getgid(), *os.getgroups()} | _privileged_gids())
     if shared:

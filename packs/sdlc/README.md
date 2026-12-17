@@ -109,6 +109,20 @@ What the boundary does not cover: files any user may read (a repository checkout
 permissions, so a patch can still read the check file there), world-writable folders like
 `/tmp`, the process list, abstract Unix sockets and the shared kernel. Use a disposable machine.
 
+## Reusing the pack from another pack
+
+Import from `magister_sdlc.api` only (its `__all__` is the public surface; the rest is
+internal): the schemas (`Ticket`, `Spec`, `Patch`, `FileChange`, `ReviewNote`, `patch_sha256`
+and the `MAX_*` limits), the path rules (`check_relpath`, `check_unique`, `resolve_inside`,
+`read_regular`, `copy_repo`, `CopyLimits`, `sha256_bytes`, `UnsafePathError`), the check
+runner (`CheckSpec`, `Case`, `parse_check`, `run_check`, `MAX_CHECK_FILE_BYTES`), check
+isolation (`Boundary`, `ProcessBoundary`, `SeparateUser`, `prove`, `summary`, `Launch`,
+`BoundaryError`), the PR text and payload (`sanitise`, `build_pr_payload`), gate context
+hashes (`shown_context`) and the line itself (`Workspace`, `make_handlers`). A new check
+boundary (a container, for example) implements the `Boundary` Protocol and is passed as
+`Workspace.isolation`; it is accepted for live models only if its `prove()` passes, claims
+isolation and names its own kind.
+
 ## What is not guaranteed (default mode)
 **The check is not a sandbox.** The approved code runs as your user with resource limits, a
 closed stdin, its own process group and a stripped environment, but it can still read your files,

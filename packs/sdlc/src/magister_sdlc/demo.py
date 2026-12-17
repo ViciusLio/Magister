@@ -53,7 +53,7 @@ from magister.line import SideEffect
 from magister.llm import LLMAdapter
 
 from .handlers import Workspace, make_handlers
-from .isolation import SeparateUser, prove, summary
+from .isolation import Boundary, SeparateUser, prove, summary
 
 LIVE_BUDGET_USD = 0.05
 CODESPACES_SECRETS = "/workspaces/.codespaces"  # holds the Codespace's tokens, if present
@@ -153,7 +153,7 @@ def run_demo(
     persona: str,
     root: Path,
     *,
-    isolation: SeparateUser | None = None,
+    isolation: Boundary | None = None,
     llm: LLMAdapter | None = None,
     budget_usd: float | None = None,
 ) -> Result:

@@ -112,7 +112,11 @@ tried to break gates, audit and Andon; every item was reproduced and is covered 
     (a default repository checkout, `/etc`) and world-writable folders (`/tmp`), the process list,
     abstract Unix sockets and the shared kernel. Without the firewall rule the proof fails and live
     runs are refused, with no override. The engine's user can run anything as the check user; one engine
-    per check user. Tested on GitHub's Ubuntu runners only.
+    per check user. Tested on GitHub's Ubuntu runners only; not usable on Kubernetes as it stands
+    (no `sudo`, no `CAP_NET_ADMIN` in a typical pod: the proof fails and live runs are refused).
+    Other boundaries plug in through the `Boundary` Protocol; a boundary implementation is
+    trusted code, and the pack only checks that its proof passed, claims isolation and names
+    the configured kind.
 
 ## SDLC pack review (2026-12-04)
 A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without

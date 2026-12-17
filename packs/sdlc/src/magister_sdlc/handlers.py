@@ -52,7 +52,7 @@ from pydantic import (
 )
 
 from .checks import MAX_CHECK_FILE_BYTES, parse_check, run_check
-from .isolation import SeparateUser, prove, summary
+from .isolation import Boundary, prove, summary
 from .paths import (
     CopyLimits,
     UnsafePathError,
@@ -170,17 +170,24 @@ def _refuse(why: str) -> ValueError:
     return ValueError(f"refused: {why}")
 
 
-def _require_model_allowed(reply: LLMResponse, proof: Any) -> None:
-    """A real model's answer is accepted only when the run proved the check boundary."""
+def _require_model_allowed(reply: LLMResponse, proof: Any, boundary: Boundary | None) -> None:
+    """A real model's answer is accepted only when the run proved the configured check
+    boundary: a passing proof that names that boundary's kind and claims isolation. No
+    boundary kind is named here, so a new boundary needs no change to this check."""
     if reply.provider == SIMULATED_PROVIDER:
         return
-    if not isinstance(proof, Mapping):
+    if boundary is None or not isinstance(proof, Mapping):
         raise _refuse(
             "this line runs model-written code on the host and accepts only the simulated "
             "model unless the checks run behind a proven isolation boundary (ADR 0011, "
             "ADR 0014: Workspace.isolation, magister demo sdlc --check-user)"
         )
-    if proof.get("passed") is not True or proof.get("boundary") != "separate_user":
+    if (
+        proof.get("passed") is not True
+        or proof.get("isolating") is not True
+        or boundary.isolating is not True
+        or proof.get("boundary") != boundary.kind
+    ):
         raise _refuse("the check isolation boundary was not proven; a live model is refused")
 
 
@@ -238,6 +245,41 @@ def _validated_patch(
     return changes, patch.rationale, patch_sha256(changes)
 
 
+def build_pr_payload(
+    run_id: str,
+    tk: Mapping[str, Any],
+    changes: list[dict[str, str]],
+    rationale: str,
+    t: Mapping[str, Any],
+    digest: str,
+) -> dict[str, Any]:
+    """The pull request payload `change_summary` shows at `gate_release` and `open_pr`
+    rebuilds and compares: title and description sanitised, branches, changes, hashes, check
+    result. Deterministic, so the two can be compared byte for byte (canonical JSON)."""
+    footer = (
+        f"\n\nChecks: {t['cases_passed']}/{t['cases_total']} cases passed "
+        f"({tk['check']['path']}, sha256 {tk['check']['sha256'][:16]}). "
+        f"Base sha256 {tk['base_sha256'][:16]}. Patch sha256 {digest[:16]}."
+    )
+    return {
+        "title": sanitise(f"{tk['key']}: {tk['title']}", 200),
+        "source_branch": f"magister/{tk['key'].lower()}",
+        "destination_branch": "main",
+        "description": sanitise(rationale, 1_000) + footer,
+        "changes": changes,
+        "patch_sha256": digest,
+        "base_sha256": tk["base_sha256"],
+        "base_files": tk["base_files"],
+        "check": {
+            **tk["check"],
+            "passed": t["passed"],
+            "cases_passed": t["cases_passed"],
+            "cases_total": t["cases_total"],
+        },
+        "run_id": run_id,
+    }
+
+
 # ------------------------------------------------------------------ workspace
 @dataclass(frozen=True)
 class Workspace:
@@ -251,7 +293,7 @@ class Workspace:
     copy_limits: CopyLimits = field(default_factory=CopyLimits)
     # Opt-in check boundary (ADR 0014). None: checks run as the engine's user (ADR 0011) and
     # live models are refused.
-    isolation: SeparateUser | None = None
+    isolation: Boundary | None = None
 
 
 def _hash_file(root: Path, rel: str, limit: int) -> tuple[str | None, bytes | None]:
@@ -269,6 +311,8 @@ def _check_base(root: Path, tk: Mapping[str, Any], *, where: str) -> None:
 def make_handlers(ws: Workspace) -> dict[str, Handler]:
     for rel in ws.checks:
         check_relpath(rel)
+    if ws.isolation is not None and not isinstance(ws.isolation, Boundary):
+        raise TypeError("Workspace.isolation must implement magister_sdlc.isolation.Boundary")
 
     def proven() -> dict[str, Any] | None:
         """The boundary proof, or None without isolation. A failing proof refuses."""
@@ -333,7 +377,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=lambda text: parse_json_model(text, Spec),
         )
-        _require_model_allowed(reply, tk.get("isolation"))
+        _require_model_allowed(reply, tk.get("isolation"), ws.isolation)
         bad = set(result.files_to_change) - set(tk["allowed_paths"])
         if bad:
             raise _refuse(f"the spec names files outside the ticket scope: {sorted(bad)}")
@@ -354,7 +398,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=lambda text: parse_json_model(text, Patch),
         )
-        _require_model_allowed(reply, tk.get("isolation"))
+        _require_model_allowed(reply, tk.get("isolation"), ws.isolation)
         out = result.model_dump()
         changes, rationale, _ = _validated_patch(tk, sp, out)
         # No hash here: a person may edit the changes at gate_code; the steps after the gate
@@ -415,39 +459,8 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             prompt=prompt,
             parse=lambda text: parse_json_model(text, ReviewNote),
         )
-        _require_model_allowed(reply, t.get("isolation"))
+        _require_model_allowed(reply, t.get("isolation"), ws.isolation)
         return {"advisory": True, **result.model_dump()}
-
-    def build_pr(
-        run_id: str,
-        tk: Mapping[str, Any],
-        changes: list[dict[str, str]],
-        rationale: str,
-        t: Mapping[str, Any],
-        digest: str,
-    ) -> dict[str, Any]:
-        footer = (
-            f"\n\nChecks: {t['cases_passed']}/{t['cases_total']} cases passed "
-            f"({tk['check']['path']}, sha256 {tk['check']['sha256'][:16]}). "
-            f"Base sha256 {tk['base_sha256'][:16]}. Patch sha256 {digest[:16]}."
-        )
-        return {
-            "title": sanitise(f"{tk['key']}: {tk['title']}", 200),
-            "source_branch": f"magister/{tk['key'].lower()}",
-            "destination_branch": "main",
-            "description": sanitise(rationale, 1_000) + footer,
-            "changes": changes,
-            "patch_sha256": digest,
-            "base_sha256": tk["base_sha256"],
-            "base_files": tk["base_files"],
-            "check": {
-                **tk["check"],
-                "passed": t["passed"],
-                "cases_passed": t["cases_passed"],
-                "cases_total": t["cases_total"],
-            },
-            "run_id": run_id,
-        }
 
     def change_summary(ctx: StationContext) -> Mapping[str, Any]:
         tk, sp, p = ctx.inputs["ticket"], ctx.inputs["spec"], ctx.inputs["patch"]
@@ -477,7 +490,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
                     "diff_truncated": len(diff) > MAX_DIFF_CHARS,
                 }
             )
-        pr = build_pr(ctx.run_id, tk, changes, rationale, t, digest)
+        pr = build_pr_payload(ctx.run_id, tk, changes, rationale, t, digest)
         return {
             "pr": pr,
             "pr_sha256": sha256_hex(pr),
@@ -500,7 +513,7 @@ def make_handlers(ws: Workspace) -> dict[str, Handler]:
             raise _refuse("the patch differs from the one tested and approved")
         if t["passed"] is not True or s.get("checks_passed") is not True:
             raise _refuse("acceptance checks failed; no PR is opened")
-        pr = build_pr(ctx.run_id, tk, changes, rationale, t, digest)
+        pr = build_pr_payload(ctx.run_id, tk, changes, rationale, t, digest)
         approved = s.get("pr")
         if canonical_json(pr) != canonical_json(approved) or s.get("pr_sha256") != sha256_hex(pr):
             raise _refuse("the pull request differs from the one approved at gate_release")

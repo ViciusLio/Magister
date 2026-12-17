@@ -41,7 +41,14 @@ from magister.llm import LLMResponse
 from magister_sdlc import demo, handlers
 from magister_sdlc.checks import parse_check, run_check
 from magister_sdlc.handlers import Workspace, make_handlers
-from magister_sdlc.isolation import Launch, NoBoundary, SeparateUser, _judge_probe, prove
+from magister_sdlc.isolation import (
+    Boundary,
+    Launch,
+    NoBoundary,
+    SeparateUser,
+    _judge_probe,
+    prove,
+)
 
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux boundary")
 STARTER = Principal.human("marco", Role.MANAGER)
@@ -119,7 +126,7 @@ def script(content: str) -> SimulatedLLM:
 
 
 def go(
-    tmp: Path, content: str, *, isolation: SeparateUser | None, live: bool = False
+    tmp: Path, content: str, *, isolation: Any, live: bool = False
 ) -> tuple[Run, Workspace, Any]:
     repo = tmp / "repo"
     if not repo.exists():
@@ -395,3 +402,117 @@ def test_there_is_no_network_override() -> None:
     with pytest.raises(SystemExit) as exc:
         demo.main(["--check-user", "magister-check", "--allow-check-network"])
     assert exc.value.code == 2
+
+
+# ------------------------------------------------------------------ the Boundary Protocol
+@dataclasses.dataclass(frozen=True)
+class FakeContainer:
+    """A boundary the pack has never heard of, implementing only the Protocol. It runs the
+    check as the engine's user (it isolates nothing): the tests use it to show that the
+    stations and the live-model check depend on the Protocol and the proof, not on a kind."""
+
+    claims: bool = True
+    proof_kind: str = "fake_container"
+    secret_paths: tuple[str, ...] = ()
+    kind: str = "fake_container"
+    does_not_stop: tuple[str, ...] = ("everything: test double",)
+
+    @property
+    def isolating(self) -> bool:
+        return self.claims
+
+    def launch(self, request: dict[str, Any], *, repo: Path | None, timeout_s: float) -> Launch:
+        return NoBoundary().launch(request, repo=repo, timeout_s=timeout_s)
+
+    def prove(self) -> dict[str, Any]:
+        return {
+            "boundary": self.proof_kind,
+            "isolating": self.claims,
+            "does_not_stop": list(self.does_not_stop),
+            "passed": True,
+            "failures": [],
+        }
+
+
+def test_a_custom_boundary_implements_the_protocol() -> None:
+    assert isinstance(FakeContainer(), Boundary)
+    assert isinstance(SeparateUser(), Boundary) and isinstance(NoBoundary(), Boundary)
+
+
+@linux
+def test_a_new_boundary_kind_needs_no_change_to_the_security_check(tmp_path: Path) -> None:
+    run, ws, llm = go(tmp_path, GOOD, isolation=FakeContainer(), live=True)
+    assert run.status is RunStatus.COMPLETED and llm.calls == 3
+    assert art(run, "open_pr")["isolation"]["boundary"] == "fake_container"
+    assert (ws.outbox / "SHOP-7.pr.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("boundary", "why"),
+    [
+        (FakeContainer(claims=False), "does not claim isolation"),
+        (FakeContainer(proof_kind="separate_user"), "does not name this boundary"),
+        (NoBoundary(), "NOT proven"),
+    ],
+    ids=["not-isolating", "proof-of-another-kind", "no-boundary"],
+)
+def test_a_boundary_that_does_not_prove_isolation_is_refused(
+    tmp_path: Path, boundary: Any, why: str
+) -> None:
+    run, ws, llm = go(tmp_path, GOOD, isolation=boundary, live=True)
+    rec = failed(run)
+    assert rec[0]["station"] == "ticket" and why in rec[0]["error"]
+    assert llm.calls == 0 and not ws.outbox.exists()
+
+
+def test_a_live_answer_needs_the_configured_boundary_kind() -> None:
+    reply = LLMResponse(
+        text="",
+        provider="fakeprov",
+        model="m",
+        model_version="1",
+        tokens_in=1,
+        tokens_out=1,
+        cost_usd=0.0,
+        latency_ms=1,
+    )
+    proof = {"passed": True, "isolating": True, "boundary": "fake_container"}
+    handlers._require_model_allowed(reply, proof, FakeContainer())
+    for bad_proof, boundary in [
+        ({**proof, "boundary": "separate_user"}, FakeContainer()),
+        ({**proof, "isolating": False}, FakeContainer()),
+        ({**proof, "passed": "yes"}, FakeContainer()),
+        (proof, FakeContainer(claims=False)),
+        (proof, None),
+        (None, FakeContainer()),
+    ]:
+        with pytest.raises(ValueError, match="refused"):
+            handlers._require_model_allowed(reply, bad_proof, boundary)
+
+
+def test_isolation_must_implement_the_protocol(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="Boundary"):
+        make_handlers(Workspace(repo=tmp_path, outbox=tmp_path / "o", isolation=object()))  # type: ignore[arg-type]
+
+
+def test_the_public_api_is_declared_and_importable() -> None:
+    import magister_sdlc.api as api
+
+    assert len(api.__all__) == len(set(api.__all__))
+    for name in api.__all__:
+        assert getattr(api, name) is not None, name
+        assert not name.startswith("_")
+    for needed in (
+        "Boundary",
+        "CheckSpec",
+        "Case",
+        "run_check",
+        "Patch",
+        "patch_sha256",
+        "sanitise",
+        "check_relpath",
+        "build_pr_payload",
+        "shown_context",
+        "MAX_FILE_BYTES",
+    ):
+        assert needed in api.__all__
