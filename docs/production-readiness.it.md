@@ -71,8 +71,8 @@ unita e il suo criterio è verificato.
   sperimentale (`src/magister/postgres.py`, extra `magister[postgres]`, con una tabella della
   versione di schema), quest'ultimo solo in CI (`.github/workflows/store-contracts.yml`, Postgres
   14 e 17). Nessun host può ancora sceglierlo: la CLI e la Control Room costruiscono
-  direttamente `SqliteAuditStore`. Registro della spesa e stato delle run non hanno né un archivio
-  Postgres né una suite di contratto.
+  direttamente `SqliteAuditStore`. Stato delle run e registro della spesa hanno ciascuno una
+  suite di contratto su memoria e SQLite (`tests/contracts/`), ma nessun archivio Postgres.
 - **Requisito di produzione**: un database da server (Postgres, come deciso dall'ADR 0002) per
   audit, registro della spesa e stato delle esecuzioni, ciascuno dietro il suo Protocol; ogni
   formato archiviato ha una versione; i cambi di schema passano da migrazioni numerate, in avanti

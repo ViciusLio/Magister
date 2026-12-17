@@ -154,7 +154,7 @@ def test_the_ledger_tables_are_not_the_audit_tables(db: Path) -> None:
     assert audit.run_ids() == ["run-1"]
     conn = sqlite3.connect(db)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert tables == {"audit", "spend_ledger", "spend_reservations"}
+    assert tables == {"audit", "spend_ledger", "spend_reservations", "spend_settled"}
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):  # audit triggers intact
         conn.execute("DELETE FROM audit")
     conn.close()
@@ -174,7 +174,7 @@ def test_amounts_must_be_finite(db: Path) -> None:
 def test_the_in_memory_ledger_keeps_its_float_api_and_the_attempt_api() -> None:
     ledger = SpendLedger(1.0)
     r = ledger.reserve_attempt(0.4)
-    assert r.amount_usd == pytest.approx(0.4) and r.id == ""
+    assert r.amount_usd == pytest.approx(0.4) and r.id  # settled by id (contract suite)
     ledger.settle_attempt(r, 0.1)
     ledger.release_attempt(ledger.reserve_attempt(0.5))
     assert ledger.spent_usd == pytest.approx(0.1) and ledger.remaining() == pytest.approx(0.9)
@@ -232,10 +232,12 @@ def test_r7_settle_matches_id_and_provider_and_never_twice(db: Path) -> None:
     store = SqliteLedgerStore(db)
     x, y = store.ledger("x", 1.0), store.ledger("y", 1.0)
     r = x.reserve_attempt(0.5)
-    y.settle_attempt(r, 0.01)  # the wrong provider: nothing charged, x stays reserved
-    assert store.spent("y") == 0 and store.reserved("x") == pytest.approx(0.5)
-    y.settle_attempt(Reservation(0.1, "nope"), 0.2)  # an unknown id: nothing charged
-    assert store.spent("y") == 0
+    # the wrong provider: x stays reserved, and what was spent is charged where it was
+    # reported (never under-counted; review of PR #43)
+    y.settle_attempt(r, 0.01)
+    assert store.spent("y") == pytest.approx(0.01) and store.reserved("x") == pytest.approx(0.5)
+    y.settle_attempt(Reservation(0.1, "nope"), 0.2)  # an id never issued: charged too
+    assert store.spent("y") == pytest.approx(0.21)
     x.settle_attempt(r, 0.2)
     x.settle_attempt(r, 0.2)  # twice: charged once
     x.release_attempt(r)
