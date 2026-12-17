@@ -45,7 +45,6 @@ Pick the row that describes you. Each page stands on its own.
 | Host the Control Room behind a reverse proxy, with tokens and roles | [Control Room](control-room.md) |
 | Configure model providers, keys, prices, caps and the spend ledger | [Real models](models.md) |
 | Send traces and metrics to my monitoring | [Observability](observability.md) |
-| Operate the telemetry: SLOs, alerts, dashboard, runbooks | [Observability in production](observability-production.md) · [Italiano](observability-production.it.md) |
 | Verify an audit trail and keep its head somewhere safe | [Audit trail](audit.md) |
 | Read cost reports and recommendations | [FinOps](finops.md) |
 | Know the platforms each part supports | [Getting started: supported platforms](getting-started.md#supported-platforms) |

@@ -175,3 +175,15 @@ groups:
         annotations:
           summary: "No Magister telemetry has reached Prometheus for 30 minutes"
           description: "Quiet systems also look like this. If runs are expected, check the collector (otel-collector.yaml) and the OTLP endpoint."
+
+  # TODO(enable after PR #18 merges; the supervisor will say when): runs restored from saved
+  # state. Metric name and attribute are as announced, not yet in main, so this stays commented
+  # (promtool tests and the lint check cannot know a name that does not exist).
+  # - name: magister-notify-restore
+  #   rules:
+  #     - alert: MagisterRestoredRunsEnded
+  #       expr: sum(increase(magister_runs_restored_total{outcome="ended"}[1h])) > 0
+  #       labels: {severity: notify, slo: run-success}
+  #       annotations:
+  #         summary: "Runs restored after a restart ended instead of continuing"
+  #         description: "{{ $value }} restored run(s) ended in the last hour. Check the restart and the saved state."
