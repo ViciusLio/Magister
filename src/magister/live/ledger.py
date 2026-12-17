@@ -28,6 +28,7 @@ import math
 import sqlite3
 import threading
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -52,10 +53,23 @@ class BudgetExceededError(ProviderError, ModelBudgetExceeded):
     """The provider's own budget cap (`budget_usd` in the models config) would be exceeded."""
 
 
+# How many settled reservation ids a ledger remembers, so that a repeat settle is ignored.
+# Older ids fall out: a repeat settle of one of those charges again (over-counting, never
+# under-counting).
+SETTLED_IDS_KEPT = 10_000
+
+
 @dataclass(frozen=True)
 class Reservation:
     """One attempt's reserved worst case. Ledgers settle it by `id`, once, using the amount
-    they recorded: the amount written here is never trusted."""
+    they recorded: the amount written here is never trusted.
+
+    Settling (the same rules per process in every ledger, see the contract suite):
+    - a reservation this ledger made: its recorded amount is freed and `actual` is charged;
+    - a repeat settle of an id this ledger settled (among the last `SETTLED_IDS_KEPT`):
+      ignored;
+    - any other id (never issued here, another provider's, made up): `actual` is charged and
+      nothing is freed, so spend is never under-counted."""
 
     amount_usd: float
     id: str = ""
@@ -100,6 +114,17 @@ def _cap(cap: object) -> float | None:
         raise ValueError("a provider cap must be a finite, non-negative number of USD") from None
 
 
+def _log_unmatched(repeat: bool, actual: float) -> None:
+    if repeat:
+        log.warning("spend ledger: repeat settle of a reservation already settled; ignored")
+    else:
+        log.warning(
+            "spend ledger: settle of a reservation this ledger did not make; charged its "
+            "actual cost $%.6f, nothing freed",
+            actual,
+        )
+
+
 def _refused(usd: float, left: float, cap: float) -> BudgetExceededError:
     return BudgetExceededError(
         f"budget cap reached (next attempt up to ${usd:.6f}, ${max(left, 0.0):.6f} left of "
@@ -116,6 +141,7 @@ class SpendLedger:
         self._spent = 0.0
         self._reserved = 0.0
         self._open: dict[str, float] = {}  # reservation id -> amount, for the attempt API
+        self._settled: OrderedDict[str, None] = OrderedDict()  # bounded: SETTLED_IDS_KEPT
         self._lock = threading.Lock()
 
     @property
@@ -154,9 +180,10 @@ class SpendLedger:
         with self._lock:
             return self.cap_usd - self._spent - self._reserved
 
-    # the attempt-level interface shared with the persistent ledger
-    # (same rules as SqliteSpendLedger: settling twice, or a reservation this ledger did not
-    # make, charges nothing and frees nothing)
+    # The attempt-level interface shared with the persistent ledger: the same settle rules
+    # (see `Reservation`) within one process. What only SqliteSpendLedger does: it locks
+    # across processes (BEGIN IMMEDIATE) and charges, as their worst case, reservations left
+    # open by a process that is gone (recovery).
     def reserve_attempt(self, usd: float) -> Reservation:
         rid = uuid.uuid4().hex
         amount = _amount(usd)
@@ -171,11 +198,17 @@ class SpendLedger:
         actual = _amount(actual_usd)
         with self._lock:
             amount = self._open.pop(reservation.id, None)
-            if amount is None:
-                log.warning("spend ledger: settle of an unknown reservation ignored")
+            if amount is not None:
+                self._reserved = max(self._reserved - amount, 0.0)
+                self._spent += actual
+                self._settled[reservation.id] = None
+                if len(self._settled) > SETTLED_IDS_KEPT:
+                    self._settled.popitem(last=False)
                 return
-            self._reserved = max(self._reserved - amount, 0.0)
-            self._spent += actual
+            repeat = reservation.id in self._settled
+            if not repeat:
+                self._spent += actual
+        _log_unmatched(repeat, actual)
 
     def release_attempt(self, reservation: Reservation) -> None:
         self.settle_attempt(reservation, 0.0)
@@ -193,6 +226,10 @@ CREATE TABLE IF NOT EXISTS spend_reservations (
     owner TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('open', 'recovered')),
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS spend_settled (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL
 );
 """
 
@@ -404,24 +441,43 @@ class SqliteLedgerStore:
 
     def settle(self, provider: str, reservation: Reservation, actual: float) -> None:
         """Drop the reservation (matched by id **and** provider) and charge `actual`. A
-        reservation already charged by a recovery adds only what exceeds its amount. One that
-        is not there (settled already, or another provider's) charges nothing: settling twice
-        never charges twice, and the other provider's reservation stays open (counted)."""
+        reservation already charged by a recovery adds only what exceeds its amount. A repeat
+        settle of an id settled here (one of the last `SETTLED_IDS_KEPT`) is ignored. Any
+        other id (never issued, another provider's) charges `actual` to `provider` and frees
+        nothing: spend is never under-counted, and the other provider's reservation stays
+        open (counted) until it is settled."""
         actual = _amount(actual)
         with self._tx() as cur:
             row = cur.execute(
                 "SELECT state, amount_usd FROM spend_reservations WHERE id = ? AND provider = ?",
                 (reservation.id, provider),
             ).fetchone()
-            if row is None:
-                log.warning("spend ledger: settle of an unknown reservation ignored")
+            if row is not None:
+                charge = max(actual - float(row[1]), 0.0) if row[0] == "recovered" else actual
+                cur.execute(
+                    "DELETE FROM spend_reservations WHERE id = ? AND provider = ?",
+                    (reservation.id, provider),
+                )
+                cur.execute(
+                    "INSERT OR IGNORE INTO spend_settled (id, provider) VALUES (?, ?)",
+                    (reservation.id, provider),
+                )
+                cur.execute(
+                    "DELETE FROM spend_settled WHERE rowid <= "
+                    "(SELECT MAX(rowid) FROM spend_settled) - ?",
+                    (SETTLED_IDS_KEPT,),
+                )
+                self._add(cur, provider, charge)
                 return
-            charge = max(actual - float(row[1]), 0.0) if row[0] == "recovered" else actual
-            cur.execute(
-                "DELETE FROM spend_reservations WHERE id = ? AND provider = ?",
-                (reservation.id, provider),
+            repeat = (
+                cur.execute(
+                    "SELECT 1 FROM spend_settled WHERE id = ?", (reservation.id,)
+                ).fetchone()
+                is not None
             )
-            self._add(cur, provider, charge)
+            if not repeat:
+                self._add(cur, provider, actual)
+        _log_unmatched(repeat, actual)
 
     def close(self) -> None:
         with self._lock:

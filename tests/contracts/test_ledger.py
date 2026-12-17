@@ -1,9 +1,10 @@
-"""The spend `Ledger` contract (ADR 0019 rule 7, ADR 0007 section 4, ADR 0010 section 2): what
-an adapter relies on, the same for every implementation. To put a new implementation under
-contract, add one entry to `REGISTRY`.
+"""The spend `Ledger` contract (ADR 0019 rule 7, ADR 0007 section 4, ADR 0010 section 2):
+what an adapter relies on: the same rules within one process for every implementation. To put
+a new implementation under contract, add one entry to `REGISTRY`.
 
-Crash recovery of the persistent store (owners, `flock`) is backend-specific and stays in
-`tests/live/test_persistent_ledger.py`.
+Not the same, and not tested here: only the SQLite ledger locks across processes and recovers
+reservations left open by a process that is gone (owners, `flock`); those cases stay in
+`tests/test_spend_ledger.py` and `tests/live/test_persistent_ledger.py`.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any, NamedTuple
 
 import pytest
 
+from magister.live import ledger as ledger_module
 from magister.live.ledger import (
     BudgetExceededError,
     Ledger,
@@ -149,18 +151,37 @@ def test_a_reservation_is_settled_at_most_once(new: Callable[[str, Any], Ledger]
 def test_a_reservation_settles_only_what_its_ledger_reserved(
     new: Callable[[str, Any], Ledger],
 ) -> None:
-    """A reservation unknown to this ledger (another provider's, or made up) charges nothing
-    and frees nothing: the amount written on it is never trusted."""
+    """A reservation this ledger did not make (another provider's, or never issued) frees
+    nothing, and what it cost is still charged: spend is never under-counted. The amount
+    written on a reservation is never trusted."""
     ledger, other = new("p", 1.0), new("q", 1.0)
     held = ledger.reserve_attempt(0.5)
     theirs = other.reserve_attempt(0.5)
     ledger.settle_attempt(theirs, 0.25)
-    ledger.settle_attempt(Reservation(100.0, "made-up"), 0.25)
-    assert ledger.spent_usd == 0.0
-    assert ledger.remaining() == pytest.approx(0.5)  # `held` is still open
+    ledger.settle_attempt(Reservation(100.0, "never-issued"), 0.125)
+    ledger.release_attempt(Reservation(100.0, "never-issued-either"))  # costs nothing
+    assert ledger.spent_usd == pytest.approx(0.375)
+    assert ledger.remaining() == pytest.approx(0.125)  # `held` is still open
     ledger.release_attempt(Reservation(100.0, held.id))  # by id, for the amount it recorded
-    assert ledger.remaining() == pytest.approx(1.0)
+    assert ledger.remaining() == pytest.approx(0.625)
     assert other.remaining() == pytest.approx(0.5)  # `theirs` is untouched
+
+
+def test_settled_ids_are_remembered_up_to_a_bound(
+    new: Callable[[str, Any], Ledger], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeat settle is ignored while its id is among the last SETTLED_IDS_KEPT; an older
+    one is charged again (over-counting, never under-counting)."""
+    monkeypatch.setattr(ledger_module, "SETTLED_IDS_KEPT", 3)
+    ledger = new("p", None)
+    first = ledger.reserve_attempt(1.0)
+    ledger.settle_attempt(first, 0.5)
+    ledger.settle_attempt(first, 0.5)  # remembered: ignored
+    assert ledger.spent_usd == pytest.approx(0.5)
+    for _ in range(3):
+        ledger.settle_attempt(ledger.reserve_attempt(1.0), 0.0)
+    ledger.settle_attempt(first, 0.5)  # forgotten: charged as a reservation never issued
+    assert ledger.spent_usd == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize("bad", BAD_AMOUNTS, ids=repr)
@@ -219,6 +240,41 @@ def test_concurrent_reservations_never_overshoot_the_cap(
         th.join()
     assert (len(won), len(refused)) == (10, 10)
     assert ledger.remaining() == pytest.approx(0.0)
+
+
+def test_interleaved_reserve_settle_and_release_from_threads_add_up(
+    new: Callable[[str, Any], Ledger],
+) -> None:
+    """Every thread reserves twice, settles one, releases the other and leaves a third open:
+    at the end, spent and reserved are exactly what was settled and what is still open."""
+    cap, threads, rounds = 1000.0, 8, 25
+    ledger = new("p", cap)
+    errors: list[BaseException] = []
+    start = threading.Barrier(threads)
+
+    def work() -> None:
+        try:
+            start.wait()
+            for _ in range(rounds):
+                settled = ledger.reserve_attempt(0.25)
+                released = ledger.reserve_attempt(0.5)
+                ledger.settle_attempt(settled, 0.125)
+                ledger.release_attempt(released)
+                ledger.reserve_attempt(0.0625)  # still open at the end
+        except BaseException as exc:
+            errors.append(exc)
+
+    pool = [threading.Thread(target=work) for _ in range(threads)]
+    for th in pool:
+        th.start()
+    for th in pool:
+        th.join()
+    assert errors == []
+    spent, still_open = threads * rounds * 0.125, threads * rounds * 0.0625
+    assert ledger.spent_usd == pytest.approx(spent)
+    remaining = ledger.remaining()
+    assert remaining is not None
+    assert cap - remaining == pytest.approx(spent + still_open)  # spent + reserved
 
 
 def test_spend_survives_a_new_handle(durable: Callable[[str, Any], Ledger]) -> None:

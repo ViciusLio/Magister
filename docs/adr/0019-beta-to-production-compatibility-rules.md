@@ -152,15 +152,25 @@ already have in its architecture every service we know it will need
   SQLite, `tests/contracts/test_run_state_store.py`) and the adapter-facing spend `Ledger`
   (`src/magister/live/ledger.py:63`; `SpendLedger` and `SqliteSpendLedger`,
   `tests/contracts/test_ledger.py`). The ledger suite found a second difference: the memory
-  ledger charged a reservation settled twice, and trusted the amount written on it; it now
-  settles by id, once, like SQLite.
+  ledger charged a reservation settled twice, and trusted the amount written on it. Both
+  ledgers now follow the same rules within one process: a reservation is settled by id, once,
+  for the amount the ledger recorded; a repeat settle of a remembered id (a bounded set) is
+  ignored; any other id is charged what it cost and frees nothing, so spend is never
+  under-counted. They are not identical: only the SQLite ledger locks across processes
+  (`BEGIN IMMEDIATE`) and charges, as their worst case, reservations left open by a process
+  that is gone (recovery); those cases stay in its own tests.
 - **Open items under this rule** (not swappable until their suites pass):
   - The store under the ledger (`SqliteLedgerStore`, with crash recovery): no Protocol yet;
     first a store Protocol, then a suite with the recovery cases.
   - Postgres implementations of run state and the ledger: added to the existing suites.
   - `LLMAdapter` (`src/magister/llm.py:30`): the fake-server tests become a contract suite.
-  - Identity, secrets, isolation, signing and anchoring, connectors: no interface yet; each
-    starts with a Protocol and its suite ([target production architecture](../architecture-production.md)).
+  - Signing and anchoring (ADR 0022): `CheckpointSigner` and `AnchorSink`
+    (`src/magister/anchoring.py:140`, `:319`) have no contract suite of their own yet;
+    `AnchoredAuditStore` already passes the `AuditStore` suite.
+  - Isolation and connectors: no interface yet; each starts with a Protocol and its suite
+    ([target production architecture](../architecture-production.md)).
+  - (Identity and secrets have their own suites since ADR 0021:
+    `tests/test_identity_contract.py`, `tests/test_secrets_contract.py`.)
 
 ## Alternatives considered
 

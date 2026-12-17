@@ -134,7 +134,9 @@ stime in giorni.
 - **Interfaccia**: `Ledger` (per fornitore), `src/magister/live/ledger.py:63`. L'archivio
   sottostante (`SqliteLedgerStore`) è una classe concreta senza Protocol.
 - **Stato**: parziale. `Ledger` è sotto contratto (`SpendLedger`, `SqliteSpendLedger`,
-  `tests/contracts/test_ledger.py`); l'archivio no.
+  `tests/contracts/test_ledger.py`): le stesse regole dentro un processo. Il lock tra processi
+  e il recupero delle prenotazioni lasciate aperte da un processo terminato sono solo di
+  SQLite, e l'archivio non è sotto contratto.
 - **Distanza**: media. Bisogna estrarre un Protocol per l'archivio e riprogettare il recupero senza
   `flock`. Poi servono un'implementazione Postgres e una suite di contratto che includa i casi di
   concorrenza e di crash già provati per SQLite (`tests/test_spend_ledger.py`).

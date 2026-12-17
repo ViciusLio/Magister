@@ -131,7 +131,9 @@ estimates.
 - **Interface**: `Ledger` (per provider), `src/magister/live/ledger.py:63`. The store underneath
   (`SqliteLedgerStore`) is a concrete class with no Protocol.
 - **Status**: partial. `Ledger` is under contract (`SpendLedger`, `SqliteSpendLedger`,
-  `tests/contracts/test_ledger.py`); the store is not.
+  `tests/contracts/test_ledger.py`): the same rules within one process. Cross-process locking
+  and recovery of reservations left open by a dead process are SQLite's only, and the store
+  is not under contract.
 - **Gap**: medium. A store Protocol has to be extracted, and recovery redesigned without
   `flock`. Then a Postgres implementation, and a contract suite that includes the concurrency
   and crash cases already tested for SQLite (`tests/test_spend_ledger.py`).
