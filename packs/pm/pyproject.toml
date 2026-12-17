@@ -19,7 +19,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "magister>=0.0.1,<0.2",
+  "magister>=0.1.0b1,<0.2",
   "pydantic>=2.6",
   "pyyaml>=6",
 ]

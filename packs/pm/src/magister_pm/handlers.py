@@ -80,6 +80,9 @@ STAKEHOLDER_SYSTEM = (
 )
 
 
+REPORT_FORMAT = "magister-pm.weekly-status/1"  # versioned id of the published JSON
+
+
 class GroundingError(ValueError):
     """The text is not grounded in the export; nothing downstream may use it."""
 
@@ -328,6 +331,7 @@ def publish(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
     markdown = render_markdown(**common)
     page = render_html(**common, burn_up=metrics_["burn_up"])
     machine = {
+        "format": REPORT_FORMAT,
         "as_of": as_of,
         "rag": report.rag,
         "scope_keys": sorted(t.key for t in export.tickets),

@@ -171,3 +171,9 @@ def test_demo_folder_safety(tmp_path: Path) -> None:
 def test_csv_export_runs_the_same_story(tmp_path: Path) -> None:
     r = run_scenario(tmp_path / "w", persona="careful", fmt="csv")
     assert r.status is RunStatus.COMPLETED and r.published
+
+
+def test_the_published_json_carries_a_versioned_format_id(tmp_path: Path) -> None:
+    r = run_scenario(tmp_path / "w", persona="careful")
+    data = json.loads((r.workspace.outbox / "weekly_status_2026-11-27.json").read_text("utf-8"))
+    assert data["format"] == "magister-pm.weekly-status/1"
