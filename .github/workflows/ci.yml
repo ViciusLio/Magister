@@ -208,12 +208,20 @@ jobs:
           docker compose run --rm -T cli audit verify --db /data/magister.db --key-file /data/identities/audit.key
       - name: Traces reach Jaeger and metrics reach the collector
         run: |
+          # Jaeger's query API: the UI's /api/services, or the v3 API on newer releases
+          services() {
+            curl -s http://127.0.0.1:16686/api/services || true
+            curl -s http://127.0.0.1:16686/api/v3/services || true
+          }
           for i in $(seq 30); do
-            s=$(curl -sf http://127.0.0.1:16686/api/services || true)
+            s=$(services)
             echo "$s" | grep -q magister-control-room && echo "$s" | grep -q magister-cli && break
             sleep 2
           done
           echo "$s"
+          curl -s -o /dev/null -w 'api/services HTTP %{http_code} ' http://127.0.0.1:16686/api/services || true
+          curl -s -o /dev/null -w 'api/v3/services HTTP %{http_code} ' http://127.0.0.1:16686/api/v3/services || true
+          echo
           echo "$s" | grep -q magister-control-room
           echo "$s" | grep -q magister-cli
           for i in $(seq 30); do
