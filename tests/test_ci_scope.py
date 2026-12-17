@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _classify(paths: list[str]) -> tuple[bool, bool]:
-    spec = importlib.util.spec_from_file_location("ci_scope", ROOT / ".github" / "scripts" / "ci_scope.py")
+    script = ROOT / ".github" / "scripts" / "ci_scope.py"
+    spec = importlib.util.spec_from_file_location("ci_scope", script)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -19,7 +20,8 @@ def _classify(paths: list[str]) -> tuple[bool, bool]:
 
 
 def test_documentation_only_runs_nothing_heavy() -> None:
-    assert _classify(["docs/finops.md", "CHANGELOG.md", "docs/adr/0019.md", "AGENTS.md"]) == (False, False)
+    docs = ["docs/finops.md", "CHANGELOG.md", "docs/adr/0019.md", "AGENTS.md"]
+    assert _classify(docs) == (False, False)
 
 
 def test_readme_runs_only_the_build() -> None:
