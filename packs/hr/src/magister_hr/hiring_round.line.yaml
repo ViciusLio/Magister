@@ -1,0 +1,85 @@
+# HR reference line: "Hiring round" (ADR 0017). Propose-only: people decide.
+#
+# A REFERENCE IMPLEMENTATION, NOT A COMPLIANT PRODUCT. AI used to select candidates is
+# high-risk under the EU AI Act (Annex III, point 4(a)). Legal review is needed before any real
+# use (packs/hr/README.md).
+#
+# Engine rules this line relies on (checked when the line loads or while it runs):
+# - job_description and interview_kit are AI output, each reviewed by a gate before anything
+#   reads it. criteria_lock re-validates what was approved and freezes the criteria and their
+#   hash; every later step accepts those criterion ids and no other.
+# - evidence is AI output that no gate reviews: it is advisory. It informs the people at
+#   gate_shortlist and feeds no step that acts on the world. Its only reader is fairness_check,
+#   a deterministic tool that stops the line if the evidence cites a criterion that was not
+#   approved, quotes text not in the profile, mentions a protected trait or misses someone.
+# - shortlist_form is a deterministic, empty form. At gate_shortlist a person edits it (the
+#   decision and its reasons) and a second person approves the edit: the engine refuses an
+#   approval by the editor. Approving the empty form decides nothing: `shortlist` refuses it.
+# - Nothing ranks, scores or rejects a candidate: the schemas have no field for it.
+# - publish rebuilds the record from approved artifacts, re-checks everything and writes to a
+#   local outbox, never overwriting a file.
+name: hiring_round
+version: 1
+budget_usd: 0.10
+separation_of_duties: true
+stations:
+  - id: job_brief
+    kind: tool
+    handler: hr.job_brief
+    side_effect: read
+  - id: job_description
+    kind: agent
+    handler: hr.job_description
+    inputs: [job_brief]
+  - id: gate_criteria
+    kind: gate
+    reviews: [job_description]
+    on_reject: job_description
+    max_retries: 2
+  - id: criteria_lock
+    kind: tool
+    handler: hr.criteria_lock
+    inputs: [job_description]
+    side_effect: read
+  - id: candidates
+    kind: tool
+    handler: hr.candidates
+    inputs: [job_brief]
+    side_effect: read
+  - id: evidence
+    kind: agent
+    handler: hr.evidence
+    inputs: [criteria_lock, candidates]
+  - id: fairness_check
+    kind: tool
+    handler: hr.fairness_check
+    inputs: [criteria_lock, candidates, evidence]
+    side_effect: read
+  - id: shortlist_form
+    kind: tool
+    handler: hr.shortlist_form
+    inputs: [criteria_lock, candidates]
+    side_effect: read
+  - id: gate_shortlist
+    kind: gate
+    reviews: [shortlist_form]
+    on_reject: end
+  - id: shortlist
+    kind: tool
+    handler: hr.shortlist
+    inputs: [criteria_lock, candidates, shortlist_form]
+    side_effect: read
+  - id: interview_kit
+    kind: agent
+    handler: hr.interview_kit
+    inputs: [criteria_lock, shortlist]
+  - id: gate_kit
+    kind: gate
+    reviews: [interview_kit]
+    on_reject: interview_kit
+    max_retries: 2
+  - id: publish
+    kind: tool
+    handler: hr.publish
+    inputs: [job_brief, criteria_lock, candidates, shortlist, interview_kit]
+    side_effect: write

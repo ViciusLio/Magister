@@ -1,0 +1,64 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magister-hr"
+dynamic = ["version"]
+description = "Magister HR pack: the 'Hiring round' reference line (propose-only, people decide). A reference implementation, not a compliant product."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Magister contributors" }]
+keywords = ["ai-agents", "human-in-the-loop", "recruitment", "ai-act", "magister"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+# Tighten to magister>=0.1.0b1,<0.2 once the core is released at 0.1.0b1.
+dependencies = [
+  "magister>=0.0.1,<0.2",
+  "pydantic>=2.6",
+  "opentelemetry-api>=1.25",
+]
+
+[project.entry-points."magister.demos"]
+hr = "magister_hr.demo:main"
+
+[project.entry-points."magister.lines"]
+hiring_round = "magister_hr.hosted:hiring_round"
+# ADR 0010: a live variant; the Control Room hosts it only when live_lines names it.
+hiring_round_live = "magister_hr.hosted:hiring_round_live"
+
+[project.urls]
+Homepage = "https://github.com/ViciusLio/Magister"
+
+[tool.hatch.version]
+path = "src/magister_hr/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magister_hr"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "tests/", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
