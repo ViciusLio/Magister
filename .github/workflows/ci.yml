@@ -42,7 +42,7 @@ jobs:
       - name: Signing extra (ADR 0022) - refused without it, then tested with it
         run: |
           ! python -c "import cryptography"
-          (magister audit keygen --private "$RUNNER_TEMP/k.pem" --public "$RUNNER_TEMP/k.pub" 2>&1 || true) | grep -q "magister\[signing\]"
+          (magister audit keygen --secrets-dir "$RUNNER_TEMP" --public "$RUNNER_TEMP/k.pub" 2>&1 || true) | grep -q "magister\[signing\]"
           python -m pip install -e '.[signing]'
           pytest tests/test_anchoring.py --no-cov
           mypy src/magister/anchoring.py tests/test_anchoring.py

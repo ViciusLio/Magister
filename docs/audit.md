@@ -88,7 +88,7 @@ Someone with full write access to the database and no key can rebuild a consiste
 truncating the end of a chain is invisible unless you stored the head somewhere else. For
 evidence that must stand up later, publish signed checkpoints of the run heads to storage the
 writer cannot rewrite: see [Signed checkpoints and external anchors](audit-anchoring.md)
-([ADR 0022](adr/0022-signed-checkpoints-and-external-anchors.md), Proposed). Records after the
+([ADR 0022](adr/0022-signed-checkpoints-and-external-anchors.md), Accepted; nothing is anchored by default in the beta). Records after the
 last checkpoint stay unanchored.
 
 Next: [Observability](observability.md) · [Threat model](security/threat-model.md)

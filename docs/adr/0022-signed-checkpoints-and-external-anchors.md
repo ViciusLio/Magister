@@ -1,12 +1,12 @@
 # ADR 0022 — Signed audit checkpoints and external anchors
 
-- Status: **Proposed** (2026-12-17)
+- Status: **Accepted** (Architect, 2026-12-17), with decisions A to G below
 - Date: 2026-12-17
 - Depends on: ADR 0002 (engine, gates, audit), ADR 0019 (beta-to-production compatibility
   rules: beta pieces and production services behind the same interface, with contract tests),
   ADR 0021 (pluggable identity and secrets, in review: `SecretsProvider`)
-- Needs: the Architect's approval; a second-model review (it changes what the audit trail
-  proves, AGENTS.md)
+- Reviews: two second-model reviews before acceptance (Fable on the first version, Sonnet on
+  head 6cf5f06); see the review sections at the end
 
 ## Context
 
@@ -90,7 +90,7 @@ Implementations:
 checkpoint when one is due. The engine needs no change (it takes a store). A failed publish
 never fails the append (the record is already stored, and failing there would leave the
 engine's chain state behind the store); it is logged, counted (`magister.audit.checkpoints`,
-`outcome=failed`) and retried with the run's next record. The seal has no next record, so it is
+`outcome=failed`) and retried on later appends (decision C). The seal has no next record, so it is
 tried `seal_attempts` times (default 3); the retry state is in memory, and a sealed run whose
 seal could not be anchored fails `audit verify --anchors` until it is re-anchored
 (`magister audit anchor`, which first checks the chain, with `--key-file` its HMAC, and that the
@@ -109,7 +109,7 @@ implemented by `Ed25519Signer`. The private key comes from a `SecretsProvider`: 
 structural protocol with only `get(name) -> object with reveal() -> str, or None`. It is named
 the same as ADR 0021's `SecretsProvider` and has the same shape on purpose, so there is one
 secrets abstraction: that provider plugs in without this module importing it
-(`Ed25519Signer.from_secrets_provider(provider, "audit-signing")`), and once ADR 0021 lands the
+(`Ed25519Signer.from_secrets_provider(provider)`, secret `AUDIT_SIGNING_KEY`), and once ADR 0021 lands the
 local protocol is replaced by an import. The secret holds a PKCS#8 PEM or
 the 32-byte seed in hex. A KMS or HSM signer implements `CheckpointSigner` itself and never
 exposes the key. `Ed25519Signer` never prints or pickles its key.
@@ -157,7 +157,10 @@ record at its seq ("rewritten"), when a checkpoint points past the end of the ch
 ("truncated"), when a checkpoint misstates the seal and, with `--public-key`, when any
 checkpoint of the run is unsigned, signed by a key not given, or not validly signed. Without
 `--run` it also fails for every anchored run that is missing from the database. Unreadable
-anchors fail the whole verification. Python: `verify_with_anchors(records, checkpoints, ...)`.
+anchors fail the whole verification. Signed checkpoints checked without `--public-key` fail with
+exit status 3 unless `--no-signature-check` is given (decision B). Python:
+`verify_with_anchors(records, checkpoints, ...)`, which raises `UncheckedSignatures` in that case
+unless `allow_unchecked_signatures=True`.
 
 ### 6. Optional extra
 
@@ -219,3 +222,37 @@ publishes; an interrupt from the sink leaving the run unmarked; `keygen` leaving
 key behind; non-Ed25519 keys raising a traceback. Not changed, and stated above instead: the
 window after the last checkpoint, deleted runs that never had a checkpoint, the file sink's
 per-process lock, and that a hanging sink holds up the run.
+
+## Architect's decisions (2026-12-17)
+
+Taken on the second review (Sonnet, head 6cf5f06: "accept with changes", two findings confirmed
+by probes). They amend the sections above where they differ.
+
+- **A. A first anchor is explicit.** `magister audit anchor` on a run with no earlier checkpoint
+  refuses unless `--first-anchor` is given, and then prints that it vouches for the chain as it
+  is now. The probe showed it otherwise laundered a chain rewritten with a valid HMAC.
+- **B. Signed checkpoints are not accepted unchecked by default.** `verify --anchors` fails with
+  exit status 3 when any checkpoint of a run is signed and no `--public-key` is given, unless
+  `--no-signature-check`; tampering (status 2) outranks it. The probe showed a checkpoint signed
+  by an unrelated key passing.
+- **C. A failed seal anchor is visible, never the Andon.** After `seal_attempts` tries the run
+  is listed in `AnchoredAuditStore.unanchored_seals`, an alert chain
+  `anchoring-alert-<run>-<seq>` (`run.started` with run, seq and head, `audit.anchor_failed`,
+  `run.ended`, HMAC-signed with the engine's key when given) is written to the audit store and
+  anchored like any run, and the metric counts `outcome=seal_unanchored`. The run itself cannot
+  take the event: it is already sealed. Pending runs are retried on later appends to the store
+  (one per append, none while the anchor is failing). Retry state is in memory and lost on a
+  restart; the alert chain says which run to re-anchor with `magister audit anchor`. Persisting
+  it was not cheap without touching the engine and is not done.
+- **D. Nothing is anchored by default in this beta.** Wiring into `magister serve` and the demos
+  is a follow-up. `FileAnchorSink` is beta only and not evidence.
+- **E. Key loading.** The private key is the secret `AUDIT_SIGNING_KEY` (accepted by ADR 0021's
+  `check_name`). The CLI reads it from `--secrets-dir` with the file checks of ADR 0021's
+  `FileSecretsProvider` (POSIX: refused if others can access it, its group can write it, or
+  another user owns it); `keygen` writes it there with mode 600. Until PR #35 lands the reader
+  and the `SecretsProvider` protocol are local copies of that contract; when it lands they are
+  replaced by imports from `magister.secrets`.
+- **F. The window is stated, not hidden.** Records after the last checkpoint are unprotected; with
+  the default `every=0` that is the whole live run until its seal. Unsealed chains (live runs,
+  engine control chains) fail `verify --anchors` until they have a checkpoint.
+- **G. Status.** Accepted.

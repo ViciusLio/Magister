@@ -11,6 +11,7 @@ import importlib
 import os
 import secrets
 import sqlite3
+import stat
 import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import entry_points
@@ -19,12 +20,14 @@ from typing import Any, cast
 
 from . import __version__
 from .anchoring import (
+    SIGNING_KEY_SECRET,
     AnchoredAuditStore,
     AnchorError,
     Checkpoint,
     CheckpointKey,
     Ed25519Signer,
     SigningUnavailable,
+    UncheckedSignatures,
     open_anchor_sink,
     verify_with_anchors,
 )
@@ -92,7 +95,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         help="anchored checkpoints (a JSON Lines file or a directory, repeatable): fail when "
         "the chain disagrees with them, a run has none, or an anchored run is missing (ADR 0022); "
-        "without --public-key signatures are not checked and the anchor store alone is trusted",
+        "signed checkpoints need --public-key (or --no-signature-check)",
+    )
+    verify.add_argument(
+        "--no-signature-check",
+        action="store_true",
+        help="accept signed checkpoints without --public-key: the result then trusts the anchor "
+        "store alone (otherwise exit status 3)",
     )
     verify.add_argument(
         "--public-key",
@@ -110,12 +119,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     anchor.add_argument("--run", help="run id (default: every run in the database)")
     anchor.add_argument("--key-file", help="HMAC key the chain must verify with before anchoring")
     anchor.add_argument(
-        "--signing-key",
-        help="Ed25519 private key file (PEM or hex seed); omit for unsigned checkpoints",
+        "--secrets-dir",
+        help=f"folder holding the Ed25519 private key as the secret {SIGNING_KEY_SECRET} "
+        "(PEM or hex seed; mode 600 on POSIX); omit for unsigned checkpoints",
+    )
+    anchor.add_argument(
+        "--first-anchor",
+        action="store_true",
+        help="allow anchoring a run that has no checkpoint yet: this vouches for the chain as it "
+        "is now, whatever happened to it before",
     )
     keygen = audit.add_parser("keygen", help="create an Ed25519 key pair for checkpoints")
     keygen.add_argument(
-        "--private", required=True, help="new private key file (PEM; mode 600 on POSIX)"
+        "--secrets-dir",
+        required=True,
+        help=f"existing folder where the private key is written as {SIGNING_KEY_SECRET} (mode 600)",
     )
     keygen.add_argument("--public", required=True, help="new public key file (PEM)")
     _add_costs_parser(sub)
@@ -150,6 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     store = SqliteAuditStore(args.db)
     run_ids = [args.run] if args.run else store.run_ids()
     status = 0
+    unchecked = False
     if anchored is not None and not args.run:
         for run_id in sorted({c.run_id for c in anchored} - set(run_ids)):
             print(f"FAIL  {run_id}  anchored but missing from the database")
@@ -178,12 +197,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     expect_head=args.expect_head,
                     require_sealed=args.require_sealed,
                     run_id=run_id,
+                    allow_unchecked_signatures=args.no_signature_check,
                 )
                 head, anchoring = report.head, f"  {report.label()}"
             provenance = run_provenance(records).label()  # ADR 0008
             print(
                 f"OK    {run_id}  {len(records)} records  head {head[:16]}  {provenance}{anchoring}"
             )
+        except UncheckedSignatures as exc:
+            print(f"FAIL  {run_id}  {exc}: pass --public-key, or --no-signature-check")
+            unchecked = True
         except AuditIntegrityError as exc:
             print(f"FAIL  {run_id}  {exc}")
             status = 2
@@ -191,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"FAIL  {run_id}  unreadable audit record ({type(exc).__name__})")
             status = 2
     store.close()
-    return status
+    return status or (3 if unchecked else 0)  # 2 (tampering) outranks 3 (keys missing)
 
 
 def _load_anchors(
@@ -220,13 +243,62 @@ def _load_anchors(
     return public_keys, anchored
 
 
+class _FileSecrets:
+    """Reads secret `NAME` from `<folder>/NAME`, refusing on POSIX a file that is not a regular
+    file, that others can access or its group write, or that belongs to another user.
+    Temporary: the same contract as `magister.secrets.FileSecretsProvider` (ADR 0021, PR #35),
+    which replaces it when that lands."""
+
+    def __init__(self, folder: str) -> None:
+        self._folder = Path(folder)
+
+    def get(self, name: str) -> _Secret | None:
+        path = self._folder / name
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise AnchorError(f"cannot open secret file {path}: {exc.strerror}") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise AnchorError(f"secret file {path} is not a regular file")
+            if os.name == "posix":
+                mode = stat.S_IMODE(info.st_mode)
+                if mode & 0o027:
+                    raise AnchorError(
+                        f"secret file {path} is accessible by others or writable by its group "
+                        f"(mode {mode:o}); run: chmod 600 {path}"
+                    )
+                if info.st_uid not in (os.geteuid(), 0):  # type: ignore[attr-defined,unused-ignore]
+                    raise AnchorError(f"secret file {path} belongs to another user")
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                return _Secret(fh.read(64 * 1024).decode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+
+
+class _Secret:
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    def __repr__(self) -> str:
+        return "Secret(***)"
+
+
 def _audit_anchor(args: argparse.Namespace) -> int:
     signer = None
-    if args.signing_key:
+    if args.secrets_dir:
         try:
-            signer = Ed25519Signer.from_bytes(Path(args.signing_key).read_bytes())
-        except (SigningUnavailable, AnchorError, OSError) as exc:
-            print(f"--signing-key: {exc}", file=sys.stderr)
+            signer = Ed25519Signer.from_secrets_provider(
+                _FileSecrets(args.secrets_dir), SIGNING_KEY_SECRET
+            )
+        except (SigningUnavailable, AnchorError) as exc:
+            print(f"--secrets-dir: {exc}", file=sys.stderr)
             return 1
     key = Path(args.key_file).read_bytes().strip() if args.key_file else None
     sink = open_anchor_sink(args.anchors)
@@ -245,13 +317,26 @@ def _audit_anchor(args: argparse.Namespace) -> int:
             earlier = sink.checkpoints(run_id)
             if earlier:
                 tail = verify_with_anchors(
-                    records, earlier, key=key, run_id=run_id, allow_unanchored_seal=True
+                    records,
+                    earlier,
+                    key=key,
+                    run_id=run_id,
+                    allow_unanchored_seal=True,
+                    allow_unchecked_signatures=True,  # checked by `verify --public-key`
                 )
                 if tail.unanchored_tail == 0:
                     print(f"ANCHORED  {run_id}  already, seq {tail.anchored_seq}")
                     continue
+            elif not args.first_anchor:  # ADR 0022, decision A
+                raise AnchorError(
+                    "no earlier checkpoint: anchoring now would vouch for the chain as it is now, "
+                    "whatever happened to it before; pass --first-anchor to do so"
+                )
             cp = store.checkpoint_now(run_id)
-            print(f"ANCHORED  {run_id}  seq {cp.seq}  head {cp.head[:16]}  {cp.alg}")
+            first = (
+                "  (first anchor: this vouches for the chain as it is now)" if not earlier else ""
+            )
+            print(f"ANCHORED  {run_id}  seq {cp.seq}  head {cp.head[:16]}  {cp.alg}{first}")
         except Exception as exc:
             print(
                 f"FAIL  {run_id}  {exc if isinstance(exc, MagisterError) else type(exc).__name__}"
@@ -267,14 +352,18 @@ def _audit_keygen(args: argparse.Namespace) -> int:
     except SigningUnavailable as exc:
         print(exc, file=sys.stderr)
         return 1
-    for path in (args.private, args.public):
+    private = str(Path(args.secrets_dir) / SIGNING_KEY_SECRET)
+    if not Path(args.secrets_dir).is_dir():
+        print(f"--secrets-dir: {args.secrets_dir} is not an existing folder", file=sys.stderr)
+        return 1
+    for path in (private, args.public):
         if Path(path).exists():
             print(f"refusing to overwrite {path}", file=sys.stderr)
             return 1
     written: list[str] = []
     try:
         for path, data, mode in (
-            (args.private, signer.private_key_pem(), 0o600),
+            (private, signer.private_key_pem(), 0o600),
             (args.public, signer.public_key_pem(), 0o644),
         ):
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
@@ -287,7 +376,7 @@ def _audit_keygen(args: argparse.Namespace) -> int:
             Path(path).unlink(missing_ok=True)
         print(f"cannot write the key pair: {exc.strerror or type(exc).__name__}", file=sys.stderr)
         return 1
-    print(f"key id {signer.key_id}: keep {args.private} secret, publish {args.public}")
+    print(f"key id {signer.key_id}: keep {private} secret, publish {args.public}")
     return 0
 
 

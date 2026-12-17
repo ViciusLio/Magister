@@ -1,4 +1,4 @@
-"""Signed checkpoints of the audit chain, published to an external anchor (ADR 0022, Proposed).
+"""Signed checkpoints of the audit chain, published to an external anchor (ADR 0022, Accepted).
 
 A *checkpoint* states "run R had head H at seq N" and, with the `magister[signing]` extra, is
 signed with Ed25519. It is published to an `AnchorSink`: somewhere the process that writes the
@@ -31,10 +31,19 @@ from urllib.parse import quote, unquote
 from opentelemetry import metrics
 
 from . import __version__
-from .audit import SEALING_TYPES, AuditRecord, AuditStore, canonical_json, verify_records
+from .audit import (
+    SEALING_TYPES,
+    AuditLog,
+    AuditRecord,
+    AuditStore,
+    canonical_json,
+    verify_records,
+)
 from .errors import AuditIntegrityError, MagisterError
 
 CHECKPOINT_FORMAT = "magister.checkpoint/1"
+# The name of the secret holding the private key (ADR 0021 `check_name` accepts it).
+SIGNING_KEY_SECRET = "AUDIT_SIGNING_KEY"  # noqa: S105 (a name, not a secret)
 ALG_NONE = "none"
 ALG_ED25519 = "ed25519"
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -48,6 +57,11 @@ _checkpoints = metrics.get_meter("magister", __version__).create_counter(
 
 class AnchorError(MagisterError):
     """An anchor could not be written or read, or holds something that is not a checkpoint."""
+
+
+class UncheckedSignatures(AuditIntegrityError):
+    """Checkpoints are signed but no public key was given to check them (ADR 0022, decision
+    B): the result would trust the anchor store alone. Pass the keys, or opt out explicitly."""
 
 
 class SigningUnavailable(MagisterError):
@@ -210,7 +224,9 @@ class Ed25519Signer:
         return cls(key)
 
     @classmethod
-    def from_secrets_provider(cls, source: SecretsProvider, name: str) -> Ed25519Signer:
+    def from_secrets_provider(
+        cls, source: SecretsProvider, name: str = SIGNING_KEY_SECRET
+    ) -> Ed25519Signer:
         secret = source.get(name)
         if secret is None:
             raise AnchorError(f"signing key {name!r} not found")
@@ -457,17 +473,31 @@ def open_anchor_sink(path: str | Path) -> AnchorSink:
 # --------------------------------------------------------------------------- writing
 
 
+ALERT_PREFIX = "anchoring-alert-"
+ALERT_LINE = "audit.anchoring"
+
+
 class AnchoredAuditStore:
     """Wraps an `AuditStore` and publishes a checkpoint when a run is sealed and, with
     `every=N`, after every N records. The engine needs no change: pass this as its store.
+    Nothing is anchored unless a host builds one of these (beta: no host does by default).
 
     Anchoring never breaks the chain: a checkpoint is published after the record is stored, and
     a failed publish is logged, counted (`failed_publishes`, metric `magister.audit.checkpoints`
-    with `outcome=failed`) and retried with the run's next record; the next checkpoint covers
-    everything before it. A seal is tried `seal_attempts` times; a sealed run whose seal was
-    never anchored fails `verify --anchors` until `checkpoint_now` (or `magister audit anchor`)
-    re-anchors it. The sink bounds its own time: a sink that hangs holds up the run.
-    A `BaseException` (an interrupt) from the sink is re-raised after the record is stored."""
+    with `outcome=failed`) and retried: the run's own next record retries it, and any later
+    append to this store retries one other pending run (none while the anchor is failing).
+    A seal is tried `seal_attempts` times at once. When a seal still cannot be anchored
+    (ADR 0022, decision C):
+    - the run is listed in `unanchored_seals` (run id -> seq) until a retry succeeds;
+    - an **alert chain** `anchoring-alert-<run id>-<seq>` is written to the same store (signed
+      with `audit_key`, give it the engine's): `run.started` naming the run, seq and head, then
+      `audit.anchor_failed`, then `run.ended`; it is sealed and anchored like any run, and shows
+      up wherever runs are listed. Nothing pulls the Andon.
+    Retry state is in memory: after a restart, a run left in `unanchored_seals` is not retried
+    automatically; its alert chain says which, and `magister audit anchor --run <id>` re-anchors
+    it. `verify --anchors` keeps failing such a run until then. A sink bounds its own time: a sink
+    that hangs holds up the run. A `BaseException` (an interrupt) from the sink is re-raised
+    after the record is stored, with the run left pending."""
 
     def __init__(
         self,
@@ -477,19 +507,23 @@ class AnchoredAuditStore:
         signer: CheckpointSigner | None = None,
         every: int = 0,
         seal_attempts: int = 3,
+        audit_key: bytes | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         if every < 0 or seal_attempts < 1:
             raise ValueError("every must be >= 0 and seal_attempts >= 1")
-        self.seal_attempts = seal_attempts
         self.inner = inner
         self.sink = sink
         self.signer = signer
         self.every = every
+        self.seal_attempts = seal_attempts
         self.failed_publishes = 0
+        self.unanchored_seals: dict[str, int] = {}
+        self._audit_key = audit_key
         self._clock = clock
         self._pending: set[str] = set()
         self._lock = threading.Lock()
+        self._busy = threading.local()  # no retries or alerts from inside an alert's append
 
     def append(self, record: AuditRecord) -> None:
         self.inner.append(record)
@@ -499,29 +533,33 @@ class AnchoredAuditStore:
                 or (self.every > 0 and (record.seq + 1) % self.every == 0)
                 or record.run_id in self._pending
             )
-        if not due:
-            return
-        # A seal has no next record to retry with: try it a few times now.
-        attempts = self.seal_attempts if record.type in SEALING_TYPES else 1
-        for _ in range(attempts):
-            if self._publish(record):
-                return
+            others = sorted(self._pending - {record.run_id})
+        published = True
+        if due:
+            attempts = self.seal_attempts if record.type in SEALING_TYPES else 1
+            published = any(self._publish(record) for _ in range(attempts))
+            if not published and record.type in SEALING_TYPES:
+                self._seal_not_anchored(record)
+        if not published or getattr(self._busy, "on", False):
+            return  # the anchor is failing now: do not slow this append with more attempts
+        for run_id in others[:1]:  # retry one earlier failure per append, oldest name first
+            records = self.inner.records(run_id)
+            if records:
+                self._publish(records[-1])
 
     def _publish(self, record: AuditRecord) -> bool:
         try:
             self.sink.publish(make_checkpoint(record, self.signer, clock=self._clock))
         except BaseException as exc:  # anchoring must never cost the run its audit records
+            with self._lock:
+                self._pending.add(record.run_id)
             if not isinstance(exc, Exception):  # an interrupt: keep it pending, let it through
-                with self._lock:
-                    self._pending.add(record.run_id)
                 raise
             with self._lock:
                 self.failed_publishes += 1
-                self._pending.add(record.run_id)
             _checkpoints.add(1, {"outcome": "failed"})
             log.warning(
-                "audit checkpoint for run %s seq %s not published (%s); retrying with the "
-                "next record",
+                "audit checkpoint for run %s seq %s not published (%s); will retry",
                 record.run_id,
                 record.seq,
                 type(exc).__name__,
@@ -529,8 +567,48 @@ class AnchoredAuditStore:
             return False
         with self._lock:
             self._pending.discard(record.run_id)
+            if record.type in SEALING_TYPES:
+                self.unanchored_seals.pop(record.run_id, None)
         _checkpoints.add(1, {"outcome": "published"})
         return True
+
+    def _seal_not_anchored(self, record: AuditRecord) -> None:
+        with self._lock:
+            self.unanchored_seals[record.run_id] = record.seq
+        _checkpoints.add(1, {"outcome": "seal_unanchored"})
+        log.warning(
+            "the seal of run %s (seq %s) is not anchored; recorded in an alert chain",
+            record.run_id,
+            record.seq,
+        )
+        if record.run_id.startswith(ALERT_PREFIX) or getattr(self._busy, "on", False):
+            return  # an alert about an alert would never end
+        self._busy.on = True
+        try:
+            alert = AuditLog(
+                f"{ALERT_PREFIX}{record.run_id}-{record.seq}",
+                self,
+                clock=self._clock,
+                key=self._audit_key,
+            )
+            if alert.records():
+                return  # already alerted for this seal
+            alert.append(
+                "run.started",
+                "magister",
+                line=ALERT_LINE,
+                run=record.run_id,
+                seq=record.seq,
+                head=record.hash,
+                model_simulated=True,  # no model and no person take part
+                people_simulated=False,
+            )
+            alert.append("audit.anchor_failed", "magister", run=record.run_id, seq=record.seq)
+            alert.append("run.ended", "magister", status="anchor_failed")
+        except Exception as exc:  # the alert is best effort; the record is already stored
+            log.warning("anchoring alert for run %s not written (%s)", record.run_id, exc)
+        finally:
+            self._busy.on = False
 
     def checkpoint_now(self, run_id: str) -> Checkpoint:
         """Publish the current head of `run_id` now; errors propagate."""
@@ -541,6 +619,8 @@ class AnchoredAuditStore:
         self.sink.publish(cp)
         with self._lock:
             self._pending.discard(run_id)
+            if cp.sealed:
+                self.unanchored_seals.pop(run_id, None)
         _checkpoints.add(1, {"outcome": "published"})
         return cp
 
@@ -591,6 +671,7 @@ def verify_with_anchors(
     require_sealed: bool = False,
     run_id: str | None = None,
     allow_unanchored_seal: bool = False,
+    allow_unchecked_signatures: bool = False,
 ) -> AnchorReport:
     """`verify_records`, then the chain against the run's anchored checkpoints.
 
@@ -600,8 +681,10 @@ def verify_with_anchors(
     keys may be given, for rotation); when the run is sealed but its seal is not anchored and,
     with `require_sealed`, when the run is not sealed; with `run_id`, when the records belong to
     another run (rows of one run filed under the id of a deleted one). Checkpoints of other runs
-    are ignored. `allow_unanchored_seal` is only for re-anchoring a run (`magister audit
-    anchor`), never for verification.
+    are ignored. Without `public_keys`, signed checkpoints raise `UncheckedSignatures` unless
+    `allow_unchecked_signatures` (the result then trusts the anchor store alone).
+    `allow_unanchored_seal` is only for re-anchoring a run (`magister audit anchor`), never for
+    verification.
     """
     head = verify_records(records, key=key, expect_head=expect_head, require_sealed=require_sealed)
     if run_id is not None and records[0].run_id != run_id:
@@ -644,4 +727,8 @@ def verify_with_anchors(
             "checkpoint)"
         )
     signed = any(c.alg != ALG_NONE for c in mine)
+    if public_keys is None and not allow_unchecked_signatures and signed:
+        raise UncheckedSignatures(
+            "checkpoints are signed but no public key was given (signatures not checked)"
+        )
     return AnchorReport(head, len(mine), last, tail, tuple(sorted(signers)), signed)

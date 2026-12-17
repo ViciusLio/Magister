@@ -25,6 +25,7 @@ from magister.anchoring import (
     Ed25519Signer,
     FileAnchorSink,
     SigningUnavailable,
+    UncheckedSignatures,
     make_checkpoint,
     verify_with_anchors,
 )
@@ -603,9 +604,12 @@ def test_key_rotation_needs_every_signing_key(tmp_path: Path, signer: Ed25519Sig
 
 def test_cli_keygen_anchor_and_verify(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     pytest.importorskip("cryptography")
-    priv, pub = tmp_path / "k.pem", tmp_path / "k.pub"
-    assert main(["audit", "keygen", "--private", str(priv), "--public", str(pub)]) == 0
-    assert main(["audit", "keygen", "--private", str(priv), "--public", str(pub)]) == 1
+    secrets_dir, pub = tmp_path / "secrets", tmp_path / "k.pub"
+    secrets_dir.mkdir()
+    keygen = ["audit", "keygen", "--secrets-dir", str(secrets_dir), "--public", str(pub)]
+    assert main(keygen) == 0
+    assert (secrets_dir / "AUDIT_SIGNING_KEY").exists()
+    assert main(keygen) == 1  # never overwrites
     db = tmp_path / "audit.db"
     store = SqliteAuditStore(db)
     write_run(store, "old", key=None)  # a chain written before anchoring existed
@@ -613,8 +617,12 @@ def test_cli_keygen_anchor_and_verify(tmp_path: Path, capsys: pytest.CaptureFixt
     anchors = tmp_path / "anchors"
     anchors.mkdir()
     argv = ["audit", "anchor", "--db", str(db), "--anchors", str(anchors)]
-    assert main([*argv, "--signing-key", str(priv)]) == 0
-    assert "ANCHORED  old  seq 5" in capsys.readouterr().out
+    argv += ["--secrets-dir", str(secrets_dir)]
+    assert main(argv) == 2  # decision A: no earlier checkpoint needs --first-anchor
+    assert "--first-anchor" in capsys.readouterr().out
+    assert main([*argv, "--first-anchor"]) == 0
+    out = capsys.readouterr().out
+    assert "ANCHORED  old  seq 5" in out and "vouches for the chain as it is now" in out
     check = ["audit", "verify", "--db", str(db), "--anchors", str(anchors)]
     assert main([*check, "--public-key", str(pub), "--require-sealed"]) == 0
 
@@ -654,8 +662,33 @@ def test_label_says_when_signatures_were_not_checked(anchored_db: dict[str, Any]
     store = SqliteAuditStore(anchored_db["db"])
     records = store.records("r1")
     store.close()
-    report = verify_with_anchors(records, anchored_db["sink"].checkpoints("r1"))
+    with pytest.raises(UncheckedSignatures):  # decision B
+        verify_with_anchors(records, anchored_db["sink"].checkpoints("r1"))
+    report = verify_with_anchors(
+        records, anchored_db["sink"].checkpoints("r1"), allow_unchecked_signatures=True
+    )
     assert "signatures not checked" in report.label()
+
+
+def test_cli_signed_checkpoints_without_a_key_exit_3(
+    tmp_path: Path, signer: Ed25519Signer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The probe of the second review: a checkpoint signed by an unrelated key used to pass."""
+    db, anchors = tmp_path / "audit.db", tmp_path / "a.jsonl"
+    stranger = Ed25519Signer.generate()
+    store = AnchoredAuditStore(SqliteAuditStore(db), FileAnchorSink(anchors), signer=stranger)
+    write_run(store, key=None)
+    store.close()
+    base = ["audit", "verify", "--db", str(db), "--anchors", str(anchors)]
+    assert main(base) == 3
+    assert "pass --public-key, or --no-signature-check" in capsys.readouterr().out
+    assert main([*base, "--no-signature-check"]) == 0
+    assert "signatures not checked" in capsys.readouterr().out
+    (tmp_path / "pub.pem").write_bytes(signer.public_key_pem())
+    assert main([*base, "--public-key", str(tmp_path / "pub.pem")]) == 2  # the real key
+    capsys.readouterr()
+    raw_sql(db, "DELETE FROM audit WHERE seq >= 3")  # tampering outranks missing keys
+    assert main(base) == 2
 
 
 def test_cli_anchor_refuses_what_it_should_not_vouch_for(
@@ -666,10 +699,14 @@ def test_cli_anchor_refuses_what_it_should_not_vouch_for(
     write_run(store, "r1", key=b"another-key")
     store.close()
     (tmp_path / "hmac.key").write_bytes(HMAC_KEY)
-    (tmp_path / "k.pem").write_bytes(signer.private_key_pem())
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir()
+    key_file = secrets_dir / "AUDIT_SIGNING_KEY"
+    key_file.write_bytes(signer.private_key_pem())
+    os.chmod(key_file, 0o600)
     anchors = tmp_path / "a.jsonl"
     argv = ["audit", "anchor", "--db", str(db), "--anchors", str(anchors)]
-    argv += ["--signing-key", str(tmp_path / "k.pem")]
+    argv += ["--secrets-dir", str(secrets_dir), "--first-anchor"]
     assert main([*argv, "--key-file", str(tmp_path / "hmac.key")]) == 2  # wrong HMAC
     assert "no valid signature" in capsys.readouterr().out
     assert main(argv) == 0  # no key given: anchored
@@ -692,9 +729,9 @@ def test_cli_keygen_leaves_no_lone_private_key(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pytest.importorskip("cryptography")
-    priv = tmp_path / "k.pem"
-    argv = ["audit", "keygen", "--private", str(priv), "--public", str(tmp_path / "no" / "k.pub")]
-    assert main(argv) == 1
+    priv = tmp_path / "AUDIT_SIGNING_KEY"
+    pub = str(tmp_path / "no" / "k.pub")
+    assert main(["audit", "keygen", "--secrets-dir", str(tmp_path), "--public", pub]) == 1
     assert not priv.exists()
     assert "cannot write the key pair" in capsys.readouterr().err
 
@@ -715,3 +752,71 @@ def test_non_ed25519_keys_are_refused_cleanly(tmp_path: Path) -> None:
         Ed25519Signer.from_bytes(pem)
     with pytest.raises(AnchorError, match="not an Ed25519"):
         CheckpointKey.from_bytes(pub)
+
+
+def test_cli_anchor_without_earlier_checkpoint_needs_first_anchor(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Decision A: the probe of the second review laundered a rewritten, HMAC-valid chain."""
+    db, anchors = tmp_path / "audit.db", tmp_path / "a.jsonl"
+    store = SqliteAuditStore(db)
+    log = AuditLog("r1", store, clock=SimClock(), key=HMAC_KEY)  # rewritten by the key holder
+    log.append("run.started", "mallory", line="x")
+    log.append("run.completed", "magister", status="completed")
+    store.close()
+    (tmp_path / "hmac.key").write_bytes(HMAC_KEY)
+    argv = ["audit", "anchor", "--db", str(db), "--anchors", str(anchors)]
+    argv += ["--key-file", str(tmp_path / "hmac.key")]
+    assert main(argv) == 2
+    assert "no earlier checkpoint" in capsys.readouterr().out
+    assert not anchors.exists() or FileAnchorSink(anchors).checkpoints() == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_cli_signing_key_with_loose_permissions_is_refused(
+    tmp_path: Path, signer: Ed25519Signer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "audit.db"
+    store = SqliteAuditStore(db)
+    write_run(store)
+    store.close()
+    key_file = tmp_path / "AUDIT_SIGNING_KEY"
+    key_file.write_bytes(signer.private_key_pem())
+    os.chmod(key_file, 0o644)
+    argv = ["audit", "anchor", "--db", str(db), "--anchors", str(tmp_path / "a.jsonl")]
+    assert main([*argv, "--secrets-dir", str(tmp_path), "--first-anchor"]) == 1
+    assert "chmod 600" in capsys.readouterr().err
+
+
+class Outage(FlakySink):
+    def __init__(self) -> None:
+        super().__init__(0)
+        self.down = False
+
+    def publish(self, checkpoint: Checkpoint) -> None:
+        if self.down:
+            raise OSError("anchor storage unavailable")
+        self.published.append(checkpoint)
+
+
+def test_a_seal_that_cannot_be_anchored_writes_a_sealed_alert_chain() -> None:
+    """Decision C: visible (alert chain, flag, metric), never the Andon; retried later."""
+    sink = Outage()
+    store = AnchoredAuditStore(MemoryAuditStore(), sink, audit_key=HMAC_KEY)
+    sink.down = True
+    write_run(store, "r1")
+    assert store.unanchored_seals["r1"] == 5  # the alert's own seal is listed too
+    alert_id = "anchoring-alert-r1-5"
+    alert = store.records(alert_id)
+    assert [r.type for r in alert] == ["run.started", "audit.anchor_failed", "run.ended"]
+    assert alert[0].data["run"] == "r1" and alert[0].data["head"] == store.records("r1")[-1].hash
+    verify_records(alert, key=HMAC_KEY, require_sealed=True)
+    assert alert_id in store.run_ids() and len(store.run_ids()) == 2  # no alert about an alert
+    sink.down = False
+    write_run(store, "r2")  # later appends retry what failed, one pending run at a time
+    write_run(store, "r3")
+    assert store.unanchored_seals == {}
+    for run_id in store.run_ids():
+        verify_with_anchors(
+            store.records(run_id), sink.published, key=HMAC_KEY, require_sealed=True
+        )

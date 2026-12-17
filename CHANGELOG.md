@@ -40,11 +40,14 @@ they are not part of this release until they merge.
 
 ### Added
 
-- **Signed audit checkpoints and external anchors** (ADR 0022, Proposed): `magister.anchoring`
+- **Signed audit checkpoints and external anchors** (ADR 0022, Accepted; opt-in, nothing anchored by default): `magister.anchoring`
   with Ed25519 checkpoints over a run's head (extra `magister[signing]`), the `AnchorSink`
   protocol with a JSON Lines file anchor and a one-file-per-checkpoint directory anchor,
   `AnchoredAuditStore` (wraps any store), `magister audit verify --anchors --public-key`,
-  `magister audit anchor` and `magister audit keygen`. The audit record format is unchanged.
+  `magister audit anchor` (`--first-anchor` for a run never anchored) and `magister audit keygen`
+  (key in the secret `AUDIT_SIGNING_KEY`). Signed checkpoints without `--public-key` exit 3 unless
+  `--no-signature-check`; a seal that cannot be anchored writes an alert chain. The audit record
+  format is unchanged.
 - **Engine** (ADR 0002): a line is a YAML file of stations (agents, inspectors, tools, human
   gates). It is validated when loaded and frozen, its fingerprint is checked during the run, and
   retries and budgets are applied. At load time the engine refuses any line where a `write` or
