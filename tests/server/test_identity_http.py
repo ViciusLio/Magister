@@ -194,6 +194,7 @@ def test_serve_does_not_rewrite_the_peer_in_header_mode(
 
     seen: dict[str, object] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw, app=app))
+    monkeypatch.setattr("magister.cli._port_unavailable", lambda host, port: None)
     monkeypatch.setenv("MAGISTER_AUDIT_KEY", "g" * 40)
     data = config_data(
         workspace_dir=str(tmp_path / "ws"),
@@ -207,3 +208,45 @@ def test_serve_does_not_rewrite_the_peer_in_header_mode(
     assert seen["proxy_headers"] is False
     app = seen["app"]
     app.state.magister.room.store.close()  # type: ignore[attr-defined]
+
+
+def test_whoami_via_header_with_persist_runs(tmp_path: Path) -> None:
+    # ADR 0013 + 0021: a session opened from the proxy's header reports persisted run state,
+    # like one opened with a token.
+    from magister.state import SqliteRunStateStore
+
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    identity_cfg = {
+        "provider": "trusted_header",
+        "header": HEADER,
+        "trusted_proxies": ["127.0.0.1"],
+    }
+    cfg = ServerConfig.model_validate(
+        config_data(persist_runs=True, workspace_dir=str(workspace), identity=identity_cfg)
+    )
+    db = tmp_path / "audit.db"
+    store, state = SqliteAuditStore(db), SqliteRunStateStore(db)
+    try:
+        app = create_app(
+            cfg,
+            audit_key=AUDIT_KEY,
+            store=store,
+            lines=toy_lines(),
+            workspace_dir=workspace,
+            state_store=state,
+            identity=build_identity(cfg.identity, cfg.principals, bind_host="127.0.0.1"),
+        )
+        client = TestClient(app, base_url=BASE, client=PROXY)
+        res = client.get("/api/v1/session", headers={HEADER: "vera"})
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["principal"]["id"] == "vera" and body["auth"] == "session"
+        assert body["csrf_token"] and body["run_state_persisted"] is True
+        again = client.get("/api/v1/session", headers={HEADER: "vera"}).json()
+        assert again["run_state_persisted"] is True
+        signed = client.post("/api/v1/session", json={"token": TOKENS["anna"]}).json()
+        assert signed["run_state_persisted"] is True
+    finally:
+        store.close()
+        state.close()

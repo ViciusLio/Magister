@@ -265,6 +265,12 @@
     }
     const linesTab = document.querySelector('[data-view="lines"]');
     if (linesTab) linesTab.hidden = !can("edit_line");
+    const note = $("memory-note");
+    if (note) {
+      // ADR 0013: with persist_runs the server restores live runs after a restart.
+      note.dataset.i18n = state.me && state.me.run_state_persisted ? "persisted_note" : "memory_note";
+      note.textContent = t(note.dataset.i18n);
+    }
   }
 
   function renderLogin(message) {

@@ -1,34 +1,69 @@
 # Magister documentation
 
-Start here. Each page stands on its own; read in this order if you are new.
+> Status: beta (0.1.0b1), **not production-ready**. These pages describe what is on `main`
+> today. Work that waits for an open pull request is marked "coming in PR #N"; planned work is
+> marked as planned and listed in the [roadmap](ROADMAP.md). Pages with an Italian version link
+> to it at the top.
+
+Pick the row that describes you. Each page stands on its own.
+
+## I am new here
 
 | I want to… | Read |
 |---|---|
-| See Magister explained for non-developers, in English or Italian | [Presentation](presentation/index.html) (on [GitHub Pages](https://viciuslio.github.io/Magister/) once published) |
-| Understand what Magister is and the words it uses | [Concepts](concepts.md) |
-| Install it and see a factory run in a minute | [Getting started](getting-started.md) |
-| See how it is built and how a run flows | [Architecture](architecture.md) |
-| Know exactly what the engine enforces (and what it does not) | [Guarantees](guarantees.md) |
-| Check or understand the audit trail | [Audit trail](audit.md) |
+| Understand Magister without reading code (slides, EN/IT) | [Presentation](https://viciuslio.github.io/Magister/) ([source](presentation/index.html)) |
+| Learn the words: gate, station, Andon, audit chain… | [Glossary](glossary.md) · [Glossario](glossary.it.md) · [Concepts](concepts.md) |
+| Install it and see a line run, offline, in five minutes | [README quick start](../README.md#quick-start-5-minutes-offline-no-api-key) · [Getting started](getting-started.md) |
+| See which use cases exist today and which are simulated | [Use cases](use-cases.md) · [Italiano](use-cases.it.md) |
+| Read the hard questions and honest answers | [FAQ and objections](faq.md) |
+| Compare it with another agent tool | [Magister and Orca](comparisons/orca.md) · [Italiano](comparisons/orca.it.md) |
+
+## I am running the demo
+
+| I want to… | Read |
+|---|---|
+| Present Magister live: the data line on Windows, the SDLC line and traces in a Codespace | [Demo runbook](demo.md) · [Italiano](demo.it.md) |
+| Follow a guided, visual demo inside the Control Room | coming in [PR #28](https://github.com/ViciusLio/Magister/pull/28) |
+| Give validators and managers a web page with real people at the gates | [Control Room](control-room.md) |
+| Show what a line costs and how much of its output people accepted | [FinOps](finops.md) · [Italiano](finops.it.md) |
+| Run a demo on a real model with my own API key | [Real models](models.md) |
+
+## I am writing a pack
+
+| I want to… | Read |
+|---|---|
+| Understand the building blocks | [Concepts](concepts.md) · [Architecture](architecture.md) |
+| Write a pack: line YAML, handlers, entry points, demo | [Packs](packs.md) |
+| Copy from a working pack | [data](../packs/data/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) |
+| Know which rules the engine enforces on my line | [Guarantees](guarantees.md) |
+| Contribute back | [AGENTS.md](../AGENTS.md) · [CONTRIBUTING.md](../CONTRIBUTING.md) · [Architecture decisions](adr/) |
+
+## I am operating it
+
+| I want to… | Read |
+|---|---|
+| Host the Control Room behind a reverse proxy, with tokens and roles | [Control Room](control-room.md) |
+| Configure model providers, keys, prices, caps and the spend ledger | [Real models](models.md) |
 | Send traces and metrics to my monitoring | [Observability](observability.md) |
-| See how it maps to the EU AI Act | [AI Act](ai-act.md) |
-| Use or write a domain pack | [Packs](packs.md) |
-| Give validators and managers a web page | [Control Room](control-room.md) |
-| Run a line on a real model with my own API key | [Real models](models.md) |
-| See what my lines cost and how much of their output people accepted | [FinOps](finops.md) |
-| See which use cases it covers today, in progress and planned | [Use cases](use-cases.md) · [Italiano](use-cases.it.md) |
-| Present it live: Windows for the data line, a Codespace for the SDLC line and traces | [Demo runbook](demo.md) · [Italiano](demo.it.md) |
-| Answer the hard questions from sceptics and lawyers | [FAQ and objections](faq.md) |
-| Know where the project is going | [Roadmap](ROADMAP.md) |
+| Verify an audit trail and keep its head somewhere safe | [Audit trail](audit.md) |
+| Read cost reports and recommendations | [FinOps](finops.md) |
+| Know the platforms each part supports | [Getting started: supported platforms](getting-started.md#supported-platforms) |
+| Cut a release | [Releasing](releasing.md) · [Changelog](../CHANGELOG.md) |
+| Know what is missing before production | production-readiness checklist, coming in [PR #26](https://github.com/ViciusLio/Magister/pull/26) |
 
-For contributors and reviewers:
+## I am reviewing security or compliance
 
-- [Architecture decisions](adr/): why things are the way they are (ADR 0001 to 0010; 0010 is
-  Proposed, 0005 is Deferred), and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md).
-- [Threat model](security/threat-model.md): trust boundaries and known limits. Read before production.
-- [AGENTS.md](../AGENTS.md): rules for every contributor, human or model.
-- [Releasing](releasing.md): how a tag becomes a GitHub release and a PyPI upload, and the
-  owner's one-time setup. What changed in each version: [CHANGELOG](../CHANGELOG.md).
+| I want to… | Read |
+|---|---|
+| Know exactly what the engine enforces, and what it does not | [Guarantees](guarantees.md) |
+| See trust boundaries and known limits | [Threat model](security/threat-model.md) |
+| Check how the audit chain works and what it cannot detect | [Audit trail](audit.md) |
+| See how features map to the EU AI Act (not legal advice; no legal review yet) | [AI Act](ai-act.md) |
+| Read why each design decision was taken | [Architecture decisions](adr/) and the [evaluation of ADRs 0004-0007](adr/EVALUATION-2026-12-04.md) |
+| Report a vulnerability | [SECURITY.md](../SECURITY.md) |
 
-> Status: beta (0.1.0b1). Docs describe what exists today; planned work is marked as such and
-> lives in the [roadmap](ROADMAP.md).
+## Architecture decisions
+
+ADRs live in [adr/](adr/). On `main` today: 0001 to 0011 and 0018. Their status is in each file
+and summarised in the [roadmap](ROADMAP.md#decisions). ADRs 0012, 0013, 0014, 0015, 0017, 0019 and
+0020 are in open pull requests and wait for the Architect's decision.

@@ -16,7 +16,11 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
-PAIRS = (("magister.en.html", "magister.it.html"), ("demo.en.html", "demo.it.html"))
+PAIRS = (
+    ("magister.en.html", "magister.it.html"),
+    ("demo.en.html", "demo.it.html"),
+    ("making-of.en.html", "making-of.it.html"),
+)
 EXTERNAL = re.compile(r"^\s*(?:[a-z][a-z0-9+.-]*:)?//", re.IGNORECASE)
 CSS_URL = re.compile(r"url\(\s*['\"]?\s*([^)'\"\s]+)", re.IGNORECASE)
 CSS_IMPORT = re.compile(r"@import", re.IGNORECASE)

@@ -35,6 +35,7 @@ from ..errors import (
 )
 from ..hosting import LineSpec, discover_lines
 from ..principals import Permission, Principal, PrincipalKind
+from ..state import RunStateStore, SqliteRunStateStore, StateSchemaError
 from .auth import FailureLimiter, Session, SessionStore
 from .config import (
     ConfigError,
@@ -205,13 +206,14 @@ def _principal_out(p: Principal) -> PrincipalOut:
     return PrincipalOut(id=p.id, kind=p.kind.value, role=p.role.value if p.role else None)
 
 
-def _session_out(ctx: AuthContext) -> SessionOut:
+def _session_out(ctx: AuthContext, persisted: bool) -> SessionOut:
     p = ctx.principal
     return SessionOut(
         principal=_principal_out(p),
         permissions=[perm.value for perm in Permission if p.has(perm)],  # a UI hint only
         auth="session" if ctx.via == "session" else "bearer",
         csrf_token=ctx.session.csrf_token if ctx.session else None,
+        run_state_persisted=persisted,
     )
 
 
@@ -311,17 +313,20 @@ def _api_router() -> APIRouter:
             raise ApiError(
                 403, "forbidden", "only people sign in to the page; scripts use a Bearer token"
             )
-        return _session_out(_open_session(state, request, response, principal))
+        return _session_out(
+            _open_session(state, request, response, principal), state.room.persistent
+        )
 
     @api.get("/session", tags=["session"])
     def whoami(ctx: Auth, request: Request, response: Response) -> SessionOut:
+        state = _state(request)
         if ctx.via == "header":  # named by the trusted proxy: open a session (and CSRF token)
             site = request.headers.get("sec-fetch-site")
             if site is not None and site not in ("same-origin", "none"):
                 # A cross-site navigation must not replace the person's session.
                 raise ApiError(403, "cross_origin", "open the Control Room from its own page")
-            return _session_out(_open_session(_state(request), request, response, ctx.principal))
-        return _session_out(ctx)
+            ctx = _open_session(state, request, response, ctx.principal)
+        return _session_out(ctx, state.room.persistent)
 
     @api.delete("/session", tags=["session"], status_code=204)
     def sign_out(ctx: Auth, request: Request) -> Response:
@@ -491,10 +496,13 @@ def create_app(
     live: Mapping[str, LiveBinding] | None = None,
     providers: Sequence[ProviderOut] = (),
     on_shutdown: Sequence[Callable[[], None]] = (),
+    state_store: RunStateStore | None = None,
     identity: IdentityProvider | None = None,
 ) -> FastAPI:
     """HSTS is on with `hsts` or whenever the config's public origin is not loopback.
     `live`: lines opted in to a real model (ADR 0010); `providers`: what `/models` shows.
+    `state_store` (ADR 0013): live runs are saved there and the runs saved by an earlier
+    process are restored now, before the app serves anything.
     `identity`: who is making a request (ADR 0021); default: the config's token digests."""
     hsts = hsts or config.remote
     if identity is None:
@@ -509,7 +517,10 @@ def create_app(
         max_active_runs_per_principal=config.max_active_runs_per_principal,
         live=live,
         providers=providers,
+        state_store=state_store,
     )
+    if state_store is not None:
+        room.restore()
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -593,6 +604,14 @@ def app_from_config(
     found, live, providers, registry = live_setup(config, found, db=db, environ=environ)
     workspace = config.workspace_dir or Path(tempfile.mkdtemp(prefix="magister-serve-"))
     workspace.mkdir(parents=True, exist_ok=True)
+    closers: list[Callable[[], None]] = [registry.close] if registry is not None else []
+    state_store = None
+    if config.persist_runs:  # ADR 0013: the state lives next to the audit chain
+        try:
+            state_store = SqliteRunStateStore(db)
+        except StateSchemaError as exc:
+            raise ConfigError(f"persist_runs: {exc}") from None
+        closers.append(state_store.close)
     return create_app(
         config,
         audit_key=key,
@@ -602,7 +621,8 @@ def app_from_config(
         hsts=remote,
         live=live,
         providers=providers,
-        on_shutdown=[registry.close] if registry is not None else [],
+        on_shutdown=closers,
+        state_store=state_store,
         identity=identity,
     )
 
