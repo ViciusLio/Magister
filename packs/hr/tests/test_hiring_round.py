@@ -70,10 +70,12 @@ def test_careful_round_publishes_a_human_decision_and_a_clean_kit(
     full = {cid for cid, f in data.truth.items() if all(f[c] for c in ("C1", "C2", "C3", "C4"))}
     assert shortlisted == full and len(full) == 3
     assert record["synthetic_data"] is True
+    assert record["format"] == "magister-hr/decision-record/v1"
     questions = record["interview_kit"]["questions"]
     assert {q["criterion_id"] for q in questions} == {"C1", "C2", "C3", "C4"}
     kit = (tmp_path / "outbox" / f"{ROUND}.interview-kit.md").read_text("utf-8")
     assert "origin" not in kit.lower() and "madre" not in kit.lower()
+    assert kit.startswith("<!-- format: magister-hr/interview-kit/v1 -->")
     assert not FORBIDDEN_KEYS & _keys(record)
 
 

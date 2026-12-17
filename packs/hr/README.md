@@ -144,8 +144,21 @@ Enforced by code (tests in `tests/`), whoever approves:
   get an explanation.
 - **Training** for the people at the gates, enough time per decision, and monitoring of
   approval patterns (a rubberstamp is visible in the audit).
-- Retention rules for the audit and the outbox; an applicant tracking system integration that
-  keeps the "propose-only" property.
+- **Retention and erasure of candidate data.** This pack handles synthetic data only and has no
+  retention or erasure mechanism: the audit chain is append-only and hash-chained, so it must not
+  hold personal data that may have to be erased (GDPR Art. 5(1)(e), 17). A production deployment
+  needs a retention schedule for profiles, decision records, kits and logs, a way to erase or
+  anonymise a candidate's data when it ends, and a design that keeps personal data out of the
+  chain (references and hashes only), balanced against the logging duties of AI Act Art. 12
+  and 26(6).
+- An applicant tracking system integration that keeps the "propose-only" property.
+
+### Published formats
+
+`publish` writes `<round>.decision.json`, whose `"format"` is `magister-hr/decision-record/v1`,
+and `<round>.interview-kit.md`, which starts with `<!-- format: magister-hr/interview-kit/v1 -->`.
+A record may be read years later (for example to explain a decision, AI Act Art. 86), so any
+incompatible change gets a new version.
 
 ## In the Control Room
 
@@ -204,4 +217,10 @@ tabella sopra dice cosa offre il pack e cosa resta a chi lo usa.
 
 **Per un uso reale servirebbero ancora**: revisione legale, DPIA, test di distorsione su dati
 reali, pseudonimizzazione dei CV, informative ai candidati e alle rappresentanze, formazione e
-tempo per chi decide, possibilità di contestare e ottenere una spiegazione.
+tempo per chi decide, possibilità di contestare e ottenere una spiegazione; **conservazione e
+cancellazione dei dati dei candidati** (il pack usa solo dati sintetici e non ha né l'una né
+l'altra: la catena di audit è append-only e non deve contenere dati personali da cancellare).
+
+**Formati pubblicati**: `decision.json` ha `"format": "magister-hr/decision-record/v1"`, il kit
+inizia con `<!-- format: magister-hr/interview-kit/v1 -->`; ogni modifica incompatibile cambia
+la versione.

@@ -18,9 +18,9 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Typing :: Typed",
 ]
-# Tighten to magister>=0.1.0b1,<0.2 once the core is released at 0.1.0b1.
+# Needs the core at 0.1.0b1 (the packaging PR): merge that one first.
 dependencies = [
-  "magister>=0.0.1,<0.2",
+  "magister>=0.1.0b1,<0.2",
   "pydantic>=2.6",
   "opentelemetry-api>=1.25",
 ]

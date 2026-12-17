@@ -49,6 +49,11 @@ from .schemas import (
 M = TypeVar("M", bound=BaseModel)
 MAX_INPUT_BYTES = 1_000_000
 FORM_STATUS = "awaiting_human_decision"
+# Versioned ids of what `publish` writes. A decision record may be read years later (for
+# example to explain a decision, AI Act Art. 86): a reader must know which format it holds.
+# Change the version on any incompatible change to the record or the kit.
+DECISION_FORMAT = "magister-hr/decision-record/v1"
+KIT_FORMAT = "magister-hr/interview-kit/v1"
 FORM_ONLY_KEYS = frozenset({"instructions", "approved_criteria", "candidates"})
 
 JD_SYSTEM = (
@@ -416,6 +421,7 @@ def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]
         if kit_in.get("for_candidates") != shortlisted:
             raise refuse("the kit is not for the shortlisted candidates")
         record = {
+            "format": DECISION_FORMAT,
             "round_id": role["round_id"],
             "run_id": ctx.run_id,
             "role": {"title": role["title"], "team": role["team"]},
@@ -480,6 +486,7 @@ def render_kit(
 ) -> str:
     it = role.get("lang") == "it"
     out = [
+        f"<!-- format: {KIT_FORMAT} -->",
         f"# {'Kit di colloquio' if it else 'Interview kit'}: {role['title']} ({role['round_id']})",
         "",
         (
