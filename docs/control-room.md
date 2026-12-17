@@ -215,6 +215,61 @@ request slow (bounded by the provider's `timeout_s` and `deadline_s`).
 Buttons a role cannot use are hidden, but that is only a convenience: the server passes every
 action to the engine, which decides.
 
+## Visual views (`/visual`, read only)
+
+A second page, linked from the tabs as **Showcase ↗**, shows what the engine recorded as
+pictures and plain sentences ([ADR 0020](adr/0020-control-room-visual-views.md), Proposed). It
+uses the same sign-in (the session cookie is shared; a token works too), the same language and
+theme settings, and never changes a run: decisions and the Andon stay on the main page.
+
+| View | What it shows |
+|---|---|
+| Overview | lines available; runs by status; gates waiting for a human, with how long (runs stopped by the Andon are not counted: they cannot be decided until it is released); the Andon (line-wide or per run); model spend today against the budgets of runs started today; for the newest 20 runs, the audit verification recomputed with the key and the head hash; simulated or real model per run (ADR 0008), always in words |
+| Live story | the line as a diagram (stations in order, kind, side effect, gates with their reject rule), each station's state written out (done, running, waiting for a human, approved, rejected, failed, stopped, not reached), model calls, tokens and cost per station; a "Now" box with the current step; the narration of every audit record in plain language; the history of each gate (round 1 rejected by vera with her note, round 2 approved by hugo); refreshed every 2 seconds |
+| Presenter mode | the story for a projector: large type, high contrast, the current step outlined, the last six events. Button in the header, or the **P** key; **Esc** leaves |
+| Audit log | the chain of one run, oldest first, filterable (gates, Andon, model calls, stations, artifacts, refusals, start and end), each record with its sentence, actor, `prev_hash → hash`, and its contents for people with a role; the verification result with the full head hash, whether the chain is sealed and whether it was compared with the head this process holds |
+| Costs | spend by station and by model (all runs, or one), the budget burn of a run (spend after each model call against its budget, with a table view), and a table per run. First-pass rate, rework and reconciliation appear when the FinOps module (`magister.finops`) is installed |
+| Compare | two runs of the same line side by side: where their paths first differ, what stopped the one that did not complete (a person at a gate, a deterministic check, the Andon, an AI station, an integrity check), both diagrams and gate histories, and cost per station A against B |
+| Report | **Download report (HTML)** on the story: one self-contained file (no scripts, no external assets, its own light/dark styles) with the summary, verification and head hash, the line, the gate history, the narration and the cost per station. A hand-out after the demo |
+
+Narration, for example:
+
+> Agent `profile` called model sim-1 (simulated): 154 tokens, $0.0015.
+> Gate `gate_rules` is waiting for a validator (1 artifact(s) to review).
+> vera rejected at gate `gate_rules` with notes: “the negative rows are refunds”; retry 1/2.
+> Andon pulled automatically: budget (spent $0.05 of $0.03).
+
+**Who sees what.** Every view needs an authenticated principal, as the rest of the API.
+Record contents and free text (rejection notes, error messages, Andon reasons) are shown only
+to **people with a role**; agent and system tokens see the structure (types, actors, states,
+hashes, verification) and the page says that the rest is withheld. This rule belongs to these
+views; the v1 endpoints above are unchanged.
+
+**Why polling.** The story polls every 2 seconds with `X-Magister-Poll: 1`, so a screen left
+open never keeps a session alive; Server-Sent Events cannot send that header. The page redraws
+only when the run's records or status change.
+
+**Accessibility.** Keyboard reachable (every station and bar is focusable), no meaning by
+colour alone (states and outcomes are written with an icon and a word), charts have a table
+view, colours are a validated blue/orange pair for light and dark, presenter mode raises
+contrast, `prefers-reduced-motion` and `forced-colors` are respected.
+
+API (all `GET`, same authentication as the rest):
+
+```bash
+curl -s -H "$H" $B/visual/overview
+curl -s -H "$H" "$B/visual/runs/RUN_ID/story?lang=it"
+curl -s -H "$H" "$B/visual/runs/RUN_ID/audit?types=gate.,andon.&offset=0&limit=200"
+curl -s -H "$H" "$B/visual/costs?run=RUN_ID"
+curl -s -H "$H" "$B/visual/compare?a=RUN_A&b=RUN_B"
+curl -s -H "$H" -o report.html "$B/visual/runs/RUN_ID/report?lang=en"
+```
+
+For a demo with the simulated data line: start a run and reject `gate_rules` with a note that
+says the negative rows are refunds (the careful reviewer), start a second run and approve every
+gate (the hasty one), then open **Compare**: the second run is stopped by the deterministic
+`reconcile`/`catalogue` check even though a person approved every gate.
+
 ### How a decision is bound to what you saw
 
 The page receives each artifact as the exact canonical JSON text the engine hashed. It shows

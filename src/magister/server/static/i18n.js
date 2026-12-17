@@ -13,6 +13,7 @@ window.MAGISTER_I18N = Object.freeze({
     nav_gates: "Approvals",
     nav_andon: "Andon",
     nav_lines: "Lines",
+    nav_visual: "Showcase ↗",
     memory_note:
       "Live run state is kept in memory: a server restart loses the runs in progress. The audit trail is saved and can still be verified.",
     reason: "Reason",
@@ -198,6 +199,7 @@ window.MAGISTER_I18N = Object.freeze({
     nav_gates: "Approvazioni",
     nav_andon: "Andon",
     nav_lines: "Linee",
+    nav_visual: "Vetrina ↗",
     memory_note:
       "Lo stato delle esecuzioni è tenuto in memoria: un riavvio del server perde le esecuzioni in corso. La traccia di audit è salvata e resta verificabile.",
     reason: "Motivo",

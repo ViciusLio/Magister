@@ -496,6 +496,9 @@ def create_app(
     )
     _install_error_handlers(app)
     app.include_router(_api_router())
+    from .visual import mount_visual  # read-only visual views (docs/control-room.md)
+
+    mount_visual(app)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> HealthOut:
