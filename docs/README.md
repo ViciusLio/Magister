@@ -10,6 +10,7 @@ Start here. Each page stands on its own; read in this order if you are new.
 | See how it is built and how a run flows | [Architecture](architecture.md) |
 | Know exactly what the engine enforces (and what it does not) | [Guarantees](guarantees.md) |
 | Check or understand the audit trail | [Audit trail](audit.md) |
+| Operate the telemetry: inventory, SLOs, alerts, dashboard, runbooks | [Observability in production](observability-production.md) ([IT](observability-production.it.md)) |
 | Send traces and metrics to my monitoring | [Observability](observability.md) |
 | See how it maps to the EU AI Act | [AI Act](ai-act.md) |
 | Use or write a domain pack | [Packs](packs.md) |

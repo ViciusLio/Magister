@@ -1,0 +1,139 @@
+# OpenTelemetry Collector (contrib distribution) for a production Magister.
+# Pinned in CI to the same version as deploy/compose.yaml. Validate with:
+#   otelcol-contrib validate --config=deploy/observability/otel-collector.yaml
+#
+# What it does
+#   1. receives OTLP from the Control Room and the CLI;
+#   2. strips anything that could carry content (defence in depth: Magister emits none);
+#   3. turns spans into RED metrics (spanmetrics): Control Room availability and latency and
+#      model-call errors and latency come from here, because the app has no such metrics;
+#   4. keeps every error and slow trace, samples the rest, and sends them to a trace backend;
+#   5. exposes metrics in Prometheus text format on :8889 for Prometheus to scrape.
+#
+# Settings come from the environment (no secret in this file):
+#   MAGISTER_TRACES_ENDPOINT   OTLP/gRPC endpoint of the trace backend, host:port (required)
+#   MAGISTER_TRACES_INSECURE   "true" only inside a trusted network (default "false")
+#   MAGISTER_TRACE_SAMPLE_PCT  share of ordinary traces kept, 0-100 (default 10)
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch:
+    send_batch_size: 8192
+    timeout: 5s
+
+  # Defence in depth. The engine sets no prompt, answer, header or query string
+  # (docs/observability.md); these keys are removed if a custom station or a later change adds one.
+  attributes/redact:
+    actions:
+      - {key: gen_ai.prompt, action: delete}
+      - {key: gen_ai.completion, action: delete}
+      - {key: http.request.header.authorization, action: delete}
+      - {key: http.request.header.cookie, action: delete}
+      - {key: url.query, action: delete}
+      - {key: http.url, action: delete}
+
+  # `reason` of a manual Andon is free text typed by a person (engine.py:1162, :1215). As a
+  # metric label it would be unbounded and could hold names. Collapse it; automatic reasons
+  # are a short fixed set and stay.
+  transform/andon_reason:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["reason"], "manual") where metric.name == "magister.andon.pulled" and attributes["automatic"] == false
+
+  # Keep all traces with an error or a slow span, plus a sample of the rest.
+  tail_sampling:
+    decision_wait: 15s
+    num_traces: 50000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: model-call-errors
+        type: string_attribute
+        string_attribute: {key: error.type, values: [".+"], enabled_regex_matching: true}
+      - name: slow
+        type: latency
+        latency: {threshold_ms: 5000}
+      - name: sample
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: ${env:MAGISTER_TRACE_SAMPLE_PCT:-10}
+
+connectors:
+  # Spans -> metrics, before sampling so the numbers count every request.
+  # Series: magister_span_calls_total and magister_span_duration_milliseconds_{bucket,count,sum}.
+  # `magister.run_id` is deliberately NOT a dimension: one series per run would explode.
+  spanmetrics:
+    namespace: magister.span
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [50ms, 100ms, 250ms, 500ms, 1s, 2500ms, 5s, 10s, 30s, 60s, 120s, 300s]
+    dimensions:
+      - name: http.request.method
+      - name: http.route
+      - name: http.response.status_code
+      - name: error.type
+      - name: gen_ai.system
+      - name: gen_ai.request.model
+      - name: magister.station.kind
+    exclude_dimensions: []
+    metrics_flush_interval: 15s
+    resource_metrics_key_attributes: [service.name]
+  forward/sampled: {}
+
+exporters:
+  otlp/traces:
+    endpoint: ${env:MAGISTER_TRACES_ENDPOINT}
+    tls:
+      insecure: ${env:MAGISTER_TRACES_INSECURE:-false}
+    sending_queue:
+      enabled: true
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 300s
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
+    enable_open_metrics: false
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus: {host: 0.0.0.0, port: 8888}
+  pipelines:
+    traces/in:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, batch]
+      exporters: [spanmetrics, forward/sampled]
+    traces/out:
+      receivers: [forward/sampled]
+      processors: [tail_sampling, batch]
+      exporters: [otlp/traces]
+    metrics:
+      receivers: [otlp, spanmetrics]
+      processors: [memory_limiter, transform/andon_reason, batch]
+      exporters: [prometheus]
