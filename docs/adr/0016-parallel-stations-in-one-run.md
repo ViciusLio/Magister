@@ -261,6 +261,11 @@ per reading), and so the chain head. Golden chains need a defined order:
   proposed output of one branch (reviewed by the gate after the step) is never an input of a
   sibling. Every branch still runs the runtime checks of `_collect_inputs` (status consumable,
   content intact) on its own inputs.
+  *Amended by [ADR 0027](0027-automatic-evaluator-before-the-gate.md) (2026-12-18):* the one
+  exception is a member's own evaluator. A `check` handler of an evaluated member is shown that
+  member's proposed attempt (`EvaluationContext.attempt`), inside the same branch, before the
+  gate. It is not a sibling and it produces only an advisory `verdict` that no station can
+  consume. Handlers, siblings included, still never read a proposed artifact.
 - If ADR 0005 is ever revisited with `attests`, its per-path rule (0005.8) must treat the paths
   through every branch; that is already how it is specified.
 

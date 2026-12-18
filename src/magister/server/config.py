@@ -31,6 +31,7 @@ from pydantic import (
     model_validator,
 )
 
+from ..hooks import HookConfigError, HooksConfig, check_link_base
 from ..principals import Principal, PrincipalKind, Role
 from .identity_config import IdentityConfig
 
@@ -156,6 +157,8 @@ class ServerConfig(BaseModel):
     persist_runs: bool = False
     # Who is making a request (ADR 0021). Default: bearer token digests, as above.
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
+    # Observer hooks (ADR 0029): signed webhooks with ids and a link only. Absent: none.
+    hooks: HooksConfig | None = None
 
     @field_validator("public_origin")
     @classmethod
@@ -189,6 +192,13 @@ class ServerConfig(BaseModel):
                 raise ValueError("a public_origin that is not loopback must use https://")
             if self.cookie_secure is False:
                 raise ValueError("cookie_secure: false is refused with a non-loopback origin")
+        if self.hooks is not None and self.hooks.link_base is None and self.public_origin:
+            try:  # the default link base must pass the link_base rule (ADR 0029, decision 4)
+                check_link_base(
+                    self.public_origin, allow_private=self.hooks.allow_private_addresses
+                )
+            except HookConfigError as exc:
+                raise ValueError(f"hooks: public_origin used as link_base: {exc}") from None
         return self
 
     @property

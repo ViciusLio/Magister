@@ -152,6 +152,10 @@
   function simChip(o) {
     return o && o.simulated_decisions ? tip(chip("🎭 " + tf("sim_chip", { n: o.simulated_decisions }), "demo"), t("sim_chip_t")) : null;
   }
+  // ADR 0029: a notification about this run was not delivered; the person may not know.
+  function notifyChip(o) {
+    return o && o.notification_failed ? tip(chip("🔕 " + t("notify_failed"), "warn"), t("notify_failed_t")) : null;
+  }
   function modelChip(o) {
     return o.model_simulated ? tip(chip(t("model_sim"), "sim"), t("tip_model_sim")) : tip(chip(t("model_live"), "warn"), t("tip_model_live"));
   }
@@ -923,7 +927,7 @@
       { class: "card run" + (run.andon ? " has-andon" : "") },
       h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), notifyChip(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
       costMeter(run)
     );
     if (run.andon) {
@@ -1326,7 +1330,7 @@
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
         run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, endReason(run, coach))] : null),
-      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), notifyChip(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
@@ -1371,7 +1375,7 @@
       gates.length
         ? h("div", { class: "grid" }, gates.map((g) =>
           h("article", { class: "card" + (blockedReason(g, sod) ? " gate-blocked" : "") },
-            h("div", { class: "row spread" }, h("h3", null, gateName(g.line, g.gate_id)), h("span", { class: "chips" }, provenanceChips(g))),
+            h("div", { class: "row spread" }, h("h3", null, gateName(g.line, g.gate_id)), h("span", { class: "chips" }, provenanceChips(g), notifyChip(g))),
             h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
             h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
             blockedReason(g, sod) ? h("p", { class: "chips" }, chip("👥 " + t("needs_other_person"), "wait")) : null,
@@ -1420,6 +1424,33 @@
     else card.append(h("p", { class: "muted small" }, t("content_hidden")));
     if (!opts.review && opts.bound === undefined && "_seen" in a) card.append(h("p", { class: "muted small" }, t("context_not_bound")));
     return card;
+  }
+
+  // ADR 0027: the automatic evaluator's attempts, verdicts and diffs. Every one is shown in
+  // full and bound to the decision (seen_evaluation_sha256); those never opened are recorded
+  // as unopened. A verdict is advisory: it approves nothing.
+  function evaluationSection(gate) {
+    if (!gate.evaluation || !gate.evaluation.length) return null;
+    return h("section", { class: "card evaluation", id: "evaluation" },
+      h("h2", null, t("eval_title")),
+      h("p", { class: "advisory-text" }, t("eval_intro")),
+      gate.evaluation.map((loop) => h("div", { class: "eval-loop" },
+        h("h3", null, stationName(gate.line, loop.station, "agent"), " · ", t("eval_ended_" + (loop.ended || "open")), " · ", tf("eval_attempts", { n: loop.attempts.length })),
+        loop.attempts.map((at) => {
+          const ids = [at.verdict.id, ...(at.under_review ? [] : at.artifacts.map((a) => a.id))];
+          const box = h("details", { class: "card eval-attempt eval-" + at.outcome },
+            h("summary", null, tf("eval_attempt", { n: at.auto_attempt }), " ",
+              chip(t("eval_outcome_" + at.outcome), at.outcome === "pass" ? "ok" : "bad"),
+              at.failing.length ? h("span", { class: "mono small" }, " " + at.failing.join(", ")) : null,
+              at.under_review ? h("span", { class: "muted" }, " · " + t("eval_under_review")) : null),
+            artifactCard(at.verdict, { review: false, bound: true }),
+            at.diff ? h("div", null, h("h4", null, t("eval_diff")), h("pre", { class: "content diff", tabindex: 0, "aria-label": t("eval_diff") }, visibleText(at.diff))) : null,
+            at.under_review ? h("p", { class: "muted small" }, t("eval_see_above")) : at.artifacts.map((a) => artifactCard(a, { review: false, bound: true })));
+          box.addEventListener("toggle", () => {
+            if (box.open) ids.forEach((id) => gate._openedEval.add(id));
+          });
+          return box;
+        }))));
   }
 
   // ADR 0026, decision 7: the documents a person supplied, shown in full or plainly marked as
@@ -1504,6 +1535,20 @@
         else if (!unseen.includes(a.id)) unseen.push(a.id);
       }
     }
+    // ADR 0027: every returned attempt and verdict, hashed as displayed and bound.
+    gate._seenEval = {};
+    gate._openedEval = new Set(); // evaluation attempts opened (ADR 0027)
+    for (const loop of gate.evaluation || []) {
+      for (const at of loop.attempts) {
+        for (const a of [at.verdict, ...(at.under_review ? [] : at.artifacts)]) {
+          a._seen = hashing ? await sha256hex(a.content) : null;
+          if (a._seen !== a.content_sha256 || !a.intact) consistent = false;
+          gate._seenEval[a.id] = a._seen;
+        }
+      }
+    }
+    const expectedEval = Object.keys(gate.evaluation_sha256 || {}).sort().join(",");
+    if (Object.keys(gate._seenEval).sort().join(",") !== expectedEval) consistent = false;
     if (effects && gate.initial) {
       if (gate.initial.content !== null && gate.initial.content !== undefined) {
         gate.initial._seen = hashing ? await sha256hex(gate.initial.content) : null;
@@ -1531,6 +1576,7 @@
       closure.size ? h("p", { class: "note" }, tf("closure_note", { n: closure.size })) : null,
       gate.artifacts.map((a) => artifactCard(a, { review: true, collapsed: closure.has(a.id), onOpen: (id) => opened.add(id) })),
       documentsSection(gate),
+      evaluationSection(gate),
       sideEffectsSection(gate));
     const otherContext = gate.context.filter((a) => !a.run_input);
     if (otherContext.length) {
@@ -1632,6 +1678,11 @@
     async function send(body) {
       if (Object.keys(seenContext).length) body.seen_context_sha256 = seenContext;
       if (unseen.length) body.unseen_context = unseen;
+      if (Object.keys(gate.evaluation_sha256 || {}).length) {
+        body.seen_evaluation_sha256 = gate._seenEval;
+        const unopened = Object.keys(gate._seenEval).filter((id) => !gate._openedEval.has(id));
+        body.unopened = unopened; // always sent: an omitted list records nothing as opened
+      }
       if (gate.closure && gate.closure.length) body.opened = [...gate._opened];
       error.replaceChildren();
       buttons.forEach((b) => (b.disabled = true));

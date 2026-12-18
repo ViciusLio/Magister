@@ -1056,6 +1056,17 @@ def test_restore_refuses_an_orchestration_that_names_a_missing_artifact(db: Path
 def test_a_format_2_state_is_migrated() -> None:
     from magister.state import STATE_FORMAT, STATE_MIGRATIONS
 
-    assert STATE_FORMAT == 3
+    assert STATE_FORMAT >= 3  # format 4 (ADR 0027) migrates on from 3
     two = {"format": 2, "run_id": "r"}
     assert STATE_MIGRATIONS[2](two) == {"format": 3, "run_id": "r", "orchestrations": {}}
+
+
+def test_a_master_cannot_be_evaluated() -> None:
+    """ADR 0027, decision 8: no automatic evaluator on a master in this version."""
+    old = "    side_effect: read\n    inputs: [ticket]\n"
+    assert LINE.count(old) == 1
+    evaluated = LINE.replace(
+        old, old + "    evaluate: {max_auto_retries: 1, max_attempt_bytes: 1000, check: ticket}\n"
+    )
+    with pytest.raises(LineDefinitionError, match="a master cannot be evaluated"):
+        LineDef.from_yaml(evaluated)

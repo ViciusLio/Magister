@@ -17,8 +17,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar, cast
 
+from . import evaluation as _evaluation
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus, ArtifactStore
 from .audit import (
@@ -89,6 +90,11 @@ class GateRequest:
     gate_id: str
     artifact_ids: list[str]
     content_sha256: dict[str, str] = field(default_factory=dict)
+    # ADR 0027, decision 7: the automatic evaluation of the reviewed stations (every attempt
+    # and verdict) and the hashes a decision must bind (`seen_evaluation_sha256`). Empty for a
+    # gate whose stations have no `evaluate`.
+    evaluation: list[dict[str, Any]] = field(default_factory=list)
+    evaluation_sha256: dict[str, str] = field(default_factory=dict)
     # ADR 0025, section 5: the orchestration messages in the derived_from closure of the
     # bundle under review (an end gate after a master); also in `artifact_ids`.
     closure: list[str] = field(default_factory=list)
@@ -119,6 +125,9 @@ class StationContext:
     feedback: list[str]  # notes from humans who rejected earlier attempts
     attempt: int
     llm: LLMClient
+    # ADR 0027: on an automatic retry, what the station's evaluator found in the attempt
+    # before (machine notes, data like any input; never mixed into the human `feedback`).
+    evaluation: _evaluation.EvaluationView | None = None
     # ADR 0025: artifacts given by id. A worker's attachments (and nothing else of the run);
     # for a station after an end gate, the worker artifacts the approved bundle references.
     attachments: dict[str, Any] = field(default_factory=dict)
@@ -127,7 +136,10 @@ class StationContext:
 
 
 Handler = Callable[[StationContext], Mapping[str, Any]]
-_H = TypeVar("_H", bound=Handler)
+# What a run's handler table holds: station handlers and, for an `evaluate:` block (ADR 0027),
+# check handlers, which take an `EvaluationContext` and return problems.
+AnyHandler = Handler | _evaluation.CheckHandler
+_H = TypeVar("_H", bound=AnyHandler)
 
 
 @dataclass(frozen=True)
@@ -144,7 +156,7 @@ class RestoredRun:
 class RunBinding:
     """Handlers and model adapter a host gives back for a restored run."""
 
-    handlers: Mapping[str, Handler]
+    handlers: Mapping[str, AnyHandler]
     llm: LLMAdapter | None
 
 
@@ -199,7 +211,7 @@ class Run:
     gate_seq: int = 0
     end_reason: str | None = None
     line_fingerprint: str = ""
-    handlers: dict[str, Handler] | None = field(default=None, repr=False)  # per-run override
+    handlers: dict[str, AnyHandler] | None = field(default=None, repr=False)  # per-run override
     llm: LLMAdapter | None = field(default=None, repr=False)  # per-run override
     # Provenance (ADR 0008), fixed at start: the model follows the adapter, the people are
     # declared by the caller. The record flag `simulated` is true only when both are.
@@ -219,6 +231,8 @@ class Run:
     # ADR 0016, question 9: per AI station, its per-call bound and calls per execution, as the
     # host computed them from the pack's LineSpec (None: not given; a simulated run).
     station_bounds: dict[str, dict[str, Any]] | None = None
+    # ADR 0027: per evaluated station, its automatic evaluation loop (open while it runs).
+    evaluations: dict[str, _evaluation._Loop] = field(default_factory=dict)
     # ADR 0025: per master station, its orchestration (kept after the bundle, for the end gate).
     orchestrations: dict[str, OrchestrationState] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
@@ -757,8 +771,9 @@ def _station_bounds(line: LineDef, value: object) -> dict[str, dict[str, Any]]:
 
 
 def line_handlers(line: LineDef) -> set[str]:
-    """Every handler a run of `line` calls: its stations' and its worker kinds' (ADR 0025)."""
-    names = {s.handler for s in line.stations if s.handler}
+    """Every handler a run of `line` calls: its stations', their checks' (ADR 0027) and its
+    worker kinds' (ADR 0025)."""
+    names = _evaluation.handler_names(line)
     for m in line.orchestrating():
         names |= {w.handler for w in m.orchestrates.workers}  # type: ignore[union-attr]
     return names
@@ -766,12 +781,13 @@ def line_handlers(line: LineDef) -> set[str]:
 
 def concurrent_handlers(line: LineDef) -> set[str]:
     """Handlers that run on threads of their own and must be parallel-safe: members of a
-    parallel group (ADR 0016, rule 6), a master and its worker kinds (ADR 0025, section 1)."""
+    parallel group and their checks (ADR 0016, rule 6; ADR 0027), a master and its worker kinds
+    (ADR 0025, section 1)."""
     names = {
-        s.handler
+        h
         for _, first, last in line.parallel_groups()
         for s in line.stations[first : last + 1]
-        if s.handler
+        for h in _evaluation.station_handlers(s)
     }
     for m in line.orchestrating():
         assert m.handler is not None  # noqa: S101
@@ -815,7 +831,7 @@ def check_model_separation(adapter: LLMAdapter | None, line: LineDef, simulated:
 class Engine:
     def __init__(
         self,
-        handlers: Mapping[str, Handler],
+        handlers: Mapping[str, AnyHandler],
         *,
         llm: LLMAdapter | None = None,
         audit_store: AuditStore | None = None,
@@ -1026,7 +1042,7 @@ class Engine:
         triggered_by: Principal,
         initial: Mapping[str, Any] | None = None,
         run_id: str | None = None,
-        handlers: Mapping[str, Handler] | None = None,
+        handlers: Mapping[str, AnyHandler] | None = None,
         llm: LLMAdapter | None = None,
         simulated: bool | None = None,
         people_simulated: bool | None = None,
@@ -1236,7 +1252,7 @@ class Engine:
                 # it was executing and never runs it again (ADR 0013). If the state cannot
                 # be saved, the station does not run.
                 self._save(run, executing=station.id)
-                self._execute(run, station)
+                self._run_station(run, station)
             except LineStopped:
                 self._halt(run)
                 break
@@ -1552,7 +1568,7 @@ class Engine:
 
                     execute_task(self, run, branch)
                 else:
-                    self._execute(run, st, branch)
+                    self._run_station(run, st, branch)
                 outcome = "finished"
             except _Dead:
                 outcome = "dead"
@@ -1622,14 +1638,37 @@ class Engine:
             finally:
                 step.results.put((bid, outcome, crash))
 
-    def _execute(self, run: Run, st: StationDef, branch: _Branch | None = None) -> None:
+    def _run_station(self, run: Run, st: StationDef, branch: _Branch | None = None) -> None:
+        """One execution of a station: with an `evaluate:` block, the bounded loop of
+        automatic attempts (ADR 0027), else one attempt."""
+        if st.evaluate is not None:
+            _evaluation.run_loop(self, run, st, branch, self._execute)
+        else:
+            self._execute(run, st, branch)
+
+    def _execute(
+        self,
+        run: Run,
+        st: StationDef,
+        branch: _Branch | None = None,
+        *,
+        auto_attempt: int | None = None,
+    ) -> list[str]:
         """Run one station. A branch of a parallel step (ADR 0016) records its group, reads
         its own copy of its inputs, writes under the run's commit lock and checks for a stop
-        before it commits."""
+        before it commits. `auto_attempt` (ADR 0027): the attempt's number inside an evaluated
+        station's loop; a retry (2 and more) is the same execution, shown its evaluation.
+        Returns the ids of the artifacts it produced."""
         actor = f"agent:{st.id}" if st.kind is not StationKind.TOOL else f"tool:{st.id}"
         group: dict[str, Any] = {} if branch is None else {"parallel": branch.group}
+        retry = auto_attempt is not None and auto_attempt > 1
+        auto: dict[str, Any] = {"auto_attempt": auto_attempt} if retry else {}
+        view, shown = _evaluation.view_for(run, st.id) if retry else (None, [])
         with run.commit:
-            attempt = branch.attempt if branch is not None else run.executions.get(st.id, 0) + 1
+            if retry:
+                attempt = run.executions[st.id]  # executions count executions, not attempts
+            else:
+                attempt = branch.attempt if branch is not None else run.executions.get(st.id, 0) + 1
             run.executions[st.id] = attempt
         with telemetry.tracer.start_as_current_span(
             f"magister.station {st.id}",
@@ -1654,6 +1693,7 @@ class Engine:
                     attempt=attempt,
                     consumed=consumed,
                     **group,
+                    **auto,
                 )
                 if branch is not None:
                     branch.started = True
@@ -1670,11 +1710,12 @@ class Engine:
                 feedback=list(run.feedback.get(st.id, [])),
                 attempt=attempt,
                 llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st, branch),
+                evaluation=view,
                 attachments=attachments,
             )
             assert st.handler is not None  # noqa: S101  (guaranteed by the line validator)
             handlers = run.handlers if run.handlers is not None else self._handlers
-            outputs = handlers[st.handler](ctx)
+            outputs = cast(Handler, handlers[st.handler])(ctx)
             if branch is not None:
                 branch.checkpoint()  # a sibling failed or an Andon: commit nothing
             if self._stopped(run):  # a handler may have swallowed LineStopped; commit nothing
@@ -1693,7 +1734,7 @@ class Engine:
                         payload=payload,
                         status=ArtifactStatus.PROPOSED if gated else ArtifactStatus.RELEASED,
                         produced_by=actor,
-                        derived_from=tuple(consumed),
+                        derived_from=(*consumed, *shown),
                     )
                     produced.append(artifact.id)
                     run.audit.append(
@@ -1701,12 +1742,13 @@ class Engine:
                         actor,
                         artifact=artifact.id,
                         content_sha256=artifact.content_hash,
-                        derived_from=consumed,
+                        derived_from=[*consumed, *shown],
                         ai_generated=st.kind is not StationKind.TOOL,
                     )
                 run.audit.append(
-                    "station.finished", actor, station=st.id, artifacts=produced, **group
+                    "station.finished", actor, station=st.id, artifacts=produced, **group, **auto
                 )
+        return produced
 
     def _collect_inputs(
         self, run: Run, st: StationDef
@@ -1793,6 +1835,7 @@ class Engine:
                 run.audit.append("gate.violation", "magister", station=gate.id, detail=str(exc))
                 self._finish(run, RunStatus.FAILED, f"the bundle under review at '{gate.id}' {exc}")
                 return
+        evaluation, evaluation_sha256 = _evaluation.gate_evaluation(run, gate.reviews, pending)
         run.gate_seq += 1
         shown = [*pending, *closure]
         request = GateRequest(
@@ -1801,6 +1844,8 @@ class Engine:
             artifact_ids=[a.id for a in shown],
             content_sha256={a.id: a.content_hash for a in shown},
             closure=[a.id for a in closure],
+            evaluation=evaluation,
+            evaluation_sha256=evaluation_sha256,
         )
         run.pending_gate = request
         run.status = RunStatus.AWAITING_GATE
@@ -1811,6 +1856,12 @@ class Engine:
             request=request.id,
             artifacts=request.artifact_ids,
             content_sha256=request.content_sha256,
+            # ADR 0027: only on a gate whose stations were evaluated (ADR 0019, additive).
+            **(
+                {"evaluation": evaluation, "evaluation_sha256": evaluation_sha256}
+                if evaluation
+                else {}
+            ),
             **({"closure": request.closure} if request.closure else {}),
         )
 
@@ -1827,6 +1878,8 @@ class Engine:
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: Sequence[str] | None = None,
         simulated_person: Mapping[str, str] | None = None,
+        seen_evaluation_sha256: Mapping[str, str] | None = None,
+        unopened: Sequence[str] | None = None,
         opened: Sequence[str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
@@ -1843,6 +1896,10 @@ class Engine:
         started as a demo run with a simulated model (whatever server now hosts it). Every
         check above still applies to `principal`; `gate.decided` records the three facts.
         An edit does not approve: the edited artifact returns to the gate for a second person.
+        `seen_evaluation_sha256` (ADR 0027): required on a gate whose request carries an
+        automatic evaluation, and it must match every returned attempt and verdict;
+        `unopened` lists those the page showed but the person never opened. Both are recorded
+        in `gate.decided` only on such a gate.
 
         Orchestrations (ADR 0025, section 5): the same checks apply at a plan or results gate
         (ids `<master>:plan:<round>:<attempt>`, `<master>:results:<round>`), which the engine
@@ -1912,7 +1969,7 @@ class Engine:
                     check_edit(run, request, edits)  # an edited plan within every bound
             elif edits:
                 raise MagisterError("replacements are only allowed with the edit decision")
-            unopened = self._check_opened(request, opened)
+            closure_unopened = self._check_opened(request, opened)
             for aid in request.artifact_ids:
                 if not run.artifacts.get(aid).intact():
                     raise ArtifactIntegrityError(f"{aid} was altered while under review")
@@ -1920,6 +1977,9 @@ class Engine:
                 raise MagisterError("the content changed since the human looked at it")
             context = self._check_seen_context(run, request, seen_context_sha256)
             unseen = self._check_unseen(run, unseen_context, request)
+            not_opened = _evaluation.check_seen_evaluation(
+                request.evaluation_sha256, seen_evaluation_sha256, unopened
+            )
 
             # Plan the outcome without changing anything, write the audit records, and only
             # then apply it: if the chain cannot be written, the run is left as it was.
@@ -1966,7 +2026,18 @@ class Engine:
                 note=note,
                 **({"seen_context_sha256": context} if context else {}),
                 **({"unseen_context": unseen} if unseen else {}),
-                **({"unopened": unopened} if request.closure else {}),
+                **(
+                    {"seen_evaluation_sha256": dict(request.evaluation_sha256)}
+                    if request.evaluation_sha256
+                    else {}
+                ),
+                # An end gate's closure (ADR 0025) and an evaluation's attempts (ADR 0027): one
+                # list of the artifacts shown but not opened.
+                **(
+                    {"unopened": (closure_unopened if request.closure else []) + not_opened}
+                    if request.closure or not_opened
+                    else {}
+                ),
                 **(
                     {
                         "simulated_person": True,

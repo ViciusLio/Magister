@@ -97,6 +97,26 @@ The closure's artifacts go from `released` (or `approved` at a plan gate) to `ap
 `rejected` with the end gate's decision. A view of the run reads `message.sent` as the message
 graph: every arrow goes through the master.
 
+## Automatic evaluation before a gate (ADR 0027)
+
+A station with an `evaluate:` block is checked by a deterministic handler before its gate, and
+run again with the check's notes when it fails
+([ADR 0027](adr/0027-automatic-evaluator-before-the-gate.md), Accepted; phase 1). Records written
+only for evaluated stations (other chains keep their bytes); the three new ones gain
+`parallel: <group>` for a group member:
+
+| Record | Actor | Fields |
+|---|---|---|
+| `evaluation.recorded` | `system:<station>:check` | `station`, `auto_attempt`, `evaluator` (`check`), `outcome` (`pass`, `fail`, `error`), `evaluated` (the attempt's artifact ids), `artifact` (the `verdict`, station `<station>:eval`), `content_sha256`, `failing` (problem codes), `error_type` on an error, `items` when the block names them |
+| `artifact.returned` | `magister` | `station`, `auto_attempt`, `artifacts` (now `returned`), `evaluation`, `next_attempt` |
+| `evaluation.ended` | `magister` | `station`, `attempts`, `reason` (`passed`, `exhausted`, `no_improvement`, `evaluator_error`, `too_large_to_retry`), `artifacts` (the attempt that goes to the gate), `items_removed` when the block names items and the last attempt has fewer than the first |
+| `station.started`, `station.finished` | as usual | gain `auto_attempt` on an automatic retry |
+| `gate.requested` | `magister` | gains `evaluation` (per evaluated station: every attempt, its verdict and outcome, how the loop ended, `items_removed`; also after an edit, where the attempt the edit replaced is shown and bound like a returned one) and `evaluation_sha256` (the hashes of the verdicts and of the returned attempts) |
+| `gate.decided` | person | gains `seen_evaluation_sha256` (the hashes the person's screen showed; the engine refuses a decision whose hashes differ) and `unopened` (returned attempts and verdicts listed but not opened; all of them when the page did not say; at an end gate that is also evaluated, one list with the closure's) |
+
+An artifact with status `returned` was sent back by the evaluator: it stays in the chain and on
+the gate page, and no station can read it. The verdict is advisory and never consumable.
+
 ## Provenance: simulated model and people
 
 Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)

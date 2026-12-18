@@ -30,6 +30,7 @@ Pick the row that describes you. Each page stands on its own.
 | Follow the guided, visual demo inside the Control Room | [Control Room: guided demo](control-room.md#guided-demo) |
 | Give validators and managers a web page with real people at the gates | [Control Room](control-room.md) |
 | Let people supply files (text, CSV, xlsx, docx, pdf) when they start a run | [Run inputs](run-inputs.md) ([Italiano](run-inputs.it.md)) |
+| Tell people when a gate waits for them (signed webhooks, Slack-compatible text) | [Notifications](hooks.md) ([Italiano](hooks.it.md)) |
 | Show what a line costs per delivered output, and what was rework or thrown away | [FinOps](finops.md) · [Italiano](finops.it.md) |
 | Run a demo on a real model with my own API key | [Real models](models.md) · [Modelli per stazione](models.it.md) |
 
@@ -92,5 +93,6 @@ Deferred; the rest are Accepted. The ones from 2026-12-18:
 | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs and document triage | in progress ([#68](https://github.com/ViciusLio/Magister/pull/68)); no user page on `main` yet |
 | [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate | accepted, not built |
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack | in progress ([#70](https://github.com/ViciusLio/Magister/pull/70)) |
+| [0029](adr/0029-observer-hooks.md) | Observer hooks: notifications ([guide](hooks.md)) | accepted; implementation in review |
 
 0016 (parallel stations inside one run) is also from 2026-12-18 and is implemented.

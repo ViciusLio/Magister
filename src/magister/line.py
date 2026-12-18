@@ -53,6 +53,7 @@ _OPTIONAL_FIELDS = (
     "orchestrates",
     "run_inputs",
     "prompt",
+    "evaluate",
 )
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
 STATION_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
@@ -180,6 +181,28 @@ class OrchestrationDef(BaseModel):
         return min(own, self.max_tasks)
 
 
+# ADR 0027: engine limits of an automatic evaluation.
+MAX_AUTO_RETRIES_LIMIT = 3
+MAX_ATTEMPT_BYTES_LIMIT = 200_000  # bytes of canonical JSON, a bound of its own (not tokens)
+EVALUATION_SUFFIX = ":eval"  # station id of an evaluation artifact: `<station>:eval`
+
+
+class EvaluateDef(BaseModel):
+    """The `evaluate:` block of an AI station (ADR 0027): before its gate, the engine checks
+    each attempt and may run the station again with the check's notes, within these bounds.
+    Phase 1: a deterministic `check` (a registered handler, no model). The AI judge is phase 2:
+    a `judge` key is refused until it exists."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_auto_retries: int = Field(ge=1, le=MAX_AUTO_RETRIES_LIMIT)
+    max_attempt_bytes: int = Field(ge=1, le=MAX_ATTEMPT_BYTES_LIMIT)
+    check: str = Field(min_length=1)
+    # Optional `<artifact name>.<key>` of a list in the station's output (the dd reviewers:
+    # `review.findings`): a retry with fewer items is flagged (`items_removed`, decision 4).
+    items: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+
+
 class StationDef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -203,8 +226,17 @@ class StationDef(BaseModel):
     # Left out of the fingerprint when unset.
     prompt: PromptDef | None = None
 
+    # ADR 0027: an automatic evaluator before this station's gate.
+    evaluate: EvaluateDef | None = None
+
     @model_validator(mode="after")
     def _check_kind(self) -> StationDef:
+        if self.evaluate is not None and self.orchestrates is not None:
+            # ADR 0027, decision 8: not in this version.
+            raise ValueError(f"a master cannot be evaluated ('{self.id}')")
+        if self.evaluate is not None and self.kind not in AI_KINDS:
+            # ADR 0027, rule 1: a tool is deterministic; its own code can check itself.
+            raise ValueError(f"only AI stations (agent, inspector) can be evaluated ('{self.id}')")
         if self.orchestrates is not None:
             if self.kind is not StationKind.TOOL:
                 # ADR 0025, question 11: a deterministic tool master first; an AI master is
@@ -435,6 +467,13 @@ class LineDef(BaseModel):
                     )
 
         self._check_side_effects()
+        for s in self.stations:
+            if s.evaluate is not None and s.id not in reviewed:
+                # ADR 0027, rule 2: the evaluator filters work on its way to a person.
+                raise ValueError(
+                    f"station '{s.id}' is evaluated but no gate reviews it: an automatic "
+                    "evaluator never stands in for a person"
+                )
         for m in self.orchestrating():
             # ADR 0025, section 5: the end gate is required, after the master.
             if self.reviewing_gate(m.id) is None:

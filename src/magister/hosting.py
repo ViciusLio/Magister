@@ -14,7 +14,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
-from .engine import Handler
+from .engine import AnyHandler
 from .line import LineDef
 from .llm import LLMAdapter
 
@@ -26,7 +26,7 @@ _KEY = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 class RunBundle:
     """What one run of a line needs: handlers and model bound to its workspace, initial data."""
 
-    handlers: Mapping[str, Handler]
+    handlers: Mapping[str, AnyHandler]
     llm: LLMAdapter | None
     initial: Mapping[str, Any]
 

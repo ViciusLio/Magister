@@ -6,9 +6,11 @@ authenticated principal and turns engine state and the audit chain into response
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
+import re
 import secrets
 import shutil
 import threading
@@ -35,12 +37,15 @@ from ..engine import (
     AndonState,
     Decision,
     Engine,
+    GateRequest,
     RestoredRun,
     Run,
     RunBinding,
     declares_simulated,
 )
 from ..errors import AuditIntegrityError, MagisterError, PermissionDenied
+from ..evaluation import evaluated_station
+from ..hooks import HookDispatcher
 from ..hosting import LineSpec, RunBundle
 from ..line import AI_KINDS, LineDef, SideEffect, StationKind
 from ..llm import LLMAdapter
@@ -51,6 +56,8 @@ from .models import (
     AndonOut,
     ArtifactOut,
     CostRow,
+    EvaluationAttemptOut,
+    EvaluationOut,
     GateDetail,
     GateQueueItem,
     GateSummary,
@@ -69,6 +76,7 @@ from .models import (
 )
 
 log = logging.getLogger("magister.server")
+_ROOM_RUN_ID = re.compile(r"([a-z][a-z0-9_]{0,40})-[0-9a-f]{12}")  # see _workspace
 MAX_TIMELINE_PAGE = 1000
 MAX_CONTEXT_CONTENT = 64 * 1024
 REFUSAL_LOG_WINDOW_S = 60.0
@@ -251,6 +259,18 @@ class ControlRoom:
         self._extracting = threading.BoundedSemaphore(MAX_CONCURRENT_EXTRACTIONS)
         self._started_at: dict[str, str] = {}
         self._lock = threading.Lock()
+        self.hooks: HookDispatcher | None = None  # ADR 0029, set by create_app
+
+    # ------------------------------------------------------------------- hooks
+    def hook_line(self, run_id: str) -> tuple[str | None, str | None]:
+        """The host's line key and title of a run, for a notification (ADR 0029, decision 4):
+        read from the run id the Room gave it (`<line key>-<12 hex>`), never from the line."""
+        m = _ROOM_RUN_ID.fullmatch(run_id)
+        spec = self.lines.get(m.group(1)) if m else None
+        return (m.group(1), spec.title) if m and spec is not None else (None, None)
+
+    def notification_failed(self, run_id: str) -> bool:
+        return self.hooks is not None and self.hooks.failure(run_id) is not None
 
     # ------------------------------------------------------------------- lookups
     def run(self, run_id: str) -> Run:
@@ -713,6 +733,8 @@ class ControlRoom:
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: list[str] | None = None,
         simulated_person: Mapping[str, str] | None = None,
+        seen_evaluation_sha256: Mapping[str, str] | None = None,
+        unopened: list[str] | None = None,
         opened: list[str] | None = None,
     ) -> Run:
         run = self.run(run_id)
@@ -735,6 +757,10 @@ class ControlRoom:
             seen_sha256=dict(seen_sha256),
             seen_context_sha256=dict(seen_context_sha256) if seen_context_sha256 else None,
             unseen_context=list(unseen_context) if unseen_context else None,
+            seen_evaluation_sha256=dict(seen_evaluation_sha256)
+            if seen_evaluation_sha256 is not None
+            else None,
+            unopened=list(unopened) if unopened else None,
             simulated_person=simulated_person,
             opened=list(opened) if opened is not None else None,
         )
@@ -881,6 +907,7 @@ class ControlRoom:
             people_simulated=run.people_simulated,
             demo=run.demo,
             simulated_decisions=run.simulated_decisions,
+            notification_failed=self.notification_failed(run.id),
             provenance_declared=True,
             model_provider=model[0] if model else None,
             model_name=model[1] if model else None,
@@ -1090,7 +1117,8 @@ class ControlRoom:
     ) -> ArtifactOut:
         """`full`: always with content (under review). Otherwise content up to 64 KiB for AI
         output, and with `any_kind` also for tool output (what side effects will act on)."""
-        kind = _artifact_kind(run, a)
+        evaluated = evaluated_station(a.station_id)  # an evaluation's verdict (ADR 0027)
+        kind = None if evaluated is not None else _artifact_kind(run, a)
         ai = kind in AI_KINDS and a.edited_by is None
         limits = run.line.run_inputs
         run_input = limits is not None and limits.intake_station == a.station_id
@@ -1103,14 +1131,16 @@ class ControlRoom:
         return ArtifactOut(
             id=a.id,
             station_id=a.station_id,
-            station_kind=kind.value,
+            station_kind=(kind or run.line.station(str(evaluated)).kind).value,
             name=a.name,
             version=a.version,
             status=a.status.value,
             produced_by=a.produced_by,
             ai_generated=ai,
-            # Inspector verdicts, and AI output no gate reviews, inform people; they decide nothing.
-            advisory=ai and (kind is StationKind.INSPECTOR or a.status is ArtifactStatus.RELEASED),
+            # Inspector verdicts, AI output no gate reviews and an automatic evaluator's verdict
+            # inform people; they decide nothing.
+            advisory=evaluated is not None
+            or (ai and (kind is StationKind.INSPECTOR or a.status is ArtifactStatus.RELEASED)),
             edited_by=a.edited_by,
             decided_by=a.decided_by,
             derived_from=list(a.derived_from),
@@ -1195,7 +1225,11 @@ class ControlRoom:
                 for aid in effect.reads:
                     if aid not in acts_on and aid not in request.artifact_ids:
                         acts_on.append(aid)
-            context_ids = [aid for aid in context_ids if aid not in acts_on]
+            context_ids = [
+                aid
+                for aid in context_ids
+                if aid not in acts_on and aid not in request.evaluation_sha256
+            ]
             return GateDetail(
                 run_id=run.id,
                 line=spec.name if spec else run.line.name,
@@ -1216,10 +1250,47 @@ class ControlRoom:
                     self._artifact_out(run, run.artifacts.get(aid), full=False, any_kind=True)
                     for aid in acts_on
                 ],
+                evaluation=self._evaluation_out(run, request),
+                evaluation_sha256=dict(request.evaluation_sha256),
                 closure=list(request.closure or []),
             )
         finally:
             run.lock.release()
+
+    def _evaluation_out(self, run: Run, request: GateRequest) -> list[EvaluationOut]:
+        """Every attempt of each reviewed station's automatic evaluation, in full, with a diff
+        of each attempt against the one before (ADR 0027, decision 7)."""
+        out: list[EvaluationOut] = []
+        for loop in request.evaluation:
+            attempts: list[EvaluationAttemptOut] = []
+            before: dict[str, Artifact] = {}
+            for item in loop["attempts"]:
+                arts = [run.artifacts.get(aid) for aid in item["artifacts"]]
+                diff = _attempt_diff(before, arts) if before else None
+                attempts.append(
+                    EvaluationAttemptOut(
+                        auto_attempt=int(item["auto_attempt"]),
+                        outcome=str(item["outcome"]),
+                        failing=[str(c) for c in item["failing"]],
+                        # The attempt under review above; not one a person has since edited.
+                        under_review=set(item["artifacts"]) <= set(request.artifact_ids),
+                        artifacts=[self._artifact_out(run, a, full=True) for a in arts],
+                        verdict=self._artifact_out(
+                            run, run.artifacts.get(item["evaluation"]), full=True
+                        ),
+                        diff=diff,
+                    )
+                )
+                before = {a.name: a for a in arts}
+            out.append(
+                EvaluationOut(
+                    station=str(loop["station"]),
+                    ended=loop["ended"],
+                    attempts=attempts,
+                    items_removed=loop.get("items_removed"),
+                )
+            )
+        return out
 
     def gate_queue(self) -> list[GateQueueItem]:
         items: list[GateQueueItem] = []
@@ -1241,6 +1312,7 @@ class ControlRoom:
                     model_simulated=summary.model_simulated,
                     people_simulated=summary.people_simulated,
                     demo=summary.demo,
+                    notification_failed=summary.notification_failed,
                 )
             )
         return items
@@ -1299,6 +1371,31 @@ class ControlRoom:
             total=len(run_ids),
             next_offset=following if following < len(run_ids) else None,
         )
+
+
+MAX_DIFF_CHARS = 64 * 1024
+
+
+def _attempt_diff(before: Mapping[str, Artifact], after: Sequence[Artifact]) -> str:
+    """A unified diff of each artifact against the one of the same name in the attempt before:
+    what a retry changed, and what it removed (ADR 0027, "passing by deleting")."""
+    chunks: list[str] = []
+    for a in after:
+        old = before.get(a.name)
+        old_text = _pretty(old.payload) if old is not None else ""
+        lines = difflib.unified_diff(
+            old_text.splitlines(keepends=True),
+            _pretty(a.payload).splitlines(keepends=True),
+            fromfile=old.id if old is not None else "(none)",
+            tofile=a.id,
+        )
+        chunks.append("".join(lines))
+    text = "".join(chunks)
+    return text if len(text) <= MAX_DIFF_CHARS else text[:MAX_DIFF_CHARS] + "\n[diff truncated]\n"
+
+
+def _pretty(payload: Any) -> str:
+    return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
 def _host_data(line_key: str, live: LiveBinding | None, spec: LineSpec) -> dict[str, Any]:

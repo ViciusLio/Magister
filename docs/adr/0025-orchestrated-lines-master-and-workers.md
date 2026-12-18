@@ -152,6 +152,10 @@ an **artifact** of the run, with its content hash, its producer, a sender and a 
 - A worker sees **only** its task and the artifacts the task attaches, **by id**. The engine
   builds the worker's inputs from those ids and refuses an attachment the master could not
   itself read (not current, proposed under review, altered) or one above `max_attachment_bytes`.
+  *Amended by [ADR 0027](0027-automatic-evaluator-before-the-gate.md) (2026-12-18):* an
+  evaluator, and only an evaluator, is shown the proposed attempt of the station it evaluates.
+  That is not an attachment: the engine passes it, the evaluator cannot choose it. An `evaluate` block
+  on a station with `orchestrates` is refused at load (ADR 0027 decision 8). Attachments still exclude proposed artifacts.
 - A **question** does not block: it ends the worker's task with status `question`. The master
   sees it in the next round and may answer with a new task that carries the `reply`. No thread
   ever waits for another agent, and the exchange is in the chain in order.
