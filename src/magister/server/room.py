@@ -740,10 +740,8 @@ class ControlRoom:
             ids.extend(a for a in effect.reads if a not in ids and a not in request.artifact_ids)
         # An orchestration's closure is part of the request, shown, never "unseen" (ADR 0025,
         # section 5): a document inside it is under review, not context.
-        closure = set(getattr(request, "closure", ()) or ())
-        return [
-            a for a in ids if a not in closure and run.artifacts.get(a).station_id == intake
-        ]
+        closure = set(request.closure)
+        return [a for a in ids if a not in closure and run.artifacts.get(a).station_id == intake]
 
     def _check_input_coverage(
         self,
