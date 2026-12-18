@@ -24,8 +24,8 @@ nello stesso momento.
 > prevista una release: si installa da questo repository, come sotto, oppure si apre in un
 > GitHub Codespace. **Il modello è simulato di default**: tutte le demo qui sotto girano offline
 > con un modello e persone simulati. I provider reali sono supportati con la tua chiave
-> (su richiesta, a pagamento); l'unica prova con un provider vero finora è una singola run della
-> demo dati su Anthropic ([relazione](docs/real-provider-test.md), in inglese). Cosa impone il
+> (su richiesta, a pagamento); le prove con un provider vero finora sono la demo dati e la linea di due
+> diligence, solo su Anthropic ([relazione](docs/real-provider-test.md), in inglese). Cosa impone il
 > motore, e cosa no, è nelle [garanzie](docs/guarantees.md) (in inglese); cosa manca prima della
 > produzione è nella [checklist per la produzione](docs/production-readiness.it.md).
 
@@ -150,7 +150,7 @@ Il motore non conosce alcun dominio. Ogni caso d'uso è un **pack** con la sua l
 | Dalla richiesta al preventivo alla bozza di contratto | commerciale | pianificato, non iniziato | | |
 
 "Su richiesta, con la tua chiave" vuol dire che il codice esiste e i suoi test girano contro un
-finto server locale; a parte la singola run della demo dati citata sopra, in questo progetto
+finto server locale; a parte la demo dati e la linea di due diligence, in questo progetto
 nessuno ha fatto girare queste linee contro un provider vero. In tutte le demo le persone ai
 gate sono personaggi scriptati; nella [Control Room](docs/control-room.md) sono persone vere.
 Dettagli: [Casi d'uso](docs/use-cases.it.md).

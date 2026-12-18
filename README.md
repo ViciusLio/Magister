@@ -21,8 +21,8 @@ line of stations (code, AI agents, inspectors, gates), and several agents can wo
 > release is planned yet: install it from this repository, as below, or open it in a GitHub
 > Codespace. **The model is simulated by default**: every demo below runs offline with a
 > simulated model and simulated people. Real providers are supported with your own key (opt-in,
-> billed); the only real-provider test so far is a single data-demo run on Anthropic
-> ([report](docs/real-provider-test.md)). What the engine enforces, and what it does not, is in
+> billed); real-provider tests so far are the data demo and the due diligence line, on
+> Anthropic only ([report](docs/real-provider-test.md)). What the engine enforces, and what it does not, is in
 > [Guarantees](docs/guarantees.md); what is missing before production is in the
 > [production-readiness checklist](docs/production-readiness.md).
 
@@ -146,8 +146,8 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 | Request to quote to contract draft | commercial | planned, not started | | |
 
 "Opt-in with your key" means the code path exists and its tests run against a local fake
-server; apart from the one data-demo run above, nobody has run these lines against a real
-provider in this project. In every demo the people at the gates are scripted personas; in the
+server; apart from the data demo and the due diligence line, nobody has run these lines against a
+real provider in this project. In every demo the people at the gates are scripted personas; in the
 [Control Room](docs/control-room.md) they are real. Details: [Use cases](docs/use-cases.md).
 
 ## Documentation
