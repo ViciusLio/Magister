@@ -37,10 +37,12 @@ Pick the row that describes you. Each page stands on its own.
 |---|---|
 | Understand the building blocks | [Concepts](concepts.md) · [Architecture](architecture.md) |
 | Write a pack: line YAML, handlers, entry points, demo, use-case card | [Packs](packs.md) |
-| Copy from a working pack | [data](../packs/data/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) · [sdd](../packs/sdd/README.md) ([comparison with Kiro and Spec Kit](sdd.md)) · [hr](../packs/hr/README.md) |
+| Copy from a working pack | [data](../packs/data/README.md) · [dd](../packs/dd/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) · [sdd](../packs/sdd/README.md) ([comparison with Kiro and Spec Kit](sdd.md)) · [hr](../packs/hr/README.md) |
 | Pick a model per station, with tiers | [Real models](models.md) · [Modelli per stazione](models.it.md) |
 | Know which rules the engine enforces on my line | [Guarantees](guarantees.md) |
 | Have a master agent plan rounds and dispatch work to worker agents | [Orchestrated lines](orchestration.md) ([Italiano](orchestration.it.md)) |
+| Run several agents at the same time in one run | [Use case: parallel agents](usecases/parallel-agents.md) ([Italiano](usecases/parallel-agents.it.md)) · [ADR 0016](adr/0016-parallel-stations-in-one-run.md) · [dd pack](../packs/dd/README.md) |
+| See the flagship line, a master with waves of workers | [Use case: the factory that built Magister](usecases/factory-that-built-magister.md) ([Italiano](usecases/factory-that-built-magister.it.md)) · [sdlc pack](../packs/sdlc/README.md) |
 | Contribute back | [AGENTS.md](../AGENTS.md) · [CONTRIBUTING.md](../CONTRIBUTING.md) · [Architecture decisions](adr/) |
 
 ## I am operating it
@@ -76,9 +78,16 @@ Pick the row that describes you. Each page stands on its own.
 
 ## Architecture decisions
 
-ADRs live in [adr/](adr/). On `main` today: 0001 to 0015 and 0017 to 0023. Their status is in
-each file and summarised in the [roadmap](ROADMAP.md#decisions): 0012 to 0015, 0017 and 0019 to
-0023 were accepted on 2026-12-17; 0010, 0011 and 0018 are Proposed; 0005 is Deferred. Number
-0016 (parallel stations inside one run) and 0025 (orchestrated lines) were accepted on 2026-12-18;
-0016 is implemented, and 0025's tool master is in review
-([Orchestrated lines](orchestration.md), [Italiano](orchestration.it.md)).
+ADRs live in [adr/](adr/). On `main` today: 0001 to 0028. Their status is in each file and
+summarised in the [roadmap](ROADMAP.md#decisions). 0010, 0011 and 0018 are Proposed; 0005 is
+Deferred; the rest are Accepted. The ones from 2026-12-18:
+
+| ADR | Subject | State |
+|---|---|---|
+| [0024](adr/0024-live-run-budget-from-the-lines-worst-case.md) | Live run budget from the line's worst case | implemented |
+| [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master and workers ([guide](orchestration.md)) | tool master and the flagship line implemented; AI master not built |
+| [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs and document triage | in progress ([#68](https://github.com/ViciusLio/Magister/pull/68)); no user page on `main` yet |
+| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate | accepted, not built |
+| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack | in progress ([#70](https://github.com/ViciusLio/Magister/pull/70)) |
+
+0016 (parallel stations inside one run) is also from 2026-12-18 and is implemented.
