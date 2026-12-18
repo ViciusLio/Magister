@@ -74,7 +74,7 @@
 
   // ---------------------------------------------------------------------- DOM
   const $ = (id) => document.getElementById(id);
-  const PROPS = new Set(["value", "checked", "disabled", "hidden", "required", "selected", "open", "rows", "maxLength", "readOnly", "spellcheck"]);
+  const PROPS = new Set(["value", "checked", "disabled", "hidden", "required", "selected", "open", "rows", "maxLength", "readOnly", "spellcheck", "multiple", "accept"]);
   const ATTRS = new Set(["id", "href", "type", "for", "name", "role", "title", "lang", "min", "max", "step", "low", "high", "optimum",
     "inputmode", "autocomplete", "placeholder", "tabindex", "aria-label", "aria-live", "aria-current", "aria-describedby",
     "aria-labelledby", "aria-invalid", "aria-expanded", "aria-controls", "aria-hidden", "colspan", "scope", "datetime", "translate"]);
@@ -608,7 +608,8 @@
   }
   async function api(method, path, body) {
     const headers = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const raw = typeof Blob !== "undefined" && body instanceof Blob; // an upload (ADR 0026)
+    if (body !== undefined) headers["Content-Type"] = raw ? (body.type || "application/octet-stream") : "application/json";
     if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
     if (state.polling) headers["X-Magister-Poll"] = "1"; // background refresh: no session renewal
     let res;
@@ -616,7 +617,7 @@
       res = await fetch("/api/v1" + path, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
@@ -969,8 +970,51 @@
     const confirmBox = h("div", { class: "note", id: "live-confirm", hidden: true },
       h("p", null, t("live_confirm_text")), h("div", { class: "row" }, confirmButton, cancelButton));
     const selected = () => state.lines.find((l) => l.name === select.value);
+    // ADR 0026: files for a line that takes them, uploaded as raw bytes before the start.
+    const files = h("input", { type: "file", id: "start-files", multiple: true });
+    const paste = h("textarea", { id: "start-paste", rows: 4, maxLength: 200000, placeholder: t("inputs_paste_ph") });
+    const inputsLimits = h("p", { class: "small muted", id: "inputs-limits" });
+    const inputsLive = h("p", { class: "note", id: "inputs-live", hidden: true });
+    const inputsDone = h("ul", { class: "small", id: "inputs-done" });
+    const inputsBox = h("fieldset", { class: "inputs", id: "start-inputs", hidden: true },
+      h("legend", null, t("inputs_title")),
+      inputsLimits,
+      h("label", { for: "start-files" }, t("inputs_files")), files,
+      h("label", { for: "start-paste" }, t("inputs_paste")), paste,
+      inputsLive, inputsDone);
+    const kib = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MiB" : Math.ceil(n / 1024) + " KiB");
+    function showInputs(line) {
+      const accepts = line && line.run_inputs;
+      inputsBox.hidden = !accepts;
+      inputsDone.replaceChildren();
+      if (!accepts) return;
+      files.accept = accepts.formats.map((f) => "." + f).join(",");
+      inputsLimits.replaceChildren(tf("inputs_limits", {
+        files: String(accepts.max_files), formats: accepts.formats.join(", "),
+        size: kib(accepts.max_input_bytes), text: kib(accepts.max_extracted_bytes),
+      }));
+      const live = !line.model_simulated;
+      inputsLive.hidden = !live;
+      inputsLive.textContent = live ? (accepts.live_inputs_accepted ? t("inputs_live") : t("inputs_live_off")) : "";
+    }
+    async function uploadAll(line) {
+      // Each file, and the pasted text as a file, goes to POST /uploads; the ids start the run.
+      const blobs = [...files.files];
+      if (paste.value.trim()) blobs.push(new File([paste.value], "pasted.txt", { type: "text/plain" }));
+      const ids = [];
+      inputsDone.replaceChildren();
+      for (const blob of blobs) {
+        const query = "?line=" + enc(line.name) + "&name=" + enc(blob.name || "upload");
+        const up = await api("POST", "/uploads" + query, blob);
+        ids.push(up.upload_id);
+        inputsDone.append(h("li", null, h("strong", null, up.name), " · ", up.format, " · ", kib(up.text_bytes), " ", t("inputs_text"),
+          up.flags.length ? [" · ", chip("⚠ " + t("inputs_flags") + ": " + up.flags.join(", "), "bad")] : null));
+      }
+      return ids;
+    }
     function refresh() {
       showStory();
+      showInputs(selected());
       const line = selected();
       const live = !!line && !line.model_simulated;
       if (!confirmBox.hidden) endLiveConfirm();
@@ -992,6 +1036,11 @@
       confirmButton.disabled = true;
       state.busy = true;
       try {
+        const line = selected();
+        if (line && line.run_inputs) {
+          const ids = await uploadAll(line);
+          if (ids.length) body = { ...body, uploads: ids, ...(body.confirm_live ? { confirm_live_inputs: true } : {}) };
+        }
         const run = await api("POST", "/runs", body);
         toast(t("started") + ": " + run.id, "ok");
         location.hash = "#/runs/" + enc(run.id);
@@ -1029,6 +1078,7 @@
       h("h2", null, t("start_title")),
       h("label", { for: "start-line" }, t("line")),
       h("div", { class: "row" }, select, button),
+      inputsBox,
       story,
       liveInfo,
       denied,
@@ -1369,6 +1419,21 @@
     return card;
   }
 
+  // ADR 0026, decision 7: the documents a person supplied, shown in full or plainly marked as
+  // not read in full. Never implies that anyone read them.
+  function documentsSection(gate) {
+    const docs = [...(gate.acts_on || []), ...gate.context].filter((a, i, all) => a.run_input && all.indexOf(a) === i);
+    if (!docs.length) return null;
+    return h("section", { class: "card documents", id: "documents" },
+      h("h2", null, t("doc_title")),
+      docs.map((a) => {
+        const shown = a.content !== null && a.content !== undefined;
+        return h("div", { class: "document" },
+          shown ? h("p", { class: "note" }, "✔ ", t("doc_shown")) : alertBox(t("doc_not_read")),
+          artifactCard(a, { review: false, bound: shown }));
+      }));
+  }
+
   // ADR 0009: the write/external steps after this gate and what they will read.
   function sideEffectsSection(gate) {
     if (!gate.side_effects || !gate.side_effects.length) return null;
@@ -1419,15 +1484,17 @@
     const seenContext = {};
     const unseen = [];
     const effects = gate.side_effects && gate.side_effects.length;
+    // ADR 0026: a supplied document is always one or the other: shown in full and bound, or
+    // recorded as not read in full. The server refuses a decision that says neither.
     for (const a of [...(gate.acts_on || []), ...gate.context]) {
       if (!a.intact) consistent = false; // even when the content is not shown
       if (a.content === null || a.content === undefined) {
-        if ((gate.acts_on || []).includes(a)) unseen.push(a.id);
+        if (((gate.acts_on || []).includes(a) || a.run_input) && !unseen.includes(a.id)) unseen.push(a.id);
         continue;
       }
       a._seen = hashing ? await sha256hex(a.content) : null;
       if (a._seen !== a.content_sha256) consistent = false;
-      if ((gate.acts_on || []).includes(a) && a.bindable) seenContext[a.id] = a._seen;
+      if (((gate.acts_on || []).includes(a) || a.run_input) && a.bindable) seenContext[a.id] = a._seen;
     }
     if (effects && gate.initial) {
       if (gate.initial.content !== null && gate.initial.content !== undefined) {
@@ -1455,10 +1522,12 @@
       h("h2", null, t("reviewing")),
       closure.size ? h("p", { class: "note" }, tf("closure_note", { n: closure.size })) : null,
       gate.artifacts.map((a) => artifactCard(a, { review: true, collapsed: closure.has(a.id), onOpen: (id) => opened.add(id) })),
+      documentsSection(gate),
       sideEffectsSection(gate));
-    if (gate.context.length) {
-      wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
-        gate.context.map((a) => artifactCard(a, { review: false }))));
+    const otherContext = gate.context.filter((a) => !a.run_input);
+    if (otherContext.length) {
+      wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(otherContext.length), ")"),
+        otherContext.map((a) => artifactCard(a, { review: false }))));
     }
     await loadUseCases();
     const blocked = blockedReason(gate, await linesByKey());

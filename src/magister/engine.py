@@ -29,6 +29,8 @@ from .audit import (
     canonical_json,
     sha256_hex,
 )
+from .documents.limits import INITIAL_KEY as INPUTS_INITIAL_KEY
+from .documents.limits import check_run_inputs
 from .errors import (
     ArtifactIntegrityError,
     AuditIntegrityError,
@@ -1031,6 +1033,7 @@ class Engine:
         demo: bool = False,
         host_data: Mapping[str, Any] | None = None,
         station_bounds: Mapping[str, Mapping[str, Any]] | None = None,
+        run_inputs: Sequence[Mapping[str, Any]] | None = None,
     ) -> Run:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
         replace the engine's own for this run only, so one engine (one directory, one global
@@ -1050,7 +1053,12 @@ class Engine:
         (`magister.budget.station_bounds`). A parallel step reserves one share per AI member
         from it before any branch starts. Recorded in `run.started` for a line with a parallel
         group. A run with a real model of a line with a group is refused without it; a
-        simulated run without it reserves nothing (the simulator costs nothing real)."""
+        simulated run without it reserves nothing (the simulator costs nothing real).
+
+        `run_inputs` (ADR 0026): files the starter supplied, each a manifest from
+        `magister.documents.extract` with its extracted `text`. Checked here against the line's
+        `run_inputs` limits; the entries go into the initial data under `run_inputs`, and the
+        manifests (no text) into `run.started.inputs`, written only when given."""
         adapter = llm if llm is not None else self._llm
         model_simulated = adapter is None or declares_simulated(adapter)
         self.check_can_start(
@@ -1110,6 +1118,14 @@ class Engine:
         if self._store.records(rid):
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
+        input_manifests: list[dict[str, Any]] = []
+        if run_inputs is not None:
+            if INPUTS_INITIAL_KEY in initial_data:
+                raise LineDefinitionError(f"the initial data already has '{INPUTS_INITIAL_KEY}'")
+            entries, input_manifests = check_run_inputs(
+                line.run_inputs, run_inputs, triggered_by.id
+            )
+            initial_data[INPUTS_INITIAL_KEY] = entries
         host = json.loads(canonical_json(dict(host_data or {})))  # raises on non-JSON
         rehearsal = model_simulated and people_simulated
         audit = AuditLog(
@@ -1157,6 +1173,8 @@ class Engine:
             # Written only for a line with a parallel group (ADR 0016, question 9) or an
             # orchestration (ADR 0025, section 4).
             **({"station_bounds": bounds} if bounds is not None and (groups or masters) else {}),
+            # Written only for a run with supplied files (ADR 0026, ADR 0019).
+            **({"inputs": input_manifests} if run_inputs is not None else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)

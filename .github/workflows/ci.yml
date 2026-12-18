@@ -68,7 +68,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: python -m pip install -e . -e packs/data -e packs/sdlc pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+        run: python -m pip install -e ".[documents]" -e packs/data -e packs/sdlc pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
       - name: Lint (core and packs)
         run: ruff check . && ruff format --check .
       - name: Type check (core without the server extra)
@@ -235,7 +235,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the server extra
-        run: python -m pip install -e ".[server]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx playwright
+        run: python -m pip install -e ".[server,documents]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx playwright
       - name: Playwright version (the cache key)
         id: pw
         run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"

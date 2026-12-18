@@ -96,6 +96,9 @@ class LiveLineConfig(BaseModel):
     # startup). A budget_usd below it is refused unless this is true: the run may then stop
     # at the Andon before it ends.
     allow_low_budget: StrictBool = False
+    # ADR 0026, decision 3: send files a person uploads to this real model. Off by default; each
+    # run also needs confirm_live_inputs: true.
+    accept_live_inputs: StrictBool = False
 
 
 class ServerConfig(BaseModel):
@@ -110,6 +113,11 @@ class ServerConfig(BaseModel):
     session_idle_minutes: int = Field(default=60, ge=1, le=24 * 60)
     session_max_hours: int = Field(default=12, ge=1, le=7 * 24)
     max_body_bytes: int = Field(default=256 * 1024, ge=1024, le=16 * 1024 * 1024)
+    # ADR 0026: the largest replacement one gate edit may carry (each value), so an edit
+    # cannot exceed the size a line's worst case assumed.
+    max_edit_bytes: int = Field(default=64 * 1024, ge=1024, le=1024 * 1024)
+    # ADR 0026, decision 2: the isolated reader of an xlsx, docx or pdf is killed after this.
+    extraction_timeout_s: float = Field(default=20.0, ge=1.0, le=120.0)
     auth_failure_limit: int = Field(default=10, ge=1, le=1000)
     auth_failure_window_seconds: int = Field(default=300, ge=10, le=24 * 3600)
     lines: tuple[str, ...] | None = None  # allow-list of line names; default: every installed

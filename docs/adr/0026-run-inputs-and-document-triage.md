@@ -1,7 +1,8 @@
 # ADR 0026 — Run inputs supplied at start, and document triage
 
 - Status: **Accepted** (2026-12-18) by the Architect: all 12 decisions and the audit rules
-  below; decision 2 revised by the Architect the same day. Not implemented yet.
+  below; decision 2 revised by the Architect the same day. Run inputs implemented (see
+  "Implementation notes"); the triage line waits for the ADR 0028 built-in handlers.
   Second-model review: changes required, applied in this version (see "Review"). Fable
   architecture review: recommendations accepted by the Architect on 2026-12-18 (see "Fable
   architecture review").
@@ -579,6 +580,42 @@ claim checked against the code first:
 
 Deferred, and listed under "Open items": the Windows memory limit, a per-line edit bound in the
 line itself, and salted hashes.
+
+## Implementation notes (run inputs, 2026-12-18)
+
+Step 2 delivered the run inputs alone ([how it works](../run-inputs.md)). Where the code differs
+from the text above, or makes a choice the text left open:
+
+1. **Embedded objects are not refused.** A docx with a chart carries an embedded workbook under
+   `word/embeddings/`, so refusing every nested archive would refuse ordinary files. Embedded
+   parts are never opened and are flagged `embedded_objects`. Parts with absolute or `..` paths,
+   encrypted entries and compression other than stored or deflate are refused.
+2. **Control characters in text from a binary format are replaced, not refused.** A stray form
+   feed in a pdf is not an attack. They become U+FFFD and are flagged `control_characters`. A
+   text, Markdown or CSV file with one is still refused.
+3. **Invisible characters are made visible in the text itself.** Bidi controls, zero-width
+   characters and tag characters become `[U+202E]` and the like, so the model and the person at
+   the gate see the same marker. They are flagged `invisible_characters`.
+4. **Raw files are stored per run**, in the run's workspace (`inputs/<raw_sha256>`). They are
+   not shared across runs, so the note under decision 10 about deleting a shared file does not
+   apply.
+5. **The upload route** is `POST /api/v1/uploads?line=<line>&name=<file name>`, with the raw
+   bytes as the body and the media type in `Content-Type`. Its cap is the largest
+   `max_input_bytes` of a hosted line. The file is checked and extracted at upload time, so the
+   person sees flags and sizes before starting. The answer is an upload id: single use, for the
+   same person and line, forgotten after 15 minutes. `POST /runs` takes up to three ids in
+   `uploads`.
+6. **The manifest** also records `format`. The counts are `pages`, `sheets` and `cells`, not
+   rows.
+7. **`run_inputs` has two fields the text did not name:** `min_files` (default 1) and
+   `intake_station`, the tool whose artifacts carry the document at a gate (decision 7).
+8. **A demo's simulated person** records every supplied document as not read in full.
+9. **Hidden rows and columns in xlsx** are read through openpyxl's worksheet parser, which is a
+   private API. That is acceptable only because the version is pinned in the extra.
+10. **Not yet:** the decision 3 exemption for the pack's prepared synthetic document (it comes
+    with the triage line), the Windows memory limit (only the timeout applies), and the
+    pricing helper's use by a host (`magister.documents.input_prompt_bytes` exists; the triage
+    line will use it).
 
 ## Fable architecture review
 

@@ -55,19 +55,23 @@ A view reads the stations between `parallel.started` and `parallel.joined` as la
 `station.started` to its `station.finished` (or `station.cancelled`), with `llm.call` ticks by
 station. Overlapping intervals show the work was parallel (`magister demo dd` prints them).
 
-## Run inputs (ADR 0026, not implemented yet)
+## Run inputs (ADR 0026)
 
 A run of a line with a `run_inputs:` block can carry files supplied by the person who starts it
-([ADR 0026](adr/0026-run-inputs-and-document-triage.md), Accepted). The files themselves are
-never in the chain. Written only when the run has inputs, so every other chain keeps its bytes:
+([ADR 0026](adr/0026-run-inputs-and-document-triage.md), Accepted;
+[how it works](run-inputs.md)). The files themselves are never in the chain. Written only when
+the run has inputs, so every other chain keeps its bytes:
 
 | Record | Actor | Fields |
 |---|---|---|
-| `run.started` | person | `inputs`: one entry per file with `name`, `size` (raw bytes), `media_type`, `raw_sha256` (over the uploaded bytes), `text_sha256` (over the extracted text), `extractor`, `extractor_version`, `supplied_by`; for binary formats also `pages`, `sheets`, `rows` and `flags` (for example `hidden_sheets`), each only when present |
+| `run.started` | person | `inputs`: one entry per file with `name` (cleaned), `size` (raw bytes), `media_type`, `format`, `raw_sha256` (over the uploaded bytes), `text_sha256` (over the extracted text), `extractor`, `extractor_version` (with the parser library's version for xlsx, docx and pdf), `supplied_by`; and, each only when present, `pages` (pdf), `sheets` and `cells` (xlsx), `flags` (for example `hidden_sheets`, `hidden_text`, `invisible_characters`, `formulas_without_cached_value`) |
 
-The extracted text reaches the run through its initial data (bound by `initial_sha256`) and is
-released by the intake station as an artifact. A gate records it in `seen_context_sha256` when
-the page showed it in full, or in `unseen_context` when it did not.
+The extracted text reaches the run through its initial data, under `run_inputs` (bound by
+`initial_sha256`), and the line's intake station releases it as an artifact. The raw bytes are
+kept in the run's workspace (`inputs/<raw_sha256>`). A gate that shows the document records it in
+`seen_context_sha256` when the page showed it in full, or in `unseen_context` when it did not;
+the Control Room refuses a decision that says neither. Restore checks the saved inputs against
+`run.started.inputs` and never extracts again.
 
 ## Orchestrations (ADR 0025)
 

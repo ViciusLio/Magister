@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .audit import sha256_hex
+from .documents.limits import RunInputs
 from .errors import LineDefinitionError
 
 
@@ -38,7 +39,7 @@ MAX_TOKENS_LIMIT = 200_000  # same bound as `max_tokens` in the models config
 _MODEL_FIELDS = ("model", "max_tokens")
 # Fields left out of the fingerprint when unset, so lines written before them keep their
 # `line_sha256` and every recorded chain keeps verifying (ADR 0023, ADR 0016).
-_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel", "orchestrates")
+_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel", "orchestrates", "run_inputs")
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
 STATION_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
 
@@ -256,6 +257,9 @@ class LineDef(BaseModel):
     # ADR 0016, rule 7: how many members of a parallel group run at once (unset: the
     # engine's setting, 4 by default). Left out of the fingerprint when unset.
     max_parallel: int | None = Field(default=None, ge=1, le=64)
+    # ADR 0026: files the person who starts a run may supply, and their limits. Left out of
+    # the fingerprint when unset.
+    run_inputs: RunInputs | None = None
     stations: tuple[StationDef, ...] = Field(min_length=1)
 
     # ------------------------------------------------------------------ lookup
@@ -356,6 +360,12 @@ class LineDef(BaseModel):
         ids = [s.id for s in self.stations]
         if len(set(ids)) != len(ids):
             raise ValueError("station ids must be unique")
+        intake = self.run_inputs.intake_station if self.run_inputs else None
+        if intake is not None:
+            if intake not in ids:
+                raise ValueError(f"run_inputs.intake_station: unknown station '{intake}'")
+            if self.station(intake).kind is not StationKind.TOOL:
+                raise ValueError(f"run_inputs.intake_station '{intake}' must be a tool")
         index = {sid: i for i, sid in enumerate(ids)}
         kinds = {s.id: s.kind for s in self.stations}
 
