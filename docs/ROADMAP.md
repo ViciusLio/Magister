@@ -27,6 +27,7 @@ Pull requests open on 2026-12-18; nothing in them is on `main` until it merges.
 |---|---|---|
 | [#68](https://github.com/ViciusLio/Magister/pull/68) | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs and document triage, step 2: hardened document extraction and gate coverage |
 | [#70](https://github.com/ViciusLio/Magister/pull/70) | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: a prompt agent, `magister run`, `check` and `new`, `line_files`, a first-line page |
+| [#75](https://github.com/ViciusLio/Magister/pull/75) | [0026](adr/0026-run-inputs-and-document-triage.md), [0028](adr/0028-lines-without-a-pack.md) | The built-in document reader and the YAML-only document-triage line, hosted by the demo stack |
 | [#71](https://github.com/ViciusLio/Magister/pull/71) | [0016](adr/0016-parallel-stations-in-one-run.md), [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Refactor: the parallel scheduler moves into `parallel.py`, plus follow-ups to the flagship |
 
 ## Merged on 2026-12-18
@@ -122,7 +123,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Accepted 2026-12-18; phase 2 (tool master) and the flagship line implemented in #67 and #69 (merged); the AI master (phase 2b) is not built |
 | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18; implementation in review in #68 |
 | [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations); phase 1 (deterministic check) in review in #73, the AI judge is phase 2 |
-| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; implementation in review in #70) |
+| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; implementation in review in #70 and #75) |
 | [0029](adr/0029-observer-hooks.md) | Observer hooks: signed webhooks when a gate waits (host-configured, ids and links only) | Accepted 2026-12-18 (all recommendations; not implemented) |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).

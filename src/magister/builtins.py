@@ -242,6 +242,7 @@ def _check_document_value(value: Any, fields: tuple[str, ...], name: str) -> Non
 def _document_reader(line: LineDef) -> Handler:
     limits = getattr(line, "run_inputs", None)
 
+    @parallel_safe  # reads only its context and the line's limits (ADR 0016, rule 6)
     def handler(ctx: StationContext) -> Mapping[str, Any]:
         if limits is None:  # the line validator makes this impossible
             raise PromptDataError("this line declares no run_inputs")
