@@ -158,11 +158,11 @@ citations: [{document, page, quote}]}]`), checked by the pack's schema, so the i
 citation check compare like with like. The three reviewer handlers are registered
 `parallel_safe=True` (ADR 0016, rule 6).
 
-**Intake limits.** `intake` refuses a dossier above 200 pages or 2 MB of extracted text, and
-builds each reviewer's request from its own sections with a fixed byte limit: legal 80 KB (the
-contract and the reports' litigation notes, about a 40-page contract), financial 80 KB (statements
-and notes of two annual reports), technical 40 KB (questionnaire and certificates), and
-`cross_check` reads at most 30 KB of structured findings. A section above its limit stops the run
+**Intake limits.** `intake` refuses a dossier above 300 pages or 3 MB of extracted text, and
+builds each reviewer's request from its own sections with a fixed byte limit: legal 150 KB (the
+contract and the reports' litigation notes, about a 75-page contract), financial 150 KB (statements
+and notes of two annual reports), technical 60 KB (questionnaire and certificates), and
+`cross_check` reads at most 40 KB of structured findings. A section above its limit stops the run
 at `intake` with a message naming it; nothing is cut silently, because a reviewer that did not see
 a clause would not say so. These limits are what the worst case below is computed from.
 
@@ -184,32 +184,34 @@ says so next to the check's result.
 
 ## Budget worst case
 
-The owner set the live demo budget at **up to $3 a run**. It is used for what makes the demo
-meaningful: the legal and financial reviewers on the `large` tier, and a realistic dossier within
-the intake limits above.
+The owner allows a live demo up to $3 a run (and up to $7 if that makes it work well). The room is
+used for what makes the demo meaningful: the legal and financial reviewers on the `large` tier,
+and a rich, realistic dossier within the intake limits above. It fits in $3, so the $7 allowance
+is not needed here.
 
-Illustrative prices per million tokens (the real ones come from the models config):
-**large $3 in / $15 out**, **small $0.25 in / $1.25 out**. As ADR 0024 counts, one token per byte
+Prices as recorded in [Models](../models.md) (USD per 1M tokens, standard tier, read on
+2026-12-17; they change): `large` = `claude-sonnet-5-5` **2 in / 10 out**, `small` =
+`claude-haiku-5-5` **0.10 / 0.50**. As ADR 0024 counts, one token per byte
 of the largest request, every answer as long as `max_tokens`, each AI station run twice (once,
 plus one retry from its gate), each run making two calls (one ask, one JSON repair).
 
 | Station | Largest request | `max_tokens` | Per call | Calls | Worst case |
 |---|---|---|---|---|---|
-| `legal_review` (`large`) | 80 KB | 3000 | $0.2850 | 4 | $1.1400 |
-| `financial_review` (`large`) | 80 KB | 3000 | $0.2850 | 4 | $1.1400 |
-| `technical_review` (`small`) | 40 KB | 1500 | $0.0119 | 4 | $0.0475 |
-| `cross_check` (`small`) | 30 KB | 800 | $0.0085 | 4 | $0.0340 |
-| **Line** | | | | 16 | **$2.36** |
+| `legal_review` (`large`) | 150 KB | 3000 | $0.3300 | 4 | $1.3200 |
+| `financial_review` (`large`) | 150 KB | 3000 | $0.3300 | 4 | $1.3200 |
+| `technical_review` (`small`) | 60 KB | 1500 | $0.0068 | 4 | $0.0270 |
+| `cross_check` (`small`) | 40 KB | 800 | $0.0044 | 4 | $0.0176 |
+| **Line** | | | | 16 | **$2.68** |
 
 - **Live run budget: $3.00.** It is above the worst case, so no `allow_low_budget` is needed and
   the run cannot stop at the Andon for budget unless a provider charges more than its own estimate.
 - **Step admission** (ADR 0016, section 3): before the three reviewers start, one share per
-  member is reserved: $0.57 + $0.57 + $0.02 = **$1.16**. If it does not fit, none of the three
+  member is reserved: $0.66 + $0.66 + $0.01 = **$1.33**. If it does not fit, none of the three
   starts (Andon `budget_exceeded`).
-- **Each call** is checked against its own member's remaining share; at most $0.29 + $0.29 +
-  $0.01 = **$0.58** is in flight at once, each call also reserved atomically in the provider
+- **Each call** is checked against its own member's remaining share; at most $0.33 + $0.33 +
+  $0.01 = **$0.67** is in flight at once, each call also reserved atomically in the provider
   ledger.
-- The line's total ($2.36) is the same as if the reviewers ran one after another: parallelism
+- The line's total ($2.68) is the same as if the reviewers ran one after another: parallelism
   changes how much is reserved at once, not how much can be spent. A normal run costs far less
   (real requests are a fraction of a token per byte, answers shorter than `max_tokens`).
 - The simulator budget in the YAML ($0.05) stays for rehearsals (ADR 0024, item 4).

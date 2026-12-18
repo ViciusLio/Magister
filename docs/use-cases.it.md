@@ -27,7 +27,7 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Costo per output consegnato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
 | Due diligence con più revisori (agenti in parallelo) | Commercial | solo progetto, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Accepted, non implementato | | |
-| La fabbrica che ha costruito Magister (master e worker) | `magister-sdlc` | solo progetto, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Proposed | | |
+| La fabbrica che ha costruito Magister (master e worker) | `magister-sdlc` | solo progetto, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Accepted, non implementato | | |
 
 ## Consolidamento vendite retail (data pack)
 
@@ -188,10 +188,10 @@ dentro una sola run, con gli stessi gate, budget e audit:
   master pianifica una modifica software a round e assegna compiti in parallelo a worker di
   specifica, codice, test e revisione, un supervisore controlla ogni ondata, un Architetto decide,
   poi la sandbox e la pull request del pack sdlc. Linee orchestrate,
-  [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Proposed).
+  [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Accepted).
 
-Niente di questo gira ancora: l'ADR 0016 è accettato ma non implementato, l'ADR 0025 attende
-l'Architetto. Si parte dalla due diligence.
+Niente di questo gira ancora: entrambi gli ADR sono accettati ma non implementati. Si parte dalla
+due diligence, poi la fabbrica con un master deterministico, poi un master AI.
 
 ## Commerciale (pianificato)
 

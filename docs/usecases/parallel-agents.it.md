@@ -109,11 +109,11 @@ citations: [{document, page, quote}]}]`), controllata dallo schema del pack, cos
 controllo delle citazioni confrontano cose omogenee. I tre handler dei revisori sono registrati
 `parallel_safe=True` (ADR 0016, regola 6).
 
-**Limiti dell'intake.** `intake` rifiuta un dossier oltre 200 pagine o 2 MB di testo estratto, e
+**Limiti dell'intake.** `intake` rifiuta un dossier oltre 300 pagine o 3 MB di testo estratto, e
 costruisce la richiesta di ogni revisore dalle sue sezioni con un limite fisso in byte: legale
-80 KB (il contratto e le note sui contenziosi, circa un contratto di 40 pagine), finanziario 80 KB
-(prospetti e note di due bilanci), tecnico 40 KB (questionario e certificati), e `cross_check`
-legge al massimo 30 KB di rilievi strutturati. Una sezione oltre il suo limite ferma la run a
+150 KB (il contratto e le note sui contenziosi, circa un contratto di 75 pagine), finanziario 150 KB
+(prospetti e note di due bilanci), tecnico 60 KB (questionario e certificati), e `cross_check`
+legge al massimo 40 KB di rilievi strutturati. Una sezione oltre il suo limite ferma la run a
 `intake` con un messaggio che la nomina; niente viene tagliato in silenzio, perché un revisore che
 non ha visto una clausola non lo direbbe. Il caso peggiore qui sotto è calcolato da questi limiti.
 
@@ -137,34 +137,36 @@ accanto all'esito del controllo.
 
 ## Budget del caso peggiore
 
-Il proprietario ha fissato il budget della demo live **fino a $3 per run**. Lo si usa per ciò che
-rende la demo significativa: i revisori legale e finanziario sul livello `large`, e un dossier
-realistico entro i limiti dell'intake qui sopra.
+Il proprietario ammette una demo live fino a $3 per run (e fino a $7 se serve a farla funzionare
+bene). Il margine si usa per ciò che rende la demo significativa: i revisori legale e finanziario
+sul livello `large`, e un dossier ricco e realistico entro i limiti dell'intake qui sopra. Sta in
+$3, quindi qui i $7 non servono.
 
-Prezzi d'esempio per milione di token (quelli veri vengono dalla configurazione dei modelli):
-**large $3 in ingresso / $15 in uscita**, **small $0,25 / $1,25**. Come conta l'ADR 0024: un token
+Prezzi come registrati in [Modelli](../models.it.md) (USD per 1M di token, livello standard, letti
+il 2026-12-17; cambiano): `large` = `claude-sonnet-5-5` **2 in ingresso / 10 in uscita**, `small` =
+`claude-haiku-5-5` **0,10 / 0,50**. Come conta l'ADR 0024: un token
 per byte della richiesta più grande, ogni risposta lunga quanto `max_tokens`, ogni stazione AI
 eseguita due volte (una, più un nuovo tentativo dal suo gate), ogni esecuzione con due chiamate
 (una richiesta, una riparazione del JSON).
 
 | Stazione | Richiesta più grande | `max_tokens` | Per chiamata | Chiamate | Caso peggiore |
 |---|---|---|---|---|---|
-| `legal_review` (`large`) | 80 KB | 3000 | $0,2850 | 4 | $1,1400 |
-| `financial_review` (`large`) | 80 KB | 3000 | $0,2850 | 4 | $1,1400 |
-| `technical_review` (`small`) | 40 KB | 1500 | $0,0119 | 4 | $0,0475 |
-| `cross_check` (`small`) | 30 KB | 800 | $0,0085 | 4 | $0,0340 |
-| **Linea** | | | | 16 | **$2,36** |
+| `legal_review` (`large`) | 150 KB | 3000 | $0,3300 | 4 | $1,3200 |
+| `financial_review` (`large`) | 150 KB | 3000 | $0,3300 | 4 | $1,3200 |
+| `technical_review` (`small`) | 60 KB | 1500 | $0,0068 | 4 | $0,0270 |
+| `cross_check` (`small`) | 40 KB | 800 | $0,0044 | 4 | $0,0176 |
+| **Linea** | | | | 16 | **$2,68** |
 
 - **Budget della run live: $3,00.** È sopra il caso peggiore, quindi non serve
   `allow_low_budget` e la run non può fermarsi all'Andon per budget, salvo un provider che addebiti
   più della propria stima.
 - **Ammissione del passo** (ADR 0016, sezione 3): prima che partano i tre revisori si prenota una
-  quota per membro: $0,57 + $0,57 + $0,02 = **$1,16**. Se non ci sta, nessuno dei tre parte
+  quota per membro: $0,66 + $0,66 + $0,01 = **$1,33**. Se non ci sta, nessuno dei tre parte
   (Andon `budget_exceeded`).
 - **Ogni chiamata** è controllata contro la quota residua del proprio membro; in volo ci sono al
-  massimo $0,29 + $0,29 + $0,01 = **$0,58**, e ogni chiamata è prenotata anche in modo atomico nel
+  massimo $0,33 + $0,33 + $0,01 = **$0,67**, e ogni chiamata è prenotata anche in modo atomico nel
   registro di spesa del provider.
-- Il totale della linea ($2,36) è lo stesso che se i revisori girassero uno dopo l'altro: il
+- Il totale della linea ($2,68) è lo stesso che se i revisori girassero uno dopo l'altro: il
   parallelismo cambia quanto si prenota insieme, non quanto si può spendere. Una run normale costa
   molto meno (le richieste reali sono una frazione di token per byte, le risposte più corte di
   `max_tokens`).

@@ -28,7 +28,7 @@ agents or inspectors, which can only read.
 | Cost per delivered output (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
 | Multi-reviewer due diligence (agents in parallel) | Commercial | design only, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Accepted, not implemented | | |
-| The factory that built Magister (master and workers) | `magister-sdlc` | design only, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Proposed | | |
+| The factory that built Magister (master and workers) | `magister-sdlc` | design only, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Accepted, not implemented | | |
 
 ## Retail sales consolidation (data pack)
 
@@ -180,10 +180,10 @@ budget and audit:
 - [The factory that built Magister](usecases/factory-that-built-magister.md): a master agent
   plans a software change in rounds and dispatches spec, coder, test and review workers in
   parallel, a supervisor checks each wave, an Architect decides, then the sdlc pack's sandbox and
-  pull request. Orchestrated lines, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Proposed).
+  pull request. Orchestrated lines, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Accepted).
 
-Nothing of this runs yet: ADR 0016 is accepted but not implemented, ADR 0025 awaits the
-Architect. The due diligence comes first.
+Nothing of this runs yet: both ADRs are accepted but not implemented. The due diligence comes
+first, then the factory with a deterministic master, then an AI master.
 
 ## Commercial (planned)
 
