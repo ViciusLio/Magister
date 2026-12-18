@@ -194,7 +194,10 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   `MAGISTER_DEMO_LIVE_BUDGET_USD` empty) uses the line's worst case, computed per routed
   station, and says so at startup. **Upgrade effect:** a configured budget below that worst case
   is refused at startup (demos exit 2, the Control Room does not start) until it is raised,
-  removed, or accepted with `--allow-low-budget` / `allow_low_budget: true`. The line YAML
+  removed, or accepted with `--allow-low-budget` / `allow_low_budget: true`. In `deploy/`, an
+  old `MAGISTER_DEMO_LIVE_BUDGET_USD=0.50` is below the data line's new worst case ($0.60 with
+  no prices) and stops the Control Room from starting: empty it. A provider cap below the
+  worst case is a startup warning, not a refusal. The line YAML
   budgets are unchanged (they are the simulator's). The `groq` preset's default model is
   `openai/gpt-oss-120b` (Groq shut down `llama-3.3-70b-versatile` on 2026-08-16; to verify).
 - `magister serve` refuses a busy port with `error: port N is in use: try --port N+1` (exit 2).

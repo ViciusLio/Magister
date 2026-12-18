@@ -3,7 +3,7 @@ pack's bounds. Every station is priced with the model it is routed to (ADR 0023)
 
 - `ASKS_PER_RUN`: how often one run of an agent asks the model.
 - `MAX_PROMPT_CHARS`: the largest prompt this pack sends. A live run always works on the
-  generated exports: twice its largest request, rounded up (tests/test_line_budget.py checks
+  generated exports: twice its largest request, rounded up (tests/test_data_line_budget.py checks
   it); the longest live system message (instructions plus the answer's JSON
   Schema) is added to it.
 

@@ -738,6 +738,19 @@ def _bind_live_lines(
                     "or set allow_low_budget: true"
                 )
         log.info("live line '%s': %s; run budget $%.4f", key, worst.describe(), budget)
+        cap = provider.config.budget_usd  # the provider's spending cap (all runs)
+        if cap is not None and float(cap) < worst.total_usd:
+            # Not refused (ADR 0024): with prices, pm's worst case is above a typical cap. The
+            # cap still holds; a run may stop at it halfway, waiting for a manager (exit 3).
+            log.warning(
+                "WARNING: live line '%s': provider '%s' has a spending cap of $%.4f, below the "
+                "line's worst case of $%.4f: a run may stop halfway at the cap "
+                "(Andon provider_budget_exceeded, exit 3)",
+                key,
+                entry.provider,
+                float(cap),
+                worst.total_usd,
+            )
 
         def make(name: str = entry.provider, chosen: str | None = entry.model) -> Any:
             return registry.router(name, model=chosen)  # one adapter per station model

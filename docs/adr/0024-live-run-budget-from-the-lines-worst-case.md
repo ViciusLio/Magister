@@ -67,9 +67,15 @@ stops before it ends. A controller found it on 2026-12-17: `magister demo spec -
   `max_tokens`. For pm and spec, whose input is the user's, the largest request is their
   schema limit (docs/models.md, "Line budgets", has the table). A normal run costs much less;
   the provider cap (`budget_usd` in the models config) still applies to every run.
+- **A provider cap below the worst case is a warning, not a refusal** (orchestrator decision,
+  2026-12-18). The cap (`budget_usd` in the models config) is shared by every run of the
+  provider; refusing it would stop the pm line with prices from starting under any usual cap.
+  At startup the Control Room logs a `WARNING` naming the line, its worst case and the cap, and
+  saying a run may stop halfway at the cap (Andon `provider_budget_exceeded`, exit 3 in the
+  demos). The cap still holds: the engine checks it before every call.
 - The old startup error "no run budget and no provider cap" can no longer happen for a live
   line: it always has a run budget now.
-- Each pack's `tests/test_line_budget.py` checks the live default against an independent count
+- Each pack's `tests/test_<pack>_line_budget.py` checks the live default against an independent count
   under reference configs, and that routing a station to a dearer model raises it.
 - The worst case is an estimate made before the run. The engine's check before every call
   stays the guarantee: a run never spends past its budget.

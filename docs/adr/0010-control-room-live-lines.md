@@ -122,6 +122,11 @@ live_lines:
     model: llama-3.3-70b-versatile    # optional: the provider's model by default
     budget_usd: 0.50                  # optional: replaces the line's own run budget
 ```
+*Historical example (2026-12-17): Groq has since shut down `llama-3.3-70b-versatile`, and
+[ADR 0024](0024-live-run-budget-from-the-lines-worst-case.md) supersedes the budget part: without
+`budget_usd` the run budget is the line's worst case, and 0.50 is below the data line's
+($0.60 with no prices), so it now needs `allow_low_budget: true`. The decision below is
+unchanged.*
 - `LineSpec` gains an optional `build_live(workspace, adapter) -> RunBundle`. A spec with
   `simulated=False` and a `build_live` is a **live variant**. `app_from_config` **drops every
   live variant not named in `live_lines`** (logged), so installing a pack never exposes a paid

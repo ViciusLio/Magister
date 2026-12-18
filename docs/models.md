@@ -162,8 +162,9 @@ base64-encoded); other secrets in model output are not redacted.
 - **Repairs cost money.** When an agent's JSON answer is invalid, a live run asks once more;
   that call is budget-checked and audited as an extra `llm.call` with `purpose: json_repair`.
 - `magister demo data --live` uses the line's worst case with your model as its run budget by
-  default, printed at start (`--budget-usd`, a positive finite number, overrides it), and its
-  simulated manager never grants extra budget on a live run.
+  default, printed at start. `--budget-usd` (a positive finite number) sets another; one below
+  the worst case is refused (exit 2) unless you pass `--allow-low-budget`. Its simulated manager
+  never grants extra budget on a live run.
 - **Where the provider ledger lives.** By default in memory: a new process starts from zero.
   With `--ledger PATH` (`magister models --ledger PATH check`, `magister demo data --live --ledger
   PATH`) it is an SQLite file, and the Control Room always uses its own database (`--db`): spend
@@ -248,6 +249,9 @@ host's model: `claude-sonnet-5-5` 2 / 10.
 
 What this means:
 
+- **A config with zero prices** (`{input: 0, output: 0}`, a free tier) gives a worst case of
+  $0 and a default run budget of $0.0001. That is expected: every call is priced at zero, so
+  it always fits. The provider cap and the engine's check before every call still apply.
 - These are **bounds, not expected bills**: every gate retry and repair used, one token per
   byte of the largest possible request, every answer as long as `max_tokens`. A normal run
   costs much less. With prices, pm and spec bounds are large because their inputs are yours;
@@ -256,7 +260,7 @@ What this means:
   with the runbook's 1.00 USD cap, pm's 1.80 USD default is stopped by the cap (exit 3).
 - `magister demo sdlc --live` keeps its own limit of 1 USD per run (it executes model-written
   code); a worst case above it is refused unless you pass `--allow-low-budget`.
-- Each pack's `tests/test_line_budget.py` checks the live default against an independent count
+- Each pack's `tests/test_<pack>_line_budget.py` checks the live default against an independent count
   under these reference configs, and that routing a station to a dearer model raises it.
 
 ## A model per station

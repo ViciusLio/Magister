@@ -131,6 +131,9 @@ modello dell'host: `claude-sonnet-5-5` 2 / 10.
 
 Importi in USD. Cosa significa:
 
+- **Un file con prezzi a zero** (`{input: 0, output: 0}`, un livello gratuito) dà un caso
+  peggiore di 0 USD e un budget di default di 0,0001 USD. È previsto: ogni chiamata costa zero,
+  quindi ci sta sempre. Il tetto del provider e il controllo prima di ogni chiamata restano.
 - Sono **limiti, non bollette attese**: ogni ritentativo e riparazione usati, un token per byte
   della richiesta più grande possibile, ogni risposta lunga quanto `max_tokens`. Un run normale
   costa molto meno. Con i prezzi, i limiti di pm e spec sono alti perché gli input sono tuoi;
@@ -140,6 +143,6 @@ Importi in USD. Cosa significa:
   (uscita 3).
 - `magister demo sdlc --live` mantiene il proprio limite di 1 USD per run (esegue codice scritto
   dal modello); un caso peggiore più alto viene rifiutato a meno di `--allow-low-budget`.
-- Il `tests/test_line_budget.py` di ogni pack verifica il default dal vivo contro un conteggio
+- Il `tests/test_<pack>_line_budget.py` di ogni pack verifica il default dal vivo contro un conteggio
   indipendente con queste configurazioni di riferimento, e che instradare una stazione su un
   modello più caro lo alzi.

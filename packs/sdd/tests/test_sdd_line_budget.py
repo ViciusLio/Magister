@@ -6,7 +6,7 @@ is computed from the line itself (how often each agent can run) and from the rea
 own bound (`estimate_max_cost_usd`) for the reference configs: the default models of three
 presets with their published prices, and a provider without prices. Change the reference
 prompt size, `max_tokens` or the line, and this test says whether the budget still covers it.
-Same method as the other packs' `tests/test_line_budget.py`.
+Same method as the other packs' `tests/test_<pack>_line_budget.py`.
 """
 
 from __future__ import annotations

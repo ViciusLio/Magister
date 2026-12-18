@@ -373,6 +373,23 @@ def test_the_provider_cap_pulls_the_andon_before_a_call(make_live: MakeLive) -> 
     assert len(room.fake.requests) == 1  # the second call was never sent
 
 
+def test_a_provider_cap_below_the_worst_case_is_a_startup_warning(
+    make_live: MakeLive, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Not refused (ADR 0024): the server starts and says a run may stop at the cap."""
+    with caplog.at_level(logging.WARNING, logger="magister.server"):
+        room = make_live(cap="    budget_usd: 0.0012\n")
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        "'paid'" in m and "$0.0012" in m and "worst case" in m and "exit 3" in m for m in warnings
+    ), warnings
+    assert room.start(confirm_live=True).status_code == 201
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="magister.server"):
+        make_live(cap="    budget_usd: 100\n")  # a cap above the worst case: no warning
+    assert not [r for r in caplog.records if "spending cap" in r.getMessage()]
+
+
 def test_spend_persists_in_the_server_database_across_restarts(
     make_live: MakeLive, tmp_path: Path
 ) -> None:
