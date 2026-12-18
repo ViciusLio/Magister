@@ -63,6 +63,9 @@ class UseCase:
     hints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)  # lang -> station
     # lang -> gate -> a suggested rejection note (what the pack's simulated script waits for)
     notes: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    # lang -> gate -> what the person decides there; lang -> what a finished run looks like
+    gates: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    done: Mapping[str, str] = field(default_factory=dict)
 
     def card(self, lang: str, hosted: Iterable[str]) -> UseCaseCard:
         text = self.text.get(lang) or self.text["en"]
@@ -75,6 +78,8 @@ class UseCase:
             docs_url=DOCS + (self.docs or "docs/use-cases.md"),
             hints={**(self.hints.get("en") or {}), **(self.hints.get(lang) or {})},
             notes={**(self.notes.get("en") or {}), **(self.notes.get(lang) or {})},
+            gates={**(self.gates.get("en") or {}), **(self.gates.get(lang) or {})},
+            done=self.done.get(lang) or self.done.get("en"),
             **{f: text[f] for f in FIELDS},
         )
 
@@ -116,6 +121,8 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
     text: dict[str, dict[str, str]] = {}
     hints: dict[str, dict[str, str]] = {}
     notes: dict[str, dict[str, str]] = {}
+    gates: dict[str, dict[str, str]] = {}
+    done: dict[str, str] = {}
     for lang in LANGS:
         block = raw.get(lang)
         if not isinstance(block, dict):
@@ -137,8 +144,26 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
             if not isinstance(gid, str) or not _ID.match(gid):
                 raise ValueError(f"{source}: {lang}.notes has an invalid gate id")
             notes[lang][gid] = _text(note, f"{source}: {lang}.notes.{gid}")
+        given = block.get("gates") or {}
+        if not isinstance(given, dict) or len(given) > MAX_HINTS:
+            raise ValueError(f"{source}: {lang}.gates must be a mapping of gate ids")
+        gates[lang] = {}
+        for gid, what in given.items():
+            if not isinstance(gid, str) or not _ID.match(gid):
+                raise ValueError(f"{source}: {lang}.gates has an invalid gate id")
+            gates[lang][gid] = _text(what, f"{source}: {lang}.gates.{gid}")
+        if block.get("done") is not None:
+            done[lang] = _text(block.get("done"), f"{source}: {lang}.done")
     return UseCase(
-        pack=pack, lines=tuple(lines), demo=demo, docs=docs, text=text, hints=hints, notes=notes
+        pack=pack,
+        lines=tuple(lines),
+        demo=demo,
+        docs=docs,
+        text=text,
+        hints=hints,
+        notes=notes,
+        gates=gates,
+        done=done,
     )
 
 

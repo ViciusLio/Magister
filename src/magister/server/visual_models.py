@@ -225,6 +225,9 @@ class UseCaseCard(BaseModel):
     hints: dict[str, str] = {}
     # Suggested rejection notes per gate (what a simulated script waits for), same language rule
     notes: dict[str, str] = {}
+    # The line's story: what the person decides at each gate, and what "done" looks like
+    gates: dict[str, str] = {}
+    done: str | None = None
 
 
 class UseCases(BaseModel):

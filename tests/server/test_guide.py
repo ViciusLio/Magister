@@ -137,6 +137,10 @@ def test_the_four_shipped_packs_have_a_card() -> None:
         lambda d: d.update(version=2),
         lambda d: d.update(lines="toy"),
         lambda d: d["en"].update(hints={"Bad Id": "x"}),
+        lambda d: d["en"].update(gates={"Bad Id": "x"}),
+        lambda d: d["en"].update(gates={"review": "x" * 601}),
+        lambda d: d["en"].update(gates="review"),
+        lambda d: d["en"].update(done=""),
     ],
 )
 def test_a_bad_use_case_file_is_refused(change: Any) -> None:
@@ -155,6 +159,49 @@ def test_use_cases_endpoint_lists_cards_and_lines_without_one(server: Server) ->
     assert card["title"] == "Bozze giocattolo" and card["hosted"] == ["toy"]
     assert card["docs_url"] == "https://github.com/ViciusLio/Magister/blob/main/docs/use-cases.md"
     assert "hostile" in body["lines_without_card"] and "toy" not in body["lines_without_card"]
+
+
+HOSTED_PACKS = ("data", "hr", "pm", "spec")
+
+
+@pytest.mark.parametrize("pack", HOSTED_PACKS)
+def test_every_hosted_line_tells_its_story_gate_by_gate(pack: str) -> None:
+    """The owner could not tell what a line was for (2026-12-18): each hosted pack says what
+    the person decides at every gate of its line and what "done" looks like, in EN and IT."""
+    (path,) = [p for p in PACK_FILES if p.parts[-4] == pack]
+    case = load_use_case_file(path)
+    gates: set[str] = set()
+    for line_file in path.parent.glob("*.line.yaml"):
+        stations = yaml.safe_load(line_file.read_text("utf-8"))["stations"]
+        gates |= {s["id"] for s in stations if s.get("kind") == "gate"}
+    for lang in ("en", "it"):
+        assert set(case.gates[lang]) == gates, (lang, set(case.gates[lang]) ^ gates)
+        assert case.done.get(lang), lang
+    assert case.gates["en"] != case.gates["it"]
+
+
+def test_the_retail_story_names_the_check_that_does_not_depend_on_people() -> None:
+    (path,) = [p for p in PACK_FILES if p.parts[-4] == "data"]
+    card = load_use_case_file(path).card("it", ["retail_sales"])
+    assert "reconcile" in card.agents and "anche se ogni gate era stato approvato" in card.agents
+    assert set(card.gates) == {"gate_profile", "gate_rules", "gate_publish"}
+    assert card.done and "reconcile" in card.done
+
+
+def test_the_story_fields_reach_the_page_with_an_english_fallback(server: Server) -> None:
+    case = json.loads(json.dumps(TOY_CASE))
+    case["en"]["gates"] = {"review": "Is the draft good?"}
+    case["en"]["done"] = "A published draft."
+    case["it"]["done"] = "Una bozza pubblicata."
+    app: Any = server.client.app
+    app.state.magister_use_cases = [parse_use_case(case, "toy")]
+    (card,) = server.client.get(f"{V}/usecases?lang=it", headers=bearer("vera")).json()["cards"]
+    assert card["gates"] == {"review": "Is the draft good?"}  # no Italian text: English
+    assert card["done"] == "Una bozza pubblicata."
+    # A card without them still loads: both are optional for packs.
+    app.state.magister_use_cases = [parse_use_case(TOY_CASE, "toy")]
+    (plain,) = server.client.get(f"{V}/usecases", headers=bearer("vera")).json()["cards"]
+    assert plain["gates"] == {} and plain["done"] is None
 
 
 # ======================================================================= coach
