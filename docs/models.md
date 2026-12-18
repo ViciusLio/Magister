@@ -6,7 +6,8 @@ work, and what is deliberately not supported. Line budgets in Italian:
 [models.it.md](models.it.md). Design and trade-offs: [ADR 0007](adr/0007-live-llm-adapters.md).
 
 > Status: the adapters were built against a local fake HTTP server. Anthropic was first called
-> for real on 2026-12-18 ([first real-provider test](real-provider-test.md)); every other
+> for real on 2026-12-18, and the data demo completes end to end with it
+> ([first real-provider test](real-provider-test.md)); every other
 > provider is still unverified. Use `magister models check` to verify a provider with your key.
 
 ## In five minutes

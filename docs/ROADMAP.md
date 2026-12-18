@@ -15,7 +15,7 @@ tagged and not on PyPI: on 2026-12-17 the owner decided not to publish for now, 
 installs from a clone of the repository or a Codespace. The release workflow is ready, not used
 ([Releasing](releasing.md)). Colleagues evaluate it first: [Guide for evaluators](evaluate.md). Real model
 providers have been exercised against a local fake server, and Anthropic once for real
-([first real-provider test](real-provider-test.md): the data demo stops at `propose_rules`). What is still missing before
+([first real-provider test](real-provider-test.md): after the fixes of PR #54 the data demo completes end to end). What is still missing before
 production is in the [production-readiness checklist](production-readiness.md).
 
 ## Still open

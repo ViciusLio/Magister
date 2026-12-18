@@ -117,9 +117,9 @@ README under [packs/](../packs/) and in [Use cases](use-cases.md).
 ## Optional: a run with a real model
 
 Only if you want to, with **your own API key**. It costs real money, although little. The
-adapters were built against a local fake server and Anthropic has been called for real once
-([first real-provider test](real-provider-test.md)), so this is where your feedback is most
-valuable.
+adapters were built against a local fake server; only Anthropic has been called for real, and
+the data demo completes end to end with it ([first real-provider test](real-provider-test.md)).
+Every other provider is unverified, so this is where your feedback is most valuable.
 
 ```powershell
 .venv\Scripts\python -m pip install -e ".[live]"

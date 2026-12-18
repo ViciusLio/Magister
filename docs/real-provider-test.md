@@ -5,6 +5,11 @@ This page records the first run against a real provider: what worked, what broke
 cost. The findings are reported, not fixed, where they touch gates, audit, budgets or security
 (AGENTS.md).
 
+**Current state.** Runs 1 and 2 stopped at `propose_rules`. After the fixes for findings 2 and
+3 (PR #54), run 3 completed end to end: the data demo now runs to publication with a real
+provider (see [Run 3](#run-3-after-the-fixes-pr-54)). Still open: findings 1, 4 and 5, and the
+proposal to record `stop_reason` (finding 2, Architect's decision).
+
 | | |
 |---|---|
 | Date | 2026-12-18 |
@@ -26,6 +31,8 @@ up to 100K tokens) match Anthropic's current model list. No mismatch with the re
    (run 1): **failed** at `propose_rules`, cleanly (finding 2).
 3. The same with `max_tokens: 4096` in the models file (run 2): **failed** at `propose_rules`,
    cleanly, for a different reason (finding 3).
+4. After the fixes, with the run 1 models file (run 3): **completed**, dataset published
+   ([Run 3](#run-3-after-the-fixes-pr-54)).
 
 In both runs `profile` answered (922 and 847 output tokens), its gate opened, the simulated
 validator approved, and the run stopped at the next agent station. Nothing was published.
@@ -73,6 +80,8 @@ validator approved, and the run stopped at the next agent station. Nothing was p
    hosts). *Doc gap fixed in this PR* (troubleshooting row in `docs/models.md`). *Code
    suggestion, not done:* report a certificate failure as such, and do not retry it.
 2. **Output cut by `max_tokens` is reported as invalid JSON, and the repair cannot succeed.**
+   *Partly fixed in PR #54:* every AI station of the data line sets its own `max_tokens`. The
+   `stop_reason` proposal is still open.
    In run 1, `propose_rules` used exactly 1024 output tokens twice and failed with `invalid JSON
    (Expecting ',' delimiter)`. `AnthropicAdapter._parse` (`src/magister/live/adapters.py:660`)
    reads the text blocks and usage but not `stop_reason`, so a truncated answer looks like a
@@ -83,7 +92,7 @@ validator approved, and the run stopped at the next agent station. Nothing was p
    `inspect` are capped at 512 by the line itself
    (`packs/data/src/magister_data/retail_sales.line.yaml:62` and `:68`); they were not reached,
    so whether 512 is enough on a real model is still open.
-3. **The `propose_rules` prompt does not name the allowed target columns.** In run 2 the answer
+3. **The `propose_rules` prompt does not name the allowed target columns.** *Fixed in PR #54.* In run 2 the answer
    was complete JSON, but mapped a column to `sale_date`, which the schema validator refuses
    (`unknown target columns`, `packs/data/src/magister_data/schemas.py:56`). The allowed names
    (`CANONICAL_COLUMNS`, `schemas.py:15`) appear neither in `RULES_SYSTEM`
@@ -112,14 +121,44 @@ validator approved, and the run stopped at the next agent station. Nothing was p
 - *`models check` (16 output tokens) may return no text, because Haiku 5.5 thinks by default.*
   Wrong: it answered in 4 tokens.
 - *Stations capped at 512 to 1024 tokens may be truncated.* Right for `propose_rules` at 1024
-  (finding 2); the 512-token stations were not reached.
+  (finding 2). The 512-token stations were not reached in runs 1 and 2; in run 3
+  `generate_tests` answered in 897 tokens, so 512 would have cut it too.
 - *A configured `temperature` would be refused by Haiku 5.5.* Not tested: no temperature was set.
+
+## Run 3: after the fixes (PR #54)
+
+Same day, same machine, venv, ledger and TLS workaround. Installed from the PR #54 branch
+(code at `aa452ce`; the later commits change docs only). Models file of run 1 (provider `max_tokens: 1024`, cap
+$0.50), which the line's own per-station limits now override. Persona `careful`, seed 7.
+
+**Completed**: every station done, the dataset published, both human gates approved by the
+simulated validator.
+
+| Station | Output tokens | Limit (station `max_tokens`) | Before PR #54 |
+|---|---|---|---|
+| `profile` | 827 | 2048 | provider's (1024) |
+| `propose_rules` | 1922, then 1630 (one `json_repair`) | 4096 | provider's (1024) |
+| `generate_tests` | 897 | 2048 | 512 |
+| `inspect` | 265 | 1024 | 512 |
+
+- **Column names.** The approved rules mapped every header to a canonical column; no invented
+  name (finding 3).
+- **One JSON repair at `propose_rules`.** The first answer (1922 tokens, under its limit, so
+  not cut off) did not validate, and the repair answer did. The reason is not recorded: the
+  audit keeps hashes of prompts and answers, not their text, and the error message that
+  triggered the repair is not stored. Recording it, together with `stop_reason`, belongs to the
+  proposal under finding 2.
+- **Cost.** Reserved (the run's worst case and budget): $0.0606, at most $0.0056 a call.
+  Actual: $0.0036 over 5 calls, about 1/17 of the reserve. The ledger went from $0.005591 to
+  $0.009165, exactly this run's spend.
+- **Audit.** `magister audit verify`: OK, 37 records, head `c6f8cde95951ebb7`,
+  `model live, people simulated`. The key appears neither in `audit.db` nor in `report.html`.
+  The chain is still unsigned and stamped with simulated times (findings 4 and 5).
 
 ## Not done
 
-- The optional Control Room step (`magister serve` with a live line) was not run: the line
-  stops at `propose_rules` until finding 3 is fixed, so a Control Room run would show the same
-  failure.
+- The optional Control Room step (`magister serve` with a live line) was not run. It was
+  blocked by finding 3 in runs 1 and 2; after run 3 nothing blocks it any more.
 - Only Anthropic was tested; every other preset is still unverified.
 
 ## Reproducing
