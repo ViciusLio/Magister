@@ -507,9 +507,10 @@ Phase 1, 2026-12-18. The loop lives in `src/magister/evaluation.py`; the engine 
 
 - **Line syntax.** `evaluate: {max_auto_retries: 1..3, max_attempt_bytes: 1..200000, check:
   <handler>, items: <artifact>.<key>}`; only `agent` and `inspector` stations, and only when a
-  gate reviews them. A check handler of a parallel-group member must be `@parallel_safe`. The
-  `orchestrates` refusal (decision 8) lands with whichever of this and ADR 0025 phase 2 merges
-  second, since this branch has no `orchestrates`.
+  gate reviews them. A check handler of a parallel-group member must be `@parallel_safe`
+  (`engine.concurrent_handlers` lists it with the member's handler). A station with
+  `orchestrates` cannot be evaluated (decision 8; ADR 0025 masters are tools today, so the kind
+  rule refuses it too).
 - **Check contract.** A check receives an `EvaluationContext` (`run_id`, `station`, `principal`
   `system:<station>:check`, `initial`, `inputs`, `attempt`, `auto_attempt`) and returns a list of
   `{code, detail}`: `code` matches `^[a-z][a-z0-9_]{0,63}$`, `detail` is 1 to 300 characters,
@@ -525,9 +526,11 @@ Phase 1, 2026-12-18. The loop lives in `src/magister/evaluation.py`; the engine 
   `evaluation` and `evaluation_sha256` and `gate.decided` gains `seen_evaluation_sha256` (and
   `unopened`) only on a gate that reviews an evaluated station. Other chains keep their bytes.
   The verdict is an artifact of station `<station>:eval`, name `verdict`, never consumable.
-- **State.** `STATE_FORMAT` 3, migration `_two_to_three` (adds `evaluations` and the gate's
-  evaluation fields). ADR 0025's PR also claims 3: whichever merges second renumbers to 4 and
-  chains its migration.
+- **State.** `STATE_FORMAT` 4, migration `_three_to_four` (adds `evaluations` and the gate's
+  evaluation fields), after ADR 0025's format 3.
+- **`unopened`.** The decision takes `unopened` (the returned attempts and verdicts the page
+  listed but the person did not open). ADR 0025's end gate records its own `unopened` from an
+  `opened` list; a gate with both writes one list, the closure's first.
 - **Budget.** `budget.attempts_per_station` multiplies an evaluated station's calls by
   `1 + max_auto_retries`, and the core's per-call bound adds `retry_prompt_bytes` (the notes
   section at its cap). The dd pack's `NOTE_BYTES` is unchanged: the evaluated dd line is

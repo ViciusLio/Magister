@@ -36,3 +36,11 @@ evaluation_attempts = _meter.create_counter(
     description="Attempts checked by an automatic evaluator, by line, station and outcome "
     "(ADR 0027)",
 )
+orchestration_rounds = _meter.create_counter(
+    "magister.orchestration.rounds",
+    description="Rounds of orchestrations ended, by line (ADR 0025)",
+)
+orchestration_tasks = _meter.create_counter(
+    "magister.orchestration.tasks",
+    description="Worker tasks of orchestrations run, by line, kind and outcome (ADR 0025)",
+)

@@ -69,6 +69,30 @@ The extracted text reaches the run through its initial data (bound by `initial_s
 released by the intake station as an artifact. A gate records it in `seen_context_sha256` when
 the page showed it in full, or in `unseen_context` when it did not.
 
+## Orchestrations (ADR 0025)
+
+A master station plans rounds and dispatches tasks to worker agents
+([Orchestrated lines](orchestration.md)). Every message between them is an artifact of the run
+(station id `<master>:orch`) and has a `message.sent` record. Records written only for
+orchestrated lines (other chains keep their bytes):
+
+| Record | Actor | Fields |
+|---|---|---|
+| `run.started` | person | `station_bounds` gains one entry per AI worker kind, `<master>.<kind>`; `model_routing` the kinds that name a model |
+| `message.sent` | the sender (`tool:<master>`, `agent:<master>/<kind>/<task>`, or `magister` for a failure reported on a worker's behalf) | `message` (artifact id), `kind` (`plan`, `task`, `reply`, `result`, `question`, `verdict`, `bundle`; a plan edited at its gate is a `plan` from the person who edited it), `from`, `to`, `round`, `task`, `content_sha256`, `derived_from` (built by the engine: everything the sending call was shown) |
+| `orchestration.round_started` | `magister` | `station`, `round`, `tasks` |
+| `orchestration.round_ended` | `magister` | `station`, `round`, `outcome`, `finished`, `failed`, `questions`, `verdict_missing` (the supervisor failed) |
+| `orchestration.verdict_missing` | `magister` | `station`, `round`, `reason` (`budget`: a model budget cap refused the supervisor's call; `error`: it failed otherwise), `error_type`. The wave's results go on without a verdict |
+| `orchestration.refused` | `magister` | `station`, `round`, `code` (`bundle_not_consumable` when the bundle references an artifact that is not approved or released, `too_many_workers`, `too_many_tasks`, `kind_cap`, `unknown_kind`, `supervisor_dispatched`, `task_too_large`, `attachments_too_large`, `unreadable_attachment`, `invalid_reply`, `new_kind_after_first_round`, `rounds_exhausted`, `inputs_too_large`, `invalid_plan`, `invalid_task`), `reason`. The run then ends, failed |
+| `parallel.started`, `parallel.joined` | `magister` | for a wave: `group` `<master>:r<round>`, `tasks` instead of `stations`; `failed_reported` (tasks whose failure went to the master) |
+| `station.started`, `station.finished`, `station.failed`, `station.cancelled`, `station.interrupted`, `llm.call`, `llm.call_failed` | the worker's principal | `station` is the master; `worker: {kind, task, round}` names the worker (the supervisor's task is `r<round>`) |
+| `gate.requested` | `magister` | a plan gate (`<master>:plan:<round>:<attempt>`) or results gate (`<master>:results:<round>`) adds `round`; an end gate adds `closure`, the orchestration messages in the bundle's `derived_from` closure (also in `artifacts` and `content_sha256`) |
+| `gate.decided` | person | at an end gate with a closure: `unopened`, the artifacts the person did not open (all of them when the page did not say) |
+
+The closure's artifacts go from `released` (or `approved` at a plan gate) to `approved` or
+`rejected` with the end gate's decision. A view of the run reads `message.sent` as the message
+graph: every arrow goes through the master.
+
 ## Automatic evaluation before a gate (ADR 0027)
 
 A station with an `evaluate:` block is checked by a deterministic handler before its gate, and
@@ -84,7 +108,7 @@ only for evaluated stations (other chains keep their bytes); the three new ones 
 | `evaluation.ended` | `magister` | `station`, `attempts`, `reason` (`passed`, `exhausted`, `no_improvement`, `evaluator_error`, `too_large_to_retry`), `artifacts` (the attempt that goes to the gate), `items_removed` when the block names items and the last attempt has fewer than the first |
 | `station.started`, `station.finished` | as usual | gain `auto_attempt` on an automatic retry |
 | `gate.requested` | `magister` | gains `evaluation` (per evaluated station: every attempt, its verdict and outcome) and `evaluation_sha256` (the hashes of the verdicts and of the returned attempts) |
-| `gate.decided` | person | gains `seen_evaluation_sha256` (the hashes the person's screen showed; the engine refuses a decision whose hashes differ) and `unopened` (attempts listed but not opened) |
+| `gate.decided` | person | gains `seen_evaluation_sha256` (the hashes the person's screen showed; the engine refuses a decision whose hashes differ) and `unopened` (returned attempts and verdicts listed but not opened; at an end gate that is also evaluated, one list with the closure's) |
 
 An artifact with status `returned` was sent back by the evaluator: it stays in the chain and on
 the gate page, and no station can read it. The verdict is advisory and never consumable.

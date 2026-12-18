@@ -26,6 +26,7 @@ from magister import (
     verify_records,
 )
 from magister.engine import CONTROL_CHAIN_KEY, RestoredRun, Run, RunBinding, RunStatus
+from magister.state import STATE_FORMAT as STATE_FORMAT_NOW
 from magister.state import MemoryRunStateStore, SqliteRunStateStore, state_mac
 
 from .conftest import ALICE, BOB, TOY_LINE
@@ -628,9 +629,12 @@ def test_a_document_written_by_the_previous_release_format_1_is_restored(
     doc = outer["state"]
     assert doc["format"] == state_module.STATE_FORMAT
     assert doc["parallel"] is None and doc["station_bounds"] is None
-    old = {k: v for k, v in doc.items() if k not in ("parallel", "station_bounds", "evaluations")}
+    later = ("parallel", "station_bounds", "orchestrations", "evaluations")
+    old = {k: v for k, v in doc.items() if k not in later}
     old["pending_gate"] = {
-        k: v for k, v in doc["pending_gate"].items() if k not in ("evaluation", "evaluation_sha256")
+        k: v
+        for k, v in doc["pending_gate"].items()
+        if k not in ("evaluation", "evaluation_sha256", "closure")
     }
     old["format"] = 1
     state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
@@ -642,9 +646,11 @@ def test_a_document_written_by_the_previous_release_format_1_is_restored(
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
 
 
-def test_a_document_written_by_format_2_is_restored(site: Site, line: LineDef) -> None:
-    """ADR 0027: format 3 adds `evaluations` and a pending gate's `evaluation` and
-    `evaluation_sha256`; a format-2 document (written before them) is migrated and restored."""
+def test_a_document_written_by_the_previous_release_format_2_is_restored(
+    site: Site, line: LineDef
+) -> None:
+    """ADR 0025, section 6: format 3 adds `orchestrations`; a format-2 document (as the release
+    before it wrote it, nor ADR 0027's format-4 fields) is migrated and restored."""
     from magister.audit import canonical_json
     from magister.state import state_mac
 
@@ -653,7 +659,35 @@ def test_a_document_written_by_format_2_is_restored(site: Site, line: LineDef) -
     run = _start(first, line, world)
     ((rid, blob),) = state.items()
     doc = json.loads(blob)["state"]
-    assert doc["format"] == 3 and doc["evaluations"] == {}
+    old = {k: v for k, v in doc.items() if k not in ("orchestrations", "evaluations")}
+    old["format"] = 2
+    assert old["pending_gate"] is not None  # a format-2 gate request had no closure
+    old["pending_gate"] = {
+        k: v
+        for k, v in old["pending_gate"].items()
+        if k not in ("evaluation", "evaluation_sha256", "closure")
+    }
+    state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
+    second, store, state2 = site.engine()
+    assert second.restore(world.rebind).restored == [run.id]
+    ((_, again),) = state2.items()
+    assert json.loads(again)["state"]["format"] == STATE_FORMAT_NOW
+    assert _approve(second, _only(second)).status is RunStatus.COMPLETED
+    verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
+def test_a_document_written_by_format_3_is_restored(site: Site, line: LineDef) -> None:
+    """ADR 0027: format 4 adds `evaluations` and a pending gate's `evaluation` and
+    `evaluation_sha256`; a format-3 document (written before them) is migrated and restored."""
+    from magister.audit import canonical_json
+    from magister.state import state_mac
+
+    world = World()
+    first, _, state = site.engine()
+    run = _start(first, line, world)
+    ((rid, blob),) = state.items()
+    doc = json.loads(blob)["state"]
+    assert doc["format"] == 4 and doc["evaluations"] == {}
     assert (
         doc["pending_gate"]["evaluation"] == [] and doc["pending_gate"]["evaluation_sha256"] == {}
     )
@@ -661,12 +695,12 @@ def test_a_document_written_by_format_2_is_restored(site: Site, line: LineDef) -
     old["pending_gate"] = {
         k: v for k, v in doc["pending_gate"].items() if k not in ("evaluation", "evaluation_sha256")
     }
-    old["format"] = 2
+    old["format"] = 3
     state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
     second, store, state2 = site.engine()
     assert second.restore(world.rebind).restored == [run.id]
     ((_, again),) = state2.items()
-    assert json.loads(again)["state"]["format"] == 3
+    assert json.loads(again)["state"]["format"] == STATE_FORMAT_NOW
     assert _approve(second, _only(second)).status is RunStatus.COMPLETED
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
 

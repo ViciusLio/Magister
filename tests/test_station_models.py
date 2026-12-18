@@ -39,7 +39,8 @@ def old_fingerprint(line: LineDef) -> str:
     data = line.model_dump(mode="json")
     data.pop("model"), data.pop("max_tokens"), data.pop("max_parallel")
     for st in data["stations"]:
-        st.pop("model"), st.pop("max_tokens"), st.pop("parallel"), st.pop("evaluate")
+        st.pop("model"), st.pop("max_tokens"), st.pop("parallel"), st.pop("orchestrates")
+        st.pop("evaluate")
     return sha256_hex(data)
 
 

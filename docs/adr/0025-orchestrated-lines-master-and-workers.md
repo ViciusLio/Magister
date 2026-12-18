@@ -1,8 +1,9 @@
 # ADR 0025 — Orchestrated lines: a master agent dispatching to worker agents
 
 - Status: **Accepted** (2026-12-18) by the Architect ("ok"), all 15 recommendations, with the
-  second-model review's fixes applied; see "Architect decisions". Proposed 2026-12-18. Not
-  implemented yet.
+  second-model review's fixes applied; see "Architect decisions". Proposed 2026-12-18. Phase 2
+  (the tool master) implemented in a pull request in review; see "Implementation notes". The
+  AI master (phase 2b) is not implemented.
 - Date: 2026-12-18
 - Depends on: **ADR 0016** (Accepted 2026-12-18: parallel steps, per-member budget shares,
   all-or-nothing reservation, one total order in the audit, fail fast, deterministic scheduler,
@@ -154,8 +155,7 @@ an **artifact** of the run, with its content hash, its producer, a sender and a 
   *Amended by [ADR 0027](0027-automatic-evaluator-before-the-gate.md) (2026-12-18):* an
   evaluator, and only an evaluator, is shown the proposed attempt of the station it evaluates.
   That is not an attachment: the engine passes it, the evaluator cannot choose it. An `evaluate` block
-  on a station with `orchestrates` must be refused at load (ADR 0027 decision 8); that check lands
-  with whichever of the two implementations merges second. Attachments still exclude proposed artifacts.
+  on a station with `orchestrates` is refused at load (ADR 0027 decision 8). Attachments still exclude proposed artifacts.
 - A **question** does not block: it ends the worker's task with status `question`. The master
   sees it in the next round and may answer with a new task that carries the `reply`. No thread
   ever waits for another agent, and the exchange is in the chain in order.
@@ -434,6 +434,71 @@ Further points decided on 2026-12-18, not as separate questions:
 - **The $7 per-line live limit** for `orchestrated_change` (with `change_request_to_pr` at $1 and
   provider caps at least their share of the worst case): the owner's budget decision, under
   ADR 0024 item 5 (see Consequences).
+
+## Implementation notes
+
+Phase 2, the tool master (engine `src/magister/orchestrator.py` and `orchestration.py`, line
+`line.py`, budget `budget.py`, restore `restore.py`; reference: [Orchestrated lines](../orchestration.md)).
+What the code settled that the text above left open. The decisions are unchanged.
+
+- **An AI master is refused at load** until phase 2b: `orchestrates` requires `kind: tool`.
+- **The end gate is required at load** for every master (section 5), not only when a
+  `write`/`external` station follows; rule 2 is also enforced (the side-effect check runs first).
+- **Messages** are artifacts under the station id `<master>:orch` (names `r1.plan`, `t3.task`,
+  `t3.result`, `t3.question`, `r1.verdict`), so readers of the master see only its bundle. A
+  bundle references a worker artifact as `{"artifact": id, "sha256": hex}`
+  (`magister.orchestration.ref`); stations after the end gate get the referenced artifacts in
+  `ctx.attachments`, approved and hash-checked, and their ids in `consumed`.
+- **The master's input limit** is `max_input_bytes`, optional for a tool master, checked on the
+  master's inputs plus the run's initial data (canonical JSON) before the first plan; the worst
+  case uses it for the master's request. Run inputs from uploaded documents plug in here.
+- **Worker results**: the engine checks the envelope (`status` done or question, `summary` up to
+  1,000 characters, the whole up to `max_result_bytes`); the kind's own schema is checked by its
+  handler. A worker gets no initial data and no inputs, only its task and its attachments.
+- **Model separation in a rehearsal**: every simulated kind answers as provider `simulated`, so
+  the line's model references are compared instead of the resolved names.
+- **The bounds table** keys AI worker kinds as `<master>.<kind>`, the same key the simulator's
+  script uses; a tool master needs no entry.
+- **`unopened`**: `decide(opened=[...])`; when a page does not say, every artifact of the request
+  is recorded as unopened.
+- **Closure statuses**: on the end gate's decision, closure artifacts that are `released` become
+  `approved` (approve, edit) and those `released` or `approved` become `rejected` (reject); what
+  an internal gate rejected or an edit replaced keeps its status. Edits at the end gate apply to
+  the bundle only; results under review at a results gate are not edited.
+- **Waves** record `parallel.started`/`parallel.joined` with group `<master>:r<round>` next to
+  `orchestration.round_started`/`round_ended`. The supervisor's principal is
+  `agent:<master>/<kind>/r<round>`.
+- **A question for the Architect (not decided here): the supervisor's calls with a results
+  gate.** Section 4 counts the supervisor `max_rounds` times. With `results_gate: true`, a
+  rejected wave is planned again in the same round, and the supervisor runs after that wave too,
+  so one round can have up to `max_plan_attempts` waves. The code counts
+  `max_rounds` x `max_plan_attempts` waves in that case (never more than `max_tasks`), so the
+  worst case stays a bound. It changes nothing without a results gate, and the flagship has none.
+- **After the implementation's second-model review** (PR #67, 2026-12-18; accept with changes,
+  no blocking findings). Fixed, each with a test:
+  - N1: a worker or a group member that the saved state lists as executing and that has a
+    record in the saved chain since its wave (or step) started is interrupted on restore, never
+    re-run: a state saved mid-wave, after a sibling finished, held its start. The same holds for
+    ADR 0016 groups (section 6; ADR 0016, section 7).
+  - N2: with `report_to_master`, every failed task of a wave gets its engine-written result,
+    also when an Andon stopped the wave.
+  - N3: a bundle that references an artifact that is not approved or released is refused
+    (`orchestration.refused`, code `bundle_not_consumable`) before the end gate.
+  - N4: after a results-gate rejection the master sees the rejected tasks as status `rejected`
+    only, with no summary, id, hash or payload, and cannot attach them.
+  - N5: on restore, `distinct_approvers` comes from the chain's approvals at the plan and results
+    gates, not from the saved state, and every artifact id the saved orchestration names must
+    exist in the run.
+  - Also: `orchestration.verdict_missing` records why a verdict is missing (`budget` or
+    `error`); a plan edited at its gate has its `message.sent`.
+- **Left as they are, noted here:**
+  - A worker's result is checked against the envelope only; the kind's own schema is its
+    handler's job. An AI master (phase 2b) should get a per-kind result schema checked by the
+    engine.
+  - The supervisor receives the wave's raw task and result payloads; how they are framed for its
+    model is the pack's choice.
+  - The state size limit (`_check_state_size`) is checked before each wave, not after every
+    message; a round's messages are bounded by `max_result_bytes` and `max_tasks`.
 
 ## Review
 
