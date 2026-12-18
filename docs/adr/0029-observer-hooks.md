@@ -95,7 +95,7 @@ payload, this exception ends and the change needs a gate or a new ADR.
    body sent to the test receiver, in either format.
 5. **The control chain's growth stays acceptable** (decision 8). At 4 events per run and one
    hook, 1,000 runs a day add about 4,000 records a day to the control chain, which restore
-   verifies in full at every start (`restore.py:217-240`). *Exit rule:* if verifying a control
+   verifies in full at every start (`restore.py:217-246`). *Exit rule:* if verifying a control
    chain of 1.5 million records (a year at that rate) takes more than 10 s on the CI runner,
    delivery records move to a delivery chain of their own (decision 8, option c) before this
    leaves beta.
@@ -136,7 +136,7 @@ Options:
 decision, like principals and keys. With ADR 0028 any user who can hand the server a YAML file
 is a line author; a line that could name a URL could send data out without the host's consent.
 A line YAML with a `hooks`, `notify` or `webhooks` key is refused by the existing unknown-field
-check (`extra="forbid"`, `line.py:247`), and a test keeps it so. Later, a line may name a
+check (`extra="forbid"`, `line.py:246-247`), and a test keeps it so. Later, a line may name a
 **channel** that the host maps to a hook, as model tiers map to models (ADR 0023); the line
 would still choose no destination. That needs its own ADR.
 
@@ -318,15 +318,15 @@ Options:
   - it already takes host records (`demo.started` from the server, `engine.restored` from
     restore);
   - restore uses only its global `andon.pulled` / `andon.released` records and ignores every
-    other type (`restore.py:232-241`), so `hook.*` records change no restore decision;
+    other type (`restore.py:224-246`), so `hook.*` records change no restore decision;
   - it is signed with the audit key, never sealed, skipped in run lists, and verifiable from the
     API;
   - appends are serialized by its log's lock, so worker threads and the engine (global Andon,
     refusals) can share it;
   - it is created on first use, so a host with no hooks writes nothing new.
 
-  The cost: it is reopened and continued across restarts (`restore.py:258-268`), and restore
-  verifies every control chain in full at each start (`restore.py:217-240`). So hook records make
+  The cost: it is reopened and continued across restarts (`restore.py:268-276`), and restore
+  verifies every control chain in full at each start (`restore.py:217-246`). So hook records make
   it grow with traffic, and every start pays for that growth. Prediction 5 bounds it.
 - **(c) A delivery chain of its own** (`hooks-<YYYYMMDD>-<uuid12>`, line `magister.hooks`,
   rolled per process start and per UTC day). Bounded size, and restore never reads it. But it
@@ -335,7 +335,7 @@ Options:
 
 **Recommendation: (b), the control chain**, as the orchestrator asked. It works, it is verified
 above, and it adds no new kind of chain. The dispatcher writes through `engine.control_log()` at
-every delivery and never caches the log: restore may replace it (`restore.py:262-268`). If
+every delivery and never caches the log: restore may replace it (`restore.py:254`, `:270`). If
 prediction 5's exit rule trips, (c) is the fallback, and it changes only where the records are
 written, not their content. Earlier drafts of this ADR recommended (c); it is kept here as that
 fallback.
