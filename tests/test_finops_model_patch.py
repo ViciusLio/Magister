@@ -62,7 +62,8 @@ def test_the_patched_station_is_a_valid_line_change() -> None:
         if st["id"] == patch["station"]:
             st.update(patch["set"])
     changed = LineDef.from_dict(data)
-    assert changed.station_model("profile") == ("small", None)
+    # the patch sets the model only: the station keeps its own max_tokens
+    assert changed.station_model("profile") == ("small", line.station_model("profile")[1])
     assert changed.fingerprint() != line.fingerprint()
 
 
