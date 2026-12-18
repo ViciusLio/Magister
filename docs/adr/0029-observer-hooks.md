@@ -1,6 +1,9 @@
 # ADR 0029 — Observer hooks: notify people when a gate waits for them
 
-- Status: **Proposed** (2026-12-18). The Architect gave the direction on 2026-12-18 (observer
+- Status: **Accepted** (2026-12-18) by the Architect ("ok alle raccomandazioni, avvia
+  l'implementazione degli hook"): all 14 decisions and the 5 open items accepted as recommended
+  (see "Architect decisions"). Implementation in a separate PR.
+- History: Proposed 2026-12-18. The Architect gave the direction on 2026-12-18 (observer
   hooks only; host configuration only; ids and links only; a signed webhook; asynchronous;
   every attempt audited; an SSRF guard; no model calls). Revision 2 (same day) folds in the
   supervisor's (Fable's) evaluation of hooks and of Kiro and Claude Code, and the
@@ -781,6 +784,19 @@ https://kiro.dev/docs/hooks/ and https://kiro.dev/docs/hooks/types/.
   which.
 5. **Order of work.** Recommendation: one PR covering the webhook, both formats, the config, the
   records, the SSRF guard, re-notify, the "not delivered" mark, the demo receiver and the docs.
+
+## Architect decisions (2026-12-18)
+
+All 14 decisions accepted as recommended. The open items, decided as recommended:
+
+1. No principal ids in any payload; `gate.decided` stays not hookable in the beta.
+2. Deliveries are recorded in the control chain, with prediction 5 as the exit rule toward a
+   delivery chain of its own.
+3. With `format: slack`, the Slack webhook URL is a secret (`url_secret`).
+4. `run.failed` covers runs ended `rejected`, with `status` saying which.
+5. One implementation PR: the webhook and both formats, the config, the `hook.*` records, the
+   SSRF guard, re-notify after restore, the "not delivered" mark, the demo receiver, and the
+   docs in English and Italian, including the guarantees row.
 
 ## Review
 
