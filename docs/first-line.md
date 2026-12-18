@@ -131,7 +131,7 @@ case as the run budget unless you give one.
 
 ## 2. As a library (about 5 minutes)
 
-When a station needs code, write it in Python. A whole line in 15 lines:
+When a station needs code, write it in Python. A whole line in about 15 lines:
 
 <!-- doc-test: hello.py -->
 ```python
@@ -146,12 +146,14 @@ stations:
   - {id: review, kind: gate, reviews: [draft]}
 """)
 
+
 def draft(ctx: StationContext) -> dict:
     return {"text": ctx.llm.complete(system="You draft.", prompt=ctx.initial["topic"]).text}
 
+
 engine = Engine({"draft": draft}, llm=SimulatedLLM({"draft": ["Hello, line."]}), simulated=True)
 run = engine.start(LINE, triggered_by=Principal.human("bob", Role.MANAGER), initial={"topic": "hi"})
-print(run.status)   # RunStatus.AWAITING_GATE
+print(run.status)  # RunStatus.AWAITING_GATE
 ```
 
 The run waits at the gate: gates never approve themselves. A person decides, and must not be
@@ -167,8 +169,8 @@ engine.decide(
     decision="approve",
     seen_sha256=dict(gate.content_sha256),  # binds the decision to what vera saw
 )
-print(run.status)                 # RunStatus.COMPLETED
-print(run.audit.verify()[:16])    # the head of the audit chain
+print(run.status)  # RunStatus.COMPLETED
+print(run.audit.verify()[:16])  # the head of the audit chain
 ```
 
 You can mix the two: a YAML line with built-in agents and your own Python tools. Put them in a
@@ -191,7 +193,7 @@ engine = Engine(builtin_handlers(line), llm=simulated_model(line), simulated=Tru
 run = engine.start(
     line, triggered_by=Principal.human("alice", Role.MANAGER), initial={"request": "hi"}
 )
-print(run.status)   # RunStatus.AWAITING_GATE
+print(run.status)  # RunStatus.AWAITING_GATE
 ```
 
 ## Next

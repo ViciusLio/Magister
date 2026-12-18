@@ -10,8 +10,8 @@ from .conftest import MakeServer, toy_lines
 
 pytest.importorskip("fastapi")
 
-from magister.server.app import ConfigError, yaml_lines
-from magister.server.config import ServerConfig, load_config
+from magister.server.app import yaml_lines
+from magister.server.config import ConfigError, ServerConfig, load_config
 
 LINE = """
 name: greet
