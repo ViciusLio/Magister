@@ -256,6 +256,12 @@ only copy of a fact (what a tip says is also on the page or in these docs).
   tokens get the plain reason, never the text). The panel reads the coach
   (`GET /api/v1/visual/runs/{id}/coach`: `step`, `attention`, `actor`, `actors`,
   `failed_station`, `reason`, `reason_raw`); it decides nothing.
+- **What this line is about.** The line's story, from its pack's use-case card
+  (`magister_usecase.yaml`, [Packs](packs.md#use-case-card-for-the-guided-demo)): the business
+  problem, what the AI does and what plain code checks, the people, what is decided at each gate
+  and what "done" looks like. It shows under the line picker when you start a run, on the run
+  page (the current gate marked), at the top of the gate page ("At this gate you decide: ...")
+  and in the panel.
 - **First visit.** A three-step introduction appears once (remembered in this browser's
   local storage only) and opens again from the **?** button in the header.
 
@@ -267,6 +273,7 @@ only copy of a fact (what a tip says is also on the page or in these docs).
 | ![Approve explains what it does](images/control-room/19-button-tip.png) | ![Why a rubber-stamped run failed, in plain words](images/control-room/20-rubber-stamp-reason.png) |
 | ![A tap opens a tip on a phone](images/control-room/23-tip-on-tap-phone.png) | ![DEMO run chip and a station tip in the visual views](images/control-room/24-visual-demo-chip-station-tip.png) |
 | ![The live confirmation explained before anything is billed](images/control-room/27-panel-live-confirm.jpg) | ![The manager who started the run is told the validator decides](images/control-room/28-panel-manager-at-gate.jpg) |
+| ![The line's story under the line picker](images/control-room/32-story-start-form.jpg) | ![The story on the run page, and what the validator decides at this gate](images/control-room/33-story-run-page-and-panel.jpg) |
 | ![The validator is told it is their move and what each button does](images/control-room/29-panel-validator-at-gate.jpg) | ![A failed AI station: the reason in plain words and the engine's error](images/control-room/30-panel-failed-station-error.jpg) |
 
 ## Visual views (`/visual`, read only)
