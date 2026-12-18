@@ -24,7 +24,7 @@ production is in the [production-readiness checklist](production-readiness.md).
 |---|---|---|
 | [#45](https://github.com/ViciusLio/Magister/pull/45) | none | Line budgets that cover the worst case of a real run, in every pack (work in progress) |
 
-| this PR | [0016](adr/0016-parallel-stations-in-one-run.md) | Design only: parallel stations inside one run (opt-in `parallel:` groups, budget reserved before a step starts, one audit chain with interleaved branches) and the [parallel-agents use case](usecases/parallel-agents.md) (multi-reviewer due diligence). No engine code until the Architect decides the eight questions in the ADR |
+| [#58](https://github.com/ViciusLio/Magister/pull/58) | [0016](adr/0016-parallel-stations-in-one-run.md) | Design only: parallel stations inside one run (opt-in `parallel:` groups, budget reserved before a step starts, one audit chain with interleaved branches) and the [parallel-agents use case](usecases/parallel-agents.md) (multi-reviewer due diligence). No engine code until the Architect decides the eight questions in the ADR |
 
 Nothing in it is on `main` until it merges.
 
