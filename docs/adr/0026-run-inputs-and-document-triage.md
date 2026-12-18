@@ -1,0 +1,313 @@
+# ADR 0026 — Run inputs supplied at start, and document triage
+
+- Status: **Accepted** (2026-12-18) by the Architect: all 12 decisions and the audit rules
+  below. Not implemented yet. A second-model review of this text is pending (see "Review").
+- Date: 2026-12-18
+- Depends on: ADR 0002 (gates, audit), ADR 0004 (inspectors advise, never decide), ADR 0007
+  and ADR 0024 (worst-case budget), ADR 0008 (what was simulated), ADR 0009 (what the person
+  saw at a gate), ADR 0010 (live lines in the Control Room, `confirm_live`), ADR 0013
+  (restore), ADR 0019 (byte compatibility of chains), ADR 0023 (per-station models), ADR 0025
+  (orchestrated lines; document triage becomes its first AI-master use case, phase 2b)
+
+## Context
+
+Every demo line today reads fixed inputs: the pack's `build(workspace)` prepares the data and
+returns it as `RunBundle.initial`, and the person who starts a run only picks a line. The
+Architect wants to start from scratch instead: upload a document, have Magister propose
+activities or ask questions about it, then let the agents work.
+
+A Fable design review found this feasible without weakening the guarantees, as a bounded,
+text-only first slice, and made 12 recommendations. The Architect accepted all 12 on
+2026-12-18. This ADR records them, the options that were weighed, and what the code says today.
+
+What has to stay true: every model call bounded before it is sent (ADR 0024), every AI output
+that reaches a worker approved by a person at a gate, separation of duties, one tamper-evident
+chain per run, and chains of existing lines unchanged byte for byte (ADR 0019).
+
+## What the code does today (verified on `main` at `9c5ebeb`)
+
+1. **No run input at start.** `StartRunIn` (`src/magister/server/models.py:25`) has only `line`
+   and `confirm_live`. The Control Room passes `bundle.initial` from the pack's build
+   (`src/magister/server/room.py:351` live, `:402` simulated) to `Engine.start(initial=...)`.
+2. **The initial data is bound in the chain by one hash.** `Engine.start` deep-copies it
+   (`src/magister/engine.py:1161`) and writes `initial_sha256` into `run.started`
+   (`engine.py:1201`). The initial data itself is not in the chain. A gate can bind it with the
+   `@initial` key of `seen_context_sha256` (`engine.py:53`, checked at `:1934`).
+3. **Request bodies are capped** at `max_body_bytes`, default 256 KiB, range 1 KiB to 16 MiB
+   (`src/magister/server/config.py:112`), enforced by `SecurityMiddleware`
+   (`server/middleware.py:106`). A larger body is refused, never truncated.
+4. **A gate shows at most 64 KiB of an artifact** (`MAX_CONTEXT_CONTENT`, `room.py:69`); a
+   larger one is sent with `content: null`. The initial data follows the same rule
+   (`room.py:856`).
+5. **`DecisionIn`** (`models.py:32`) already carries `unseen_context`: artifact ids the page
+   listed without showing them. The engine checks that each exists and records the list in
+   `gate.decided` only when given (`engine.py:1954`, `:1869`). Today the page sends it only for
+   artifacts that a write/external step after the gate will read (`server/static/app.js:1393`);
+   other context too large to show is simply not bound.
+
+### The two checks the design review left open
+
+**Restore and `initial`.** Restore never rebuilds the initial data from the pack.
+`run_document` saves `initial` whole in the run's state document (`src/magister/restore.py:130`),
+and `_rebuild_from` reloads it from there and refuses the run if its hash differs from
+`run.started.initial_sha256` (`restore.py:411-413`). `LineSpec.resume` says the same: "The
+bundle's `initial` is ignored (the saved initial data is used)" (`src/magister/hosting.py:45-48`).
+Artifacts, with their payloads, are restored from the same state document (`restore.py:152`,
+`:463-484`). So an input supplied at start survives a restart as it was, and an extracted text
+stored as an artifact is never re-extracted. Cost: the input lives in the state document (and
+in memory) for the run's lifetime; that is the retention question of decision 10.
+
+**Does a gate edit fall under separation of duties? Yes, and more than that.** The check at
+`engine.py:1787` runs before the decision type is looked at: when the line has
+`separation_of_duties` (the default, `line.py:106`), the person who started the run is refused
+at every gate of the run for **any** decision: approve, reject or edit (the message says
+"cannot approve", but the rule is wider). Separately, the person who edited an artifact cannot
+approve that edit (`engine.py:1790`), and the edited artifact returns `PROPOSED` to the same
+gate for a second person (`engine.py:1841`). Two consequences for this ADR:
+
+- Decision 4 needs no new engine rule in this slice: the uploader is the starter, and the
+  starter already decides no gate of the run.
+- **Decision 6 has a gap.** A note given with an *approve* is recorded (`gate.decided.note`,
+  `artifact.note`) but reaches no later station: `StationContext` carries only the payloads of
+  the inputs and `feedback`, and `feedback` is filled only on a *reject*
+  (`engine.py:1910`, read at `:1639`). So "answer with a note, then approve" would leave the
+  answers in the audit and out of the workers' hands. With the existing mechanisms, an answer
+  reaches the workers in one of two ways:
+  - **edit**: the person writes the answers into the plan; a second person approves the edited
+    plan. With separation of duties that is three people: uploader, answerer, approver.
+  - **reject with a note**: the note goes back to the triage agent as `feedback`, which
+    re-plans with the answers; the new plan returns to the gate. Two people; one more model
+    call, already counted in the worst case through the gate's `max_retries` (ADR 0024
+    item 3).
+
+  The slice uses both and says so in the gate page (section "The first slice"). Passing an
+  approve-note to later stations would be a new mechanism, which decision 6 excludes.
+
+A further consequence of the SoD rule: the uploader, who often knows the answers best, cannot
+answer the questions at the gate. They can tell the person deciding, outside Magister. This is
+the separation of duties working as designed; it is stated in the docs so nobody is surprised.
+
+## Decisions
+
+Each decision lists the options considered; the chosen one is first.
+
+### 1. Run inputs come from whoever starts the run, within limits the line declares
+
+The line declares `max_input_bytes`, `max_files` and `max_extracted_bytes` in an optional
+`run_inputs:` block. Larger input is **refused at start, never truncated**. The limits feed the
+ADR 0024 worst case: every AI station that reads the input is priced with its fixed prompt
+plus `max_extracted_bytes` (`LineSpec.live_station_prompt_bytes`).
+
+- **Chosen: limits in the line (`run_inputs:`), in its fingerprint.** The block is an optional
+  field, left out of the fingerprint when unset (`_OPTIONAL_FIELDS`, `line.py:41`), so every
+  existing line keeps its `line_sha256` and its chains. When set, the limits are bound in the
+  chain through `line_sha256`: an auditor knows what the run could accept. The ADR 0025
+  hand-over asks the same of the master's input bound, so the two plug together.
+- Limits in the host only (`LineSpec` or server config). Rejected: not in the chain, and two
+  hosts of the same line could accept different inputs under one fingerprint.
+- Truncate to the limit. Rejected: the person would believe the agents read what they did not.
+- No limits, the request body cap as the only bound. Rejected: the worst case could not be
+  computed from the line.
+
+The server config can only narrow the line's limits, never widen them. A line whose
+`max_input_bytes`, base64-encoded, cannot fit the server's `max_body_bytes` is refused when the
+server loads it, so the limit people see is the one that applies.
+
+### 2. Formats: UTF-8 text, Markdown and CSV now
+
+`text/plain`, `text/markdown`, `text/csv`, all strict UTF-8. xlsx and docx come later as an
+optional extra with a hardened parser (size, entity and zip-bomb limits). pdf is not in the
+beta.
+
+- **Chosen: text formats only.** Extraction is a strict decode plus normalisation (one leading
+  BOM removed, CRLF and CR to LF), with no parser to attack.
+- Office formats now. Rejected: zip and XML parsers widen the attack surface; they need their
+  own review.
+- pdf now. Rejected: text extraction from pdf is lossy and hard to show honestly at a gate.
+- Sniff the format from the content. Rejected: the declared media type plus a strict UTF-8
+  decode is enough, and refusals are easier to explain.
+
+A CSV is extracted as its text; the slice does not parse it into rows.
+
+### 3. Real documents to external models are off by default
+
+A live run (real model) that carries an uploaded or pasted input needs **both** a switch in the
+server config (`accept_live_inputs: true` on the `live_lines` entry, default `false`) **and** a
+confirmation on each run (`confirm_live_inputs: true` in the start request, strict boolean like
+`confirm_live`). The prepared synthetic document shipped with the pack, recognised by its raw
+hash, needs only `confirm_live`. Demos use synthetic documents or the owner's own.
+
+- **Chosen: config switch plus per-run confirmation.** The operator decides the server may send
+  documents out; the person starting the run confirms this run does.
+- Config switch only. Rejected: one setting would make every later upload go out silently.
+- Per-run confirmation only. Rejected: any person with the starter role could send documents
+  out on a server whose operator never agreed.
+- Classify documents as real or synthetic. Rejected: the server cannot know.
+
+### 4. The uploader is the author of the input; under separation of duties they decide no gate downstream
+
+The input's manifest records `supplied_by` (the principal that started the run). Under
+`separation_of_duties` the uploader may not decide the gates downstream of the input.
+
+- **Chosen, and already enforced in this slice** by the existing starter rule
+  (`engine.py:1787`), because uploader and starter are the same principal. If a later ADR lets
+  a person add input at a gate (decision 8), the rule must be extended to that person for the
+  gates after it.
+- A new "uploader" role. Rejected: an attribute of the run, not a permission.
+
+### 5. The triage output is a structured, validated plan, behind a human gate
+
+The triage agent returns `{proposed_activities, open_questions}`, validated in code against a
+schema: bounded list lengths and string lengths, and each activity's `kind` one of the worker
+kinds the line declares. An invalid answer is repaired within the line's JSON repairs (counted
+in the worst case) or fails the station; it is never trimmed. The plan always goes through a
+human gate before any worker reads it (the engine already refuses a station that reads a
+`PROPOSED` artifact, `engine.py:1692`).
+
+- **Chosen: schema-validated, declared kinds only, always gated.**
+- Free text. Rejected: workers cannot be bound to free text, and the gate cannot check it.
+- Let a later inspector validate. Rejected: nothing can read the plan before its gate; the
+  check runs in the triage handler, as the DD pack does with its code-computed reports.
+
+### 6. Questions before the agents start go through the existing gate
+
+No new mechanism. The person answers at the triage gate with the existing **edit** (answers
+written into the plan, then a second person approves) or **reject with a note** (the triage
+agent re-plans with the answers). See "The two checks": a note on an *approve* reaches no
+later station, so the gate page says so and does not offer it as a way to answer.
+
+- **Chosen: the existing gate decisions.**
+- A question-and-answer step in the engine. Rejected for this slice: a new record type and a
+  new state in the run, with no guarantee gained over edit or reject.
+- Pass approve-notes to later stations. Rejected for this slice: a new data path into agents,
+  which would need its own injection rules.
+
+### 7. A large input at a gate is recorded as "not seen"
+
+When the extracted document is larger than the page shows (64 KiB, `room.py:69`), the gate page
+lists it as **not read in full** and the decision records it in `unseen_context`. Never imply
+that the person read it. When it is shown in full, its hash goes into `seen_context_sha256`,
+which records that it was *displayed*, not that it was read; the wording says "shown in full".
+
+- **Chosen: the existing `unseen_context`, extended in the page** to any input artifact of the
+  gate, not only to what a side-effect step will read (`app.js:1393`).
+- Ask the person to tick "I read it". Rejected: a tick proves nothing and implies more than the
+  record can.
+
+### 8. New information during a run: only at a gate, bounded, counted; a later ADR
+
+Allowed only at a gate, in a bounded number, and counted in the worst case. It needs its own
+ADR (who is its author, how separation of duties extends, how restore treats it). Not in this
+slice.
+
+- **Chosen: defer.**
+- Allow it now through gate edits. Rejected: an edit replaces an artifact under review; it is
+  not a way to add new documents.
+
+### 9. Links are stored as text the person vouches for
+
+A URL in the input is text. Nothing fetches it in the beta. If a later version fetches, the
+fetched content is a new input under decisions 1 to 3.
+
+- **Chosen: text only.**
+- Fetch at start. Rejected: server-side request forgery, unbounded size, and content the
+  uploader never saw.
+
+### 10. Retention and deletion of uploaded files: open, for the owner
+
+Retention and deletion must be decided **before any real document is accepted**. Today an input
+lives in the run's state document and in memory for the run's life, and its hashes stay in the
+chain forever. Open item for the owner, possibly with legal advice (GDPR, client contracts).
+Until then the docs say: synthetic documents, or the owner's own, only.
+
+### 11. One generic line written by a developer
+
+The `triage` pack ships one line. Lines written by users in the Control Room are out of scope.
+
+- **Chosen: one developer-written line.**
+- A line built from the triage plan. Rejected: that is an orchestrated line (ADR 0025) and a
+  line-authoring feature, two large steps at once.
+
+### 12. Order of work
+
+ADR 0025 phase 2 (tool master) goes first. Document triage becomes the **first AI-master use
+case** (ADR 0025 phase 2b): the triage agent is the master, the proposed activities are its plan.
+The first slice below needs no orchestration: its workers are fixed stations.
+
+## Audit
+
+- The manifest of each input records: `name` (the file name, cleaned and capped), `size` (raw
+  bytes), `media_type`, `raw_sha256` (over the exact uploaded bytes), `text_sha256` (over the
+  extracted text, separately), `extractor` and `extractor_version`, and `supplied_by`.
+- It is written in `run.started` as an optional `inputs` field, **only when the run has
+  inputs** (ADR 0019): every existing chain keeps its bytes.
+- Raw files are stored with the run's data, never in the chain; the chain holds their hashes.
+  In this slice the raw text reaches the run through `initial` (bound by `initial_sha256`), and
+  the extracted text is a released artifact of the intake station.
+- Restore reads the saved initial data and the extracted artifact (see "The two checks") and
+  never re-extracts. It also checks that the manifest's hashes match the saved data.
+
+The `inputs` field needs a small, additive change to `Engine.start` (one keyword, checked
+against the line's `run_inputs` limits, one conditional field) and a check in `restore.py`.
+ADR 0025 phase 2 is being implemented in `engine.py` now, so this change is coordinated through
+the orchestrator session.
+
+## The first slice (step 2)
+
+A new generic pack, `packs/triage`, with one line `triage`:
+
+1. **Start.** The Control Room start dialog gets an upload or paste box. The page sends the
+   bytes base64-encoded (exact bytes, predictable size) in a new optional field of
+   `StartRunIn`. The server checks format and limits (one file, at most about 64 KiB), decodes,
+   extracts, hashes, and refuses anything outside them before anything is recorded.
+2. **`intake`** (tool): checks the limits again and the hashes against the manifest, and
+   releases the `document` artifact (extracted text and manifest). Deterministic.
+3. **`triage`** (agent): reads `document`, returns `{proposed_activities, open_questions}`,
+   validated as in decision 5.
+4. **`plan_review`** (gate): shows the plan, the questions, and the document, shown in full or
+   marked **not read in full**. The person answers by edit (a second person approves) or by
+   reject with a note (the agent re-plans), then approves.
+5. **One or two fixed workers** (agent), reading the approved plan and the document; a final
+   gate before anything is written.
+
+It runs on the simulated model with a prepared synthetic document, and on a live model only
+behind decision 3. The worst case prices the triage and worker stations with
+`max_extracted_bytes`. Control Room texts in English and Italian. Docs, CHANGELOG, tests.
+
+The Fable review predicted the demo convinces only with a prepared document: a generic triage
+of an arbitrary document produces generic activities. The docs say so.
+
+## Alternatives considered (for the whole design)
+
+- **Upload through a pack's own CLI only, no Control Room.** Rejected: the Architect's goal is
+  the start dialog.
+- **Put the document in the chain.** Rejected: chains would carry client content forever, and
+  retention (decision 10) could never delete it.
+- **Build the slice as an orchestrated line now.** Rejected by decision 12: ADR 0025 phase 2
+  first.
+
+## Consequences
+
+- People can bring their own text into a run without weakening a gate, a budget bound or the
+  audit; existing lines and chains do not change.
+- Under separation of duties a triage run needs at least two people (uploader and decider),
+  three when the answers are given by edit.
+- Inputs make the state document larger (at most the line's limits per run) and raise the
+  retention question before real use.
+- Gate edits are not bounded per line today: a person could paste a plan larger than the
+  triage agent's `max_tokens`, and a later station's prompt would exceed the worst case the
+  budget assumed. The engine still checks every call against the budget before sending it, so
+  money is safe; the run would stop at the Andon instead of finishing. The slice's workers
+  check the size of what they read and fail clearly; a general per-line edit bound is a
+  follow-up.
+
+## Open items
+
+1. Retention and deletion of uploaded files (decision 10). Owner, possibly with legal advice.
+2. New information during a run (decision 8): a later ADR.
+3. xlsx and docx with a hardened parser (decision 2).
+4. A per-line bound on gate edits (see Consequences).
+
+## Review
+
+Second-model review: pending.
