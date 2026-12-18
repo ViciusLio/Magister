@@ -29,19 +29,38 @@ nello stesso momento.
 > motore, e cosa no, è nelle [garanzie](docs/guarantees.md) (in inglese); cosa manca prima della
 > produzione è nella [checklist per la produzione](docs/production-readiness.it.md).
 
-## Tre demo da vedere per prime
+## Scrivi la tua linea, in 10 minuti
 
-Installa una volta (vedi [Come iniziare](#avvio-rapido-la-demo-guidata-10-minuti-offline-senza-chiavi-api)), poi:
+La via più recente: descrivi una linea in YAML, senza Python e senza un pack, e falla girare sul
+modello simulato.
+
+```
+magister new line greet
+magister check greet.line.yaml
+magister run greet.line.yaml --as alice --input request="Pianifica l'uscita del team"
+```
+
+Una persona decide al gate, il motore controlla la linea quando la carica e ogni passaggio va nel
+registro di audit. [La tua prima linea in 10 minuti](docs/first-line.it.md) la percorre passo
+passo. Una linea può anche ricevere file all'avvio di una run (testo, Markdown, CSV, xlsx, docx,
+pdf): [Input di una run](docs/run-inputs.it.md), e un esempio solo YAML che fa il triage di un
+documento caricato, [examples/document-triage](examples/document-triage/README.it.md).
+
+## Quattro demo da vedere per prime
+
+Installa una volta (vedi [Avvio rapido](#avvio-rapido-la-demo-guidata-10-minuti-offline-senza-chiavi-api)), poi:
 
 | Demo | Comando | Cosa vedi |
 |---|---|---|
 | **Due diligence su un fornitore**: tre agenti in parallelo | `magister demo dd` | Tre revisori (legale, finanziario, tecnico) leggono **nello stesso momento** un fascicolo sintetico; una persona approva le revisioni, un controllo nel codice verifica ogni citazione, e solo dopo il rapporto viene archiviato. Caso d'uso: [agenti in parallelo](docs/usecases/parallel-agents.it.md) · [pack](packs/dd/README.md) |
+| **La stessa, con un controllo automatico prima della persona** | Control Room, linea `vendor_due_diligence_evaluated` | Prima che il gate si apra, il codice controlla le citazioni di ogni revisione e rimanda una revisione sbagliata al suo revisore una volta, con le note. La persona vede ogni tentativo. Filtra, non approva mai, ed è codice, non un giudice AI. [Il valutatore](docs/evaluator.it.md) |
 | **La fabbrica che ha costruito Magister**: un master e ondate di worker | `magister demo factory` | Un master pianifica una modifica software a round; worker di specifica, codice, test e revisione girano in ondate parallele; un supervisore controlla ogni ondata; un Architetto decide ai gate. **La linea scrive i test ma non li esegue**, e finisce in una proposta di pull request in una cartella locale, non in una pull request vera. Caso d'uso: [la fabbrica](docs/usecases/factory-that-built-magister.it.md) · [pack](packs/sdlc/README.md#the-factory-that-built-magister-orchestrated_change) |
 | **Dati retail**: consolidamento vendite giornaliero | `magister demo data` | La prima linea, con un validatore che può essere attento o distratto (`--persona rubberstamp`): un errore piazzato apposta viene trovato da un controllo deterministico e l'ultimo passaggio si rifiuta di pubblicare. Caso d'uso: [vendite retail](docs/use-cases.it.md) · [pack](packs/data/README.md) |
 
-Ogni demo stampa il suo esito e scrive un registro di audit che puoi controllare con
+Ogni comando stampa il suo esito e scrive un registro di audit che puoi controllare con
 `magister audit verify`. Le stesse linee girano nella Control Room, nel browser, con le persone
-ai gate.
+ai gate, che possono essere avvisate che un gate le aspetta con un webhook firmato
+([Notifiche](docs/hooks.it.md)).
 
 ## Avvio rapido: la demo guidata (10 minuti, offline, senza chiavi API)
 
@@ -100,20 +119,18 @@ installazione e ogni comando; il [copione della demo](docs/demo.it.md) serve a p
 [La tua prima linea in 10 minuti](docs/first-line.it.md) costruisce una linea in YAML, senza Python. Stai valutando
 Magister per il tuo team? Parti dalla [Guida per chi valuta](docs/evaluate.it.md).
 
-## In corso, non finito
+## Non ancora costruito
 
-Pull request aperte; niente di tutto questo è su `main` come funzione finita.
+- Un **master AI** per le linee orchestrate (il master della fabbrica è codice deterministico) e
+  un **giudice AI** per il valutatore ([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md),
+  [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)).
+- L'esecuzione dei test della fabbrica in un sandbox, e una variante della fabbrica con modelli reali.
+- Adattatori per chat per le notifiche (Slack, Teams) e l'identità di chi approva in esse
+  ([ADR 0029](docs/adr/0029-observer-hooks.md)); la conservazione dei file caricati
+  ([ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md)): per ora carica solo documenti
+  sintetici o tuoi.
 
-- **Input di una run da file caricati** e triage dei documenti: [ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md) (in inglese).
-- **Linee in YAML senza un pack** (`magister run`, handler incorporati): [ADR 0028](docs/adr/0028-lines-without-a-pack.md),
-  [La tua prima linea in 10 minuti](docs/first-line.it.md).
-- **Un valutatore automatico prima del gate**: [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)
-  (accettato; fase 1 non costruita).
-
-Non è costruito neppure un master AI per le linee orchestrate (il master della fabbrica è codice
-deterministico), né l'esecuzione dei test della fabbrica in un sandbox
-([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md)). L'elenco completo è nella
-[roadmap](docs/ROADMAP.md).
+L'elenco completo è nella [roadmap](docs/ROADMAP.md).
 
 ## Come funziona, in un'immagine
 
@@ -162,6 +179,8 @@ Dettagli: [Casi d'uso](docs/use-cases.it.md).
 | | |
 |---|---|
 | [Indice della documentazione](docs/README.md) | per tipo di lettore (in inglese) |
+| [La tua prima linea](docs/first-line.it.md) · [Input di una run](docs/run-inputs.it.md) · [Valutatore](docs/evaluator.it.md) · [Notifiche](docs/hooks.it.md) | le funzioni più recenti |
+| [Per chi arriva da Kiro o da Claude Code](docs/coming-from-kiro-or-claude-code.it.md) | come si corrispondono le idee; dove sono migliori |
 | [Glossario](docs/glossary.it.md) · [Concepts](docs/concepts.md) | le parole di Magister, in parole semplici |
 | [Getting started](docs/getting-started.md) | installazione, tutte le demo, tutti i comandi |
 | [La tua prima linea in 10 minuti](docs/first-line.it.md) | una linea in YAML, eseguita da riga di comando |

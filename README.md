@@ -26,18 +26,37 @@ line of stations (code, AI agents, inspectors, gates), and several agents can wo
 > [Guarantees](docs/guarantees.md); what is missing before production is in the
 > [production-readiness checklist](docs/production-readiness.md).
 
-## Three demos to see first
+## Write your own line, in 10 minutes
 
-Install once (see [How to start](#quick-start-the-guided-demo-10-minutes-offline-no-api-key)), then:
+The newest way in: describe a line in YAML, with no Python and no pack, and run it on the
+simulated model.
+
+```
+magister new line greet
+magister check greet.line.yaml
+magister run greet.line.yaml --as alice --input request="Plan the team offsite"
+```
+
+A person decides at the gate, the engine checks the line when it loads, and every step goes to
+the audit trail. [Your first line in 10 minutes](docs/first-line.md) walks through it
+([Italiano](docs/first-line.it.md)). A line can also take files at the start of a run (text,
+Markdown, CSV, xlsx, docx, pdf): [Run inputs](docs/run-inputs.md), and a YAML-only example that
+triages an uploaded document, [examples/document-triage](examples/document-triage/README.md).
+
+## Four demos to see first
+
+Install once (see [Quick start](#quick-start-the-guided-demo-10-minutes-offline-no-api-key)), then:
 
 | Demo | Command | What you see |
 |---|---|---|
 | **Vendor due diligence**: three agents in parallel | `magister demo dd` | Legal, financial and technical reviewers read one synthetic dossier **at the same time**; a person approves their reviews, a code check verifies every citation, and only then is the report filed. Use case: [parallel agents](docs/usecases/parallel-agents.md) · [pack](packs/dd/README.md) |
+| **The same, with an automatic check before the human** | Control Room, line `vendor_due_diligence_evaluated` | Before the gate opens, code checks each review's citations and sends a bad one back to its reviewer once, with notes. The person sees every attempt. It filters; it never approves, and it is code, not an AI judge. [The evaluator](docs/evaluator.md) |
 | **The factory that built Magister**: a master and waves of workers | `magister demo factory` | A master plans a software change in rounds; spec, coder, test and review workers run in parallel waves; a supervisor checks each wave; an Architect decides at the gates. **The line writes tests but does not run them**, and ends in a pull-request proposal in a local outbox, not a real pull request. Use case: [the factory](docs/usecases/factory-that-built-magister.md) · [pack](packs/sdlc/README.md#the-factory-that-built-magister-orchestrated_change) |
 | **Retail data**: daily sales consolidation | `magister demo data` | The first line, with a validator who can be careful or careless (`--persona rubberstamp`): a planted error is caught by a deterministic check and the last step refuses to publish. Use case: [retail sales](docs/use-cases.md#retail-sales-consolidation-data-pack) · [pack](packs/data/README.md) |
 
-Each demo prints its result and writes an audit trail you can check with `magister audit verify`.
-The same lines run in the Control Room, in your browser, with the people at the gates.
+Each command prints its result and writes an audit trail you can check with `magister audit verify`.
+The same lines run in the Control Room, in your browser, with the people at the gates, who can
+be told that a gate waits for them by a signed webhook ([Notifications](docs/hooks.md)).
 
 ## Quick start: the guided demo (10 minutes, offline, no API key)
 
@@ -97,18 +116,17 @@ visit, demo presenter, pack author, operator, security and compliance reviewer).
 [Your first line in 10 minutes](docs/first-line.md) builds a line in YAML, with no Python. Evaluating Magister for your
 team? Start with the [Guide for evaluators](docs/evaluate.md) ([Italiano](docs/evaluate.it.md)).
 
-## In progress, not done
+## Not built yet
 
-Open pull requests; none of this is on `main` as a finished feature.
+- An **AI master** for orchestrated lines (the factory's master is deterministic code) and an
+  **AI judge** for the evaluator ([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md),
+  [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)).
+- Running the factory's tests in a sandbox, and a live-model variant of the factory.
+- Chat adapters for notifications (Slack, Teams) and approver identity in them
+  ([ADR 0029](docs/adr/0029-observer-hooks.md)); retention of uploaded files
+  ([ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md)), so upload only synthetic
+  documents or your own for now.
 
-- **Run inputs from uploaded files** and document triage: [ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md).
-- **YAML lines without a pack** (`magister run`, built-in handlers): [ADR 0028](docs/adr/0028-lines-without-a-pack.md),
-  [Your first line in 10 minutes](docs/first-line.md).
-- **An automatic evaluator before the gate**: [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)
-  (accepted; phase 1 not built).
-
-Also not built: an AI master for orchestrated lines (the factory's master is deterministic
-code), and running the factory's tests in a sandbox ([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md)).
 The full list is in the [roadmap](docs/ROADMAP.md).
 
 ## How it works, in one picture
@@ -157,6 +175,8 @@ real provider in this project. In every demo the people at the gates are scripte
 | | |
 |---|---|
 | [Documentation index](docs/README.md) | by reader: first visit, demo, pack author, operator, security |
+| [Your first line](docs/first-line.md) · [Run inputs](docs/run-inputs.md) · [Evaluator](docs/evaluator.md) · [Notifications](docs/hooks.md) | the newest features |
+| [Coming from Kiro or Claude Code](docs/coming-from-kiro-or-claude-code.md) | how the ideas map; where they are better |
 | [Glossary](docs/glossary.md) · [Concepts](docs/concepts.md) | the words Magister uses, in plain language |
 | [Getting started](docs/getting-started.md) | install, every demo, every command |
 | [Your first line in 10 minutes](docs/first-line.md) | a line in YAML, run from the command line |

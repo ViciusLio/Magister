@@ -101,6 +101,6 @@ the text against the manifest and never extracts again. Details: [Audit trail](a
 
 The first line to use run inputs is the triage line of ADR 0026: a person uploads a document,
 an agent proposes activities and asks questions, a person answers at the gate, then the
-workers run. It will be YAML only, on the built-in handlers of ADR 0028, and is not here yet.
+workers run. It is YAML only, on the built-in handlers of ADR 0028: see [examples/document-triage](../examples/document-triage/README.md).
 The design review predicted that this demo convinces only with a **prepared** document: a
 generic triage of an arbitrary file gives generic activities.

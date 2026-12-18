@@ -1,5 +1,7 @@
 # Document triage, YAML only
 
+[Italiano](README.it.md)
+
 A line written only in YAML (ADR 0028) that takes an uploaded document (ADR 0026). There is no
 Python pack and no Python code in it.
 
