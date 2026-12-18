@@ -206,6 +206,11 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Fixed
 
+- Data pack, `propose_rules`: the JSON Schema a real model is given now lists the allowed
+  target columns of `map_columns` (an enum built from `CANONICAL_COLUMNS`). In the first
+  real-provider test a model invented the column `sale_date` and the station failed
+  ([docs/real-provider-test.md](docs/real-provider-test.md), finding 3). Validation, the
+  simulated script and the simulated audit chains are unchanged.
 - A simulated person can decide a gate only in a run started as a demo run with a simulated
   model; the engine refuses it otherwise and records `gate.decision_denied` (before, only the
   server checked demo mode, so a run restored on a server restarted with `--demo` could take a
