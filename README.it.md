@@ -96,7 +96,8 @@ per quella persona, quindi il comando esce con 0.
 **Dove sono i documenti:** l'[indice della documentazione](docs/README.md) (in inglese) è
 organizzato per tipo di lettore. [Getting started](docs/getting-started.md) ha ogni
 installazione e ogni comando; il [copione della demo](docs/demo.it.md) serve a presentarla;
-[modelli per stazione](docs/models.it.md) spiega come usare la tua chiave API. Stai valutando
+[modelli per stazione](docs/models.it.md) spiega come usare la tua chiave API;
+[La tua prima linea in 10 minuti](docs/first-line.it.md) costruisce una linea in YAML, senza Python. Stai valutando
 Magister per il tuo team? Parti dalla [Guida per chi valuta](docs/evaluate.it.md).
 
 ## In corso, non finito
@@ -104,7 +105,8 @@ Magister per il tuo team? Parti dalla [Guida per chi valuta](docs/evaluate.it.md
 Pull request aperte; niente di tutto questo è su `main` come funzione finita.
 
 - **Input di una run da file caricati** e triage dei documenti: [ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md) (in inglese).
-- **Linee in YAML senza un pack** (`magister run`, handler incorporati): [ADR 0028](docs/adr/0028-lines-without-a-pack.md).
+- **Linee in YAML senza un pack** (`magister run`, handler incorporati): [ADR 0028](docs/adr/0028-lines-without-a-pack.md),
+  [La tua prima linea in 10 minuti](docs/first-line.it.md).
 - **Un valutatore automatico prima del gate**: [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)
   (accettato; fase 1 non costruita).
 
@@ -162,6 +164,7 @@ Dettagli: [Casi d'uso](docs/use-cases.it.md).
 | [Indice della documentazione](docs/README.md) | per tipo di lettore (in inglese) |
 | [Glossario](docs/glossary.it.md) · [Concepts](docs/concepts.md) | le parole di Magister, in parole semplici |
 | [Getting started](docs/getting-started.md) | installazione, tutte le demo, tutti i comandi |
+| [La tua prima linea in 10 minuti](docs/first-line.it.md) | una linea in YAML, eseguita da riga di comando |
 | [Guarantees](docs/guarantees.md) | cosa impone il motore e cosa no |
 | [Decisioni di architettura](docs/adr/) | perché è stata presa ogni decisione di progetto |
 | [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) | a che punto è e dove va |

@@ -16,6 +16,7 @@ Pick the row that describes you. Each page stands on its own.
 | Try it in the browser, guided, in ten minutes | [README quick start](../README.md#quick-start-the-guided-demo-10-minutes-offline-no-api-key) · [Italiano](../README.it.md#avvio-rapido-la-demo-guidata-10-minuti-offline-senza-chiavi-api) |
 | Learn the words: gate, station, Andon, audit chain… | [Glossary](glossary.md) · [Glossario](glossary.it.md) · [Concepts](concepts.md) |
 | Install it and run every demo on the command line | [Getting started](getting-started.md) |
+| Build my own line in ten minutes, YAML only or as a library | [Your first line](first-line.md) · [La tua prima linea](first-line.it.md) |
 | See which use cases exist today and which are simulated | [Use cases](use-cases.md) · [Italiano](use-cases.it.md) |
 | Read the hard questions and honest answers | [FAQ and objections](faq.md) |
 | Compare it with another agent tool | [Magister and Orca](comparisons/orca.md) · [Italiano](comparisons/orca.it.md) |
@@ -38,6 +39,7 @@ Pick the row that describes you. Each page stands on its own.
 | I want to… | Read |
 |---|---|
 | Understand the building blocks | [Concepts](concepts.md) · [Architecture](architecture.md) |
+| Write a line without a pack: YAML, built-in prompt agent, `magister run` | [Your first line](first-line.md) · [Italiano](first-line.it.md) |
 | Write a pack: line YAML, handlers, entry points, demo, use-case card | [Packs](packs.md) |
 | Copy from a working pack | [data](../packs/data/README.md) · [dd](../packs/dd/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) · [sdd](../packs/sdd/README.md) ([comparison with Kiro and Spec Kit](sdd.md)) · [hr](../packs/hr/README.md) |
 | Pick a model per station, with tiers | [Real models](models.md) · [Modelli per stazione](models.it.md) |

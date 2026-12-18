@@ -148,6 +148,7 @@ class SimulatedLLM:
         model_version: str = "2026-12-03",
         cost_per_1k_tokens: float = 0.01,
         latency_ms: int = 120,
+        fallback: Mapping[str, str] | None = None,
     ) -> None:
         if not isinstance(script, Mapping):
             raise SimulationError("a script maps station ids to lists of entries")
@@ -158,6 +159,13 @@ class SimulatedLLM:
             if not isinstance(entries, Sequence):
                 raise SimulationError(f"invalid script for station {station!r}")
             self._script[station] = [_check_entry(station, n, e) for n, e in enumerate(entries)]
+        # ADR 0028, decision 6: the answer a station gets once its script (if any) is used up,
+        # so a line runs end to end with no script at all (the generic simulator).
+        self._fallback: dict[str, str] = {}
+        for station, text in (fallback or {}).items():
+            if not isinstance(station, str) or not isinstance(text, str):
+                raise SimulationError(f"invalid fallback answer for station {station!r}")
+            self._fallback[station] = text
         self._used: dict[str, int] = {}
         self._model = model
         self._version = model_version
@@ -193,9 +201,12 @@ class SimulatedLLM:
     ) -> LLMResponse:
         answers = self._script.get(station_id, [])
         n = self._used.get(station_id, 0)
-        if n >= len(answers):
+        if n < len(answers):
+            text = self._resolve(answers[n], prompt, station_id, n)
+        elif station_id in self._fallback:
+            text = self._fallback[station_id]
+        else:
             raise SimulationError(f"no scripted answer #{n + 1} for station '{station_id}'")
-        text = self._resolve(answers[n], prompt, station_id, n)
         tokens_out = len(text.split())
         if max_tokens is not None and tokens_out > max_tokens:
             raise SimulationError(

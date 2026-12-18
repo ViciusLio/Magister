@@ -93,7 +93,8 @@ expected outcome for that persona, so the command exits 0.
 visit, demo presenter, pack author, operator, security and compliance reviewer).
 [Getting started](docs/getting-started.md) has every install and every command; the
 [demo runbook](docs/demo.md) ([Italiano](docs/demo.it.md)) is the script for presenting it;
-[Real models](docs/models.md) shows how to use your own API key. Evaluating Magister for your
+[Real models](docs/models.md) shows how to use your own API key;
+[Your first line in 10 minutes](docs/first-line.md) builds a line in YAML, with no Python. Evaluating Magister for your
 team? Start with the [Guide for evaluators](docs/evaluate.md) ([Italiano](docs/evaluate.it.md)).
 
 ## In progress, not done
@@ -101,7 +102,8 @@ team? Start with the [Guide for evaluators](docs/evaluate.md) ([Italiano](docs/e
 Open pull requests; none of this is on `main` as a finished feature.
 
 - **Run inputs from uploaded files** and document triage: [ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md).
-- **YAML lines without a pack** (`magister run`, built-in handlers): [ADR 0028](docs/adr/0028-lines-without-a-pack.md).
+- **YAML lines without a pack** (`magister run`, built-in handlers): [ADR 0028](docs/adr/0028-lines-without-a-pack.md),
+  [Your first line in 10 minutes](docs/first-line.md).
 - **An automatic evaluator before the gate**: [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)
   (accepted; phase 1 not built).
 
@@ -157,6 +159,7 @@ real provider in this project. In every demo the people at the gates are scripte
 | [Documentation index](docs/README.md) | by reader: first visit, demo, pack author, operator, security |
 | [Glossary](docs/glossary.md) · [Concepts](docs/concepts.md) | the words Magister uses, in plain language |
 | [Getting started](docs/getting-started.md) | install, every demo, every command |
+| [Your first line in 10 minutes](docs/first-line.md) | a line in YAML, run from the command line |
 | [Guarantees](docs/guarantees.md) | what the engine enforces, and what it does not |
 | [Architecture decisions](docs/adr/) | why each design decision was taken |
 | [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) | where it stands and where it goes |

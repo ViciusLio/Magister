@@ -288,6 +288,16 @@ class ControlRoom:
             opening = run_id in self._opening
         if run is None and opening:
             run = next((r for r in self._opened() if r.id == run_id), None)
+            # `engine.start` writes `run.started` a moment before it lists the run: in that
+            # gap the chain exists and the run object does not yet. Wait for it (a few
+            # statements, bounded) rather than show a starting run as interrupted history.
+            deadline = time.monotonic() + 1.0
+            while run is None and time.monotonic() < deadline:
+                with self._lock:
+                    if run_id not in self._opening:  # registered or refused meanwhile
+                        return self._runs.get(run_id)
+                time.sleep(0.002)
+                run = next((r for r in self._opened() if r.id == run_id), None)
         return run
 
     def live_runs(self) -> list[Run]:
@@ -575,7 +585,7 @@ class ControlRoom:
                 llm=adapter,
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
-                host_data=_host_data(line_key, live),
+                host_data=_host_data(line_key, live, spec),
                 run_inputs=inputs,
                 # ADR 0016, question 9: the per-station table, in the run budget's terms
                 station_bounds=station_bounds(
@@ -585,6 +595,7 @@ class ControlRoom:
                     asks_per_run=spec.live_asks_per_run,
                     json_repairs=spec.live_json_repairs,
                     station_prompt_bytes=spec.live_station_prompt_bytes,
+                    station_json_repairs=spec.live_station_json_repairs,
                 ),
             )
         except Exception:
@@ -634,7 +645,7 @@ class ControlRoom:
                 llm=bundle.llm,
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
-                host_data=_host_data(line_key, None),
+                host_data=_host_data(line_key, None, spec),
                 run_inputs=inputs,
             )
         except Exception:
@@ -1032,6 +1043,13 @@ class ControlRoom:
         for run_id in self.store.run_ids():
             if run_id in live_ids or self.is_control(run_id):
                 continue
+            with self._lock:
+                opening = run_id in self._opening
+            if opening:  # its chain began before the engine listed it: never history
+                run = self.find(run_id)
+                if run is not None:
+                    out.append(self.summary(run))
+                    continue
             records = self._records(run_id)
             if records is None:
                 out.append(self._unreadable(run_id, "unreadable record"))
@@ -1380,10 +1398,13 @@ def _pretty(payload: Any) -> str:
     return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def _host_data(line_key: str, live: LiveBinding | None) -> dict[str, Any]:
+def _host_data(line_key: str, live: LiveBinding | None, spec: LineSpec) -> dict[str, Any]:
     """What the room needs to re-bind a run after a restart (ADR 0013). No secrets: the
-    provider is a name from the models config, the workspace is the run id's folder."""
+    provider is a name from the models config, the workspace is the run id's folder. A YAML
+    line adds its own facts (ADR 0028: built-ins version, file hashes) under `line_files`."""
     data: dict[str, Any] = {"line": line_key, "live": live is not None}
+    if spec.host_data:
+        data["line_files"] = dict(spec.host_data)
     if live is not None:
         data.update(provider=live.provider, model=live.model)
     return data

@@ -13,6 +13,22 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Added (ADR 0028: lines without a pack)
+
+- `builtin.prompt_agent`: a station's instructions, data and answer schema in the line YAML
+  (`prompt:` block). Data goes in labelled sections, never inside the instructions; answers
+  are validated against a bounded JSON Schema subset; the block is in the line fingerprint.
+- `magister run line.yaml` (simulated by default, gates on the terminal or from a
+  `--decisions` file), `magister check line.yaml` (load checks and worst case) and
+  `magister new line NAME` (a working template).
+- Simulated runs without a pack: an answers file, or generic answers from each schema.
+- `line_files:` in the server config: YAML lines in the Control Room, with a `<name>_live`
+  variant when the worst case can be computed; optional Python `handlers` file.
+- Per-station JSON repairs in `magister.budget` (`station_json_repairs`).
+- Load errors as short sentences naming the station and field.
+- Docs: [Your first line in 10 minutes](docs/first-line.md) ([Italiano](docs/first-line.it.md)),
+  run by the tests.
+
 Planned as **0.1.0b1**, the first beta. **Not tagged, and not published on PyPI**: on
 2026-12-17 the owner decided that Magister does not go on PyPI for now (it may later). Install
 from the repository: `git clone`, then `pip install -e .` and the packs in `packs/*`, or open it

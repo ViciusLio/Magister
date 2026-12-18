@@ -155,6 +155,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     keygen.add_argument("--public", required=True, help="new public key file (PEM)")
     _add_costs_parser(sub)
+    from . import runline
+
+    runline.add_parsers(sub)  # ADR 0028: run, check, new line
     args = parser.parse_args(argv)
 
     if args.command == "version":
@@ -168,6 +171,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _models(args)
     if args.command == "costs":
         return _costs(args)
+    if args.command in ("run", "check", "new"):
+        return runline.main(args)
 
     if args.audit_command == "anchor":
         return _audit_anchor(args)

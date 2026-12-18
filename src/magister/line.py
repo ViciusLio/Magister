@@ -12,6 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .audit import sha256_hex
 from .documents.limits import RunInputs
 from .errors import LineDefinitionError
+from .prompt_spec import (
+    PromptDef,
+    check_line,
+    check_station,
+    describe_line_errors,
+    inline_prompt_files,
+)
 
 
 class StationKind(str, Enum):
@@ -45,6 +52,7 @@ _OPTIONAL_FIELDS = (
     "max_parallel",
     "orchestrates",
     "run_inputs",
+    "prompt",
     "evaluate",
 )
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
@@ -214,6 +222,9 @@ class StationDef(BaseModel):
     parallel: str | None = Field(default=None, pattern=PARALLEL_GROUP_PATTERN)
     # ADR 0025: this station is the master of an orchestration of worker agents.
     orchestrates: OrchestrationDef | None = None
+    # ADR 0028: instructions, data and answer schema of a `builtin.prompt_agent` station.
+    # Left out of the fingerprint when unset.
+    prompt: PromptDef | None = None
 
     # ADR 0027: an automatic evaluator before this station's gate.
     evaluate: EvaluateDef | None = None
@@ -279,6 +290,7 @@ class StationDef(BaseModel):
                 )
             if self.reviews:
                 raise ValueError(f"only gates can review ('{self.id}')")
+        check_station(self)
         return self
 
 
@@ -443,6 +455,7 @@ class LineDef(BaseModel):
                     earlier_non_gate(inp, s.id, "reads from")
 
         self._check_parallel_groups(index)
+        check_line(self)
         # Reviewed artifacts stay `proposed` until their gate approves them, and nothing may
         # read proposed artifacts: a reader placed before that gate could never run.
         for s in self.stations:
@@ -543,6 +556,9 @@ class LineDef(BaseModel):
             for key in _OPTIONAL_FIELDS:
                 if holder.get(key) is None:
                     holder.pop(key, None)
+        for station, holder in zip(self.stations, data["stations"], strict=True):
+            if station.prompt is not None:  # ADR 0028: unset keys inside the block too
+                holder["prompt"] = station.prompt.fingerprint_data()
         return sha256_hex(data)
 
     # ----------------------------------------------------------------- loaders
@@ -551,18 +567,26 @@ class LineDef(BaseModel):
         try:
             return cls.model_validate(data)
         except ValidationError as exc:
-            raise LineDefinitionError(str(exc)) from exc
+            raise LineDefinitionError(describe_line_errors(exc.errors(), data)) from exc
 
     @classmethod
-    def from_yaml(cls, text: str) -> LineDef:
+    def from_yaml(cls, text: str, *, base_dir: str | Path | None = None) -> LineDef:
+        """`base_dir`: the folder prompt files (`instructions_file`) are read from (ADR 0028);
+        without it a line naming one is refused."""
         try:
             data = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise LineDefinitionError(f"invalid YAML: {exc}") from exc
         if not isinstance(data, dict):
             raise LineDefinitionError("a line definition must be a YAML mapping")
+        if base_dir is not None:
+            try:
+                data = inline_prompt_files(data, Path(base_dir))
+            except ValueError as exc:
+                raise LineDefinitionError(str(exc)) from None
         return cls.from_dict(data)
 
 
 def load_line(path: str | Path) -> LineDef:
-    return LineDef.from_yaml(Path(path).read_text(encoding="utf-8"))
+    path = Path(path)
+    return LineDef.from_yaml(path.read_text(encoding="utf-8"), base_dir=path.parent)

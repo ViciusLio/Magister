@@ -40,7 +40,7 @@ def old_fingerprint(line: LineDef) -> str:
     data.pop("model"), data.pop("max_tokens"), data.pop("max_parallel"), data.pop("run_inputs")
     for st in data["stations"]:
         st.pop("model"), st.pop("max_tokens"), st.pop("parallel"), st.pop("orchestrates")
-        st.pop("evaluate")
+        st.pop("evaluate"), st.pop("prompt")
     return sha256_hex(data)
 
 
