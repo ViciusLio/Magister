@@ -27,7 +27,8 @@ hash. **The line ends in a pull request proposal in the outbox; no real pull req
 The tests are written by the workers but not run in this line**, so it runs no model-written
 code. Running them in the sandbox (ADR 0014) and opening a real pull request is a documented
 follow-up, Linux only. Worst case and
-bounds: `magister_sdlc.factory_budget` ($5.62 with the prices of docs/models.md, limit $7). In
+bounds: `magister_sdlc.factory_budget` computes them ($5.62 with `REFERENCE_PRICES`, the prices of
+docs/models.md, limit $7; the figure here is a copy of what the engine computes). In
 the Control Room (`orchestrated_change`, simulated model), the factory floor shows each wave of
 workers under the master; with `demo_pace_ms` the four workers of round 2 are seen at once.
 

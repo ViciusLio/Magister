@@ -102,3 +102,11 @@ con `magister demo factory` (e `--persona rubberstamp`), oppure si avvia nella C
 modello simulato: il reparto disegna ogni ondata di worker sotto il master, con il verdetto del
 supervisore e i contatori di round e compiti; il gate finale mostra chiusi i messaggi della
 chiusura e registra come `unopened` quelli che la persona non ha aperto.
+
+Cosa vuol dire "aperto": al gate finale la Control Room mostra il pacchetto per intero e ogni
+messaggio chiuso; un messaggio conta come aperto quando la persona lo espande nella pagina, cosa
+che registra che le è stato mostrato, non che l'ha letto. Il pacchetto, mostrato per intero,
+conta sempre come aperto lì, quindi la pagina può registrare come non aperti al massimo i 24
+messaggi. La demo da riga di comando non ha una pagina: la persona `careful` dichiara aperti
+tutti gli artefatti e `rubberstamp` nessuno, quindi `rubberstamp` ne registra 25, pacchetto
+compreso.
