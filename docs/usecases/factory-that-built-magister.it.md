@@ -2,14 +2,37 @@
 
 *English: [factory-that-built-magister.md](factory-that-built-magister.md)*
 
-- Stato: **solo progetto**, per l'[ADR 0025](../adr/0025-orchestrated-lines-master-and-workers.md)
-  (Accepted il 2026-12-18), che si appoggia all'[ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Accepted il 2026-12-18). Nessuno dei due è ancora implementato; questa linea si costruisce
-  dopo la due diligence (ordine di costruzione in fondo).
+- Stato: **costruita con il master tool** (fase 2 dell'[ADR 0025](../adr/0025-orchestrated-lines-master-and-workers.md),
+  sopra l'[ADR 0016](../adr/0016-parallel-stations-in-one-run.md)), come `orchestrated_change`
+  nel pack sdlc: `magister demo factory`, e nella Control Room con il modello simulato. Il master
+  IA (fase 2b) non è costruito. Vedi "Come è stata costruita" qui sotto per le differenze dal
+  progetto.
 - Scopo: la demo di punta. Un master pianifica una modifica software a round, assegna compiti a
   worker di specifica, codice, test e revisione che lavorano in parallelo, un supervisore
   controlla ogni ondata e un Architetto umano decide. È il modo in cui è stato costruito Magister
   stesso, trasformato in una linea governata.
+
+## Come è stata costruita (fase 2)
+
+Round, limiti, gate, budget e la storia qui sotto sono come da progetto: la prova generale
+pianifica 2 + 4 + 3 compiti, il problema che il supervisore trova nei test dell'export diventa un
+compito di correzione nel round 3, il gate finale copre il pacchetto e 24 messaggi, e il caso
+peggiore è la tabella qui sotto ($2,81 per orchestrazione, $5,62 per la linea). Differenze dallo
+schizzo:
+
+- **La linea finisce con una proposta di pull request nella casella in uscita, e i suoi test sono
+  scritti, non eseguiti.** Non c'è `sandbox_test`: i test scritti dai worker sono proposti nella
+  pull request e questa linea non li esegue mai. Eseguirli nella sandbox e aprire una pull
+  request vera è un passo successivo documentato, solo su Linux. Il runner dei controlli del pack esegue un solo controllo di funzione dal
+  file dell'Architetto, e solo su POSIX; eseguire i test scritti dai worker dietro il confine
+  dell'ADR 0014 è un passo successivo. Così la linea non esegue codice scritto da un modello,
+  gira su ogni piattaforma ed è ospitata dalla Control Room.
+- `open_pr` scrive la pull request approvata nella casella in uscita locale (`REP-21.pr.json`),
+  come `change_request_to_pr`, e rifiuta ogni differenza da quella approvata a `gate_release`.
+- Gli handler sono `factory.*` in `magister_sdlc.factory`; il ticket indica le `parts` in cui il
+  master divide la modifica; `max_input_bytes: 16000` limita gli input del master.
+- Ancora nessuna variante live nella Control Room: i limiti per tipo dell'host richiedono la
+  dimensione dei messaggi di sistema dei tipi, che `LineSpec` oggi non può portare.
 
 ## Come è stato costruito Magister, e come la linea lo rispecchia
 

@@ -24,6 +24,11 @@ dependencies = ["magister>=0.1.0b1,<0.2", "pydantic>=2.6"]
 
 [project.entry-points."magister.demos"]
 sdlc = "magister_sdlc.demo:main"
+factory = "magister_sdlc.factory_demo:main"
+
+[project.entry-points."magister.lines"]
+# ADR 0025: the flagship, simulated only; it runs no model-written code, so it can be hosted.
+orchestrated_change = "magister_sdlc.factory_hosted:orchestrated_change"
 
 [project.urls]
 Homepage = "https://github.com/ViciusLio/Magister"
@@ -53,7 +58,7 @@ strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
 # The fixture repository is data for the demo line (a toy project under test), not pack code.
-exclude = ["src/magister_sdlc/fixture_repo/"]
+exclude = ["src/magister_sdlc/fixture_repo/", "src/magister_sdlc/factory_repo/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,41 +1,96 @@
-# Use-case card for the Control Room's guided demo (/visual). This line is not hosted by the
-# Control Room (it runs code in a sandbox, Linux only): the card says how to run it.
+# Use-case card for the Control Room's guided demo (/visual). The pack has two lines:
+# - orchestrated_change, "the factory that built Magister" (ADR 0025): hosted, simulated model,
+#   runs no model-written code;
+# - change_request_to_pr (ADR 0011): runs the patch in a sandbox on Linux, so the Control Room
+#   does not host it; `magister demo sdlc` runs it on the command line.
 version: 1
 pack: sdlc
-lines: []
-demo: magister demo sdlc
-docs: docs/use-cases.md
+lines: [orchestrated_change]
+demo: magister demo factory
+docs: docs/usecases/factory-that-built-magister.md
 en:
-  title: Ticket to pull request
+  title: The factory that built Magister (a master and its workers)
   problem: >-
-    A small change request has to become a reviewed, tested code change, without letting an AI
-    push code nobody has read.
+    A software change is split among AI workers that work at the same time, as Magister itself
+    was built. Nobody wants an AI to plan, write and merge code with no one watching, and every
+    influence on the change must be traceable.
   agents: >-
-    Agents write a short spec and a patch. The tests run in a sandbox, an AI reviewer comments,
-    and a tool prepares the change summary and opens the pull request.
+    A master (plain code here) plans each round: spec writers, then coders and test writers AT
+    THE SAME TIME, then reviewers on another provider. A supervisor checks every wave and
+    advises. Workers talk only through the master, so every message is in the audit.
   humans: >-
-    People decide at three gates: the spec, the code and the release. Nothing leaves the
-    sandbox before the last gate.
+    A person approves every plan before any worker runs. The Architect approves the whole
+    change with every message behind it; artifacts not opened are recorded. A validator
+    releases the pull request. The person who started the run approves nothing.
   simulated: >-
-    The demo runs on the command line on Linux (for example in the Codespace) with a simulated
-    model; the Control Room does not host this line.
+    Simulated model and a toy report module. The line ends in a pull request PROPOSAL written
+    to a local outbox; no real pull request is opened. The tests are written by the workers but
+    NOT RUN in this line: nothing runs model-written code. Running them in the sandbox and
+    opening a real pull request is a documented follow-up, Linux only.
   watch: >-
-    Run it twice, as a careful reviewer and as a rubber stamp, and compare where the tests and
-    the gates stop the bad patch.
+    Open the floor: round 2 lights four workers at once. The supervisor finds that the export
+    tests miss the empty report, and the next plan carries a fix task. The counters show the
+    rounds and tasks against their bounds.
+  roles:  # one plain sentence per station of both lines: what it does
+    ticket: "Plain code: reads the ticket and records the hash of every file it allows to change."
+    master: "Plain code: plans each round under fixed bounds, dispatches tasks to AI workers that run in parallel, and returns the final bundle by id and hash."
+    change_summary: "Plain code: builds the exact pull request from the approved worker artifacts."
+    open_pr: "Plain code: rebuilds the pull request, refuses any difference from the approved one, and writes it to the outbox."
+    spec: "AI agent: writes a short spec of the change."
+    patch: "AI agent: writes the patch."
+    sandbox_test: "Plain code: runs the approved patch against the architect's checks in a sandbox."
+    review: "AI inspector: reviews the tested patch and advises; it decides nothing."
+  gates:
+    gate_architect: "Is the whole change right? You see the bundle and every message behind it: plans, tasks, results and the supervisor's verdicts. Approving approves all of them; open what you check, the rest is recorded as not opened."
+    gate_release: "Should the pull request be opened? You see the exact pull request and its diff."
+    gate_spec: "(magister demo sdlc) Is the AI's spec right? Approve, or reject with a note."
+    gate_code: "(magister demo sdlc) Is the AI's patch right? Reject with a note if it drops the rounding: the checks after the gate stop it anyway."
+  done: "Done means a pull request proposal in the outbox, built only from worker artifacts a person approved, with every plan approved before its wave ran. The tests in it were written, not run: no code written by a model was run."
+  hints:
+    gate_architect: >-
+      Open the specs, the patches, the tests and the verdicts before you approve: each one you
+      do not open is recorded in the decision.
 it:
-  title: Dal ticket alla pull request
+  title: La fabbrica che ha costruito Magister (un master e i suoi lavoratori)
   problem: >-
-    Una piccola richiesta di modifica deve diventare una modifica al codice revisionata e
-    testata, senza lasciare che un'IA pubblichi codice che nessuno ha letto.
+    Una modifica software viene divisa tra lavoratori IA che lavorano nello stesso momento,
+    come è stato costruito Magister. Nessuno vuole che un'IA pianifichi, scriva e unisca codice
+    senza che nessuno guardi, e ogni influenza sulla modifica deve essere tracciabile.
   agents: >-
-    Gli agenti scrivono una breve specifica e una patch. I test girano in una sandbox, un
-    revisore IA commenta e uno strumento prepara il riepilogo e apre la pull request.
+    Un master (qui codice semplice) pianifica ogni round: chi scrive le specifiche, poi chi
+    scrive il codice e i test NELLO STESSO MOMENTO, poi i revisori su un altro fornitore. Un
+    supervisore controlla ogni ondata e consiglia. I lavoratori parlano solo attraverso il
+    master, quindi ogni messaggio è nell'audit.
   humans: >-
-    Le persone decidono in tre gate: la specifica, il codice e il rilascio. Nulla esce dalla
-    sandbox prima dell'ultimo gate.
+    Una persona approva ogni piano prima che parta un lavoratore. L'Architetto approva tutta la
+    modifica con ogni messaggio che c'è dietro; gli artefatti non aperti vengono registrati. Un
+    validatore rilascia la pull request. Chi ha avviato l'esecuzione non approva nulla.
   simulated: >-
-    La demo gira da riga di comando su Linux (per esempio nel Codespace) con un modello simulato;
-    il Control Room non ospita questa linea.
+    Modello simulato e un modulo di report giocattolo. La linea finisce con una PROPOSTA di
+    pull request scritta in una casella in uscita locale; nessuna pull request vera viene
+    aperta. I test sono scritti dai lavoratori ma NON ESEGUITI in questa linea: nulla esegue
+    codice scritto da un modello. Eseguirli nella sandbox e aprire una pull request vera è un
+    passo successivo documentato, solo su Linux.
   watch: >-
-    Eseguila due volte, come revisore attento e come timbro automatico, e confronta dove i test e
-    i gate fermano la patch sbagliata.
+    Apri il reparto: il round 2 accende quattro lavoratori insieme. Il supervisore trova che i
+    test dell'export non coprono il report vuoto, e il piano successivo contiene un compito di
+    correzione. I contatori mostrano round e compiti rispetto ai limiti.
+  roles:
+    ticket: "Codice semplice: legge il ticket e registra l'hash di ogni file che permette di cambiare."
+    master: "Codice semplice: pianifica ogni round entro limiti fissi, assegna i compiti ai lavoratori IA che lavorano in parallelo e restituisce il pacchetto finale per id e hash."
+    change_summary: "Codice semplice: costruisce la pull request esatta dagli artefatti approvati dei lavoratori."
+    open_pr: "Codice semplice: ricostruisce la pull request, rifiuta ogni differenza da quella approvata e la scrive nella casella in uscita."
+    spec: "Agente IA: scrive una breve specifica della modifica."
+    patch: "Agente IA: scrive la patch."
+    sandbox_test: "Codice semplice: esegue la patch approvata con i controlli dell'architetto in una sandbox."
+    review: "Ispettore IA: esamina la patch testata e consiglia; non decide nulla."
+  gates:
+    gate_architect: "La modifica è giusta nel suo insieme? Vedi il pacchetto e ogni messaggio che c'è dietro: piani, compiti, risultati e verdetti del supervisore. Approvare li approva tutti; apri quelli che controlli, gli altri vengono registrati come non aperti."
+    gate_release: "Va aperta la pull request? Vedi la pull request esatta e il suo diff."
+    gate_spec: "(magister demo sdlc) La specifica scritta dall'IA è giusta? Approva, o rifiuta con una nota."
+    gate_code: "(magister demo sdlc) La patch scritta dall'IA è giusta? Rifiutala con una nota se toglie l'arrotondamento: i controlli dopo il gate la fermano comunque."
+  done: "Fatto vuol dire una proposta di pull request nella casella in uscita, costruita solo da artefatti dei lavoratori approvati da una persona, con ogni piano approvato prima che la sua ondata partisse. I test che contiene sono stati scritti, non eseguiti: nessun codice scritto da un modello è stato eseguito."
+  hints:
+    gate_architect: >-
+      Apri le specifiche, le patch, i test e i verdetti prima di approvare: ognuno che non apri
+      viene registrato nella decisione.

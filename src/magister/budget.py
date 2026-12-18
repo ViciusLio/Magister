@@ -21,6 +21,24 @@ point (the packs' `--live` demos, the Control Room's `live_lines`) therefore def
 `station_bounds` gives the same terms per station, the table `Engine.start` takes for a line
 with parallel groups (ADR 0016, question 9): each member's share of a parallel step is its
 per-call bound times its calls per execution.
+
+**Orchestrations (ADR 0025, section 4).** A master station adds, per orchestration:
+
+- master: (`max_rounds` x `max_plan_attempts` + 1) calls x asks x (1 + repairs) x its per-call
+  bound, 0 for a tool master. Its largest request: its system message + `max_input_bytes` + the
+  last wave's results (`max_workers` x `max_result_bytes`) + the digest (`max_tasks` x 1,000) +
+  the plan history (`max_tasks` x `max_task_bytes`);
+- workers: per kind, its effective cap x asks x (1 + repairs) x its per-call bound at its system
+  message + `max_task_bytes` + `max_attachment_bytes`; the sum capped at `max_tasks` x the
+  dearest kind;
+- supervisor: one call set per wave at its system message + `max_workers` x (`max_task_bytes` +
+  `max_result_bytes`). Waves: `max_rounds`, or with a results gate (a rejected wave is planned
+  again in the same round) `max_rounds` x `max_plan_attempts`, never more than `max_tasks`;
+
+all of it times the runs of the master (an end-gate send-back starts the orchestration again
+with its counters reset: question 14). System message sizes come from the pack
+(`kind_system_bytes`, keys `<master>` and `<master>.<kind>`); the bounds table of a line is
+`orchestration_table`.
 """
 
 from __future__ import annotations
@@ -29,40 +47,153 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .engine import station_adapter
+from .engine import kind_adapter, station_adapter
 from .line import AI_KINDS, LineDef, StationKind
 from .llm import BudgetAware, LLMAdapter
 
 __all__ = [
+    "BoundRow",
     "WorstCase",
     "default_budget_usd",
     "max_model_calls",
+    "orchestration_table",
     "runs_per_station",
     "station_bounds",
     "worst_case",
 ]
 
 
+def _runs_at(line: LineDef, at: int) -> int:
+    return 1 + sum(
+        gate.max_retries
+        for gi, gate in enumerate(line.stations)
+        if gate.kind is StationKind.GATE
+        and gi > at
+        and gate.on_reject != "end"
+        and line.index_of(gate.on_reject) <= at
+    )
+
+
 def runs_per_station(line: LineDef) -> dict[str, int]:
     """How often each AI station of `line` can run in one run."""
-    runs: dict[str, int] = {}
-    for at, st in enumerate(line.stations):
-        if st.kind not in AI_KINDS:
-            continue
-        runs[st.id] = 1 + sum(
-            gate.max_retries
-            for gi, gate in enumerate(line.stations)
-            if gate.kind is StationKind.GATE
-            and gi > at
-            and gate.on_reject != "end"
-            and line.index_of(gate.on_reject) <= at
-        )
-    return runs
+    return {st.id: _runs_at(line, at) for at, st in enumerate(line.stations) if st.kind in AI_KINDS}
+
+
+def orchestration_runs(line: LineDef) -> dict[str, int]:
+    """How often each master of `line` can orchestrate in one run (ADR 0025, question 14)."""
+    return {
+        st.id: _runs_at(line, at)
+        for at, st in enumerate(line.stations)
+        if st.orchestrates is not None
+    }
 
 
 def max_model_calls(line: LineDef, *, asks_per_run: int = 1, json_repairs: int = 1) -> int:
     """The most model calls one run of `line` can make."""
-    return sum(runs_per_station(line).values()) * asks_per_run * (1 + json_repairs)
+    calls = sum(runs_per_station(line).values()) * asks_per_run * (1 + json_repairs)
+    for sid, runs in orchestration_runs(line).items():
+        calls += runs * sum(
+            r.calls for r in _orchestration_calls(line, sid, asks_per_run, json_repairs)
+        )
+    return calls
+
+
+@dataclass(frozen=True)
+class BoundRow:
+    """One line of an orchestration's bounds table: who calls, the per-call bound, the calls of
+    one orchestration and their worst case (`total_usd`, before the cap on all workers)."""
+
+    who: str  # `<master>`, `<master>.<kind>`
+    role: str  # master, worker, supervisor
+    prompt_bytes: int
+    per_call_usd: float
+    calls: int
+    total_usd: float
+
+
+def _orchestration_calls(
+    line: LineDef, sid: str, asks_per_run: int, json_repairs: int
+) -> list[BoundRow]:
+    """The rows of one orchestration without prices (prompt sizes without system messages)."""
+    st = line.station(sid)
+    orch = st.orchestrates
+    assert orch is not None  # noqa: S101
+    per = asks_per_run * (1 + json_repairs)
+    rows: list[BoundRow] = []
+    master_calls = 0 if st.kind not in AI_KINDS else (orch.max_rounds * orch.max_plan_attempts + 1)
+    master_prompt = (
+        (orch.max_input_bytes or 0)
+        + orch.max_workers * orch.max_result_bytes
+        + orch.max_tasks * 1_000
+        + orch.max_tasks * orch.max_task_bytes
+    )
+    rows.append(BoundRow(sid, "master", master_prompt, 0.0, master_calls * per, 0.0))
+    for w in orch.dispatchable():
+        if w.station_kind not in AI_KINDS:
+            continue
+        rows.append(
+            BoundRow(
+                f"{sid}.{w.kind}",
+                "worker",
+                orch.max_task_bytes + orch.max_attachment_bytes,
+                0.0,
+                orch.effective_cap(w.kind) * per,
+                0.0,
+            )
+        )
+    if orch.supervisor is not None:
+        waves = orch.max_rounds * (orch.max_plan_attempts if orch.results_gate else 1)
+        rows.append(
+            BoundRow(
+                f"{sid}.{orch.supervisor}",
+                "supervisor",
+                orch.max_workers * (orch.max_task_bytes + orch.max_result_bytes),
+                0.0,
+                min(waves, orch.max_tasks) * per,
+                0.0,
+            )
+        )
+    return rows
+
+
+def orchestration_table(
+    line: LineDef,
+    adapter: LLMAdapter,
+    station_id: str,
+    *,
+    asks_per_run: int = 1,
+    json_repairs: int = 1,
+    kind_system_bytes: Mapping[str, int] | None = None,
+) -> tuple[list[BoundRow], float]:
+    """The bounds table of master `station_id` (ADR 0025, section 4) and the worst case of one
+    orchestration (the workers' sum capped at `max_tasks` x the dearest kind)."""
+    orch = line.station(station_id).orchestrates
+    assert orch is not None  # noqa: S101
+    sizes = kind_system_bytes or {}
+    per = asks_per_run * (1 + json_repairs)
+    rows: list[BoundRow] = []
+    for row in _orchestration_calls(line, station_id, asks_per_run, json_repairs):
+        size = row.prompt_bytes + sizes.get(row.who, 0)
+        if row.calls == 0:
+            price = 0.0
+        elif row.role == "master":
+            price = _per_call(line, adapter, station_id, size, None)
+        else:
+            kind = row.who.split(".", 1)[1]
+            routed = kind_adapter(adapter, line, station_id, kind)
+            price = (
+                float(routed.estimate_max_cost_usd(system="", prompt="x" * size))
+                if isinstance(routed, BudgetAware)
+                else 0.0
+            )
+        rows.append(
+            BoundRow(row.who, row.role, size, price, row.calls, round(price * row.calls, 6))
+        )
+    workers = [r for r in rows if r.role == "worker"]
+    cap = orch.max_tasks * per * max((r.per_call_usd for r in workers), default=0.0)
+    total = sum(r.total_usd for r in rows if r.role != "worker")
+    total += min(sum(r.total_usd for r in workers), cap)
+    return rows, round(total, 6)
 
 
 @dataclass(frozen=True)
@@ -100,11 +231,14 @@ def station_bounds(
     asks_per_run: int = 1,
     json_repairs: int = 1,
     station_prompt_bytes: Mapping[str, int] | None = None,
+    kind_system_bytes: Mapping[str, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Per AI station of `line`: its per-call bound with the adapter it is routed to and its
-    calls per execution, the table `Engine.start(station_bounds=...)` takes (ADR 0016)."""
+    calls per execution, the table `Engine.start(station_bounds=...)` takes (ADR 0016). Per
+    AI worker kind of a master (`<master>.<kind>`, ADR 0025 rule 9): its per-call bound at its
+    largest request and its calls per task."""
     calls = asks_per_run * (1 + json_repairs)
-    return {
+    table = {
         sid: {
             "per_call_usd": round(
                 _per_call(line, adapter, sid, prompt_bytes, station_prompt_bytes), 8
@@ -113,6 +247,19 @@ def station_bounds(
         }
         for sid in runs_per_station(line)
     }
+    for sid in orchestration_runs(line):
+        rows, _ = orchestration_table(
+            line,
+            adapter,
+            sid,
+            asks_per_run=asks_per_run,
+            json_repairs=json_repairs,
+            kind_system_bytes=kind_system_bytes,
+        )
+        for row in rows:
+            if row.role != "master":
+                table[row.who] = {"per_call_usd": round(row.per_call_usd, 8), "calls": calls}
+    return table
 
 
 def worst_case(
@@ -123,8 +270,10 @@ def worst_case(
     asks_per_run: int = 1,
     json_repairs: int = 1,
     station_prompt_bytes: Mapping[str, int] | None = None,
+    kind_system_bytes: Mapping[str, int] | None = None,
 ) -> WorstCase:
-    """The worst case of one run of `line` with `adapter` (a model router, or one adapter)."""
+    """The worst case of one run of `line` with `adapter` (a model router, or one adapter),
+    orchestrations included (ADR 0025)."""
     calls_per_run = asks_per_run * (1 + json_repairs)
     total = 0.0
     dearest = 0.0
@@ -132,6 +281,17 @@ def worst_case(
         per_call = _per_call(line, adapter, station_id, prompt_bytes, station_prompt_bytes)
         total += runs * calls_per_run * per_call
         dearest = max(dearest, per_call)
+    for station_id, runs in orchestration_runs(line).items():
+        rows, one = orchestration_table(
+            line,
+            adapter,
+            station_id,
+            asks_per_run=asks_per_run,
+            json_repairs=json_repairs,
+            kind_system_bytes=kind_system_bytes,
+        )
+        total += runs * one
+        dearest = max([dearest, *(r.per_call_usd for r in rows if r.calls)])
     return WorstCase(
         calls=max_model_calls(line, asks_per_run=asks_per_run, json_repairs=json_repairs),
         total_usd=round(total, 6),

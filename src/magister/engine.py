@@ -43,6 +43,7 @@ from .errors import (
 )
 from .line import AI_KINDS, LineDef, StationDef, StationKind
 from .llm import BudgetAware, LLMAdapter, LLMResponse, ModelRouting
+from .orchestration import MasterView, OrchestrationState, TaskState, TaskView
 from .principals import Permission, Principal, PrincipalKind
 from .state import RunStateStore, state_mac
 
@@ -85,6 +86,9 @@ class GateRequest:
     gate_id: str
     artifact_ids: list[str]
     content_sha256: dict[str, str] = field(default_factory=dict)
+    # ADR 0025, section 5: the orchestration messages in the derived_from closure of the
+    # bundle under review (an end gate after a master); also in `artifact_ids`.
+    closure: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -112,6 +116,11 @@ class StationContext:
     feedback: list[str]  # notes from humans who rejected earlier attempts
     attempt: int
     llm: LLMClient
+    # ADR 0025: artifacts given by id. A worker's attachments (and nothing else of the run);
+    # for a station after an end gate, the worker artifacts the approved bundle references.
+    attachments: dict[str, Any] = field(default_factory=dict)
+    task: TaskView | None = None  # a worker (or the supervisor): its task
+    orchestration: MasterView | None = None  # a master: what the engine shows it
 
 
 Handler = Callable[[StationContext], Mapping[str, Any]]
@@ -207,6 +216,8 @@ class Run:
     # ADR 0016, question 9: per AI station, its per-call bound and calls per execution, as the
     # host computed them from the pack's LineSpec (None: not given; a simulated run).
     station_bounds: dict[str, dict[str, Any]] | None = None
+    # ADR 0025: per master station, its orchestration (kept after the bundle, for the end gate).
+    orchestrations: dict[str, OrchestrationState] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
     # Shared run state that parallel branches touch (cost, reservations, artifacts, executions)
     # changes under this lock; `lock` stays with the thread that advances the run (ADR 0016).
@@ -269,15 +280,35 @@ class _MeteredLLM:
     taken from the share in the same critical section that adds it to the run's cost."""
 
     def __init__(
-        self, engine: Engine, run: Run, station: StationDef, branch: _Branch | None = None
+        self,
+        engine: Engine,
+        run: Run,
+        station: StationDef,
+        branch: _Branch | None = None,
+        worker: dict[str, Any] | None = None,
     ) -> None:
         self._engine = engine
         self._run = run
         self._station = station
         self._branch = branch
+        # ADR 0025: a worker (or the supervisor) of master `station`: {kind, task, round}. Its
+        # calls are routed by kind, keyed `<master>.<kind>` for the adapter (the simulator's
+        # script), recorded with `worker` and its own principal.
+        self._worker = worker
+        if worker is None:
+            self._key, self._actor, self._extra = station.id, f"agent:{station.id}", {}
+        else:
+            self._key = f"{station.id}.{worker['kind']}"
+            self._actor = f"agent:{station.id}/{worker['kind']}/{worker['task']}"
+            self._extra = {"worker": dict(worker)}
+
+    def _route(self, adapter: LLMAdapter) -> LLMAdapter:
+        if self._worker is None:
+            return station_adapter(adapter, self._run.line, self._station.id)
+        return kind_adapter(adapter, self._run.line, self._station.id, self._worker["kind"])
 
     def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse:
-        engine, run, st = self._engine, self._run, self._station
+        engine, run = self._engine, self._run
         if self._branch is not None:
             self._branch.checkpoint()  # a turn in a rehearsal; stops a cancelled branch
         if engine._stopped(run):
@@ -285,7 +316,7 @@ class _MeteredLLM:
         adapter = run.llm if run.llm is not None else engine._llm
         if adapter is None:
             raise MagisterError("this engine has no LLM adapter configured")
-        adapter = station_adapter(adapter, run.line, st.id)
+        adapter = self._route(adapter)
         if run.model_simulated and not declares_simulated(adapter):
             # the run was recorded with a simulated model: a real one may not be swapped in
             raise MagisterError(
@@ -316,7 +347,7 @@ class _MeteredLLM:
                 engine._auto_andon(
                     run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
                 )
-        attrs = {"station": st.id, "model": response.model}
+        attrs = {"station": self._key, "model": response.model}
         telemetry.llm_cost.add(response.cost_usd, attrs)
         telemetry.llm_tokens.add(response.tokens_in, {**attrs, "direction": "in"})
         telemetry.llm_tokens.add(response.tokens_out, {**attrs, "direction": "out"})
@@ -338,10 +369,10 @@ class _MeteredLLM:
             try:
                 if isinstance(adapter, BudgetAware):
                     response = adapter.complete_bounded(
-                        system=system, prompt=prompt, station_id=st.id, max_cost_usd=left
+                        system=system, prompt=prompt, station_id=self._key, max_cost_usd=left
                     )
                 else:
-                    response = adapter.complete(system=system, prompt=prompt, station_id=st.id)
+                    response = adapter.complete(system=system, prompt=prompt, station_id=self._key)
             except ModelCallError as exc:
                 span.set_attribute("error.type", type(exc).__name__)
                 self._record_failed_call(adapter, exc)
@@ -391,7 +422,7 @@ class _MeteredLLM:
         run, st = self._run, self._station
         run.audit.append(
             "llm.call",
-            f"agent:{st.id}",
+            self._actor,
             station=st.id,
             provider=response.provider,
             model=response.model,
@@ -403,6 +434,7 @@ class _MeteredLLM:
             cost_usd=response.cost_usd,
             latency_ms=response.latency_ms,
             **self._optional_fields(response, purpose),
+            **self._extra,
         )
 
     def _check_budget(self, adapter: LLMAdapter, system: str, prompt: str) -> float | None:
@@ -442,6 +474,7 @@ class _MeteredLLM:
                         next_call_max_usd=round(estimate, 8),
                         share_left_usd=round(share_left, 8),
                         station=branch.station.id,
+                        **({"task": branch.task.id} if branch.task is not None else {}),
                     )
                     raise LineStopped("the call does not fit in the member's share")
                 left = max(share_left, 0.0)
@@ -481,18 +514,19 @@ class _MeteredLLM:
         charged = exc.charged_usd if math.isfinite(exc.charged_usd) else 0.0
         if charged <= 0:
             return
-        telemetry.llm_cost.add(charged, {"station": st.id, "model": "unknown"})
+        telemetry.llm_cost.add(charged, {"station": self._key, "model": "unknown"})
         with run.commit:
             self._charge(charged)
             try:
                 run.audit.append(
                     "llm.call_failed",
-                    f"agent:{st.id}",
+                    self._actor,
                     station=st.id,
                     provider=_recorded_provider(adapter),
                     error_type=type(exc).__name__,
                     error=_clean(str(exc), 300),
                     charged_usd=charged,
+                    **self._extra,
                 )
             except Exception:
                 # The original error goes on; `station.failed` (retried) carries `charged_usd`
@@ -582,6 +616,36 @@ def station_adapter(adapter: LLMAdapter, line: LineDef, station_id: str) -> LLMA
     )
 
 
+def kind_adapter(adapter: LLMAdapter, line: LineDef, station_id: str, kind: str) -> LLMAdapter:
+    """The adapter a worker kind of master `station_id` calls (ADR 0025, rule 8: routing is
+    kind-aware): routed like an AI station, by the kind's own model, else the line's."""
+    model, max_tokens = line.kind_model(station_id, kind)
+    if model is None and max_tokens is None:
+        return adapter
+    if isinstance(adapter, ModelRouting):
+        routed = adapter.routed(model=model, max_tokens=max_tokens)
+        if routed is None:
+            raise MagisterError(f"the model router gave no adapter for '{station_id}.{kind}'")
+        return routed
+    if declares_simulated(adapter):
+        return adapter
+    raise MagisterError(
+        f"worker kind '{station_id}.{kind}' names a model or max_tokens, and model adapter "
+        f"'{_clean(str(getattr(adapter, 'provider', '?')), 60)}' cannot route per station: "
+        "give the run a model router (ModelRegistry.router)"
+    )
+
+
+def _routing_entry(routed: LLMAdapter, ref: str | None, max_tokens: int | None) -> dict[str, Any]:
+    limit = getattr(routed, "max_tokens", None)
+    return {
+        "model_ref": ref,
+        "max_tokens": limit if isinstance(limit, int) else max_tokens,
+        "provider": _recorded_provider(routed),
+        "model": _clean(str(getattr(routed, "model", "") or ""), 200) or None,
+    }
+
+
 def model_routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, dict[str, Any]]:
     """What each AI station that names a model or max_tokens resolved to at start (ADR 0023):
     the line's choice and the provider, model and output limit that will serve it, so a chain
@@ -596,14 +660,14 @@ def model_routing_table(adapter: LLMAdapter | None, line: LineDef) -> dict[str, 
         ref, max_tokens = line.station_model(st.id)
         if ref is None and max_tokens is None:
             continue
-        routed = station_adapter(adapter, line, st.id)
-        limit = getattr(routed, "max_tokens", None)
-        table[st.id] = {
-            "model_ref": ref,
-            "max_tokens": limit if isinstance(limit, int) else max_tokens,
-            "provider": _recorded_provider(routed),
-            "model": _clean(str(getattr(routed, "model", "") or ""), 200) or None,
-        }
+        table[st.id] = _routing_entry(station_adapter(adapter, line, st.id), ref, max_tokens)
+    for sid, kind in line.ai_kinds():  # ADR 0025: worker kinds, keyed `<master>.<kind>`
+        ref, max_tokens = line.kind_model(sid, kind)
+        if ref is None and max_tokens is None:
+            continue
+        table[f"{sid}.{kind}"] = _routing_entry(
+            kind_adapter(adapter, line, sid, kind), ref, max_tokens
+        )
     return table
 
 
@@ -670,13 +734,15 @@ def is_parallel_safe(handler: object) -> bool:
 
 def _station_bounds(line: LineDef, value: object) -> dict[str, dict[str, Any]]:
     """Validate a per-station worst-case table (ADR 0016, question 9): for AI stations of the
-    line, `per_call_usd` (a valid amount) and `calls` per execution (a positive integer)."""
+    line, and AI worker kinds of its masters as `<master>.<kind>` (ADR 0025), `per_call_usd`
+    (a valid amount) and `calls` per execution, or per task (a positive integer)."""
     if not isinstance(value, Mapping):
         raise ValueError("station_bounds must map station ids to their bounds")
     table: dict[str, dict[str, Any]] = {}
+    kinds = {f"{sid}.{kind}" for sid, kind in line.ai_kinds()}
     for sid, item in value.items():
         st = next((s for s in line.stations if s.id == sid), None)
-        if st is None or st.kind not in AI_KINDS:
+        if sid not in kinds and (st is None or st.kind not in AI_KINDS):
             raise ValueError(f"station_bounds names '{sid}', not an AI station of the line")
         if not isinstance(item, Mapping) or set(item) != {"per_call_usd", "calls"}:
             raise ValueError(f"station_bounds['{sid}'] must have per_call_usd and calls")
@@ -685,6 +751,62 @@ def _station_bounds(line: LineDef, value: object) -> dict[str, dict[str, Any]]:
             raise ValueError(f"station_bounds['{sid}'] is invalid")
         table[str(sid)] = {"per_call_usd": round(per_call, 8), "calls": calls}
     return dict(sorted(table.items()))
+
+
+def line_handlers(line: LineDef) -> set[str]:
+    """Every handler a run of `line` calls: its stations' and its worker kinds' (ADR 0025)."""
+    names = {s.handler for s in line.stations if s.handler}
+    for m in line.orchestrating():
+        names |= {w.handler for w in m.orchestrates.workers}  # type: ignore[union-attr]
+    return names
+
+
+def concurrent_handlers(line: LineDef) -> set[str]:
+    """Handlers that run on threads of their own and must be parallel-safe: members of a
+    parallel group (ADR 0016, rule 6), a master and its worker kinds (ADR 0025, section 1)."""
+    names = {
+        s.handler
+        for _, first, last in line.parallel_groups()
+        for s in line.stations[first : last + 1]
+        if s.handler
+    }
+    for m in line.orchestrating():
+        assert m.handler is not None  # noqa: S101
+        names.add(m.handler)
+        names |= {w.handler for w in m.orchestrates.workers}  # type: ignore[union-attr]
+    return names
+
+
+def check_model_separation(adapter: LLMAdapter | None, line: LineDef, simulated: bool) -> None:
+    """ADR 0025, rule 8: refuse a run whose kinds kept apart resolve to the same model
+    (`different_model_from`) or provider (`different_provider_from`). It proves only that the
+    configured names differ. With a simulated model every kind answers as `simulated`: the line's
+    own model references are compared instead (a rehearsal proves the line names other tiers)."""
+    for m in line.orchestrating():
+        orch = m.orchestrates
+        assert orch is not None  # noqa: S101
+        for w in orch.workers:
+            pairs = [(o, "model") for o in w.different_model_from] + [
+                (o, "provider") for o in w.different_provider_from
+            ]
+            for other, what in pairs:
+                if simulated or adapter is None:
+                    mine, theirs = line.kind_model(m.id, w.kind)[0], line.kind_model(m.id, other)[0]
+                    same = mine == theirs
+                else:
+                    a = kind_adapter(adapter, line, m.id, w.kind)
+                    b = kind_adapter(adapter, line, m.id, other)
+                    pa, pb = _recorded_provider(a), _recorded_provider(b)
+                    same = pa == pb and (
+                        what == "provider"
+                        or str(getattr(a, "model", "")) == str(getattr(b, "model", ""))
+                    )
+                if same:
+                    raise LineDefinitionError(
+                        f"refused: worker kind '{m.id}.{w.kind}' must use a different {what} "
+                        f"from '{other}' (different_{what}_from, ADR 0025 rule 8), and both "
+                        "resolve to the same one in this models configuration"
+                    )
 
 
 class _Cancelled(LineStopped):
@@ -806,12 +928,20 @@ class _Branch:
         station: StationDef,
         attempt: int,
         share: float | None,
+        task: TaskState | None = None,
+        report_failure: bool = False,
     ):
         self.engine = engine
         self.run = run
         self.step = step
         self.station = station
         self.attempt = attempt
+        # ADR 0025: a task of a wave; `station` is its master. Its id is the branch's id.
+        self.task = task
+        self.bid = task.id if task is not None else station.id
+        # on_worker_failure: report_to_master: a failure ends this task only, not the wave.
+        self.report_failure = report_failure
+        self.error_type: str | None = None
         self.started = False  # its `station.started` is written
         # ADR 0016, section 3: this member's reserved share of the run budget (None: no share,
         # a simulated run without bounds) and what it has been charged so far.
@@ -835,12 +965,34 @@ class _Branch:
     def group(self) -> str:
         return self.step.group
 
+    @property
+    def actor(self) -> str:
+        st = self.station
+        if self.task is not None:
+            w = st.orchestrates.kind(self.task.kind) if st.orchestrates is not None else None
+            kind = w.station_kind if w is not None else StationKind.AGENT
+            prefix = "tool" if kind is StationKind.TOOL else "agent"
+            return f"{prefix}:{st.id}/{self.task.kind}/{self.task.id}"
+        return f"agent:{st.id}" if st.kind is not StationKind.TOOL else f"tool:{st.id}"
+
+    @property
+    def tags(self) -> dict[str, Any]:
+        """What a branch's records carry: its parallel group, or the worker it is (ADR 0025)."""
+        if self.task is not None:
+            return {"worker": self.worker}
+        return {"parallel": self.group}
+
+    @property
+    def worker(self) -> dict[str, Any]:
+        assert self.task is not None  # noqa: S101
+        return {"kind": self.task.kind, "task": self.task.id, "round": self.task.round}
+
     def check(self) -> None:
         """Stop here if the process is going down, a sibling failed or an Andon is pulled."""
         step = self.step
         if step.dead:
             raise _Dead
-        if step.failed_by is not None and step.failed_by != self.station.id:
+        if step.failed_by is not None and step.failed_by != self.bid:
             raise _Cancelled(f"sibling_failed:{step.failed_by}")
         if self.engine._stopped(self.run):
             raise _Cancelled("andon")
@@ -848,7 +1000,7 @@ class _Branch:
     def checkpoint(self) -> None:
         """A fixed point: pass the turn on (rehearsals), then check."""
         if self.step.turns is not None:
-            self.step.turns.pass_turn(self.station.id)
+            self.step.turns.pass_turn(self.bid)
         self.check()
 
 
@@ -1109,41 +1261,36 @@ class Engine:
         )  # never trust an object that may have been altered
         run_handlers = dict(handlers) if handlers is not None else None
         available = run_handlers if run_handlers is not None else self._handlers
-        missing = sorted(
-            {s.handler for s in line.stations if s.handler and s.handler not in available}
-        )
+        missing = sorted({h for h in line_handlers(line) if h not in available})
         if missing:
             raise LineDefinitionError(f"no handler registered for: {', '.join(missing)}")
         groups = line.parallel_groups()
-        unsafe = sorted(
-            {
-                s.handler
-                for _, first, last in groups
-                for s in line.stations[first : last + 1]
-                if s.handler and not is_parallel_safe(available[s.handler])
-            }
-        )
+        masters = line.orchestrating()
+        unsafe = sorted(h for h in concurrent_handlers(line) if not is_parallel_safe(available[h]))
         if unsafe:
             raise LineDefinitionError(
-                "a parallel group member's handler is not registered as parallel-safe "
-                f"(magister.parallel_safe, ADR 0016 rule 6): {', '.join(unsafe)}"
+                "a parallel group member's (or an orchestration's) handler is not registered as "
+                f"parallel-safe (magister.parallel_safe, ADR 0016 rule 6): {', '.join(unsafe)}"
             )
+        check_model_separation(adapter, line, model_simulated)  # ADR 0025, rule 8
         bounds = _station_bounds(line, station_bounds) if station_bounds is not None else None
-        if groups and not model_simulated:
+        if (groups or masters) and not model_simulated:
             members = [
                 s.id
                 for _, first, last in groups
                 for s in line.stations[first : last + 1]
                 if s.kind in AI_KINDS
-            ]
+            ] + [f"{sid}.{kind}" for sid, kind in line.ai_kinds()]
             lacking = [sid for sid in members if bounds is None or sid not in bounds]
             if lacking:
                 raise UnboundedSpendError(
-                    "refused: a run with a real model of a line with parallel groups needs the "
-                    "per-station worst-case table (station_bounds, ADR 0016 question 9); "
-                    f"missing for: {', '.join(lacking)}"
+                    "refused: a run with a real model of a line with parallel groups or an "
+                    "orchestration needs the per-station worst-case table (station_bounds, "
+                    f"ADR 0016 question 9, ADR 0025 rule 9); missing for: {', '.join(lacking)}"
                 )
-        if not model_simulated and any(s.kind in AI_KINDS for s in line.stations):
+        if not model_simulated and (
+            any(s.kind in AI_KINDS for s in line.stations) or line.ai_kinds()
+        ):
             _require_spend_bound(adapter, line)
             # ADR 0023: each station's own model (another provider, perhaps without a cap)
             # needs its own bound; an unknown model name is refused here, before any record.
@@ -1152,6 +1299,10 @@ class Engine:
                     routed = station_adapter(adapter, line, st.id)  # type: ignore[arg-type]
                     if routed is not adapter:
                         _require_spend_bound(routed, line)
+            for sid, kind in line.ai_kinds():  # ADR 0025: each worker kind's own model too
+                routed = kind_adapter(adapter, line, sid, kind)  # type: ignore[arg-type]
+                if routed is not adapter:
+                    _require_spend_bound(routed, line)
         routing = model_routing_table(adapter, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
@@ -1203,8 +1354,9 @@ class Engine:
             # Written only for a demo run, so every other chain keeps its exact bytes.
             **({"demo": True} if demo else {}),
             **({"model_routing": routing} if routing else {}),
-            # Written only for a line with a parallel group (ADR 0016, question 9).
-            **({"station_bounds": bounds} if bounds is not None and groups else {}),
+            # Written only for a line with a parallel group (ADR 0016, question 9) or an
+            # orchestration (ADR 0025, section 4).
+            **({"station_bounds": bounds} if bounds is not None and (groups or masters) else {}),
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)
@@ -1246,6 +1398,12 @@ class Engine:
             if station.kind is StationKind.GATE:
                 self._open_gate(run, station)
                 break
+            if station.orchestrates is not None:
+                from .orchestrator import advance_orchestration
+
+                if not advance_orchestration(self, run, station):
+                    break
+                continue
             group = run.line.parallel_group(run.cursor)
             if group is not None:
                 if not self._advance_group(run, station, group):
@@ -1381,43 +1539,12 @@ class Engine:
             for m in to_run
         ]
         began = time.monotonic()
-        outcomes: dict[str, str] = {}
-        crash: BaseException | None = None
-        with telemetry.tracer.start_as_current_span(
-            f"magister.parallel {name}",
-            attributes={
-                "magister.run_id": run.id,
-                "magister.parallel.group": name,
-                "magister.parallel.branches": len(to_run),
-            },
-        ):
-            for branch in branches:
-                context = contextvars.copy_context()  # the step span is the branch's parent
-                threading.Thread(
-                    target=context.run,
-                    args=(self._branch_main, run, branch),
-                    name=f"magister-{run.id}-{branch.station.id}",
-                    daemon=True,
-                ).start()
-            try:
-                while len(outcomes) < len(branches):
-                    try:
-                        bid, outcome, exc = step.results.get(timeout=0.2)
-                    except queue.Empty:
-                        continue
-                    outcomes[bid] = outcome
-                    if exc is not None and crash is None:
-                        crash = exc
-                    if outcome == "finished":
-                        state.finished.append(bid)
-                        state.executing.remove(bid)
-                        if crash is None and not step.dead:
-                            self._save_quietly(run)  # this branch will not run again
-            except BaseException:
-                step.dead = True  # the process is going down: no branch writes anything more
-                raise
-        if crash is not None:
-            raise crash  # nothing is saved or recorded after it (ADR 0013)
+
+        def finished_one(bid: str) -> None:
+            state.finished.append(bid)
+            state.executing.remove(bid)
+
+        outcomes = self._run_branches(run, step, branches, finished_one)
         order = [m.id for m in to_run]
         finished = [b for b in order if outcomes[b] == "finished"]
         cancelled = [b for b in order if outcomes[b] == "cancelled"]
@@ -1447,7 +1574,75 @@ class Engine:
         )
         return result
 
+    def _run_branches(
+        self,
+        run: Run,
+        step: _Step,
+        branches: Sequence[_Branch],
+        finished_one: Callable[[str], None],
+    ) -> dict[str, str]:
+        """Start one thread per branch and join them all (ADR 0016, sections 2 and 8): each
+        branch that finishes is reported to `finished_one`, then the run's state is saved. A
+        branch that dies with a BaseException is re-raised here, after the join, and nothing
+        more is saved or recorded (ADR 0013). Returns each branch's outcome by its id."""
+        outcomes: dict[str, str] = {}
+        crash: BaseException | None = None
+        with telemetry.tracer.start_as_current_span(
+            f"magister.parallel {step.group}",
+            attributes={
+                "magister.run_id": run.id,
+                "magister.parallel.group": step.group,
+                "magister.parallel.branches": len(branches),
+            },
+        ):
+            for branch in branches:
+                context = contextvars.copy_context()  # the step span is the branch's parent
+                threading.Thread(
+                    target=context.run,
+                    args=(self._branch_main, run, branch),
+                    name=f"magister-{run.id}-{branch.bid}",
+                    daemon=True,
+                ).start()
+            try:
+                while len(outcomes) < len(branches):
+                    try:
+                        bid, outcome, exc = step.results.get(timeout=0.2)
+                    except queue.Empty:
+                        continue
+                    outcomes[bid] = outcome
+                    if exc is not None and crash is None:
+                        crash = exc
+                    if outcome == "finished":
+                        finished_one(bid)
+                        if crash is None and not step.dead:
+                            self._save_quietly(run)  # this branch will not run again
+            except BaseException:
+                step.dead = True  # the process is going down: no branch writes anything more
+                raise
+        if crash is not None:
+            raise crash  # nothing is saved or recorded after it (ADR 0013)
+        return outcomes
+
     def _admit_step(self, run: Run, members: Sequence[StationDef]) -> dict[str, float] | None:
+        """Admission of a parallel step of the line (see `_admit`)."""
+        line = run.line
+        return self._admit(
+            run,
+            [
+                (
+                    st.id,
+                    st.id if st.kind in AI_KINDS else None,
+                    lambda a, sid=st.id: station_adapter(a, line, sid),
+                )
+                for st in members
+            ],
+        )
+
+    def _admit(
+        self,
+        run: Run,
+        members: Sequence[tuple[str, str | None, Callable[[LLMAdapter], LLMAdapter]]],
+    ) -> dict[str, float] | None:
         """Step admission (ADR 0016, section 3): one share per AI member, its worst case for one
         execution from the run's per-station table (tool members: 0). The sum must fit in what
         the run budget leaves, or no branch starts (an automatic Andon, all or nothing); it is
@@ -1467,18 +1662,18 @@ class Engine:
         first_calls: dict[str, float] = {}
         provider_left: dict[str, float] = {}
         base = run.llm if run.llm is not None else self._llm
-        for st in members:
-            if st.kind not in AI_KINDS:
-                shares[st.id] = 0.0
+        for key, bound_key, route in members:
+            if bound_key is None:  # a tool: no model call
+                shares[key] = 0.0
                 continue
-            item = bounds.get(st.id)
+            item = bounds.get(bound_key)
             if item is None:
-                raise UnboundedSpendError(f"no worst-case bound for parallel member '{st.id}'")
+                raise UnboundedSpendError(f"no worst-case bound for parallel member '{key}'")
             per_call = float(item["per_call_usd"])
-            shares[st.id] = round(per_call * int(item["calls"]), 8)
+            shares[key] = round(per_call * int(item["calls"]), 8)
             if run.model_simulated or base is None:
                 continue
-            adapter = station_adapter(base, run.line, st.id)
+            adapter = route(base)
             if not isinstance(adapter, BudgetAware):
                 continue  # refused at its first call (and at start)
             provider = _recorded_provider(adapter)
@@ -1520,16 +1715,22 @@ class Engine:
         return shares
 
     def _branch_main(self, run: Run, branch: _Branch) -> None:
-        """A branch's thread: run its station, record how it ended, report to the step."""
-        step, st = branch.step, branch.station
-        actor = f"agent:{st.id}" if st.kind is not StationKind.TOOL else f"tool:{st.id}"
+        """A branch's thread: run its station (or its task, ADR 0025), record how it ended,
+        report to the step."""
+        step, st, bid = branch.step, branch.station, branch.bid
+        actor = branch.actor
         outcome, crash = "failed", None
         telemetry.parallel_branches.add(1, {"line": run.line.name})
         try:
             try:
-                step.enter(st.id)  # a slot, or the turn (which may time out)
+                step.enter(bid)  # a slot, or the turn (which may time out)
                 branch.check()
-                self._execute(run, st, branch)
+                if branch.task is not None:
+                    from .orchestrator import execute_task
+
+                    execute_task(self, run, branch)
+                else:
+                    self._execute(run, st, branch)
                 outcome = "finished"
             except _Dead:
                 outcome = "dead"
@@ -1543,7 +1744,7 @@ class Engine:
                         station=st.id,
                         reason=reason,
                         attempt=branch.attempt,
-                        parallel=step.group,
+                        **branch.tags,
                     )
                 outcome = "cancelled" if branch.started else "not_started"
             except GateViolation as exc:  # includes ArtifactIntegrityError
@@ -1553,9 +1754,9 @@ class Engine:
                     "magister",
                     station=st.id,
                     detail=str(exc),
-                    parallel=step.group,
+                    **branch.tags,
                 )
-                step.fail(st.id, f"gate violation at '{st.id}'")
+                step.fail(bid, f"gate violation at '{st.id}'")
             except Exception as exc:
                 charged = getattr(exc, "charged_usd", 0.0)
                 extra = (
@@ -1570,10 +1771,17 @@ class Engine:
                     station=st.id,
                     error_type=type(exc).__name__,
                     error=_clean(str(exc), 300),
-                    parallel=step.group,
+                    **branch.tags,
                     **extra,
                 )
-                step.fail(st.id, f"station '{st.id}' failed")
+                branch.error_type = type(exc).__name__
+                if not branch.report_failure:
+                    what = (
+                        f"task '{bid}' of '{st.id}'"
+                        if branch.task is not None
+                        else f"station '{st.id}'"
+                    )
+                    step.fail(bid, f"{what} failed")
             except BaseException as exc:  # the process is going down (a crash in a handler)
                 step.dead = True
                 outcome, crash = "dead", exc
@@ -1586,11 +1794,11 @@ class Engine:
                 crash = crash or exc
             try:
                 telemetry.parallel_branches.add(-1, {"line": run.line.name})
-                step.leave(st.id)
+                step.leave(bid)
             except BaseException as exc:  # pragma: no cover
                 crash = crash or exc
             finally:
-                step.results.put((st.id, outcome, crash))
+                step.results.put((bid, outcome, crash))
 
     def _execute(self, run: Run, st: StationDef, branch: _Branch | None = None) -> None:
         """Run one station. A branch of a parallel step (ADR 0016) records its group, reads
@@ -1614,6 +1822,7 @@ class Engine:
         ):
             with run.commit:
                 inputs, consumed = self._collect_inputs(run, st)
+                attachments = self._collect_refs(run, st, consumed)
                 run.audit.append(
                     "station.started",
                     actor,
@@ -1639,6 +1848,7 @@ class Engine:
                 feedback=list(run.feedback.get(st.id, [])),
                 attempt=attempt,
                 llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st, branch),
+                attachments=attachments,
             )
             assert st.handler is not None  # noqa: S101  (guaranteed by the line validator)
             handlers = run.handlers if run.handlers is not None else self._handlers
@@ -1696,6 +1906,39 @@ class Engine:
             inputs[sid] = {a.name: a.payload for a in artifacts}
         return inputs, consumed
 
+    @staticmethod
+    def _collect_refs(run: Run, st: StationDef, consumed: list[str]) -> dict[str, Any]:
+        """The worker artifacts an approved bundle references, for a station reading a master
+        (ADR 0025, section 5): by id, approved, intact, with the hash the bundle names. Their
+        ids are added to `consumed`, so the station's records show exactly what it read."""
+        from .orchestration import bundle_refs
+
+        out: dict[str, Any] = {}
+        for sid in st.inputs:
+            if run.line.station(sid).orchestrates is None:
+                continue
+            for bundle in run.artifacts.current(sid):
+                for aid, sha in bundle_refs(bundle.payload):
+                    try:
+                        a = run.artifacts.get(aid)
+                    except KeyError:
+                        raise GateViolation(
+                            f"the bundle {bundle.id} names no artifact {aid[:80]}"
+                        ) from None
+                    if not a.intact():
+                        raise ArtifactIntegrityError(f"{aid} no longer matches its recorded hash")
+                    if a.content_hash != sha:
+                        raise GateViolation(f"the bundle {bundle.id} names {aid} with another hash")
+                    if a.status not in CONSUMABLE:
+                        raise GateViolation(
+                            f"'{st.id}' tried to read {aid}, which is {a.status.value}, "
+                            "not approved"
+                        )
+                    out[aid] = a.payload
+                    if aid not in consumed:
+                        consumed.append(aid)
+        return out
+
     # ------------------------------------------------------------------ gates
     def _open_gate(self, run: Run, gate: StationDef) -> None:
         pending: list[Artifact] = [
@@ -1718,12 +1961,24 @@ class Engine:
                 run, RunStatus.FAILED, f"an artifact under review at '{gate.id}' was altered"
             )
             return
+        closure: list[Artifact] = []
+        if any(run.line.station(sid).orchestrates is not None for sid in gate.reviews):
+            from .orchestrator import end_gate_closure
+
+            try:  # ADR 0025, section 5: the whole closure, every reference checked
+                closure = end_gate_closure(run, pending)
+            except GateViolation as exc:
+                run.audit.append("gate.violation", "magister", station=gate.id, detail=str(exc))
+                self._finish(run, RunStatus.FAILED, f"the bundle under review at '{gate.id}' {exc}")
+                return
         run.gate_seq += 1
+        shown = [*pending, *closure]
         request = GateRequest(
             id=f"{run.id}:gate:{run.gate_seq}",
             gate_id=gate.id,
-            artifact_ids=[a.id for a in pending],
-            content_sha256={a.id: a.content_hash for a in pending},
+            artifact_ids=[a.id for a in shown],
+            content_sha256={a.id: a.content_hash for a in shown},
+            closure=[a.id for a in closure],
         )
         run.pending_gate = request
         run.status = RunStatus.AWAITING_GATE
@@ -1734,6 +1989,7 @@ class Engine:
             request=request.id,
             artifacts=request.artifact_ids,
             content_sha256=request.content_sha256,
+            **({"closure": request.closure} if request.closure else {}),
         )
 
     def decide(
@@ -1749,6 +2005,7 @@ class Engine:
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: Sequence[str] | None = None,
         simulated_person: Mapping[str, str] | None = None,
+        opened: Sequence[str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
@@ -1764,6 +2021,14 @@ class Engine:
         started as a demo run with a simulated model (whatever server now hosts it). Every
         check above still applies to `principal`; `gate.decided` records the three facts.
         An edit does not approve: the edited artifact returns to the gate for a second person.
+
+        Orchestrations (ADR 0025, section 5): the same checks apply at a plan or results gate
+        (ids `<master>:plan:<round>:<attempt>`, `<master>:results:<round>`), which the engine
+        keeps itself; an edited plan is checked against every bound first. At an end gate the
+        request holds the bundle's closure: the decision approves (or rejects) all of it,
+        `opened` lists the artifacts the person opened and the others are recorded as
+        `unopened`; with `distinct_approvers` the person must not have approved any plan or
+        results gate of the run.
         """
         try:
             decision = Decision(decision)
@@ -1788,6 +2053,11 @@ class Engine:
                 reason = "separation of duties: the person who started the run cannot approve it"
             elif any(run.artifacts.get(a).edited_by == principal.id for a in request.artifact_ids):
                 reason = "the person who edited an artifact cannot approve their own edit"
+            elif self._approved_a_plan(run, request, principal):
+                reason = (
+                    "distinct approvers: this person approved a plan or results gate of the run "
+                    "and cannot decide its end gate"
+                )
             if reason:
                 self._record_denial(
                     run.audit,
@@ -1807,20 +2077,27 @@ class Engine:
             if decision is Decision.REJECT and not note.strip():
                 raise MagisterError("a rejection needs a note explaining why")
             edits = dict(replacements or {})
+            internal = ":" in request.gate_id  # an orchestration's own gate (ADR 0025)
             if decision is Decision.EDIT:
-                if not edits or not set(edits) <= set(request.artifact_ids):
+                editable = set(request.artifact_ids) - set(request.closure)
+                if not edits or not set(edits) <= editable:
                     raise MagisterError("an edit needs replacements keyed by ids under review")
                 for value in edits.values():
                     canonical_json(value)  # raises TypeError on non-JSON replacements
+                if internal:
+                    from .orchestrator import check_edit
+
+                    check_edit(run, request, edits)  # an edited plan within every bound
             elif edits:
                 raise MagisterError("replacements are only allowed with the edit decision")
+            unopened = self._check_opened(request, opened)
             for aid in request.artifact_ids:
                 if not run.artifacts.get(aid).intact():
                     raise ArtifactIntegrityError(f"{aid} was altered while under review")
             if seen_sha256 is not None and dict(seen_sha256) != request.content_sha256:
                 raise MagisterError("the content changed since the human looked at it")
             context = self._check_seen_context(run, request, seen_context_sha256)
-            unseen = self._check_unseen(run, unseen_context)
+            unseen = self._check_unseen(run, unseen_context, request)
 
             # Plan the outcome without changing anything, write the audit records, and only
             # then apply it: if the chain cannot be written, the run is left as it was.
@@ -1867,6 +2144,7 @@ class Engine:
                 note=note,
                 **({"seen_context_sha256": context} if context else {}),
                 **({"unseen_context": unseen} if unseen else {}),
+                **({"unopened": unopened} if request.closure else {}),
                 **(
                     {
                         "simulated_person": True,
@@ -1881,7 +2159,19 @@ class Engine:
                 run.simulated_decisions += 1
             for aid in request.artifact_ids:
                 artifact = run.artifacts.get(aid)
-                artifact.status = ArtifactStatus.SUPERSEDED if aid in planned else new_status
+                if aid in request.closure:
+                    # released (or approved at a plan gate) -> approved or rejected; what an
+                    # earlier gate rejected or an edit replaced stays as it is (section 5)
+                    if artifact.status not in CONSUMABLE:
+                        continue
+                    if decision is Decision.REJECT:
+                        artifact.status = ArtifactStatus.REJECTED
+                    elif artifact.status is ArtifactStatus.RELEASED:
+                        artifact.status = ArtifactStatus.APPROVED
+                    else:
+                        continue
+                else:
+                    artifact.status = ArtifactStatus.SUPERSEDED if aid in planned else new_status
                 artifact.decided_by, artifact.note = principal.id, note
             for new in planned.values():
                 run.artifacts.insert(new)
@@ -1889,6 +2179,14 @@ class Engine:
 
             run.pending_gate = None
             run.status = RunStatus.RUNNING
+            if internal:  # never looked up as a station of the line (ADR 0025, section 5)
+                from .orchestrator import after_internal_decision
+
+                if after_internal_decision(
+                    self, run, request, decision, note, principal, list(planned.values())
+                ):
+                    return self.advance(run)
+                return run
             if decision is Decision.REJECT:
                 gate = run.line.station(request.gate_id)
                 run.attempts[gate.id] = run.attempts.get(gate.id, 0) + 1
@@ -1951,7 +2249,9 @@ class Engine:
         return context
 
     @staticmethod
-    def _check_unseen(run: Run, given: Sequence[str] | None) -> list[str]:
+    def _check_unseen(
+        run: Run, given: Sequence[str] | None, request: GateRequest | None = None
+    ) -> list[str]:
         if given is None:
             return []
         if isinstance(given, (str, bytes)) or not all(isinstance(a, str) for a in given):
@@ -1962,7 +2262,43 @@ class Engine:
                 run.artifacts.get(aid)
             except KeyError:
                 raise MagisterError(f"unseen context: no artifact '{_clean(aid, 80)}'") from None
+            if request is not None and aid in request.closure:
+                # ADR 0025, section 5: the closure is part of the request, shown, not "listed"
+                raise MagisterError(f"unseen context: {aid} is under review at this gate")
         return unseen
+
+    @staticmethod
+    def _check_opened(request: GateRequest, given: Sequence[str] | None) -> list[str]:
+        """The request's artifacts the person did not open (ADR 0025, section 5): allowed, and
+        recorded for an end gate with a closure. Without `opened`, none is known to be opened."""
+        if given is None:
+            return list(request.artifact_ids)
+        if isinstance(given, (str, bytes)) or not all(isinstance(a, str) for a in given):
+            raise MagisterError("opened must be a list of artifact ids")
+        seen = set(given)
+        if not seen <= set(request.artifact_ids):
+            raise MagisterError("opened names artifacts that are not under review")
+        return [a for a in request.artifact_ids if a not in seen]
+
+    @staticmethod
+    def _approved_a_plan(run: Run, request: GateRequest, principal: Principal) -> bool:
+        """`distinct_approvers` (ADR 0025, section 5): at the end gate of a master that sets
+        it, a person who approved any plan or results gate of the run, in any round."""
+        gate = next((s for s in run.line.stations if s.id == request.gate_id), None)
+        if gate is None:  # an orchestration's own gate (or a line changed under the run)
+            return False
+        for sid in gate.reviews:
+            reviewed = next((s for s in run.line.stations if s.id == sid), None)
+            orch = reviewed.orchestrates if reviewed is not None else None
+            state = run.orchestrations.get(sid)
+            if (
+                orch is not None
+                and orch.distinct_approvers
+                and state is not None
+                and principal.id in state.approvers
+            ):
+                return True
+        return False
 
     # ------------------------------------------------------------------ Andon
     @property

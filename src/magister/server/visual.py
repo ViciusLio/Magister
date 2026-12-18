@@ -33,7 +33,7 @@ from ..line import LineDef
 from ..principals import Permission, Principal, PrincipalKind
 from .app import STATIC, ApiError, Auth, RunId, _state
 from .demo import demo_mode, loopback_client
-from .floor import build_floor, line_groups, workers
+from .floor import build_floor, line_groups, line_orchestrations, workers
 from .guide import (
     CoachInput,
     UseCase,
@@ -547,6 +547,7 @@ def floor_for(
         lang=lang,
         detail=detail,
         groups=line_groups(line) if line is not None else None,
+        orchestrations=line_orchestrations(line) if line is not None else None,
     )
 
 
