@@ -1,7 +1,7 @@
 # ADR 0027 — An automatic evaluator before the gate (the adaptive evaluation loop)
 
-- Status: **Proposed** (2026-12-18). Not decided, not implemented. The Architect decides; a
-  second model reviews the design first (AGENTS.md: it touches gates, audit and budgets).
+- Status: **Proposed** (2026-12-18). Not decided, not implemented. The Architect decides.
+  Second-model review done (accept with changes, all applied; see "Review").
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0004 (advisory AI outputs: the inspector), ADR 0013
   (persistent run state), ADR 0016 (parallel stations), ADR 0019 (compatibility rules), ADR 0023
@@ -9,6 +9,10 @@
   supervisor and `different_model_from` / `different_provider_from`)
 - Fits with (in progress): ADR 0025 phase 2 (tool master), ADR 0026 (run inputs, document
   triage), ADR 0028 (YAML-only lines with built-in handlers)
+- Amends, if accepted: **ADR 0016 section 6** ("No branch reads a proposed artifact") and **ADR
+  0025 section 3** (no proposed attachment): an evaluator, and only an evaluator, is shown the
+  proposed attempt of the station it evaluates (decision 6). Ordinary handlers still cannot read
+  a proposed artifact.
 
 ## Context
 
@@ -45,10 +49,12 @@ bounded and counted in the worst case; one tamper-evident chain records every at
 1. **The dd demo with a deterministic citation check** (decision 11): the technical reviewer's
    page-5 citation is sent back automatically before `gate_reviews` opens, and the person no
    longer rejects over a citation. The person still rejects once, over the financial review's
-   missing provision (`script.py:80`: a quote that is on its page, a claim that is still wrong).
+   missing provision (finding F4, `script.py:84-85`: a quote that is on its page, a claim that is
+   still wrong, as the comment at `script.py:80` says).
    *Exit rule:* if, with the check on, the scripted run still needs a human rejection over a
    citation, the design is wrong where it sits (decision 2) and goes back to review.
-2. **Lines without `evaluate` are unchanged byte for byte**: same `line_sha256`, same golden
+2. **Lines without `evaluate` are unchanged byte for byte** (the shipped dd line included: the
+   demo uses a new line, decision 11): same `line_sha256`, same golden
    chains, same worst case. *Exit rule:* any golden chain or fingerprint test that changes
    without `evaluate` in the line blocks the merge.
 3. **Worst case:** with `max_auto_retries: 1` and a deterministic check on the three dd
@@ -124,8 +130,9 @@ Load-time rules (`LineDefinitionError` otherwise):
 2. **The evaluated station must be reviewed by a gate** (`LineDef.reviewing_gate`,
    `line.py:169`). The evaluator filters work on its way to a person; it never stands in for
    one. A station no gate reviews cannot be evaluated.
-3. Bounds are required: `max_auto_retries` (1 to 3) and `max_attempt_bytes` (at most 200,000,
-   ADR 0023's bound). At least one of `check`, `judge`.
+3. Bounds are required: `max_auto_retries` (1 to 3) and `max_attempt_bytes` (1 to 200,000
+   bytes; a bound of its own, not `MAX_TOKENS_LIMIT` at `line.py:37`, which counts tokens). At
+   least one of `check`, `judge`.
 4. `criteria` (judge only): 1 to 12 codes matching the station id pattern. The judge answers
    per code (decision 4); the codes are fixed by the line, never by the model.
 5. Not allowed on a station with `orchestrates` (ADR 0025) in this version (decision 8).
@@ -135,21 +142,38 @@ Load-time rules (`LineDefinitionError` otherwise):
 ### 3. The automatic send-back count: bounded, and in the worst case
 
 - **One counter per execution of the station.** An execution (the first, or one after a human
-  rejection, or after an Andon release) runs at most `1 + max_auto_retries` attempts. A human
-  rejection that sends work back starts a new execution with a fresh counter: the person's note
-  deserves the same chance to be acted on.
+  rejection) runs at most `1 + max_auto_retries` attempts. A human rejection that sends work back
+  starts a new execution with a fresh counter: the person's note deserves the same chance to be
+  acted on. **An Andon release does not reset it**: the counter is in the run state and a
+  resumed execution goes on with the attempts it has left. (Re-runs after an Andon release stay
+  outside the worst case, as ADR 0024 item 3 says: only a real manager releases a live run and
+  the release grants the budget it needs.)
 - **Worst case (ADR 0024, core `magister.budget`).** For an evaluated station:
   `runs_per_station x (1 + max_auto_retries)` executions of its own calls, plus the judge's
   calls: `runs_per_station x (1 + max_auto_retries) x asks x (1 + repairs) x the judge's
   per-call bound`. The deterministic check costs 0. The multiplication is the honest bound: a
   human rejection and every automatic retry can both happen. `runs_per_station`
-  (`budget.py:46`) is unchanged; a new `auto_attempts(line, station)` multiplies it.
+  (`budget.py:46`) is unchanged; a new `auto_attempts(line, station)` multiplies it in **both**
+  `worst_case` (`budget.py:122-137`) and `max_model_calls` (`budget.py:63-65`), so the call
+  count shown at startup stays honest.
+- **The per-station table** (`Engine.start(station_bounds=...)`, validated at
+  `engine.py:671-685`, used for parallel shares at `engine.py:1475-1478`) has one rate per
+  station. It gains an optional `judge: {per_call_usd, calls}` entry for an evaluated station with
+  a judge (the judge may be routed to a dearer or cheaper model), and `calls` of the station
+  itself counts its attempts (`x (1 + max_auto_retries)`). Absent for every station without
+  `evaluate`, so existing tables stay valid.
+- **Packs state the retry prompt in their own bound.** The dd pack's `NOTE_BYTES` (4,000,
+  `packs/dd/src/magister_dd/budget.py:46`) covers human notes; an evaluated station adds
+  `max_attempt_bytes` plus the notes cap to its `station_prompt_bytes`.
 - **Per-call bounds use the real largest prompt.** A retry's prompt is the station's own plus
   its previous attempt (at most `max_attempt_bytes`) plus the evaluation notes (at most 12 notes
   of 300 characters). The judge's prompt: its system message + the station's prompt bound +
   `max_attempt_bytes` + the rubric. The pack's `budget.py` states each, as for every station.
-- **An attempt above `max_attempt_bytes` is not shown back**: the loop ends and the attempt goes
-  to the gate as it is, flagged `too_large_to_retry`. It is never cut.
+- **Size never skips the deterministic check.** The check runs on every attempt, whatever its
+  size. An attempt above `max_attempt_bytes` is not given to the judge and not shown back to the
+  station: the judge is recorded as skipped, the loop ends, and the attempt goes to the gate as
+  it is, flagged `too_large_to_retry` in red on the page. It is never cut. (Otherwise a long
+  answer, or an injected document, would escape evaluation by being long.)
 - **Andon:** the loop checks the stop flag before each evaluation and each retry. A run budget
   check happens before every call as today (`engine.py:408-420`); a judge call that does not fit
   stops the run at the Andon (`budget_exceeded`) like any call.
@@ -174,6 +198,14 @@ failing codes is not a strict subset of the previous attempt's); the evaluator f
 the gate**: the evaluator never ends the run and never picks which attempt a person reviews
 (picking the "best" one would be a small approval). A person who prefers an earlier attempt can
 use the edit decision, as today (a second person approves the edit).
+
+**Passing by deleting.** A retry can pass a check by dropping what failed it (a finding whose
+citation was wrong disappears, and the review now has fewer findings). Two defences, both
+recommended: the gate page shows **a diff of each attempt against the one before**, so a person
+sees what was removed; and the engine records `items_removed` in `artifact.returned` /
+`evaluation.ended` when a pack declares a countable list for the station (the dd reviewers:
+`findings`), flagging a retry with fewer items. A check may also fail it (`fewer_items`), the
+pack's choice.
 
 Options for "exhausted without passing": **(i) to the gate, flagged** (recommended: a person
 decides, and the flag is in the request); (ii) fail the run. (ii) is safe in direction but takes
@@ -204,13 +236,26 @@ the dd line does with `check_citations`.
   `proposed`. This is the one place a proposed artifact is shown to anything but a person, and it
   is safe for the same reason the station's own retry is: what the evaluator writes can reach
   nothing except the station's next attempt, and that attempt still goes to the gate. No station
-  can list an evaluation as an input (decision 7: its station id contains `:`, which the id
-  pattern `^[a-z][a-z0-9_]*$` refuses, `line.py:48`).
+  can list an evaluation as an input (its station id contains `:`, which the id pattern
+  `^[a-z][a-z0-9_]*$` refuses, `line.py:48`). The evaluator gets its own context type
+  (`EvaluationContext`), not `StationContext`: `_collect_inputs` keeps refusing proposed artifacts
+  for every handler (`engine.py:1691`), and only the engine's evaluation step hands an attempt to
+  the evaluator.
 - **An evaluator failure is not a work failure.** If the check raises, or the judge errors,
   refuses, or returns an answer that fails its schema after its repairs, the evaluation is
   recorded as `error` and the attempt goes to the gate flagged "not evaluated". It never counts
   as a pass and it never fails the run (as ADR 0025's supervisor, section 7). A stop (Andon,
   budget) is still a stop.
+- **Order inside the loop** (each step a record, under the commit lock):
+  `station.started` -> the attempt's `artifact.proposed` -> `station.finished` ->
+  `evaluation.recorded` (check, then judge) -> either `artifact.returned` (the attempt becomes
+  `returned` at this record, so it leaves `current()` before the next attempt starts; an attempt
+  whose artifact names differ from the next one's can never linger at the gate) and the next
+  `station.started`, or `evaluation.ended`. **No gate opens until `evaluation.ended`**: attempts
+  are never visible to a gate while the loop runs. `run.executions` and `ctx.attempt` count
+  executions as today (one per execution, not per automatic attempt, so restore's checks at
+  `restore.py:443` and `:620-626` keep their meaning); the automatic attempt is the separate
+  `auto_attempt` (1-based, in the state and on the records).
 - What the station gets on a retry: a new `ctx.evaluation` (`None` on a first attempt), with the
   attempt number, the failing codes, the notes, and the previous attempt's outputs. **`ctx.feedback`
   stays the list of human notes only**, so a handler (and a prompt) can tell a person's note from
@@ -228,9 +273,10 @@ the dd line does with `check_citations`.
 - **Scores, when a judge gives them, are labelled advisory**, next to what the evaluation does
   not prove (the check: that cited passages are on their pages, not that they support the claim,
   `handlers.py:227-229`; the judge: a different model's opinion, not an approval).
-- `decide` gets an optional `seen_evaluation_sha256` (the evaluation artifacts and returned
-  attempts the page showed). When given it must match; it is recorded in `gate.decided` only
-  when given; entries the page listed but the person never opened are recorded as `unopened`
+- `decide` gets `seen_evaluation_sha256` (the evaluation artifacts and returned attempts the page
+  showed). **It is required when the request carries `evaluation`** (a decision without it is
+  refused, so a client cannot decide blind to the loop) and must match; it is recorded in
+  `gate.decided` only on such gates, so every other gate's record is unchanged; entries the page listed but the person never opened are recorded as `unopened`
   (ADR 0025's anti-rubber-stamp rule). The evaluation artifacts are not consumable, so they are
   bound here, not through `seen_context_sha256` (whose check requires consumable artifacts,
   `engine.py:1943-1946`).
@@ -245,6 +291,8 @@ the dd line does with `check_citations`.
   worst case times `1 + max_auto_retries`, plus its judge's calls, reserved all or nothing at
   step admission as ADR 0016 requires. Every evaluator call is a turn of that branch in the
   deterministic scheduler, so simulated chains stay a pure function of the line and the script.
+  The loop calls `branch.checkpoint()` between attempts and between evaluations, so a sibling's
+  failure or an Andon stops it at the next step, as ADR 0016 requires.
   Fail fast: an evaluator error is not a branch failure (decision 6), so it cancels no sibling.
 - A **human** rejection sent to the group still re-runs every member (`line.py:246-257`), each
   with a fresh loop.
@@ -277,8 +325,13 @@ the dd line does with `check_citations`.
   - `artifact.returned` (actor `magister`): `station`, `attempt`, `artifacts`, `evaluation`,
     `next_attempt`. The engine sends back; the evaluator only reported.
   - `evaluation.ended` (actor `magister`): `station`, `attempts`, `reason` (decision 4).
-  - The judge's model calls use the existing `llm.call` record (`engine.py:393-405`) with
+  - The judge's model calls use the existing `llm.call` record (`engine.py:392-406`) with
     `purpose: "evaluation"` (the field already exists for `json_repair`) and the judge's actor.
+    `_MeteredLLM` hard-codes the actor `agent:<station>` (`engine.py:394`): the judge gets its
+    own metered client with its actor and its routed adapter.
+  - **Every new record carries `station`** (the evaluated station), the judge's `llm.call`
+    included: restore finds an interrupted parallel member by `station` or by the actors
+    `agent:<m>` / `tool:<m>` (`restore.py:615-618`), and the new actors match neither.
   - The station's retries use `station.started` / `station.finished` as today, with an added
     `auto_attempt` field (absent on a first attempt and on every line without `evaluate`).
   - `gate.requested` gains `evaluation` (decision 7) only when the gate reviews an evaluated
@@ -291,10 +344,18 @@ the dd line does with `check_citations`.
   state: a new `STATE_FORMAT` (`state.py:25`), coordinated with ADR 0016's and ADR 0025's bumps
   (one bump if they land together), with a migration test. A restart inside a loop is a station
   interrupted mid-execution: never re-run, the run ends failed, as today. The new record types
-  are explained by restore, not added to `NEUTRAL_TYPES` (`restore.py:57`).
+  are explained by restore, not added to `NEUTRAL_TYPES` (`restore.py:57`). Restore's artifact
+  check (`_ARTIFACT_TYPES`, `restore.py:58`, used at `:337-343`) learns `evaluation.recorded` (it
+  creates the evaluation artifact) and `artifact.returned` (it changes a status). Tests: a crash
+  between each pair of consecutive new records, sequential and in a parallel member.
+- **Artifact ids.** Ids are `{station}.{name}.v{n}` (`artifacts.py:90`); an evaluation's id is
+  `technical_review:eval.verdict.v1`. Before building, check that no reader splits ids on `:`
+  (FinOps, the Control Room, verification).
 - **FinOps.** Spend of returned attempts is `rework`, split as `auto_rework_usd` (an added key,
   so `magister.finops.report/2` stays; `finops.py:36-43`); evaluator spend is assurance, like the
-  inspector's (`finops.py:42`), never rework. New signals: auto send-backs per station, and
+  inspector's (`finops.py:42`), never rework. An evaluated **inspector**'s returned attempts are
+  `rework` too: `CHECK_KIND` makes an inspector's spend `prevented` only when a person rejected
+  its finding (`finops.py:139-149`), and a returned attempt is not that. New signals: auto send-backs per station, and
   "evaluator passed, person rejected" per line (prediction 4's measure).
 - Telemetry: counter `magister.evaluation.attempts` (by line, station, outcome) and a
   `magister.evaluation <station>` span per evaluation.
@@ -336,26 +397,38 @@ agree on something a person would not): bounded by
 
 ### 11. The simulated demo: due diligence
 
-The `vendor_due_diligence` line, `evaluate` with the deterministic check on the three
-reviewers (`max_auto_retries: 1`), reusing `citation_problems` (`handlers.py:124`) as the
-`check`:
+A **new line** in the dd pack, `vendor_due_diligence_evaluated` (the shipped
+`vendor_due_diligence` keeps its fingerprint, its pinned budget tables in `tests/test_dd_line.py`
+and its golden chains). Same stations, plus `evaluate` with the deterministic check on the three
+reviewers (`max_auto_retries: 1`), reusing `citation_problems` (`handlers.py:124`) as the check:
 
 1. The three reviewers run in parallel. The technical reviewer's first answer cites page 5 of the
    security questionnaire (`script.py:104-107`), a page the dossier does not have.
 2. The check fails it with `page_not_in_dossier`; the engine records `evaluation.recorded`
    (fail) and `artifact.returned`, and runs the technical reviewer again inside its branch, with
-   the note in the `evaluation` section. The script answers `TECHNICAL_FIXED` (page 3,
-   `script.py:112`) on `When(..., section="evaluation")`. Legal and financial pass at once.
+   the note in the `evaluation` section. Legal and financial pass at once.
 3. `gate_reviews` opens with three reviews, each with its loop: the technical one shows two
-   attempts and the check's note. The financial review passed the check: its quote is on its
-   page, its claim is still wrong (`script.py:80`). The person rejects it over the provision, as
-   today.
-4. After the end, `check_citations` still runs after the gate and still fails the run on a bad
-   citation (`handlers.py:226-234`): the evaluator adds a filter, it removes no check.
+   attempts, the check's note and the diff. The financial review passed the check: its quote is
+   on its page, its claim (F4, `script.py:84-85`) is still wrong. The person rejects over the
+   provision, as today; the whole group runs again (`line.py:246-257`), each member with a fresh
+   loop.
+4. After the gate, `check_citations` still runs and still fails the run on a bad citation
+   (`handlers.py:226-234`): the evaluator adds a filter, it removes no check.
+
+**The script needs its own entries.** The simulator hands out answers per station by call number
+(`simulation.py:192-197`), and the dd script's fixed answers match only the `feedback` section
+(`script.py:153-160`). With the loop, the technical reviewer is called three times (first
+answer, automatic retry, re-run after the human rejection), so the new line's script is:
+`technical_review: [TECHNICAL_FIRST, When(TECHNICAL_FIXED, "page_not_in_dossier",
+section="evaluation"), TECHNICAL_FIXED]`; legal `[LEGAL, LEGAL]` and financial
+`[FINANCIAL_FIRST, fixed_fin]` are unchanged. The pack's `NOTE_BYTES` grows for the new line
+(decision 3). An end-to-end test runs the scripted chain and pins it.
 
 The story it tells: the machine catches the mechanical error and asks for a fix; the person
 catches the error of judgement. The chain shows both, in order. A document-triage variant (ADR
-0026) is a later demo once uploads are built.
+0026) is a later demo once uploads are built. If an AI judge is added (phase 2), the simulator
+keys it as `<station>:judge`, and `fast_forward` (`simulation.py:172`) skips the judge's entries
+with its station's.
 
 ## Alternatives considered
 
@@ -409,15 +482,19 @@ Each with the recommendation. Nothing is decided until the Architect says so.
    Recommendation: yes.
 7. **Evaluator failure** goes to the gate flagged "not evaluated", never a pass, never a failed
    run? Recommendation: yes.
-8. **The gate shows every attempt and verdict**, binds them with an optional
-   `seen_evaluation_sha256`, records `unopened`? Recommendation: yes.
+8. **The gate shows every attempt and verdict** with a diff against the attempt before, binds
+   them with `seen_evaluation_sha256` (required on gates that carry an evaluation), records
+   `unopened`? Recommendation: yes.
 9. **Audit:** status `returned`, records `evaluation.recorded`, `artifact.returned`,
    `evaluation.ended`, `purpose: "evaluation"` on `llm.call`, `auto_attempt` on station records,
    one state-format bump? Recommendation: yes.
 10. **Parallel members may be evaluated** (loop inside the branch, share multiplied); **not on
     orchestrating stations or worker kinds** in this version? Recommendation: yes.
-11. **Demo:** the due diligence with the citation check on the three reviewers? Recommendation:
-    yes.
+11. **Demo:** a new dd line with the citation check on the three reviewers, leaving the
+    shipped line untouched? Recommendation: yes.
+12. **Amend ADR 0016 section 6 and ADR 0025 section 3** so that an evaluator, through its own
+    context type, is shown the proposed attempt it evaluates? Recommendation: yes; no other
+    handler gains that.
 
 ## Review
 
@@ -425,4 +502,20 @@ Each with the recommendation. Nothing is decided until the Architect says so.
   cites: the reject path and feedback in `engine.py`, the gate and side-effect rules in
   `line.py`, `budget.runs_per_station`, the artifact statuses, `restore.NEUTRAL_TYPES`, the FinOps
   buckets, `simulation.compose_prompt`, and the dd line, handlers and script.
-- **Second-model review:** pending (to be recorded here before the Architect decides).
+- **Second-model review, 2026-12-18** (Sonnet 5.5, on the first draft): accept with changes;
+  1 blocking, 8 should-fix, 6 nits; every cited `file:line` checked and found right to within a
+  line. All applied:
+  - B1: the demo as first written would fail (the script hands out answers by call number, and
+    the fixed answers match only `feedback`): a new line, its own script entries, an end-to-end
+    test, `NOTE_BYTES` (decision 11).
+  - S1: the judge's own rate in the per-station table, `auto_attempts` in `max_model_calls`
+    too (decision 3). S2: the counter survives an Andon release (decision 3). S3: the order of
+    records inside the loop, `returned` applied at its record, no gate before the loop ends,
+    `executions` vs `auto_attempt` (decision 6). S4: restore's artifact types, `station` on every
+    new record, the judge's own metered client, crash tests (decision 9). S5: passing by
+    deleting: attempt diff and `items_removed` (decision 4). S6: size never skips the check
+    (decision 3). S7: amends ADR 0016 and 0025, `EvaluationContext` (header, decision 6,
+    question 12). S8: `seen_evaluation_sha256` required on gates with an evaluation (decision 7).
+  - Nits: N1 F4 at `script.py:84-85`; N2 a wrong cross-reference; N3 a bytes bound of its own;
+    N4 an evaluated inspector's returned attempts are rework; N5 the judge's simulator key and
+    `fast_forward`; N6 ids containing `:`.
