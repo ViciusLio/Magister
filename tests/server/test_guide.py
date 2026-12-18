@@ -161,7 +161,7 @@ def test_use_cases_endpoint_lists_cards_and_lines_without_one(server: Server) ->
     assert "hostile" in body["lines_without_card"] and "toy" not in body["lines_without_card"]
 
 
-HOSTED_PACKS = ("data", "hr", "pm", "spec")
+HOSTED_PACKS = ("data", "hr", "pm", "sdlc", "spec")
 
 
 @pytest.mark.parametrize("pack", HOSTED_PACKS)

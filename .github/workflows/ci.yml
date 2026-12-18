@@ -114,6 +114,10 @@ jobs:
           magister demo sdlc --persona rubberstamp --workdir "$RUNNER_TEMP/sdlc-rubberstamp" || code=$?
           test "$code" = 1
           test ! -e "$RUNNER_TEMP/sdlc-rubberstamp/bitbucket_outbox/SHOP-142.pr.json"
+      - name: Flagship demo smoke run (ADR 0025, master and workers)
+        run: |
+          magister demo factory --workdir "$RUNNER_TEMP/factory"
+          test -f "$RUNNER_TEMP/factory/bitbucket_outbox/REP-21.pr.json"
       - name: Demo smoke run (every persona, chaos, audit verify)
         run: |
           # runs that ended (completed, rejected, failed at catalogue) must have a sealed chain
@@ -420,7 +424,7 @@ jobs:
           if ($LASTEXITCODE) { throw "install failed" }
           $out = magister demo
           $out
-          if (-not ($out -match "installed demos: data, sdlc, spec")) { throw "demos not installed" }
+          if (-not ($out -match "installed demos: data, factory, sdlc, spec")) { throw "demos not installed" }
       - name: Use case 1, simulated, and the audit
         run: |
           .venv\Scripts\Activate.ps1

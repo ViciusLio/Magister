@@ -981,6 +981,19 @@ details.story > summary {
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
   gap: 0.5rem;
 }
+.floor-orch { margin-top: 0.5rem; }
+.floor-wave { margin-top: 0.4rem; }
+.floor-tasks { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
+.floor-task {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.3rem 0.45rem;
+}
+.floor-task.is-current { outline: 2px solid var(--info); }
+@media (prefers-reduced-motion: no-preference) {
+  .floor-task.is-current { animation: floor-pulse 1.6s ease-in-out infinite; }
+}
+.floor-task-model, .floor-verdict { margin: 0.2rem 0 0; }
 .floor-count { margin: 0.3rem 0; }
 .floor-arrow {
   text-align: center;
