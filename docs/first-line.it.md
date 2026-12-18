@@ -129,6 +129,8 @@ line_files:
 
 La linea compare come `greet` (simulata) e, quando ogni richiesta che può inviare ha un limite,
 come `greet_live`, che parte solo se `live_lines` la nomina ([Modelli reali](models.it.md)).
+Ogni esecuzione avviata nella Control Room parte con i dati `initial:` scritti in questa voce:
+le persone non li inseriscono.
 Con un modello reale, `magister run --live --provider NOME` e il server usano come budget
 dell'esecuzione il caso peggiore calcolato dalla linea, se non ne indichi uno.
 
@@ -182,7 +184,13 @@ in un file che definisce `HANDLERS = {"nome": funzione}` e passalo con
 chiamano l'esterno devono dichiararlo (`side_effect: write` o `external`), e la linea viene
 rifiutata al caricamento se una risposta di un'AI può raggiungerli senza un gate. Quelle
 dichiarazioni sono date per vere: uno strumento che dice `read` e invece scrive è fuori da
-quello che Magister può vedere.
+quello che Magister può vedere. Quando il YAML e il file degli handler sono scritti da persone
+diverse, chi ospita la linea dovrebbe esaminare il file degli handler prima di usarlo.
+
+`magister run` e la Control Room **importano** il file degli handler, quindi il suo codice
+viene eseguito: usa solo un file di cui ti fidi. `magister check` non esegue nulla. Legge i
+nomi in `HANDLERS` senza importare il file, quindi lì `HANDLERS` deve essere un dizionario
+letterale al livello più alto del file.
 
 La stessa linea YAML da Python:
 

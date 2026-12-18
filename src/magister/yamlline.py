@@ -11,6 +11,7 @@ config, never named by the line YAML. It defines `HANDLERS`, a dict of names to 
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import re
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .builtins import builtin_handlers, prompt_bytes, simulated_model
+from .builtins import builtin_handlers, parse_answers, prompt_bytes, simulated_model
 from .engine import Handler
 from .errors import LineDefinitionError, MagisterError
 from .hosting import LineSpec, RunBundle
@@ -33,6 +34,7 @@ __all__ = [
     "LIVE_SUFFIX",
     "LiveTerms",
     "YamlLine",
+    "handler_names",
     "line_specs",
     "live_terms",
     "load_handlers_file",
@@ -84,6 +86,54 @@ def load_handlers_file(path: str | Path) -> tuple[dict[str, Handler], str]:
             raise MagisterError(f"HANDLERS: '{key}' is not a function")
         out[key] = fn
     return out, digest
+
+
+def handler_names(path: str | Path) -> tuple[list[str], str]:
+    """The names in a handlers file's `HANDLERS` and the file's SHA-256, read without running
+    the file (`magister check` runs nothing): `HANDLERS` must be a top-level dict literal with
+    text keys, as `magister new line` and the docs write it."""
+    path = Path(path)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise MagisterError(f"cannot read the handlers file: {type(exc).__name__}") from None
+    try:
+        tree = ast.parse(raw, filename=path.name)
+    except (SyntaxError, ValueError) as exc:
+        raise MagisterError(f"the handlers file is not valid Python: {exc}") from None
+    found: ast.expr | None = None
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "HANDLERS" for t in node.targets)
+        ) or (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "HANDLERS"
+        ):
+            found = node.value
+    if not isinstance(found, ast.Dict):
+        raise MagisterError(
+            "the handlers file must define HANDLERS = {name: function, ...} as a dict literal "
+            "at top level (magister check reads it without running the file)"
+        )
+    names: list[str] = []
+    for key in found.keys:
+        if not (isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value):
+            raise MagisterError("HANDLERS: every name must be non-empty text, written literally")
+        if key.value.startswith(BUILTIN_PREFIX):
+            raise MagisterError(
+                f"HANDLERS: '{key.value}' uses the reserved prefix '{BUILTIN_PREFIX}'"
+            )
+        names.append(key.value)
+    return names, hashlib.sha256(raw).hexdigest()
+
+
+def _not_imported(name: str) -> Handler:
+    def handler(ctx: Any) -> Mapping[str, Any]:
+        raise MagisterError(f"handler '{name}' was only named, not imported (magister check)")
+
+    return handler
 
 
 def load_yaml_line(path: str | Path) -> LineDef:
@@ -151,9 +201,11 @@ class YamlLine:
     handlers: dict[str, Handler]
     answers: Path | None = None
     host_data: dict[str, Any] = field(default_factory=dict)
+    # The answers file as read once at load: what ran is what `answers_sha256` names.
+    answers_script: dict[str, list[Any]] | None = None
 
     def simulated_model(self) -> Any:
-        return simulated_model(self.line, self.answers)
+        return simulated_model(self.line, self.answers_script)
 
     @classmethod
     def load(
@@ -162,7 +214,10 @@ class YamlLine:
         *,
         handlers: str | Path | None = None,
         answers: str | Path | None = None,
+        import_handlers: bool = True,
     ) -> YamlLine:
+        """`import_handlers=False` (`magister check`): the handlers file is read, not run;
+        its names are bound to stand-ins that refuse to run."""
         path = Path(path)
         line = load_yaml_line(path)
         extra: dict[str, Handler] = {}
@@ -171,20 +226,35 @@ class YamlLine:
             "magister": __version__,
             "line_file_sha256": _sha256_file(path),
         }
-        if handlers is not None:
+        if handlers is not None and import_handlers:
             extra, digest = load_handlers_file(handlers)
+            host["handlers_sha256"] = digest
+        elif handlers is not None:
+            names, digest = handler_names(handlers)
+            extra = {n: _not_imported(n) for n in names}
             host["handlers_sha256"] = digest
         bound = bind_handlers(line, extra)
         answers_path = Path(answers) if answers is not None else None
+        script: dict[str, list[Any]] | None = None
         if answers_path is not None:
             try:
-                host["answers_sha256"] = _sha256_file(answers_path)
-            except OSError as exc:
+                raw = answers_path.read_bytes()
+                text = raw.decode("utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
                 raise MagisterError(f"cannot read the answers file: {type(exc).__name__}") from None
-            simulated_model(line, answers_path)  # refuse a broken file now, not at a run
+            host["answers_sha256"] = hashlib.sha256(raw).hexdigest()
+            script = parse_answers(text)
+            simulated_model(line, script)  # refuse a broken file now, not at a run
         else:
             host["answers_sha256"] = "generic"
-        return cls(path=path, line=line, handlers=bound, answers=answers_path, host_data=host)
+        return cls(
+            path=path,
+            line=line,
+            handlers=bound,
+            answers=answers_path,
+            host_data=host,
+            answers_script=script,
+        )
 
 
 def line_specs(

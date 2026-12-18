@@ -3,6 +3,7 @@ bounds, the simulators, YAML lines as host specs and the CLI."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import textwrap
 from pathlib import Path
@@ -25,7 +26,7 @@ from magister.prompt_spec import (
     validate_value,
 )
 from magister.simulation import SimulatedLLM
-from magister.yamlline import YamlLine, line_specs, live_terms, load_handlers_file
+from magister.yamlline import YamlLine, handler_names, line_specs, live_terms, load_handlers_file
 
 ALICE = Principal.human("alice", Role.MANAGER)
 VERA = Principal.human("vera", Role.VALIDATOR)
@@ -277,6 +278,23 @@ def test_prompt_schema_and_framing_are_in_the_fingerprint() -> None:
     # and the line survives the engine's round trip
     line = make()
     assert LineDef.from_dict(line.model_dump()).fingerprint() == base
+
+
+def test_the_order_of_the_data_sections_is_in_the_fingerprint() -> None:
+    two = (
+        "        topic: {path: initial.topic, max_bytes: 200}\n        mood: {path: initial.mood}\n"
+    )
+    swapped = (
+        "        mood: {path: initial.mood}\n        topic: {path: initial.topic, max_bytes: 200}\n"
+    )
+    one = "        topic: {path: initial.topic, max_bytes: 200}\n"
+    first, second = make(edit(LINE, one, two)), make(edit(LINE, one, swapped))
+    assert first.fingerprint() != second.fingerprint()  # the request differs, so the version
+    recorder = Recorder(simulated_model(first))
+    engine = Engine(builtin_handlers(first), llm=recorder, simulated=True)
+    engine.start(first, triggered_by=ALICE, initial={"topic": "t", "mood": "m"})
+    prompt = recorder.requests[0][2]
+    assert prompt.index("section topic") < prompt.index("section mood")
 
 
 def test_prompt_files_are_inlined_and_kept_inside_the_folder(tmp_path: Path) -> None:
@@ -705,3 +723,59 @@ def test_prompt_agents_can_run_in_a_parallel_group() -> None:
     decide(engine, run, VERA, "approve")
     assert run.pending_gate is not None and run.pending_gate.gate_id == "final"
     assert {a.station_id for a in run.artifacts.all()} >= {"polish", "second"}
+
+
+def test_check_reads_the_handlers_file_without_running_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = tmp_path / "ran.txt"
+    handlers = tmp_path / "tools.py"
+    handlers.write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n\n"
+        "def save(ctx):\n    return {'saved': {'ok': True}}\n\nHANDLERS = {'save': save}\n",
+        encoding="utf-8",
+    )
+    text = (
+        LINE + "  - {id: save, kind: tool, side_effect: write, handler: save, inputs: [polish]}\n"
+    )
+    path = write(tmp_path, text)
+    code, out, err = run_cli(["check", str(path), "--handlers", str(handlers)], capsys)
+    assert code == 0, err
+    assert "handler save" in out and not marker.exists()  # named, never imported
+    checked = YamlLine.load(path, handlers=handlers, import_handlers=False)
+    with pytest.raises(MagisterError, match="only named, not imported"):
+        checked.handlers["save"](None)  # type: ignore[arg-type]
+    imported = YamlLine.load(path, handlers=handlers)
+    assert marker.exists()  # run imports it, as its help says
+    assert imported.host_data["handlers_sha256"] == checked.host_data["handlers_sha256"]
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("HANDLERS = dict(a=print)", "dict literal"),
+        ("X = 1", "dict literal"),
+        ("HANDLERS = {NAME: print}", "written literally"),
+        ("HANDLERS = {'builtin.x': print}", "reserved prefix"),
+        ("HANDLERS = {", "not valid Python"),
+    ],
+)
+def test_check_needs_a_literal_handlers_dict(tmp_path: Path, body: str, reason: str) -> None:
+    path = tmp_path / "h.py"
+    path.write_text(body, encoding="utf-8")
+    with pytest.raises(MagisterError, match=reason):
+        handler_names(path)
+
+
+def test_the_answers_file_is_read_once(tmp_path: Path) -> None:
+    answers = tmp_path / "a.yaml"
+    answers.write_text('draft: [\'{"text": "first"}\']\n', encoding="utf-8")
+    first_bytes = answers.read_bytes()
+    loaded = YamlLine.load(write(tmp_path), answers=answers)
+    digest = loaded.host_data["answers_sha256"]
+    answers.write_text('draft: [\'{"text": "changed later"}\']\n', encoding="utf-8")
+    engine = Engine(loaded.handlers, llm=loaded.simulated_model(), simulated=True)
+    run = engine.start(loaded.line, triggered_by=ALICE, initial={"topic": "t"})
+    (art,) = run.artifacts.current("draft")
+    assert art.payload == {"text": "first"}  # what ran is what the digest names
+    assert digest == hashlib.sha256(first_bytes).hexdigest()

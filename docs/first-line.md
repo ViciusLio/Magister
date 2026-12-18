@@ -125,7 +125,9 @@ line_files:
 ```
 
 The line then appears as `greet` (simulated) and, when every request it can send has a bound,
-`greet_live`, which runs only if `live_lines` names it ([Real models](models.md)). With a real
+`greet_live`, which runs only if `live_lines` names it ([Real models](models.md)). Every run
+started in the Control Room begins with the `initial:` data written in this entry: people do
+not type their own. With a real
 model, `magister run --live --provider NAME` and the server both use the line's computed worst
 case as the run budget unless you give one.
 
@@ -178,7 +180,13 @@ file that defines `HANDLERS = {"name": function}` and pass it with `--handlers m
 (or `handlers:` in `line_files`). Tools that write or call out must say so
 (`side_effect: write` or `external`), and the line is refused at load if an AI answer could
 reach them without a gate. Those declarations are trusted: a tool that says `read` and writes
-is outside what Magister can see.
+is outside what Magister can see. When the YAML and the handlers file come from different
+people, whoever hosts the line should review the handlers file before using it.
+
+`magister run` and the Control Room **import** the handlers file, so its code runs: use only a
+file you trust. `magister check` runs nothing. It reads the names in `HANDLERS` without
+importing the file, so there `HANDLERS` must be a dict literal at the top level of the
+file.
 
 The same YAML line from Python:
 

@@ -268,6 +268,16 @@ class ControlRoom:
             opening = run_id in self._opening
         if run is None and opening:
             run = next((r for r in self._opened() if r.id == run_id), None)
+            # `engine.start` writes `run.started` a moment before it lists the run: in that
+            # gap the chain exists and the run object does not yet. Wait for it (a few
+            # statements, bounded) rather than show a starting run as interrupted history.
+            deadline = time.monotonic() + 1.0
+            while run is None and time.monotonic() < deadline:
+                with self._lock:
+                    if run_id not in self._opening:  # registered or refused meanwhile
+                        return self._runs.get(run_id)
+                time.sleep(0.002)
+                run = next((r for r in self._opened() if r.id == run_id), None)
         return run
 
     def live_runs(self) -> list[Run]:
@@ -1006,6 +1016,13 @@ class ControlRoom:
         for run_id in self.store.run_ids():
             if run_id in live_ids or self.is_control(run_id):
                 continue
+            with self._lock:
+                opening = run_id in self._opening
+            if opening:  # its chain began before the engine listed it: never history
+                run = self.find(run_id)
+                if run is not None:
+                    out.append(self.summary(run))
+                    continue
             records = self._records(run_id)
             if records is None:
                 out.append(self._unreadable(run_id, "unreadable record"))

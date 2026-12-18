@@ -15,7 +15,7 @@ within the byte bound the worst-case budget was computed from (decision 5).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ __all__ = [
     "builtin_handlers",
     "generic_answers",
     "load_answers",
+    "parse_answers",
     "prompt_bytes",
     "simulated_model",
 ]
@@ -248,8 +249,17 @@ def load_answers(path: str | Path) -> dict[str, list[Any]]:
     mapping (sent as JSON), `{when: [fragments], section: feedback, answer: ...}`, or a list of
     such conditional answers tried in order."""
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SimulationError(f"cannot read the answers file: {type(exc).__name__}") from None
+    return parse_answers(text)
+
+
+def parse_answers(text: str) -> dict[str, list[Any]]:
+    """The answers file's text, parsed and checked (see `load_answers`)."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
         raise SimulationError(f"cannot read the answers file: {type(exc).__name__}") from None
     if not isinstance(data, Mapping):
         raise SimulationError("an answers file maps station ids to lists of answers")
@@ -270,11 +280,18 @@ def load_answers(path: str | Path) -> dict[str, list[Any]]:
     return script
 
 
-def simulated_model(line: LineDef, answers: str | Path | None = None) -> SimulatedLLM:
+def simulated_model(
+    line: LineDef, answers: str | Path | Mapping[str, Sequence[Any]] | None = None
+) -> SimulatedLLM:
     """The simulator for a YAML line: a station the answers file scripts gets its scripted
     answers (and fails when they run out, as a pack's script does); every other prompt agent
-    gets its generic answer each time."""
-    script = load_answers(answers) if answers is not None else {}
+    gets its generic answer each time. `answers`: a file, or a script already parsed."""
+    if answers is None:
+        script: Mapping[str, Sequence[Any]] = {}
+    elif isinstance(answers, Mapping):
+        script = answers
+    else:
+        script = load_answers(answers)
     unknown = sorted(set(script) - {s.id for s in line.stations})
     if unknown:
         raise SimulationError(f"the answers file names unknown station '{unknown[0]}'")

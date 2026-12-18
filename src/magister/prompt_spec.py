@@ -368,11 +368,16 @@ class PromptDef(BaseModel):
             raise ValueError(str(exc)) from None
 
     def fingerprint_data(self) -> dict[str, Any]:
-        """The block as hashed: every default written out, unset `max_bytes` left out."""
+        """The block as hashed: every default written out, unset `max_bytes` left out, and
+        `data` as an ordered list of [name, entry] pairs: the sections are sent in the order
+        the author wrote them, and the fingerprint's sorted keys would hide that order."""
         data = self.model_dump(mode="json")
-        for entry in data["data"].values():
+        pairs = []
+        for name, entry in data["data"].items():
             if entry.get("max_bytes") is None:
                 entry.pop("max_bytes", None)
+            pairs.append([name, entry])
+        data["data"] = pairs
         return data
 
 

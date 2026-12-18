@@ -44,7 +44,11 @@ def add_parsers(sub: Any) -> None:
     )
     run.add_argument("line", help="the line's YAML file")
     run.add_argument("--as", dest="starter", required=True, help="who starts the run (an id)")
-    _common(run)
+    _common(
+        run,
+        "Python file defining HANDLERS (your own tools). It is imported, so its code runs: "
+        "use only a file you trust",
+    )
     run.add_argument(
         "--input", action="append", default=[], metavar="KEY=VALUE", help="initial data (text)"
     )
@@ -78,7 +82,10 @@ def add_parsers(sub: Any) -> None:
         help="load a YAML line with every check and print its stations and worst case",
     )
     check.add_argument("line", help="the line's YAML file")
-    _common(check)
+    _common(
+        check,
+        "Python file defining HANDLERS: only its names are read, the file is not run",
+    )
     check.add_argument("--provider", help="price the worst case with this provider's models")
     check.add_argument("--model", help="override the provider's default model")
     check.add_argument(
@@ -93,8 +100,8 @@ def add_parsers(sub: Any) -> None:
     new_line.add_argument("--dir", default=".", help="folder to write into (default: here)")
 
 
-def _common(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--handlers", help="Python file defining HANDLERS (your own tools)")
+def _common(p: argparse.ArgumentParser, handlers_help: str) -> None:
+    p.add_argument("--handlers", help=handlers_help)
     p.add_argument("--answers", help="scripted answers for the simulator (YAML)")
 
 
@@ -115,7 +122,12 @@ def main(
     if args.command == "new":
         return _new_line(args.name, Path(args.dir), out)
     try:
-        loaded = YamlLine.load(args.line, handlers=args.handlers, answers=args.answers)
+        loaded = YamlLine.load(
+            args.line,
+            handlers=args.handlers,
+            answers=args.answers,
+            import_handlers=args.command != "check",  # check runs nothing (B-1)
+        )
     except MagisterError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -149,7 +161,7 @@ def _check(loaded: YamlLine, args: argparse.Namespace, out: TextIO) -> int:
     if not args.provider:
         print("  (give --provider to price the worst case with your models config)", file=out)
         return EXIT_OK
-    registry, adapter = _router(args)
+    registry, adapter = _router(args, line)
     if registry is None:
         return EXIT_USAGE
     try:
@@ -166,7 +178,7 @@ def _check(loaded: YamlLine, args: argparse.Namespace, out: TextIO) -> int:
     return EXIT_OK
 
 
-def _router(args: argparse.Namespace) -> tuple[Any, Any]:
+def _router(args: argparse.Namespace, line: LineDef) -> tuple[Any, Any]:
     try:
         from .live import ModelRegistry
     except ImportError:  # pragma: no cover - the live package is in the core
@@ -176,7 +188,7 @@ def _router(args: argparse.Namespace) -> tuple[Any, Any]:
     try:
         registry = ModelRegistry.from_file(args.models)
         adapter = registry.router(args.provider, model=args.model)
-        adapter.check_line(YamlLine.load(args.line, handlers=args.handlers).line)
+        adapter.check_line(line)
         return registry, adapter
     except (MagisterError, sqlite3.Error) as exc:
         if registry is not None:
@@ -301,7 +313,7 @@ def _live(
     except MagisterError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return None
-    registry, adapter = _router(args)
+    registry, adapter = _router(args, loaded.line)
     if registry is None:
         return None
     sizes = dict(terms.station_prompt_bytes)
