@@ -48,6 +48,7 @@ from magister import (
 )
 from magister.artifacts import CONSUMABLE
 from magister.audit import sha256_hex
+from magister.budget import WorstCase, default_budget_usd, worst_case
 from magister.engine import INITIAL_KEY
 from magister.line import SideEffect
 from magister.llm import LLMAdapter
@@ -55,7 +56,11 @@ from magister.llm import LLMAdapter
 from .handlers import Workspace, make_handlers
 from .isolation import Boundary, SeparateUser, prove, summary
 
-LIVE_BUDGET_USD = 0.05
+MAX_LIVE_BUDGET_USD = 1.0  # a live run executes model-written code: keep its spend small
+# Upper bound of one request of this demo: its fixture repository is tiny (the largest
+# request, with the schema-free system message and a repair, is under 2,000 bytes).
+DEMO_PROMPT_BYTES = 12_000
+JSON_REPAIRS = 1  # complete_structured's default
 CODESPACES_SECRETS = "/workspaces/.codespaces"  # holds the Codespace's tokens, if present
 
 STARTER = Principal.human("marco", Role.MANAGER)
@@ -163,7 +168,7 @@ def run_demo(
         with resources.as_file(src) as p:
             shutil.copytree(p, repo, ignore=shutil.ignore_patterns("__pycache__"))
     ws = Workspace(repo=repo, outbox=root / "bitbucket_outbox", isolation=isolation)
-    line = load_line(str(resources.files("magister_sdlc") / "change_request.line.yaml"))
+    line = line_definition()
     if budget_usd is not None:
         line = LineDef.from_dict({**line.model_dump(), "budget_usd": budget_usd})
     engine = Engine(
@@ -208,12 +213,26 @@ def run_demo(
     return res
 
 
+def line_definition() -> LineDef:
+    return load_line(str(resources.files("magister_sdlc") / "change_request.line.yaml"))
+
+
+def live_worst_case(adapter: LLMAdapter, line: LineDef | None = None) -> WorstCase:
+    """The worst case of one live run of this demo's line (or `line`) with `adapter`."""
+    return worst_case(
+        line if line is not None else line_definition(),
+        adapter,
+        prompt_bytes=DEMO_PROMPT_BYTES,
+        json_repairs=JSON_REPAIRS,
+    )
+
+
 def _budget(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError("a number of US dollars") from None
-    if not math.isfinite(value) or value <= 0 or value > 1:
+    if not math.isfinite(value) or value <= 0 or value > MAX_LIVE_BUDGET_USD:
         raise argparse.ArgumentTypeError("a positive number of US dollars, at most 1")
     return value
 
@@ -245,12 +264,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     live.add_argument(
         "--budget-usd",
         type=_budget,
-        default=LIVE_BUDGET_USD,
-        help=f"run budget for --live (default {LIVE_BUDGET_USD}, at most 1)",
+        help="run budget for --live (default: the line's worst case with that model, printed "
+        f"at start; at most {MAX_LIVE_BUDGET_USD:g})",
+    )
+    live.add_argument(
+        "--allow-low-budget",
+        action="store_true",
+        help="accept a --budget-usd below the line's worst case (the run may then stop at "
+        "the Andon before it ends)",
     )
     args = ap.parse_args(argv)
-    if not args.live and (args.provider or args.model or args.models or args.ledger):
-        ap.error("--provider, --model, --models and --ledger need --live")
+    if not args.live and (
+        args.provider
+        or args.model
+        or args.models
+        or args.ledger
+        or args.budget_usd
+        or args.allow_low_budget
+    ):
+        ap.error("--provider, --model, --models, --ledger and the budget options need --live")
     if args.live and not args.provider:
         ap.error("--live needs --provider NAME (see: magister models list)")
     if args.live and not args.check_user:
@@ -303,10 +335,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         except sqlite3.Error as exc:
             print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
             return 2
-        print(
-            f"Live model: {adapter.provider} / {adapter.model}, budget ${args.budget_usd:.2f}. "
-            "This makes real, billed calls."
-        )
+        worst = live_worst_case(adapter)
+        if args.budget_usd is None:
+            args.budget_usd = min(default_budget_usd(worst), MAX_LIVE_BUDGET_USD)
+        print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
+        print(f"  {worst.describe()}; run budget ${args.budget_usd:.4f}")
+        if args.budget_usd < worst.total_usd and not args.allow_low_budget:
+            print(
+                "error: the run budget is below the line's worst case (at most "
+                f"{MAX_LIVE_BUDGET_USD:g} USD here), so a normal run could stop before it ends: "
+                "choose a cheaper model, or pass --allow-low-budget",
+                file=sys.stderr,
+            )
+            adapter.close()
+            registry.close()
+            return 2
 
     root = args.workdir or Path(tempfile.mkdtemp(prefix="magister-sdlc-demo-"))
     try:

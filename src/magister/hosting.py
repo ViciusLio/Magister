@@ -46,7 +46,11 @@ class LineSpec:
     workspace of a run restored after a restart, without preparing any data: a simulated line
     gets `None` and returns its own simulated adapter, a live variant gets the host's adapter
     and must return it. The bundle's `initial` is ignored (the saved initial data is used).
-    Lines without it cannot be resumed: their live runs are ended at a restart."""
+    Lines without it cannot be resumed: their live runs are ended at a restart.
+
+    The live budget (`magister.budget`): a host that gets no run budget for a live variant
+    uses the line's worst case, computed with `live_prompt_bytes` (the largest request the
+    pack can send), `live_asks_per_run` and `live_json_repairs`."""
 
     name: str
     title: str
@@ -56,6 +60,9 @@ class LineSpec:
     build: Callable[[Path], RunBundle]
     build_live: Callable[[Path, LLMAdapter], RunBundle] | None = None
     resume: Callable[[Path, LLMAdapter | None], RunBundle] | None = None
+    live_prompt_bytes: int = 200_000
+    live_asks_per_run: int = 1
+    live_json_repairs: int = 1
 
     @property
     def live_variant(self) -> bool:

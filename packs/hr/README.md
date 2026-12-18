@@ -36,7 +36,7 @@ magister demo hr --live --provider anthropic
 
 The people stay simulated. The run budget defaults to the line's `budget_usd`, 0.75 USD: the
 worst case of one real run (14 calls x 0.05 USD at most; the formula is in the line YAML and
-[docs/models.md](../../docs/models.md), checked by `tests/test_line_budget.py`). A typical run
+[docs/models.md](../../docs/models.md), checked by `tests/test_hr_line_budget.py`). A typical run
 costs far less; `--budget-usd` sets a lower cap, and the budget Andon stops the run there. A real model need not repeat the planted mistakes below, but the checks are the same.
 
 ## The line

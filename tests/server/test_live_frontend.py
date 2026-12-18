@@ -27,7 +27,10 @@ def served(tmp_path: Path) -> Iterator[tuple[str, FakeProvider, SqliteAuditStore
     fake = FakeProvider()
     cfg = ServerConfig.model_validate(
         config_data(
-            live_lines={"paid": {"provider": "fakeai", "budget_usd": 0.25}},
+            # below the line's worst case, explicitly allowed: the page shows this budget
+            live_lines={
+                "paid": {"provider": "fakeai", "budget_usd": 0.25, "allow_low_budget": True}
+            },
             models_config=str(models_yaml(tmp_path / "magister.models.yaml", fake)),
         )
     )

@@ -70,7 +70,7 @@ version: 1
 providers:
   groq:
     api_key_env: GROQ_API_KEY
-    model: llama-3.3-70b-versatile
+    model: openai/gpt-oss-120b
     budget_usd: 1.00   # cap for this provider in the ledger
     # No prices on purpose: each call is charged its cap (0.05 USD per call with the default
     # max_tokens), an upper bound and never zero, so the budget stop in segment 3 can fire.
@@ -128,7 +128,8 @@ For the real-model segment in the Control Room, stop the server (Ctrl+C), then:
 ```powershell
 $env:GROQ_API_KEY = "<your key>"
 $env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
-$env:MAGISTER_DEMO_LIVE_BUDGET_USD = "0.25"   # run budget; provider cap 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
+# run budget: the line's worst case, 0.60 USD here (MAGISTER_DEMO_LIVE_BUDGET_USD to set another);
+# provider cap 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
 python deploy\magister_demo.py config      # now says: Live models: ON for retail_sales_live
 magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
@@ -283,7 +284,7 @@ command stops with `error: provider groq: environment variable GROQ_API_KEY is n
 
 ```powershell
 $env:GROQ_API_KEY = "placeholder-not-a-real-key"   # only for this stop; use the real key for the run below
-magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
+magister demo data --live --provider groq --budget-usd 0.01 --allow-low-budget --ledger demo\spend.db --out demo\live-stop
 ```
 
 **Expect** (no prices configured, so each call's worst case is its 0.05 USD cap, more than
@@ -300,7 +301,7 @@ the whole budget, and the engine stops before the first call):
 sent, nothing was spent, and the stop is in the audit trail." Then the real run:
 
 ```powershell
-magister demo data --live --provider groq --budget-usd 0.50 --ledger demo\spend.db --out demo\live
+magister demo data --live --provider groq --budget-usd 0.65 --ledger demo\spend.db --out demo\live
 magister models --ledger demo\spend.db list
 magister audit verify --db demo\live\audit.db
 ```

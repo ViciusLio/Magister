@@ -52,7 +52,7 @@ services:
       # Live model opt-in (ADR 0010). Empty = off: only simulated lines are hosted.
       MAGISTER_DEMO_LIVE_PROVIDER: ${MAGISTER_DEMO_LIVE_PROVIDER:-}
       MAGISTER_DEMO_LIVE_MODEL: ${MAGISTER_DEMO_LIVE_MODEL:-}
-      MAGISTER_DEMO_LIVE_BUDGET_USD: ${MAGISTER_DEMO_LIVE_BUDGET_USD:-0.50}
+      MAGISTER_DEMO_LIVE_BUDGET_USD: ${MAGISTER_DEMO_LIVE_BUDGET_USD:-}
       MAGISTER_DEMO_PROVIDER_CAP_USD: ${MAGISTER_DEMO_PROVIDER_CAP_USD:-1.00}
       # Provider keys pass through from your shell only when set there (docs/models.md).
       OPENAI_API_KEY:

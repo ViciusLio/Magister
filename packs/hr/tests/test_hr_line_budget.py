@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from magister.line import AI_KINDS, LineDef, StationKind
 
-from magister_hr import generator
+from magister_hr import generator, hosted
 from magister_hr.demo import load_hiring_line, run_demo
 from magister_hr.schemas import Lang
 from magister_hr.script import simulated_model
@@ -105,3 +105,37 @@ def test_reference_prompt_is_at_least_twice_the_demos_largest_request(
     res = run_demo("careful", tmp_path, lang=lang, llm=sim)
     res.close()
     assert 0 < 2 * largest[0] <= REFERENCE_PROMPT_BYTES, largest[0]
+    if lang == hosted.LANG:  # the Control Room's live line sends this round
+        assert 2 * largest[0] <= hosted.LIVE_PROMPT_BYTES, largest[0]
+
+
+def test_the_live_line_chooses_its_budget_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HR is propose-only and high-risk: its live bounds are set on purpose, not defaults."""
+    from magister.budget import worst_case
+    from magister.hosting import LineSpec
+
+    spec = hosted.hiring_round_live()
+    bounds = (spec.live_prompt_bytes, spec.live_asks_per_run, spec.live_json_repairs)
+    assert bounds == (hosted.LIVE_PROMPT_BYTES, 1, 1)
+    defaults = LineSpec(name="x", title="x", description="x", line=spec.line, simulated=True,
+                        build=spec.build)  # fmt: skip
+    assert spec.live_prompt_bytes < defaults.live_prompt_bytes
+    assert hosted.LIVE_PROMPT_BYTES >= REFERENCE_PROMPT_BYTES
+    pytest.importorskip("httpx")
+    from magister.live import ModelRegistry
+
+    for key in KEYS:
+        monkeypatch.setenv(key, "sk-reference-0123456789")
+    config = tmp_path / "reference.models.yaml"
+    config.write_text(REFERENCE_MODELS, encoding="utf-8")
+    unpriced = ModelRegistry.from_file(config).router("groq")
+    worst = worst_case(
+        spec.line,
+        unpriced,
+        prompt_bytes=spec.live_prompt_bytes,
+        asks_per_run=spec.live_asks_per_run,
+        json_repairs=spec.live_json_repairs,
+    )
+    assert worst.calls == 14 and worst.total_usd == pytest.approx(14 * 0.05)

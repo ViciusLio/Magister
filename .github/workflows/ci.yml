@@ -450,7 +450,7 @@ jobs:
         run: |
           .venv\Scripts\Activate.ps1
           "version: 1`nproviders:`n  nowhere:`n    kind: openai`n    base_url: http://127.0.0.1:9/v1`n    model: test-model`n    requires_key: false`n    budget_usd: 1.00`n" | Out-File -Encoding utf8 magister.models.yaml
-          $out = magister demo data --live --provider nowhere --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop | Out-String
+          $out = magister demo data --live --provider nowhere --budget-usd 0.01 --allow-low-budget --ledger demo\spend.db --out demo\live-stop | Out-String
           $out
           if ($out -notmatch "budget_exceeded" -or $out -notmatch "over 0 calls") { throw "no budget stop before the first call" }
           magister models --ledger demo\spend.db list

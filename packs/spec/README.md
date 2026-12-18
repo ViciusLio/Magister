@@ -101,7 +101,7 @@ pip install -e '.[live]' && pip install --no-deps -e packs/spec
 magister models check --provider groq                 # one tiny real call first
 magister demo spec --live --provider groq             # SHOP-311, careful people
 magister demo spec --live --provider groq --sample HR-12
-magister demo spec --live --provider groq --request ./PAY-31.md --budget-usd 0.05
+magister demo spec --live --provider groq --request ./PAY-31.md --budget-usd 0.05 --allow-low-budget
 ```
 
 - With a real model the agents send the JSON Schema of the answer and may ask once to repair
@@ -109,7 +109,8 @@ magister demo spec --live --provider groq --request ./PAY-31.md --budget-usd 0.0
 - Exit codes: 0 published; 1 failed or rejected (or the audit chain failed verification);
   2 the live model could not be set up; **3 the Andon stopped the run** (run budget, provider
   cap or a person): nothing was published and the run waits for a manager. A `--budget-usd`
-  below the worst case is accepted with a warning and may end with exit 3.
+  below the worst case is refused (exit 2) unless you pass `--allow-low-budget`; the run may
+  then end with exit 3.
 - A real model asks its own questions, so the careful persona cannot know the business answers:
   it **accepts every proposed assumption** and says so in its edit note. It still sends back
   requirements with `TODO` and requirements without a criterion, and approves the final gate
@@ -134,7 +135,7 @@ The pack registers two lines under `magister.lines`:
 live_lines:
   change_request_spec_live:
     provider: groq
-    budget_usd: 0.20
+    budget_usd: 0.95   # the line's worst case unpriced (docs/models.md, "Line budgets")
 ```
 
 ## Telemetry

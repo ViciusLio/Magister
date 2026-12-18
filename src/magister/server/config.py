@@ -23,6 +23,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictFloat,
     StrictInt,
     ValidationError,
@@ -91,6 +92,10 @@ class LiveLineConfig(BaseModel):
     budget_usd: (
         Annotated[StrictFloat | StrictInt, Field(gt=0, le=1_000_000, allow_inf_nan=False)] | None
     ) = None
+    # Without budget_usd the run budget is the line's worst case with this model (logged at
+    # startup). A budget_usd below it is refused unless this is true: the run may then stop
+    # at the Andon before it ends.
+    allow_low_budget: StrictBool = False
 
 
 class ServerConfig(BaseModel):

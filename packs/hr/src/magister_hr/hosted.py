@@ -25,6 +25,14 @@ NAME = "hiring_round"
 LIVE_NAME = "hiring_round_live"
 SEED = 7
 LANG: Lang = "en"
+# The live line's budget bounds, chosen from what it sends (it is propose-only, high-risk under
+# AI Act Annex III 4(a), so they are set here on purpose, not left to the LineSpec defaults).
+# Its input is always the generated round (LANG, SEED); the largest request is `evidence`
+# (system with JSON Schema, plus every profile): twice it, rounded up, checked by
+# tests/test_hr_line_budget.py. Each AI station asks once and may repair its JSON once.
+LIVE_PROMPT_BYTES = 18_000
+LIVE_ASKS_PER_RUN = 1
+LIVE_JSON_REPAIRS = 1
 
 _COMMON = (
     "Propose-only hiring round on synthetic, pseudonymised candidates. Reference "
@@ -62,7 +70,7 @@ def build_live(root: Path, llm: LLMAdapter) -> RunBundle:
     ws = _workspace(root)
     generator.write(ws.incoming, LANG, SEED)
     return RunBundle(
-        handlers=make_handlers(ws),
+        handlers=make_handlers(ws, json_repairs=LIVE_JSON_REPAIRS),
         llm=llm,
         initial={"round_id": generator.ROUND_ID, "lang": LANG},
     )
@@ -92,4 +100,7 @@ def hiring_round_live() -> LineSpec:
         simulated=False,
         build=_needs_a_model,
         build_live=build_live,
+        live_prompt_bytes=LIVE_PROMPT_BYTES,
+        live_asks_per_run=LIVE_ASKS_PER_RUN,
+        live_json_repairs=LIVE_JSON_REPAIRS,
     )

@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from .. import __version__
 from ..audit import AuditStore, SqliteAuditStore
+from ..budget import default_budget_usd, worst_case
 from ..engine import TERMINAL
 from ..errors import (
     ArtifactIntegrityError,
@@ -716,11 +717,39 @@ def _bind_live_lines(
         except ModelsConfigError as exc:
             raise ConfigError(f"live_lines: line '{key}': {exc}") from None
         model = str(getattr(probe, "model", "") or entry.model or provider.model or "")
-        budget = entry.budget_usd if entry.budget_usd is not None else chosen_spec.line.budget_usd
-        if budget is None and provider.config.budget_usd is None:
-            raise ConfigError(
-                f"live_lines: line '{key}' has no run budget and provider '{entry.provider}' "
-                "has no budget_usd cap: set one of them (a real model needs a bound on spend)"
+        # The line's own budget_usd is the simulator's; a real model gets the line's worst
+        # case, each station priced with the model it is routed to (magister.budget).
+        worst = worst_case(
+            chosen_spec.line,
+            registry.router(entry.provider, model=entry.model),
+            prompt_bytes=chosen_spec.live_prompt_bytes,
+            asks_per_run=chosen_spec.live_asks_per_run,
+            json_repairs=chosen_spec.live_json_repairs,
+        )
+        if entry.budget_usd is None:
+            budget = default_budget_usd(worst)
+        else:
+            budget = float(entry.budget_usd)
+            if budget < worst.total_usd and not entry.allow_low_budget:
+                raise ConfigError(
+                    f"live_lines: line '{key}': budget_usd {budget:g} is below the line's "
+                    f"worst case with this model (${worst.total_usd:.4f}), so a normal run could "
+                    "stop before it ends: raise it, leave it out (the worst case is then used) "
+                    "or set allow_low_budget: true"
+                )
+        log.info("live line '%s': %s; run budget $%.4f", key, worst.describe(), budget)
+        cap = provider.config.budget_usd  # the provider's spending cap (all runs)
+        if cap is not None and float(cap) < worst.total_usd:
+            # Not refused (ADR 0024): with prices, pm's worst case is above a typical cap. The
+            # cap still holds; a run may stop at it halfway, waiting for a manager (exit 3).
+            log.warning(
+                "WARNING: live line '%s': provider '%s' has a spending cap of $%.4f, below the "
+                "line's worst case of $%.4f: a run may stop halfway at the cap "
+                "(Andon provider_budget_exceeded, exit 3)",
+                key,
+                entry.provider,
+                float(cap),
+                worst.total_usd,
             )
 
         def make(name: str = entry.provider, chosen: str | None = entry.model) -> Any:
@@ -729,7 +758,7 @@ def _bind_live_lines(
         live[key] = LiveBinding(
             provider=entry.provider,
             model=model,
-            budget_usd=None if entry.budget_usd is None else float(entry.budget_usd),
+            budget_usd=budget,
             adapter=make,
         )
     return live

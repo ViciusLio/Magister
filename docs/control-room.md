@@ -171,8 +171,9 @@ models_config: magister.models.yaml   # relative to this file; default $MAGISTER
 live_lines:
   retail_sales_live:                  # an installed line with a live variant
     provider: groq                    # a provider name from the models config
-    model: llama-3.3-70b-versatile    # optional; default: that provider's model
-    budget_usd: 0.50                  # optional; replaces the line's run budget (here 0.03)
+    model: openai/gpt-oss-120b        # optional; default: that provider's model
+    budget_usd: 0.65                  # optional; default: the line's worst case with this model
+    allow_low_budget: false           # true accepts a budget_usd below that worst case
 ```
 
 - **Explicit opt-in.** Packs can register a *live variant* of a line (the data pack registers
@@ -181,8 +182,13 @@ live_lines:
   variable named there, as for `magister models`.
 - **Fail closed at startup.** The server does not start if a `live_lines` entry names a line that
   is not installed (or not allowed by `lines`), a line without a live variant, a provider that is
-  not configured, a provider whose key is missing or invalid, or a line with neither a run budget
-  nor a provider cap. It also needs the `live` extra (httpx).
+  not configured, a provider whose key is missing or invalid, or a `budget_usd` below the line's
+  worst case with that model (unless `allow_low_budget: true`). Without `budget_usd` the run
+  budget is that worst case, logged at startup ([Line budgets](models.md#line-budgets)); the
+  line's own `budget_usd` is the simulator's. It also needs the `live` extra (httpx).
+- **Upgrade note ([ADR 0024](adr/0024-live-run-budget-from-the-lines-worst-case.md)).** A
+  `live_lines` entry whose `budget_usd` was below the line's worst case now stops the server at
+  startup: raise the budget, remove it (the worst case is used), or set `allow_low_budget: true`.
 - **Who may start.** Only a **manager** or an **architect** can start a run with a real model
   (permission `start_live_run`). Validators, system tokens and agent tokens are refused (403); the
   refusal is written to the engine's control chain as `run.start_denied`, coalesced like other

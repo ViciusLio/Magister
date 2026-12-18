@@ -70,10 +70,13 @@ PRESETS: dict[str, Preset] = {
             "groq",
             "openai",
             # https://console.groq.com/docs/openai (base URL, GROQ_API_KEY) and
-            # https://console.groq.com/docs/models (production model ids)
+            # https://console.groq.com/docs/models (production model ids). The former default,
+            # llama-3.3-70b-versatile, was shut down on 2026-08-16 for free and developer tiers;
+            # https://console.groq.com/docs/deprecations names openai/gpt-oss-120b as its
+            # replacement (production; 0.33/0.71 USD per 1M tokens; read on 2026-12-17).
             "https://api.groq.com/openai/v1",
             "GROQ_API_KEY",
-            "llama-3.3-70b-versatile",
+            "openai/gpt-oss-120b",
             "https://console.groq.com/docs/openai",
             notes="Free tier with rate limits.",
         ),

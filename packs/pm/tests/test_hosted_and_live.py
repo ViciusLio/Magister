@@ -170,9 +170,11 @@ def test_live_budget_stops_before_any_call(
     monkeypatch.setenv("FAKE_KEY", KEY)
     out = tmp_path / "run"
     argv = ["--live", "--provider", "fakeai", "--models", str(config(tmp_path, fake))]
-    assert (
-        demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"]) == 3
-    )  # stopped by the Andon: not success
+    # below the worst case: refused before any call, unless explicitly allowed
+    assert demo.main([*argv, "--out", str(out), "--budget-usd", "0.001"]) == 2
+    assert fake.requests == []
+    low = [*argv, "--out", str(out), "--budget-usd", "0.001", "--allow-low-budget"]
+    assert demo.main(low) == 3  # stopped by the Andon: not success
     assert fake.requests == []
 
 
@@ -238,7 +240,7 @@ def test_live_default_budget_is_the_lines_worst_case(
     argv = ["--live", "--provider", "fakeai", "--models", str(unpriced)]
     assert demo.main([*argv, "--out", str(tmp_path / "run")]) == 0
     out = capsys.readouterr().out
-    assert "worst case for this line: $1.8000 (36 model calls x $0.0500 each at most)" in out
+    assert "worst case for this line: $1.8000 (36 model calls, at most $0.0500 each)" in out
     assert "run budget $1.8001" in out
     with pytest.raises(SystemExit):
         demo.main(["--budget-usd", "1"])  # --budget-usd needs --live

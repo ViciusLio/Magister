@@ -73,7 +73,7 @@ version: 1
 providers:
   groq:
     api_key_env: GROQ_API_KEY
-    model: llama-3.3-70b-versatile
+    model: openai/gpt-oss-120b
     budget_usd: 1.00   # tetto per questo provider nel registro della spesa
     # Niente prezzi, di proposito: ogni chiamata è addebitata al suo tetto (0,05 USD a chiamata
     # con il max_tokens di default), un limite superiore e mai zero, così lo stop sul budget del
@@ -135,7 +135,8 @@ Per il segmento con modello reale nella Control Room, ferma il server (Ctrl+C), 
 ```powershell
 $env:GROQ_API_KEY = "<la tua chiave>"
 $env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
-$env:MAGISTER_DEMO_LIVE_BUDGET_USD = "0.25"   # budget del run; tetto del provider 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
+# budget del run: il caso peggiore della linea, qui 0,60 USD (MAGISTER_DEMO_LIVE_BUDGET_USD per
+# fissarne un altro); tetto del provider 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
 python deploy\magister_demo.py config      # ora dice: Live models: ON for retail_sales_live
 magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
 ```
@@ -296,7 +297,7 @@ GROQ_API_KEY is not set`, exit 2).
 
 ```powershell
 $env:GROQ_API_KEY = "segnaposto-non-una-chiave"   # solo per questo stop; per il run qui sotto usa la chiave vera
-magister demo data --live --provider groq --budget-usd 0.01 --ledger demo\spend.db --out demo\live-stop
+magister demo data --live --provider groq --budget-usd 0.01 --allow-low-budget --ledger demo\spend.db --out demo\live-stop
 ```
 
 **Aspettati** (senza prezzi, il caso peggiore di ogni chiamata è il suo tetto di 0,05 USD, più
@@ -313,7 +314,7 @@ dell'intero budget, e il motore si ferma prima della prima chiamata):
 partito nulla, non si è speso nulla, e lo stop è nel registro di audit." Poi il run reale:
 
 ```powershell
-magister demo data --live --provider groq --budget-usd 0.50 --ledger demo\spend.db --out demo\live
+magister demo data --live --provider groq --budget-usd 0.65 --ledger demo\spend.db --out demo\live
 magister models --ledger demo\spend.db list
 magister audit verify --db demo\live\audit.db
 ```
