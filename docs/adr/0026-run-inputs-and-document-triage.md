@@ -211,6 +211,10 @@ the station's fixed prompt and the **serialised** size of everything it reads:
   Because the C0 control characters other than tab and line feed are refused, and
   `canonical_json` keeps non-ASCII as UTF-8 (`ensure_ascii=False`), escaping at most doubles a
   string. Each JSON part is priced at twice its bound.
+  *Amended 2026-12-18 (ADR 0028 review):* escaping doubles a string only because those C0
+  characters are refused in text files and replaced by U+FFFD in binary output before counting
+  (a raw C0 costs 6 bytes, `\u0001`); limits are counted in UTF-8 bytes, never characters, and
+  `input_prompt_bytes` prices the extracted text at 2x, since it also reaches prompts as JSON.
 
 A test checks that the computed value is at least the largest prompt that can be built. A
 larger limit means a larger budget, which the Architect accepted.

@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from magister import LineDef
+from magister.audit import canonical_json
 from magister.documents import (
     DOCUMENT_NOTICE,
     InputRefused,
@@ -19,6 +21,7 @@ from magister.documents import (
     frame_documents,
     input_prompt_bytes,
 )
+from magister.documents.text import normalise
 from magister.simulation import compose_prompt
 
 from . import document_fixtures as fx
@@ -309,6 +312,18 @@ def test_input_prompt_bytes_covers_the_largest_framed_inputs() -> None:
         entries.append(e)
     framed = sum(len(v.encode()) + 64 for v in frame_documents({"run_inputs": entries}).values())
     assert framed <= input_prompt_bytes(limits)
+
+
+def test_json_escaping_at_most_doubles_the_counted_utf8_bytes() -> None:
+    # The pricing relies on this: C0 controls are refused in text files and replaced in
+    # binary output before counting, so only tab, line feed, quote and backslash escape.
+    odd = "".join(map(chr, (0x2028, 0x1F600, 0x202E)))  # line separator, emoji, bidi
+    worst = normalise('\t\n"\\\x01\x7f' + odd + " e", set(), strict_controls=False)
+    assert not re.search("[\x00-\x08\x0b-\x1f]", worst)
+    for text in (worst, '"' * 500, "\\" * 500, "\t\n" * 500, worst * 100):
+        assert len(canonical_json(text)) <= 2 * len(text.encode("utf-8")) + 2
+    with pytest.raises(InputRefused):
+        normalise("a\x01b", set(), strict_controls=True)
 
 
 @needs_extra

@@ -244,7 +244,9 @@ def frame_documents(initial: Mapping[str, Any]) -> dict[str, str]:
 
 def input_prompt_bytes(limits: RunInputs) -> int:
     """The most bytes a run's inputs add to one prompt, for `LineSpec.live_station_prompt_bytes`:
-    the extracted text (plain text in sections), plus each file's heading and section markers,
-    counted generously."""
+    the extracted text, plus each file's heading and section markers, counted generously.
+    The text is priced at twice its UTF-8 bound, because it also reaches prompts embedded as
+    JSON (the intake artifact). C0 controls other than tab and line feed are refused or
+    replaced before counting, so escaping at most doubles it (a raw C0 would cost 6 bytes)."""
     per_file = 512 + MAX_NAME_CHARS * 4
-    return limits.max_extracted_bytes + limits.max_files * per_file
+    return 2 * limits.max_extracted_bytes + limits.max_files * per_file
