@@ -37,7 +37,7 @@ from magister.engine import Run, RunBinding, RunStatus
 from magister.llm import LLMResponse
 from magister.orchestration import MasterView, ref
 from magister.principals import Principal, Role
-from magister.state import SqliteRunStateStore
+from magister.state import MemoryRunStateStore, SqliteRunStateStore
 
 from .conftest import ALICE, BOB, ERIN
 
@@ -449,6 +449,8 @@ def test_an_edited_plan_is_checked_against_every_bound_and_needs_a_second_person
     assert "artifact.edited" not in types(run)
     smaller = {**plan, "tasks": [{"kind": "coder", "instructions": "only part a"}]}
     decide(eng, run, decision=Decision.EDIT, replacements={plan_id: smaller})
+    sent = records(run, "message.sent")[-1]
+    assert (sent["kind"], sent["from"], sent["derived_from"]) == ("plan", "alice", [plan_id])
     with pytest.raises(PermissionDenied, match="own edit"):
         decide(eng, run)
     decide(eng, run, ERIN)
@@ -471,6 +473,37 @@ def test_a_results_gate_rejection_plans_the_round_again() -> None:
     decide(eng, run, decision=Decision.REJECT, note="redo")
     assert master.seen[-1].round == 1 and master.seen[-1].attempt == 2
     assert run.artifacts.get("master:orch.t1.result.v1").status is ArtifactStatus.REJECTED
+    # Review N4: the master never reads what the person rejected; only the marker remains.
+    view = master.seen[-1]
+    assert [(d["task"], d["status"], d["result"], d["sha256"], d["summary"])
+            for d in view.digest] == [("t1", "rejected", None, None, ""),
+                                      ("t2", "rejected", None, None, "")]  # fmt: skip
+    assert all(w["payload"] is None and w["status"] == "rejected" for w in view.last_wave)
+    assert view.verdicts.get("1") is None
+    assert not any(".result." in a or ".verdict." in a for a in view.readable)
+
+
+def test_a_bundle_that_references_a_rejected_result_is_refused_before_the_end_gate() -> None:
+    """Review N3: a result rejected at the results gate cannot reach the end gate; the bundle
+    is refused like a plan beyond a bound, before a person's decision is spent on it."""
+    gated = "on_worker_failure: fail_run\n      results_gate: true"
+    ln = line(**{"on_worker_failure: fail_run": gated})
+    eng = engine()
+
+    def stale(view: MasterView) -> dict[str, Any]:
+        if view.attempt == 1:
+            return two_rounds(view)
+        rejected = eng.runs()[0].artifacts.get("master:orch.t1.result.v1")
+        return {"done": {"bundle": {"artifacts": [ref(rejected.id, rejected.content_hash)]}}}
+
+    master = Master(stale)
+    run = start(eng, master, ln=ln)
+    decide(eng, run)  # plan r1
+    decide(eng, run, decision=Decision.REJECT, note="redo")  # the results of r1
+    assert status(run) is RunStatus.FAILED
+    refused = records(run, "orchestration.refused")
+    assert [r["code"] for r in refused] == ["bundle_not_consumable"]
+    assert not any(r["gate"] == "gate_architect" for r in records(run, "gate.requested"))
 
 
 def test_distinct_approvers_keeps_plan_approvers_off_the_end_gate() -> None:
@@ -532,6 +565,36 @@ def test_report_to_master_turns_a_failure_into_a_result() -> None:
     assert records(run, "orchestration.round_ended")[0]["failed"] == ["t2"]
 
 
+def test_report_to_master_keeps_the_failure_when_an_andon_stops_the_wave() -> None:
+    """Review N2: t2 fails in a wave that an Andon stops. t2 is not run again, and the master
+    still gets its failed result once the wave completes."""
+    ln = line(**{"on_worker_failure: fail_run": "on_worker_failure: report_to_master"})
+    master = Master()
+    eng = engine()
+
+    @parallel_safe
+    def failing_and_pulling(ctx: StationContext) -> dict[str, Any]:
+        assert ctx.task is not None
+        if ctx.task.instructions == "part b":
+            eng.pull_andon(eng.runs()[0], BOB, "look at the workers")
+            raise ValueError("model answer broke the schema")
+        return worker(ctx)
+
+    run = start(eng, master, ln=ln, hs=handlers(master, worker=failing_and_pulling))
+    decide(eng, run)
+    assert status(run) is RunStatus.STOPPED
+    assert records(run, "parallel.joined")[0]["outcome"] == "stopped"
+    failed = run.artifacts.get("master:orch.t2.result.v1")
+    assert failed.payload == {"status": "failed", "summary": "", "error_type": "ValueError"}
+    eng.release_andon(run, BOB, "ok")
+    assert all("t2" not in r["tasks"] for r in records(run, "parallel.started")[1:])
+    through(eng, run)
+    assert status(run) is RunStatus.COMPLETED, run.end_reason
+    digest = {d["task"]: d for d in master.seen[1].digest}
+    assert digest["t2"]["status"] == "failed"
+    assert digest["t2"]["result"] == "master:orch.t2.result.v1"
+
+
 @pytest.mark.parametrize(
     "answer",
     [
@@ -587,6 +650,26 @@ def test_a_failing_supervisor_leaves_the_results_and_records_the_verdict_missing
     run = through(eng, start(eng, hs=handlers(sup=broken)))
     assert status(run) is RunStatus.COMPLETED
     assert records(run, "orchestration.round_ended")[0]["verdict_missing"] is True
+    missing = records(run, "orchestration.verdict_missing")[0]
+    assert (missing["round"], missing["reason"], missing["error_type"]) == (
+        1,
+        "error",
+        "ValueError",
+    )
+
+
+def test_a_supervisor_refused_by_the_budget_is_recorded_as_such() -> None:
+    from magister.errors import ModelBudgetExceeded
+
+    @parallel_safe
+    def capped(ctx: StationContext) -> dict[str, Any]:
+        raise ModelBudgetExceeded("the provider's budget_usd is used")
+
+    eng = engine()
+    run = through(eng, start(eng, hs=handlers(sup=capped)))
+    assert status(run) is RunStatus.COMPLETED
+    missing = records(run, "orchestration.verdict_missing")
+    assert [m["reason"] for m in missing] == ["budget", "budget"]
 
 
 def test_handlers_of_an_orchestration_must_be_parallel_safe() -> None:
@@ -833,6 +916,59 @@ def test_a_crash_in_a_wave_ends_the_run_and_reruns_no_task(db: Path) -> None:
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
 
 
+def test_a_crash_after_a_sibling_finished_mid_wave_reruns_no_task(db: Path) -> None:
+    """Review N1: the state is saved when t1 finishes, while t2 has started and called its
+    model; the process then dies. t2's start is in the saved chain, so it is interrupted and
+    never re-run (its call may have been billed)."""
+    import threading
+
+    sent: list[str] = []
+    t2_called, saved = threading.Event(), threading.Event()
+
+    class Watch(MemoryRunStateStore):
+        def put(self, run_id: str, blob: str) -> None:
+            super().put(run_id, blob)
+            if '"executing":["t2"]' in blob:
+                saved.set()  # saved mid-wave: t1 finished, t2 still executing
+
+    @parallel_safe
+    def racing(ctx: StationContext) -> dict[str, Any]:
+        assert ctx.task is not None
+        if ctx.task.id == "t2":
+            ctx.llm.complete(system="s", prompt="p")
+            sent.append("t2")
+            t2_called.set()
+            assert saved.wait(10)
+            raise Crash
+        assert t2_called.wait(10)
+        return worker(ctx)
+
+    state = Watch()
+    store = SqliteAuditStore(db)
+    first = Engine(
+        {},
+        audit_store=store,
+        clock=SimClock(),
+        audit_key=KEY,
+        state_store=state,
+        deterministic_parallel=False,
+    )
+    run = start(first, hs=handlers(worker=racing))
+    with pytest.raises(Crash):
+        decide(first, run)
+    assert saved.is_set()
+    survivor = MemoryRunStateStore()
+    for run_id, blob in state.items():
+        survivor.put(run_id, blob)
+    second = Engine({}, audit_store=store, clock=SimClock(), audit_key=KEY, state_store=survivor)
+    report = second.restore(_rebind(handlers(worker=racing)))
+    assert "not re-run" in report.ended[run.id], report
+    assert sent == ["t2"]  # never executed again
+    interrupted = [r.data for r in store.records(run.id) if r.type == "station.interrupted"]
+    assert [i["worker"]["task"] for i in interrupted] == ["t2"]
+    verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
 def test_a_crash_right_after_the_round_started_runs_the_wave_again(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -861,6 +997,60 @@ def test_a_crash_right_after_the_round_started_runs_the_wave_again(
     through(second, restored)
     assert status(restored) is RunStatus.COMPLETED, restored.end_reason
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
+def _forge(blob: str, old: str, new: str) -> str:
+    """The saved state with `old` replaced by `new`, sealed again: what a store without an
+    audit key would hold, or a writer of the state that holds the key (review N5)."""
+    import json
+
+    from magister.audit import canonical_json
+    from magister.state import state_mac
+
+    outer = json.loads(blob)
+    document = json.loads(canonical_json(outer["state"]).decode().replace(old, new))
+    return json.dumps({"state": document, "mac": state_mac(KEY, canonical_json(document))})
+
+
+def test_restore_rebuilds_the_plan_approvers_from_the_chain(db: Path) -> None:
+    """Review N5: the approvers of the plan gates come from the chain, not from the saved
+    state: a state that drops Alice does not let her decide the end gate after a restart."""
+    ln = line(**{"supervisor: sup": "supervisor: sup\n      distinct_approvers: true"})
+    state = MemoryRunStateStore()
+    store = SqliteAuditStore(db)
+    first = Engine({}, audit_store=store, clock=SimClock(), audit_key=KEY, state_store=state)
+    run = start(first, ln=ln)
+    while run.pending_gate is not None and ":" in run.pending_gate.gate_id:
+        decide(first, run)  # Alice approves every plan
+    assert run.pending_gate is not None and run.pending_gate.gate_id == "gate_architect"
+    ((run_id, blob),) = state.items()
+    forged = MemoryRunStateStore()
+    forged.put(run_id, _forge(blob, '"approvers":["alice"]', '"approvers":[]'))
+    second = Engine({}, audit_store=store, clock=SimClock(), audit_key=KEY, state_store=forged)
+    report = second.restore(_rebind(handlers()))
+    assert report.restored == [run.id], report
+    (restored,) = second.runs()
+    assert restored.orchestrations["master"].approvers == ["alice"]
+    with pytest.raises(PermissionDenied, match="distinct approvers"):
+        decide(second, restored, ALICE)
+    decide(second, restored, ADA)
+    assert status(restored) is RunStatus.COMPLETED
+
+
+def test_restore_refuses_an_orchestration_that_names_a_missing_artifact(db: Path) -> None:
+    """Review N5: every plan, message and result id of the saved orchestration exists."""
+    state = MemoryRunStateStore()
+    store = SqliteAuditStore(db)
+    first = Engine({}, audit_store=store, clock=SimClock(), audit_key=KEY, state_store=state)
+    run = start(first)
+    decide(first, run)  # round 1 runs; waits at the plan of round 2
+    ((run_id, blob),) = state.items()
+    forged = MemoryRunStateStore()
+    forged.put(run_id, _forge(blob, '"result":"master:orch.t1.result.v1"',
+                              '"result":"master:orch.t9.result.v1"'))  # fmt: skip
+    second = Engine({}, audit_store=store, clock=SimClock(), audit_key=KEY, state_store=forged)
+    report = second.restore(_rebind(handlers()))
+    assert "names artifacts the run lacks" in report.ended[run.id]
 
 
 def test_a_format_2_state_is_migrated() -> None:

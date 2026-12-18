@@ -470,6 +470,31 @@ What the code settled that the text above left open. The decisions are unchanged
   so one round can have up to `max_plan_attempts` waves. The code counts
   `max_rounds` x `max_plan_attempts` waves in that case (never more than `max_tasks`), so the
   worst case stays a bound. It changes nothing without a results gate, and the flagship has none.
+- **After the implementation's second-model review** (PR #67, 2026-12-18; accept with changes,
+  no blocking findings). Fixed, each with a test:
+  - N1: a worker or a group member that the saved state lists as executing and that has a
+    record in the saved chain since its wave (or step) started is interrupted on restore, never
+    re-run: a state saved mid-wave, after a sibling finished, held its start. The same holds for
+    ADR 0016 groups (section 6; ADR 0016, section 7).
+  - N2: with `report_to_master`, every failed task of a wave gets its engine-written result,
+    also when an Andon stopped the wave.
+  - N3: a bundle that references an artifact that is not approved or released is refused
+    (`orchestration.refused`, code `bundle_not_consumable`) before the end gate.
+  - N4: after a results-gate rejection the master sees the rejected tasks as status `rejected`
+    only, with no summary, id, hash or payload, and cannot attach them.
+  - N5: on restore, `distinct_approvers` comes from the chain's approvals at the plan and results
+    gates, not from the saved state, and every artifact id the saved orchestration names must
+    exist in the run.
+  - Also: `orchestration.verdict_missing` records why a verdict is missing (`budget` or
+    `error`); a plan edited at its gate has its `message.sent`.
+- **Left as they are, noted here:**
+  - A worker's result is checked against the envelope only; the kind's own schema is its
+    handler's job. An AI master (phase 2b) should get a per-kind result schema checked by the
+    engine.
+  - The supervisor receives the wave's raw task and result payloads; how they are framed for its
+    model is the pack's choice.
+  - The state size limit (`_check_state_size`) is checked before each wave, not after every
+    message; a round's messages are bounded by `max_result_bytes` and `max_tasks`.
 
 ## Review
 

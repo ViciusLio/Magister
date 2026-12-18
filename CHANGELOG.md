@@ -94,8 +94,9 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   the side-effect check. Budget: `magister.budget.orchestration_table` and the line's worst case
   count the master, every kind up to its cap and the supervisor per wave, times the end gate's
   retries. New records `message.sent`, `orchestration.round_started`, `.round_ended`,
-  `.refused`; `worker: {kind, task, round}` on worker records. Saved run state format 3, with a
-  migration from format 2; restore never re-runs a master or worker that was running. Metrics
+  `.refused`, `.verdict_missing`; `worker: {kind, task, round}` on worker records. Saved run state format 3, with a
+  migration from format 2; restore never re-runs a master or worker that was running, also when the state was saved
+  mid-wave after a sibling finished (the same fix applies to the members of ADR 0016 groups). Metrics
   `magister.orchestration.rounds`, `.tasks`. An AI master is phase 2b. See
   [Orchestrated lines](docs/orchestration.md).
 - **DD pack** (`magister-dd`, `magister demo dd`): vendor due diligence on a synthetic dossier;

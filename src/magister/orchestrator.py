@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Any
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus
 from .audit import canonical_json
-from .errors import ArtifactIntegrityError, GateViolation, LineStopped, MagisterError
+from .errors import (
+    ArtifactIntegrityError,
+    GateViolation,
+    LineStopped,
+    MagisterError,
+    ModelBudgetExceeded,
+)
 from .line import OrchestrationDef, PlanGate, StationDef, StationKind, WorkerFailure
 from .orchestration import (
     ORCHESTRATION_STATE_LIMIT,
@@ -192,9 +198,16 @@ def _begin(
 
 
 # ------------------------------------------------------------------------------- plan
-def _readable(state: OrchestrationState) -> list[str]:
-    """What a task may attach: what the master itself can read (section 3)."""
-    return [*state.inputs, *state.messages]
+def _readable(run: Run, state: OrchestrationState) -> list[str]:
+    """What a task may attach: what the master itself can read (section 3), less what a person
+    rejected at a results gate (review N4)."""
+    return [*state.inputs, *(m for m in state.messages if not _rejected(run, m))]
+
+
+def _rejected(run: Run, artifact_id: str | None) -> bool:
+    return (
+        artifact_id is not None and run.artifacts.get(artifact_id).status is ArtifactStatus.REJECTED
+    )
 
 
 def _summary(run: Run, artifact_id: str | None) -> str:
@@ -206,10 +219,24 @@ def _summary(run: Run, artifact_id: str | None) -> str:
 
 
 def _view(run: Run, st: StationDef, state: OrchestrationState) -> MasterView:
+    """A result a person rejected at a results gate is shown as the task id and the status
+    `rejected` only: no summary, id, hash or payload (section 5, review N4)."""
     orch = _orch(st)
     used = kinds_used(state)
+    rejected = {t.id for t in state.tasks if _rejected(run, t.result)}
     digest = tuple(
         {
+            "task": t.id,
+            "kind": t.kind,
+            "round": t.round,
+            "status": "rejected",
+            "summary": "",
+            "message": t.message,
+            "result": None,
+            "sha256": None,
+        }
+        if t.id in rejected
+        else {
             "task": t.id,
             "kind": t.kind,
             "round": t.round,
@@ -226,15 +253,17 @@ def _view(run: Run, st: StationDef, state: OrchestrationState) -> MasterView:
         {
             "task": t.id,
             "kind": t.kind,
-            "status": t.status,
-            "result": t.result,
-            "payload": run.artifacts.get(t.result).payload if t.result else None,
+            "status": "rejected" if t.id in rejected else t.status,
+            "result": None if t.id in rejected else t.result,
+            "payload": run.artifacts.get(t.result).payload
+            if t.result and t.id not in rejected
+            else None,
         }
         for t in state.tasks
         if state.last_wave is not None and t.plan == state.last_wave
     )
     verdicts = {
-        r: (run.artifacts.get(v).payload if v is not None else None)
+        r: (run.artifacts.get(v).payload if v is not None and not _rejected(run, v) else None)
         for r, v in state.verdicts.items()
     }
     replied = {t.reply_to for t in state.tasks if t.reply_to}
@@ -255,7 +284,7 @@ def _view(run: Run, st: StationDef, state: OrchestrationState) -> MasterView:
         open_questions=tuple(
             t.id for t in state.tasks if t.status == "question" and t.id not in replied
         ),
-        readable=tuple(_readable(state)),
+        readable=tuple(_readable(run, state)),
     )
 
 
@@ -343,7 +372,9 @@ def _plan(engine: Engine, run: Run, st: StationDef, state: OrchestrationState) -
     if "done" in out:
         _bundle(engine, run, st, state, out["done"], derived)
         return
-    tasks = check_plan(orch, state, out["plan"], readable=_readable(state), artifacts=run.artifacts)
+    tasks = check_plan(
+        orch, state, out["plan"], readable=_readable(run, state), artifacts=run.artifacts
+    )
     gated = orch.plan_gate is PlanGate.EVERY_ROUND or state.round == 1
     with run.commit:
         plan = _message(
@@ -378,8 +409,14 @@ def _bundle(
         for aid, sha in bundle_refs(payload):
             if aid not in mine:
                 raise GateViolation(f"the bundle references {aid[:80]}, not a message of its run")
-            if run.artifacts.get(aid).content_hash != sha:
+            ref = run.artifacts.get(aid)
+            if ref.content_hash != sha:
                 raise GateViolation(f"the bundle references {aid} with another hash")
+            if ref.status not in CONSUMABLE:  # review N3: before a person's decision is spent
+                raise PlanRefused(
+                    "bundle_not_consumable",
+                    f"the bundle references {aid}, which is {ref.status.value}",
+                )
     actor = f"tool:{st.id}"
     gate = run.line.reviewing_gate(st.id)
     produced: list[str] = []
@@ -434,7 +471,7 @@ def _dispatch(run: Run, st: StationDef, state: OrchestrationState) -> list[TaskS
     payload = plan.payload
     # Checked again as approved (the master's plan, or a person's edit): within every bound.
     tasks = check_plan(
-        orch, state, payload["tasks"], readable=_readable(state), artifacts=run.artifacts
+        orch, state, payload["tasks"], readable=_readable(run, state), artifacts=run.artifacts
     )
     with run.commit:
         for spec in tasks:
@@ -493,6 +530,8 @@ def _wave(engine: Engine, run: Run, st: StationDef, state: OrchestrationState) -
     wave = _dispatch(run, st, state)
     to_run = [t for t in wave if t.status in ("planned", "cancelled", "not_started")]
     if not to_run:
+        if orch.on_worker_failure is WorkerFailure.REPORT_TO_MASTER:
+            _failed_results(run, st, state, wave)
         _after_wave(st, state)
         return "completed"
     _check_state_size(state)
@@ -599,13 +638,24 @@ def _wave(engine: Engine, run: Run, st: StationDef, state: OrchestrationState) -
     if result == "failed":
         engine._finish_safely(run, step.failure or f"a task of '{st.id}' failed")
         return "failed"
+    if report:  # report_to_master: the failure is a result (section 7), also when stopped
+        _failed_results(run, st, state, wave)
     if result == "stopped":
         return "stopped"
-    for tid in reported:  # report_to_master: the failure is a result (section 7)
-        _failed_result(run, st, state, state.task(tid))
     state.last_wave = state.plan
     _after_wave(st, state)
     return "completed"
+
+
+def _failed_results(
+    run: Run, st: StationDef, state: OrchestrationState, wave: Sequence[TaskState]
+) -> None:
+    """Every failed task of the wave without a result gets its engine-written result (review
+    N2): a task that failed in a wave an Andon stopped is not run again, and the master must
+    still see its failure."""
+    for t in wave:
+        if t.status == "failed" and t.result is None and t.message is not None:
+            _failed_result(run, st, state, t)
 
 
 def _failed_result(run: Run, st: StationDef, state: OrchestrationState, t: TaskState) -> None:
@@ -786,6 +836,15 @@ def _supervise(engine: Engine, run: Run, st: StationDef, state: OrchestrationSta
                 else {}
             ),
         )
+        engine._try_append(  # review: why the verdict is missing, as its own record
+            run,
+            "orchestration.verdict_missing",
+            "magister",
+            station=st.id,
+            round=state.round,
+            reason="budget" if isinstance(exc, ModelBudgetExceeded) else "error",
+            error_type=type(exc).__name__,
+        )
         state.verdicts[str(state.round)] = None  # missing: the next gate shows it
         state.phase = "round_end"
         return
@@ -911,7 +970,7 @@ def check_edit(run: Run, request: GateRequest, edits: Mapping[str, Any]) -> None
                 _orch(st),
                 state,
                 value["tasks"],
-                readable=_readable(state),
+                readable=_readable(run, state),
                 artifacts=run.artifacts,
             )
         except PlanRefused as exc:
@@ -936,6 +995,18 @@ def after_internal_decision(
     if decision is Decision.EDIT:
         # The edited plan returns to the gate for a second person (as at every gate).
         new = edited[0]
+        with run.commit:
+            run.audit.append(  # the edited plan is a message too (review): who sent it
+                "message.sent",
+                principal.id,
+                message=new.id,
+                kind="plan",
+                **{"from": principal.id, "to": "engine"},
+                round=state.round,
+                task=None,
+                content_sha256=new.content_hash,
+                derived_from=list(new.derived_from),
+            )
         state.plan = new.id
         state.messages.append(new.id)
         return True

@@ -454,8 +454,8 @@ def _rebuild_from(
                 },
             )
     orchestrations = _orchestrations(doc, line)
-    after = _orchestration_after(doc, line, orchestrations, after)
-    parallel = _parallel(doc, line, after)
+    after = _orchestration_after(doc, line, orchestrations, after, known)
+    parallel = _parallel(doc, line, after, known)
     if parallel is not None and parallel.executing:
         # The crash came after the step was saved and before any branch started: at most its
         # `parallel.started` is in the chain, nothing was spent, the step is safe to run again
@@ -498,6 +498,7 @@ def _rebuild_from(
     saved = {a.id: a.content_hash for a in artifacts.all()}
     if saved != recorded:
         raise _Refused("the saved artifacts are not the ones the audit chain recorded")
+    _check_orchestrations(orchestrations, saved, known)
 
     _check_money_and_andon(doc, known)
     status = RunStatus(doc["status"])
@@ -590,14 +591,29 @@ def _rebuild_from(
     )
 
 
+def _since_step(known: Sequence[AuditRecord], group: str) -> list[AuditRecord]:
+    """The saved part of the chain since the step's last `parallel.started`: a state saved
+    while the step runs (after a branch finished) already holds the start of the others."""
+    for i in range(len(known) - 1, -1, -1):
+        r = known[i]
+        if r.type == "parallel.started" and r.data.get("group") == group:
+            return list(known[i + 1 :])
+    return []
+
+
 def _parallel(
-    doc: Mapping[str, Any], line: LineDef, after: Sequence[AuditRecord]
+    doc: Mapping[str, Any],
+    line: LineDef,
+    after: Sequence[AuditRecord],
+    known: Sequence[AuditRecord] = (),
 ) -> ParallelState | None:
     """The saved parallel step (ADR 0016, section 7). Any member with a record after the saved
     position (a `station.started`, an `llm.call`, even a `station.finished` the saved state
     does not list) was interrupted: it is never run again, because the saved state does not
     hold its artifacts and its calls may have been billed, and the run ends, failed, with one
-    `station.interrupted` per such member."""
+    `station.interrupted` per such member. So was a member the state lists as executing with a
+    record in the saved chain since the step started: the state was saved mid-step, after a
+    sibling finished, and that member had started (its calls may have been billed)."""
     item = doc.get("parallel")
     if item is None:
         return None
@@ -623,9 +639,11 @@ def _parallel(
     ):
         raise _Refused("the saved parallel step is invalid")
     actors = {m: {f"agent:{m}", f"tool:{m}"} for m in members}
+    started = _since_step(known, group) if executing else []
     interrupted: list[dict[str, Any]] = []
     for sid in members:
-        if any(r.data.get("station") == sid or r.actor in actors[sid] for r in after):
+        mine = [*after, *(started if sid in executing else [])]
+        if any(r.data.get("station") == sid or r.actor in actors[sid] for r in mine):
             station = line.station(sid)
             executions = doc["executions"].get(sid, 0)
             interrupted.append(
@@ -707,16 +725,53 @@ def _orchestrations(doc: Mapping[str, Any], line: LineDef) -> dict[str, Orchestr
     return out
 
 
+def _check_orchestrations(
+    orchestrations: Mapping[str, OrchestrationState],
+    artifacts: Mapping[str, str],
+    known: Sequence[AuditRecord],
+) -> None:
+    """Review N5. Every artifact id the saved orchestration names exists in the run; its
+    approvers (`distinct_approvers`, section 5) are rebuilt from the chain's decisions at its
+    plan and results gates, never taken from the state (which carries no MAC without an audit
+    key)."""
+    for sid, state in orchestrations.items():
+        named = [
+            *state.inputs,
+            *state.messages,
+            *state.bundle,
+            *(x for x in (state.plan, state.last_wave) if x is not None),
+            *(v for v in state.verdicts.values() if v is not None),
+            *(x for t in state.tasks for x in (t.plan, t.message, t.result) if x is not None),
+        ]
+        if not set(named) <= set(artifacts):
+            raise _Refused(f"the saved orchestration of '{sid}' names artifacts the run lacks")
+        approvers: list[str] = []
+        for r in known:
+            gate = str(r.data.get("gate", ""))
+            if (
+                r.type == "gate.decided"
+                and r.data.get("decision") == "approve"
+                and (gate.startswith(f"{sid}:plan:") or gate.startswith(f"{sid}:results:"))
+                and r.actor not in approvers
+            ):
+                approvers.append(r.actor)
+        state.approvers = approvers
+
+
 def _orchestration_after(
     doc: Mapping[str, Any],
     line: LineDef,
     orchestrations: Mapping[str, OrchestrationState],
     after: list[AuditRecord],
+    known: Sequence[AuditRecord] = (),
 ) -> list[AuditRecord]:
     """ADR 0025, section 6. A master, a supervisor or a worker with a record after the saved
     position was interrupted: never run again, one `station.interrupted` each, the run ends. A
     wave whose `orchestration.round_started` (and `parallel.started`) are the only records after
-    the saved position is safe to run again: those records are explained here."""
+    the saved position is safe to run again: those records are explained here. A task the
+    state lists as executing with a record in the saved chain since its wave started was
+    interrupted too: the state was saved mid-wave, after a sibling finished (ADR 0025, section
+    6: a worker never re-runs; its calls may have been billed)."""
     cursor = doc.get("cursor")
     masters = {s.id for s in line.orchestrating()}
     if not masters or not isinstance(cursor, int) or not 0 <= cursor < len(line.stations):
@@ -727,7 +782,18 @@ def _orchestration_after(
     state = orchestrations.get(st.id)
     interrupted: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for r in after:
+    running = set(state.executing) if state is not None else set()
+    started = (
+        [
+            r
+            for r in _since_step(known, f"{st.id}:r{state.round}")
+            if isinstance(r.data.get("worker"), dict)
+            and str(r.data["worker"].get("task")) in running
+        ]
+        if state is not None and running
+        else []
+    )
+    for r in [*started, *after]:
         if r.type in NEUTRAL_TYPES or r.data.get("station") != st.id:
             continue
         if r.type in ("orchestration.round_started",) and state is not None and state.executing:

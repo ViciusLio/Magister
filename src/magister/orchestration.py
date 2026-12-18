@@ -169,7 +169,8 @@ class MasterView:
     """What the master sees in `ctx.orchestration` (section 3): the engine's digest of earlier
     tasks, the full results of the last wave only, the supervisor's verdicts, the notes of
     rejected plans, and what the bounds still allow. Worker text is untrusted data: a tool
-    master reads structured fields only."""
+    master reads structured fields only. A result a person rejected at a results gate has
+    the status `rejected` and no summary, result, hash or payload."""
 
     round: int
     attempt: int
