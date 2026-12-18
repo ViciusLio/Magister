@@ -26,6 +26,17 @@ en:
     Approve the empty shortlist form without filling it in: the run stops, because only a
     person can decide. Compare it with a careful run that removes criterion C5.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    job_brief: "Reads the hiring manager's job brief. Plain code."
+    job_description: "AI agent: drafts the job description and the selection criteria."
+    criteria_lock: "Plain code: freezes the criteria people approved."
+    candidates: "Plain code: loads the synthetic, pseudonymised candidate profiles."
+    evidence: "AI agent: quotes evidence from each profile for each criterion (found or not found), never a score."
+    fairness_check: "Plain code: refuses unapproved criteria, invented quotes and words about protected traits."
+    shortlist_form: "Plain code: prepares the empty shortlist form that a person fills in."
+    shortlist: "Plain code: records the shortlist people wrote and approved."
+    interview_kit: "AI agent: drafts the interview questions."
+    publish: "Plain code: publishes the hiring pack, and refuses questions about protected traits."
   gates:
     gate_criteria: "Are the job criteria fair and needed for the job? The AI drafted them from the job brief. Approve, or reject with a note naming a criterion to drop (for example one asking for a top-ranked university)."
     gate_shortlist: "Who goes to interview? You write the shortlist yourself in the form: every candidate shortlisted or not, each with a reason that cites an approved criterion. The AI only quoted evidence, it never ranks. Your edit must then be approved by another person."
@@ -65,6 +76,17 @@ it:
     Approva il modulo di shortlist vuoto senza compilarlo: la run si ferma, perché decide solo
     una persona. Confrontala con una run attenta che toglie il criterio C5.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    job_brief: "Legge la richiesta del responsabile per il ruolo. Codice semplice."
+    job_description: "Agente IA: scrive la descrizione del ruolo e i criteri di selezione."
+    criteria_lock: "Codice semplice: congela i criteri approvati dalle persone."
+    candidates: "Codice semplice: carica i profili sintetici e pseudonimizzati dei candidati."
+    evidence: "Agente IA: cita prove da ogni profilo per ogni criterio (trovato o non trovato), mai un punteggio."
+    fairness_check: "Codice semplice: rifiuta criteri non approvati, citazioni inventate e parole su caratteristiche protette."
+    shortlist_form: "Codice semplice: prepara il modulo vuoto della rosa che compila una persona."
+    shortlist: "Codice semplice: registra la rosa scritta e approvata dalle persone."
+    interview_kit: "Agente IA: scrive le domande del colloquio."
+    publish: "Codice semplice: pubblica il pacchetto di selezione, e rifiuta domande su caratteristiche protette."
   gates:
     gate_criteria: "I criteri per il ruolo sono equi e necessari? Li ha scritti l'IA partendo dalla richiesta. Approva, oppure respingi con una nota che nomina il criterio da togliere (per esempio uno che chiede un'università di prestigio)."
     gate_shortlist: "Chi va al colloquio? La rosa la scrivi tu nel modulo: ogni candidato dentro o fuori, ciascuno con un motivo che cita un criterio approvato. L'IA ha solo citato le prove, non fa classifiche. La tua modifica deve poi approvarla un'altra persona."

@@ -64,7 +64,8 @@ coach when a run reaches that station. The file is optional, read without import
 validated (EN and IT required, at most 600 characters per text, no control characters) and
 skipped with a log line if it is wrong. The Control Room's console also shows the card as the
 line's story ("What this line is about") when a person picks a line to start, on the run page
-and in the "What is happening" panel, with `gates` and `done` when the pack provides them.
+and in the "What is happening" panel, with `gates` and `done` when the pack provides them. The
+factory floor on the run page uses `roles` (and `gates`) to say what each station does.
 
 ```yaml
 version: 1
@@ -79,6 +80,8 @@ en:
   humans: ...       # where people decide
   simulated: ...    # what is simulated and what is real
   watch: ...        # what to watch for in the demo
+  roles:            # optional, per station id: what that station does, one sentence
+    profile: "AI agent: studies the data and lists the quality problems it finds."
   gates:            # optional, per gate id: what the person decides there, in plain words
     gate_rules: Are the cleaning rules right? ...
   done: ...         # optional: what a finished run looks like, and what stops it

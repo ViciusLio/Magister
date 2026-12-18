@@ -928,3 +928,75 @@ details.story > summary {
   padding: 0.5rem 0.7rem;
   border-radius: 8px;
 }
+
+/* The factory floor: one work place per station; agents, inspectors, code and people look
+   different; the station working now is lit. */
+.floor-line {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+.floor-st {
+  border: 1px solid var(--border);
+  border-left-width: 6px;
+  border-radius: var(--radius);
+  padding: 0.6rem 0.8rem;
+  background: var(--surface);
+}
+.floor-st.fk-agent { border-left-color: var(--ai); background: var(--ai-bg); }
+.floor-st.fk-inspector { border-left-color: var(--ai); border-style: dashed; border-left-style: solid; }
+.floor-st.fk-tool { border-left-color: var(--sim); background: var(--surface-2); }
+.floor-st.fk-gate { border-left-color: var(--warn); background: var(--warn-bg); }
+.floor-st.fs-idle,
+.floor-st.fs-queued { opacity: 0.7; }
+.floor-st.fs-queued { border-style: dotted; border-left-style: solid; }
+.floor-st.fs-cancelled,
+.floor-st.fs-refused,
+.floor-st.fs-stopped { border-color: var(--bad); }
+.floor-st.is-current {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .floor-st.is-current.fs-working { animation: floor-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes floor-pulse {
+  50% { outline-color: transparent; }
+}
+.floor-role { margin: 0.3rem 0; }
+.floor-kv { margin: 0.2rem 0 0; }
+.floor-art { margin: 0; padding-left: 1rem; }
+.floor-group {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 0.4rem;
+}
+.floor-group-label { margin: 0 0 0.4rem; }
+.floor-parallel {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.5rem;
+}
+.floor-count { margin: 0.3rem 0; }
+.floor-arrow {
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+  padding: 0.15rem 0;
+}
+.floor-tiles { gap: 0.6rem; flex-wrap: wrap; }
+.floor-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 8rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.floor-tile strong { font-size: 1.4rem; }
+.floor-workers { padding-left: 1.1rem; }
+.floor-workers li + li { margin-top: 0.3rem; }

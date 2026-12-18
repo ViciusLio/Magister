@@ -228,6 +228,8 @@ class UseCaseCard(BaseModel):
     # The line's story: what the person decides at each gate, and what "done" looks like
     gates: dict[str, str] = {}
     done: str | None = None
+    # One plain sentence per station: what it does (the factory floor)
+    roles: dict[str, str] = {}
 
 
 class UseCases(BaseModel):
@@ -308,3 +310,98 @@ class DemoPersonas(BaseModel):
     personas: list[Persona]
     tokens_shown: bool
     port: int | None
+
+
+# ------------------------------------------------------------- the factory floor
+class FloorModel(BaseModel):
+    provider: str | None
+    model: str | None
+    tier: str  # the line's choice for the station (ADR 0023): a tier such as small, or default
+
+
+class FloorArtifact(BaseModel):
+    id: str
+    sha256: str | None
+
+
+class FloorStation(BaseModel):
+    """One station of a run drawn as a work place: who works there, with which model, what it
+    received and produced, what it cost and where it stands. Built from the audit records and
+    the line definition only."""
+
+    id: str
+    kind: str  # agent, inspector, tool, gate
+    side_effect: str
+    role: str  # one plain sentence: the pack's own, or one per kind
+    state: str  # the story's state (pending, running, done, waiting, ...)
+    # idle, queued, working, done, deciding, refused, cancelled, stopped
+    floor_state: str
+    current: bool
+    attempts: int
+    model: FloorModel | None  # AI stations only
+    inputs: list[str]  # stations it reads (the line definition)
+    received: list[str]  # artifact ids it consumed at its latest attempt
+    produced: list[FloorArtifact]  # artifacts of its latest attempt, with their hash
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    decided_by: str | None = None  # gates: who decided the latest round (people only)
+    decision: str | None = None
+    group: str | None = None  # its parallel group (ADR 0016); None: it works on its own
+    # Why the engine stopped this branch (`station.cancelled`): sibling_failed:<id> or andon.
+    cancelled: str | None = None
+
+
+class FloorHandoff(BaseModel):
+    source: str
+    target: str
+    artifacts: list[str]  # what was handed over (the source's latest artifacts)
+
+
+class FloorGroup(BaseModel):
+    """A parallel group of the run (ADR 0016), from `parallel.started` and `parallel.joined`."""
+
+    group: str
+    stations: list[str]  # in line order
+    max_parallel: int | None = None
+    outcome: str | None = None  # completed, failed, stopped, interrupted_before_start; None: open
+    failed: str | None = None  # the branch that failed or was refused, when there is one
+
+
+class Floor(BaseModel):
+    run_id: str
+    line: str
+    line_title: str
+    status: str
+    current: str | None
+    version: str
+    stations: list[FloorStation]
+    handoffs: list[FloorHandoff]
+    # Rows of the floor in line order: one station each, or the stations of one parallel group
+    # side by side (they work at the same time).
+    lanes: list[list[str]] = []
+    groups: list[FloorGroup] = []
+    agents_working: int = 0  # AI agents and inspectors at work now in this run
+
+
+class FloorWorker(BaseModel):
+    run_id: str
+    line: str
+    line_title: str
+    station: str
+    kind: str
+    floor_state: str  # working (an AI or a tool at work) or deciding (a gate waiting for a person)
+    model: FloorModel | None
+    group: str | None = None
+
+
+class FloorNow(BaseModel):
+    """Everyone at work right now, across runs. Stations of one run work one after another;
+    several runs work at the same time."""
+
+    active_runs: int
+    agents_working: int
+    tools_working: int
+    gates_waiting: int
+    workers: list[FloorWorker]

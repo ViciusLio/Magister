@@ -66,6 +66,8 @@ class UseCase:
     # lang -> gate -> what the person decides there; lang -> what a finished run looks like
     gates: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     done: Mapping[str, str] = field(default_factory=dict)
+    # lang -> station -> one plain sentence on what the station does (the factory floor)
+    roles: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
     def card(self, lang: str, hosted: Iterable[str]) -> UseCaseCard:
         text = self.text.get(lang) or self.text["en"]
@@ -80,6 +82,7 @@ class UseCase:
             notes={**(self.notes.get("en") or {}), **(self.notes.get(lang) or {})},
             gates={**(self.gates.get("en") or {}), **(self.gates.get(lang) or {})},
             done=self.done.get(lang) or self.done.get("en"),
+            roles={**(self.roles.get("en") or {}), **(self.roles.get(lang) or {})},
             **{f: text[f] for f in FIELDS},
         )
 
@@ -123,6 +126,7 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
     notes: dict[str, dict[str, str]] = {}
     gates: dict[str, dict[str, str]] = {}
     done: dict[str, str] = {}
+    roles: dict[str, dict[str, str]] = {}
     for lang in LANGS:
         block = raw.get(lang)
         if not isinstance(block, dict):
@@ -144,14 +148,15 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
             if not isinstance(gid, str) or not _ID.match(gid):
                 raise ValueError(f"{source}: {lang}.notes has an invalid gate id")
             notes[lang][gid] = _text(note, f"{source}: {lang}.notes.{gid}")
-        given = block.get("gates") or {}
-        if not isinstance(given, dict) or len(given) > MAX_HINTS:
-            raise ValueError(f"{source}: {lang}.gates must be a mapping of gate ids")
-        gates[lang] = {}
-        for gid, what in given.items():
-            if not isinstance(gid, str) or not _ID.match(gid):
-                raise ValueError(f"{source}: {lang}.gates has an invalid gate id")
-            gates[lang][gid] = _text(what, f"{source}: {lang}.gates.{gid}")
+        for name, into in (("gates", gates), ("roles", roles)):
+            given = block.get(name) or {}
+            if not isinstance(given, dict) or len(given) > MAX_HINTS:
+                raise ValueError(f"{source}: {lang}.{name} must be a mapping of station ids")
+            into[lang] = {}
+            for sid, what in given.items():
+                if not isinstance(sid, str) or not _ID.match(sid):
+                    raise ValueError(f"{source}: {lang}.{name} has an invalid station id")
+                into[lang][sid] = _text(what, f"{source}: {lang}.{name}.{sid}")
         if block.get("done") is not None:
             done[lang] = _text(block.get("done"), f"{source}: {lang}.done")
     return UseCase(
@@ -164,6 +169,7 @@ def parse_use_case(raw: Any, source: str = "?") -> UseCase:
         notes=notes,
         gates=gates,
         done=done,
+        roles=roles,
     )
 
 

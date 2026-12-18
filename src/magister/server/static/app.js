@@ -77,7 +77,7 @@
   const PROPS = new Set(["value", "checked", "disabled", "hidden", "required", "selected", "open", "rows", "maxLength", "readOnly", "spellcheck"]);
   const ATTRS = new Set(["id", "href", "type", "for", "name", "role", "title", "lang", "min", "max", "step", "low", "high", "optimum",
     "inputmode", "autocomplete", "placeholder", "tabindex", "aria-label", "aria-live", "aria-current", "aria-describedby",
-    "aria-labelledby", "aria-invalid", "aria-expanded", "aria-controls", "colspan", "scope", "datetime", "translate"]);
+    "aria-labelledby", "aria-invalid", "aria-expanded", "aria-controls", "aria-hidden", "colspan", "scope", "datetime", "translate"]);
 
   /** Build an element. Strings always become text nodes; unknown attributes are refused. */
   function h(tag, props, ...children) {
@@ -1040,7 +1040,7 @@
   }
 
   async function renderRuns() {
-    const [runs, form] = await Promise.all([api("GET", "/runs"), startForm()]);
+    const [runs, form, working] = await Promise.all([api("GET", "/runs"), startForm(), atWorkNow()]);
     state.runsCache = { at: Date.now(), runs };
     const coaches = {};
     await Promise.all(runs.filter((r) => r.status === "failed").slice(0, 12).map(async (r) => {
@@ -1050,9 +1050,109 @@
       "div",
       null,
       form,
+      working,
       h("h1", null, t("runs_title")),
       runs.length ? h("div", { class: "grid" }, runs.map((r) => runCard(r, coaches[r.id]))) : h("p", { class: "muted" }, t("no_runs"))
     );
+  }
+
+  // ------------------------------------------------------------ factory floor
+  // The run drawn as a factory: one work place per station, with its role, model, what it
+  // received and produced (with hashes), cost and state, and the hand-offs between them. Built
+  // by the server from the audit chain and the line definition (GET /visual/runs/{id}/floor).
+  // Stations of one run work one after another: the page never suggests otherwise.
+  const FLOOR_ICON = { agent: "🤖", inspector: "🔍", tool: "⚙️", gate: "👤" };
+  const FLOOR_CHIP = { working: "info", deciding: "wait", done: "ok", refused: "bad", stopped: "bad", cancelled: "bad", queued: "", idle: "" };
+  /** Why the engine stopped a parallel branch (`station.cancelled`, ADR 0016), in plain words. */
+  function cancelText(reason) {
+    if (reason === "andon") return t("fl_cancel_andon");
+    if (reason && reason.startsWith("sibling_failed:")) return tf("fl_cancel_sibling", { id: reason.slice("sibling_failed:".length) });
+    return visibleText(reason || "");
+  }
+  async function floorFor(runId) {
+    try {
+      return await api("GET", "/visual/runs/" + enc(runId) + "/floor?lang=" + enc(state.lang));
+    } catch (_) {
+      return null;
+    }
+  }
+  function modelText(m) {
+    if (!m) return "";
+    const name = m.provider === "simulated" && !m.model ? t("fl_sim_model") : (m.provider || "?") + " / " + (m.model || "?");
+    return name + " · " + tf("fl_tier", { tier: m.tier === "default" ? t("fl_tier_default") : m.tier });
+  }
+  function floorStation(st) {
+    const kv = h("dl", { class: "kv floor-kv" });
+    const row = (key, ...value) => kv.append(h("dt", null, t(key)), h("dd", null, ...value));
+    if (st.model) row("fl_model", modelText(st.model));
+    if (st.kind !== "gate") {
+      row("fl_receives", st.received.length ? h("span", { class: "mono small break" }, st.received.join(", "))
+        : st.inputs.length ? h("span", { class: "muted" }, tf("fl_from", { from: st.inputs.join(", ") })) : h("span", { class: "muted" }, t("fl_from_start")));
+      row("fl_produces", st.produced.length ? h("ul", { class: "floor-art" }, st.produced.map((a) => h("li", null,
+        h("span", { class: "mono small break" }, a.id), a.sha256 ? [" ", h("span", { class: "mono muted small", title: a.sha256 }, "sha " + short(a.sha256))] : null)))
+        : h("span", { class: "muted" }, t("fl_nothing_yet")));
+    } else {
+      row("fl_reviews", h("span", { class: "mono" }, st.inputs.join(", ")));
+      if (st.decision) row("fl_decided", (st.decided_by ? st.decided_by + ": " : "") + t("fl_dec_" + st.decision));
+    }
+    if (st.calls) row("fl_work", tf("fl_calls", { n: st.calls, tin: st.tokens_in, tout: st.tokens_out }), " · ", money(st.cost_usd));
+    if (st.cancelled) row("fl_cancelled_why", cancelText(st.cancelled));
+    const stateKey = "fl_st_" + st.floor_state;
+    return h("li", { class: "floor-st fk-" + st.kind + " fs-" + st.floor_state + (st.current ? " is-current" : ""), id: "floor-" + st.id },
+      h("div", { class: "row spread" },
+        h("strong", null, h("span", { "aria-hidden": "true" }, FLOOR_ICON[st.kind] || "•"), " ", stationName(null, st.id, st.kind), " ", h("span", { class: "muted small" }, t("k_" + st.kind))),
+        chip(t(stateKey), FLOOR_CHIP[st.floor_state] || "")),
+      h("p", { class: "small floor-role" }, st.role),
+      kv,
+      st.attempts > 1 ? h("p", { class: "muted small" }, tf("fl_attempts", { n: st.attempts })) : null);
+  }
+  function floorSection(floor) {
+    if (!floor) return null;
+    // Rows in line order: one station each, or a parallel group (ADR 0016) side by side.
+    const byId = new Map(floor.stations.map((st) => [st.id, st]));
+    const rows = floor.lanes && floor.lanes.length ? floor.lanes : floor.stations.map((st) => [st.id]);
+    const items = [];
+    rows.forEach((ids, i) => {
+      const row = ids.map((id) => byId.get(id)).filter(Boolean);
+      if (!row.length) return;
+      if (i) {
+        const from = [...new Set(floor.handoffs.filter((x) => ids.includes(x.target) && !ids.includes(x.source) && x.artifacts.length).map((x) => x.source))];
+        items.push(h("li", { class: "floor-arrow" }, h("span", { "aria-hidden": "true" }, row.length > 1 ? "⇊" : "↓"), from.length ? " " + tf("fl_handoff", { from: from.join(", ") }) : ""));
+      }
+      if (row.length === 1) items.push(floorStation(row[0]));
+      const info = (floor.groups || []).find((g) => g.group === row[0].group);
+      if (row.length > 1) items.push(h("li", { class: "floor-group" },
+        h("p", { class: "small muted floor-group-label" }, h("span", { "aria-hidden": "true" }, "⇉ "), tf("fl_parallel", { n: row.length, group: row[0].group || "" }),
+          info && info.max_parallel && info.max_parallel < row.length ? [" · ", tf("fl_parallel_max", { n: info.max_parallel })] : null,
+          info && info.outcome ? [" · ", t("fl_group_" + info.outcome)] : null),
+        h("ol", { class: "floor-parallel", "aria-label": tf("fl_parallel", { n: row.length, group: row[0].group || "" }) }, row.map(floorStation))));
+    });
+    const working = floor.agents_working || 0;
+    return h("section", { class: "card floor", id: "floor" },
+      h("h2", null, "🏭 ", t("fl_title")),
+      h("p", { class: "muted small" }, t("fl_intro")),
+      h("p", { class: "floor-count", "aria-live": "polite" }, h("span", { "aria-hidden": "true" }, "🤖 "), h("strong", null, String(working)), " ", t(working === 1 ? "fl_agents_now_one" : "fl_agents_now")),
+      h("p", { class: "chips floor-legend" }, ["agent", "inspector", "tool", "gate"].map((k) => chip((FLOOR_ICON[k]) + " " + t("fl_kind_" + k), ""))),
+      h("ol", { class: "floor-line", "aria-label": t("fl_title") }, items));
+  }
+  /** Everyone at work right now, across runs (Runs page). */
+  async function atWorkNow() {
+    let now;
+    try {
+      now = await api("GET", "/visual/floor?lang=" + enc(state.lang));
+    } catch (_) {
+      return null;
+    }
+    const tileOf = (n, key) => h("div", { class: "floor-tile" }, h("strong", null, String(n)), h("span", { class: "small muted" }, t(key)));
+    return h("section", { class: "card at-work", id: "at-work" },
+      h("h2", null, "🏭 ", t("fl_now_title")),
+      h("div", { class: "row floor-tiles" }, tileOf(now.active_runs, "fl_now_runs"), tileOf(now.agents_working, "fl_now_agents"), tileOf(now.tools_working, "fl_now_tools"), tileOf(now.gates_waiting, "fl_now_gates")),
+      now.workers.length ? h("ul", { class: "floor-workers" }, now.workers.map((w) => h("li", null,
+        h("span", { "aria-hidden": "true" }, FLOOR_ICON[w.kind] || "•"), " ", h("strong", { class: "mono" }, w.station), " ",
+        chip(t(w.floor_state === "deciding" ? "fl_st_deciding" : "fl_st_working"), w.floor_state === "deciding" ? "wait" : "info"), " · ",
+        link(["runs", w.run_id], w.run_id), " · ", w.line_title, w.model ? [" · ", h("span", { class: "small" }, modelText(w.model))] : null)))
+        : h("p", { class: "muted" }, t("fl_now_none")),
+      h("p", { class: "muted small" }, t("fl_now_note")));
   }
 
   // ---------------------------------------------------------------- run detail
@@ -1137,7 +1237,7 @@
     if (state.timeline.run !== runId) state.timeline = { run: runId, offset: 0, types: "" };
     const query = "?offset=" + state.timeline.offset + "&limit=" + TIMELINE_PAGE + "&types=" + enc(state.timeline.types);
     const [run, verify] = await Promise.all([api("GET", "/runs/" + enc(runId) + query), api("GET", "/runs/" + enc(runId) + "/audit/verify")]);
-    const coach = run.status === "failed" ? await coachFor(runId) : null;
+    const [coach, floor] = await Promise.all([run.status === "failed" ? coachFor(runId) : null, floorFor(runId)]);
     const summary = h(
       "section",
       { class: "card" },
@@ -1151,6 +1251,7 @@
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
+      floor ? h("p", null, h("button", { type: "button", class: "link-btn", id: "to-floor", on: { click: () => { const el = $("floor"); if (el) el.scrollIntoView({ block: "start" }); } } }, "🏭 " + t("fl_open") + " ↓")) : null,
       andonButtons(run, () => route())
     );
     const costs = h("section", { class: "card" }, h("h2", null, t("costs_title")));
@@ -1176,7 +1277,7 @@
     );
     await loadUseCases();
     const story = storyBlock(run.line, { card: true, id: "run-story", current: run.pending_gate ? run.pending_gate.gate_id : null });
-    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, story, verifyCard(run.id, verify), costs, timeline);
+    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, floorSection(floor), story, verifyCard(run.id, verify), costs, timeline);
   }
 
   // -------------------------------------------------------------------- gates

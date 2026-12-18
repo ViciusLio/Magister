@@ -22,6 +22,13 @@ en:
     The first acceptance criteria leave requirement R4 untested. Reject them with a note that
     names R4 and the agent adds the missing criterion; approve blindly and publish refuses.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    request: "Reads the change request as it arrived. Plain code."
+    clarify: "AI agent: lists what the request leaves unclear, as open questions."
+    spec: "AI agent: writes the numbered requirements."
+    acceptance: "AI agent: writes a testable acceptance criterion for each requirement."
+    consistency: "Plain code: checks every question is answered, every requirement has a criterion and no TODO is left."
+    publish: "Plain code: publishes the approved specification, and refuses any difference from what people approved."
   gates:
     gate_clarify: "Answer the open questions. The AI listed what the change request leaves unclear; the product owner answers by editing them, and a second person approves the edit."
     gate_requirements: "Are the numbered requirements (R1, R2, ...) what the business wants? Approve, or reject with a note and the AI rewrites them."
@@ -53,6 +60,13 @@ it:
     I primi criteri di accettazione lasciano scoperto il requisito R4. Rifiutali con una nota
     che nomina R4 e l'agente aggiunge il criterio; se approvi alla cieca, la pubblicazione rifiuta.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    request: "Legge la richiesta di modifica così come è arrivata. Codice semplice."
+    clarify: "Agente IA: elenca come domande aperte ciò che la richiesta lascia poco chiaro."
+    spec: "Agente IA: scrive i requisiti numerati."
+    acceptance: "Agente IA: scrive per ogni requisito un criterio di accettazione verificabile."
+    consistency: "Codice semplice: controlla che ogni domanda abbia risposta, ogni requisito un criterio e che non resti alcun TODO."
+    publish: "Codice semplice: pubblica la specifica approvata, e rifiuta ogni differenza da ciò che le persone hanno approvato."
   gates:
     gate_clarify: "Rispondi alle domande aperte. L'IA ha elencato cosa la richiesta lascia poco chiaro; il product owner risponde modificandole e una seconda persona approva la modifica."
     gate_requirements: "I requisiti numerati (R1, R2, ...) sono quello che vuole il business? Approva, oppure respingi con una nota e l'IA li riscrive."
