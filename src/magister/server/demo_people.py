@@ -181,6 +181,8 @@ def demo_people_router() -> APIRouter:
             note=note,
             seen_sha256=seen,
             replacements=None,
+            # ADR 0026: a scripted person read no supplied document; say so in the record.
+            unseen_context=room.input_carriers(run) or None,
             simulated_person={"behaviour": body.behaviour, "requested_by": ctx.principal.id},
         )
         return SimulateOut(
