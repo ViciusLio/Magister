@@ -69,11 +69,13 @@ def test_the_live_rules_system_message_names_every_canonical_column() -> None:
     claude-haiku-5-5 mapped a column to an invented `sale_date`)."""
     import json
 
-    from magister_data.handlers import AGENT_SYSTEMS, RULES_SYSTEM, live_system
+    from magister_data.handlers import AGENT_SYSTEMS, RULES_LIVE_SYSTEM, live_system
     from magister_data.schemas import CANONICAL_COLUMNS, RuleSet
 
-    assert AGENT_SYSTEMS["propose_rules"] == (RULES_SYSTEM, RuleSet)
+    assert AGENT_SYSTEMS["propose_rules"] == (RULES_LIVE_SYSTEM, RuleSet)
     live = live_system(*AGENT_SYSTEMS["propose_rules"])
+    instructions = live.split("The JSON object must validate", 1)[0]
+    assert f"target must be one of: {', '.join(CANONICAL_COLUMNS)}." in instructions
     schema = json.loads(live.split("this JSON Schema: ", 1)[1])
     targets = schema["$defs"]["MapColumns"]["properties"]["mapping"]["additionalProperties"]
     assert targets["enum"] == list(CANONICAL_COLUMNS)

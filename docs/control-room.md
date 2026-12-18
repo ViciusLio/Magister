@@ -172,7 +172,7 @@ live_lines:
   retail_sales_live:                  # an installed line with a live variant
     provider: groq                    # a provider name from the models config
     model: openai/gpt-oss-120b        # optional; default: that provider's model
-    budget_usd: 0.65                  # optional; default: the line's worst case with this model
+    budget_usd: 1.75                  # optional; default: the line's worst case with this model
     allow_low_budget: false           # true accepts a budget_usd below that worst case
 ```
 

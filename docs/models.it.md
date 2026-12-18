@@ -64,7 +64,11 @@ tiers:
 - **In simulazione** il simulatore registra una stazione che indica `small` come `sim-1:small`
   al solito prezzo, e fa fallire una risposta scriptata più lunga del `max_tokens` della
   stazione (in parole).
-- La linea del pack data chiede `small` e 512 token su `generate_tests` e `inspect`.
+- La linea del pack data chiede `small` su `generate_tests` e `inspect`, e fissa il `max_tokens`
+  di ogni stazione AI: `profile` 2048, `propose_rules` 4096, `generate_tests` 2048, `inspect` 1024
+  (dimensionati dopo il primo test con un provider reale,
+  [real-provider-test.md](real-provider-test.md)). Prevalgono sul `max_tokens` del provider, quindi
+  la riga data della tabella non usa i 2048 o 1024 delle configurazioni di riferimento.
   `magister costs recommend` propone una modifica di questo tipo come ipotesi
   ([FinOps](finops.it.md)); non la applica mai.
 
@@ -124,7 +128,7 @@ modello dell'host: `claude-sonnet-5-5` 2 / 10.
 
 | Linea | Chiamate | Richiesta più grande (byte) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | Senza prezzi | Sonnet 5.5 | YAML (simulatore) |
 |---|---|---|---|---|---|---|---|---|
-| data `retail_sales_consolidation` | 12 | 17.798 | 0,05 | 0,03 | 0,46 | 0,60 | 1,04 | 0,03 |
+| data `retail_sales_consolidation` | 12 | 17.943 | 0,06 | 0,04 | 0,59 | 1,70 | 1,21 | 0,03 |
 | spec `change_request_to_spec` | 18 | 101.236 | 0,38 | 0,20 | 3,01 | 0,90 | 7,66 | 0,05 |
 | pm `weekly_project_status` | 36 | 202.455 | 1,50 | 0,77 | 11,49 | 1,80 | 29,90 | 0,25 |
 | sdlc `change_request_to_pr` | 14 | 12.000 | 0,05 | 0,03 | 0,47 | 0,70 | 0,96 | 0,05 |
