@@ -453,6 +453,7 @@ def _serve(args: argparse.Namespace) -> int:
             remote=args.allow_remote,
             bind_host=args.host,
             peer_is_direct=not proxy_headers,
+            demo=demo is not None,  # hooks are off in demo mode unless in_demo (ADR 0029)
         )
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)

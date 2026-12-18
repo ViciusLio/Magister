@@ -67,6 +67,14 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   `vendor_due_diligence_evaluated`, with a citation check, in the Control Room. The AI judge is
   phase 2.
 
+- **Notifications: observer hooks** (ADR 0029, Accepted 2026-12-18). The server config's
+  `hooks:` block sends a signed webhook (Standard Webhooks; plain JSON or Slack-compatible text)
+  when a gate waits, an Andon is pulled, or a run halts, fails or completes. Ids and a link only,
+  never run content; host-configured only; HTTPS to allow-listed public addresses; asynchronous,
+  so a hook can never block or fail a run; each delivery recorded in the control chain; pending
+  gates notified again after a restart; a "notification not delivered" mark in the Control Room;
+  off in demo mode unless `in_demo`. [Notifications](docs/hooks.md)
+  ([Italiano](docs/hooks.it.md)).
 - **Run inputs: files supplied when a run starts** (ADR 0026, Accepted 2026-12-18). A line's
   optional `run_inputs:` block declares what it accepts and its limits: by default 3 files of
   at most 5 MiB, 50 pdf pages, 10 sheets and 50,000 cells per xlsx, and 200 KiB of extracted

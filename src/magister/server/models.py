@@ -194,6 +194,9 @@ class RunSummary(BaseModel):
     demo: bool = False
     # Gate decisions a demo server took for a simulated person (ADR 0020)
     simulated_decisions: int = 0
+    # A notification about this run could not be delivered (ADR 0029): the people a gate
+    # waits for may not have been told.
+    notification_failed: bool = False
 
 
 class CostRow(BaseModel):
@@ -318,6 +321,7 @@ class GateQueueItem(BaseModel):
     model_simulated: bool
     people_simulated: bool
     demo: bool = False
+    notification_failed: bool = False  # ADR 0029: the people may not have been told
 
 
 class VerifyOut(BaseModel):

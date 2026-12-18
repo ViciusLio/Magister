@@ -35,8 +35,16 @@ from ..errors import (
     MagisterError,
     PermissionDenied,
 )
+from ..hooks import (
+    LINE_KEY_RE,
+    HookConfigError,
+    HookDispatcher,
+    hooks_from_config,
+    observe,
+)
 from ..hosting import LineSpec, discover_lines
 from ..principals import Permission, Principal, PrincipalKind
+from ..secrets import SecretsError, SecretsProvider, build_secrets_provider
 from ..state import RunStateStore, SqliteRunStateStore, StateSchemaError
 from .auth import FailureLimiter, Session, SessionStore
 from .config import (
@@ -539,6 +547,8 @@ def create_app(
     on_shutdown: Sequence[Callable[[], None]] = (),
     state_store: RunStateStore | None = None,
     identity: IdentityProvider | None = None,
+    hook_secrets: SecretsProvider | None = None,
+    demo: bool = False,
 ) -> FastAPI:
     """HSTS is on with `hsts` or whenever the config's public origin is not loopback.
     `live`: lines opted in to a real model (ADR 0010); `providers`: what `/models` shows.
@@ -548,6 +558,9 @@ def create_app(
     hsts = hsts or config.remote
     if identity is None:
         identity = TokenDigestIdentity(config.principals)
+    hooks = build_hooks(config, hook_secrets, demo=demo)
+    if hooks is not None:  # ADR 0029: the store offers every stored record to the hooks
+        store = observe(store, hooks)
     room = ControlRoom(
         principals=list(identity.principals()),
         lines=lines,
@@ -563,13 +576,33 @@ def create_app(
         max_edit_bytes=config.max_edit_bytes,
         extraction_timeout_s=config.extraction_timeout_s,
     )
+    if hooks is not None:
+        room.hooks = hooks
+        hooks.line_info = room.hook_line
+        for key in lines:  # ADR 0029, decision 4: such runs are notified without a link
+            if not LINE_KEY_RE.fullmatch(key):
+                log.warning(
+                    "hooks: line key %r is not of the form %s: its notifications carry "
+                    "no run id and no link",
+                    key[:60],
+                    LINE_KEY_RE.pattern,
+                )
     if state_store is not None:
         room.restore()
+    if hooks is not None:
+        # Only now, after restore has settled the control chain, may deliveries be recorded
+        # (ADR 0029, decision 6 and review B3); then pending gates are notified once more.
+        hooks.bind(room.engine)
+        again = hooks.renotify_pending(room.engine.runs())
+        if again:
+            log.warning("hooks: %d pending gate notification(s) sent again after restart", again)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
         room.close()  # pending refusal counts go to the audit chains
+        if hooks is not None:
+            hooks.close(timeout=10.0)
         for close in on_shutdown:
             close()
 
@@ -629,6 +662,39 @@ def create_app(
     return app
 
 
+def build_hooks(
+    config: ServerConfig,
+    secrets: SecretsProvider | None = None,
+    *,
+    demo: bool = False,
+    environ: Mapping[str, str] | None = None,
+) -> HookDispatcher | None:
+    """The observer hooks of the config (ADR 0029), or None. Off in demo mode unless
+    `hooks.in_demo` is set. Fails closed (ConfigError) on a missing or unusable secret."""
+    cfg = config.hooks
+    if cfg is None:
+        return None
+    if demo and not cfg.in_demo:
+        log.warning("hooks are configured but off in demo mode (set hooks.in_demo to send)")
+        return None
+    try:
+        if secrets is None:
+            secrets = build_secrets_provider(
+                cfg.secrets.provider,
+                directory=cfg.secrets.dir,
+                environ=environ,
+                allow_unchecked=cfg.secrets.allow_unchecked_permissions,
+            )
+        return HookDispatcher(
+            hooks_from_config(cfg, secrets),
+            allowed_hosts=cfg.allowed_hosts,
+            allow_private_addresses=cfg.allow_private_addresses,
+            link_base=cfg.link_base or config.public_origin,
+        )
+    except (HookConfigError, SecretsError) as exc:
+        raise ConfigError(f"hooks: {exc}") from None
+
+
 def app_from_config(
     config: ServerConfig,
     *,
@@ -637,6 +703,7 @@ def app_from_config(
     remote: bool,
     bind_host: str | None = None,
     peer_is_direct: bool = False,
+    demo: bool = False,
 ) -> FastAPI:
     """Assemble the app from a config file's settings: key, audit store, installed lines.
     `bind_host`: the address the server listens on. `peer_is_direct`: the launcher states
@@ -684,7 +751,26 @@ def app_from_config(
         on_shutdown=closers,
         state_store=state_store,
         identity=identity,
+        hook_secrets=_hook_secrets(config, environ),
+        demo=demo,
     )
+
+
+def _hook_secrets(
+    config: ServerConfig, environ: Mapping[str, str] | None
+) -> SecretsProvider | None:
+    cfg = config.hooks
+    if cfg is None:
+        return None
+    try:
+        return build_secrets_provider(
+            cfg.secrets.provider,
+            directory=cfg.secrets.dir,
+            environ=environ,
+            allow_unchecked=cfg.secrets.allow_unchecked_permissions,
+        )
+    except SecretsError as exc:
+        raise ConfigError(f"hooks: {exc}") from None
 
 
 def live_setup(

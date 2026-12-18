@@ -2,7 +2,7 @@
 
 - Status: **Accepted** (2026-12-18) by the Architect ("ok alle raccomandazioni, avvia
   l'implementazione degli hook"): all 14 decisions and the 5 open items accepted as recommended
-  (see "Architect decisions"). Implementation in a separate PR.
+  (see "Architect decisions"). Implemented in the observer-hooks PR (see "Implementation").
 - History: Proposed 2026-12-18. The Architect gave the direction on 2026-12-18 (observer
   hooks only; host configuration only; ids and links only; a signed webhook; asynchronous;
   every attempt audited; an SSRF guard; no model calls). Revision 2 (same day) folds in the
@@ -318,10 +318,10 @@ notification would damage the chain. So:
 
 ```python
 def append(self, record: AuditRecord) -> None:
-    self._inner.append(record)          # errors here propagate, exactly as today
+    self._inner.append(record)  # errors here propagate, exactly as today
     try:
         self._dispatcher.offer(record)  # filter + put_nowait
-    except Exception:                   # never propagates, whatever offer does
+    except Exception:  # never propagates, whatever offer does
         log.error("hook observer failed on %s", record.type)
         telemetry.hook_observer_errors.add(1)
 ```
@@ -341,18 +341,24 @@ Library users "register hooks on the Engine" by building it with the observed st
 from magister.hooks import HookDispatcher, WebhookHook, observe
 
 dispatcher = HookDispatcher(
-    [WebhookHook(name="approvals", url="https://hooks.example.org/magister",
-                 secret=secrets.get("MAGISTER_HOOK_APPROVALS"),
-                 events={"gate.requested"}, format="json")],
+    [
+        WebhookHook(
+            name="approvals",
+            url="https://hooks.example.org/magister",
+            secret=secrets.get("MAGISTER_HOOK_APPROVALS"),
+            events={"gate.requested"},
+            format="json",
+        )
+    ],
     allowed_hosts={"hooks.example.org"},
     link_base="https://magister.example.org",
 )
 engine = Engine(handlers, audit_store=observe(store, dispatcher), audit_key=key)
-engine.restore(rebind)       # if the host restores runs: before bind (decision 11)
-dispatcher.bind(engine)      # starts the workers; delivery records may now be written
+engine.restore(rebind)  # if the host restores runs: before bind (decision 11)
+dispatcher.bind(engine)  # starts the workers; delivery records may now be written
 dispatcher.renotify_pending(engine.runs())
 ...
-dispatcher.close(timeout=10) # drain on shutdown
+dispatcher.close(timeout=10)  # drain on shutdown
 ```
 
 **Start-up order (B3).** The wrapper is in place before restore (`app.py:565`), so restore's
@@ -797,6 +803,30 @@ All 14 decisions accepted as recommended. The open items, decided as recommended
 5. One implementation PR: the webhook and both formats, the config, the `hook.*` records, the
    SSRF guard, re-notify after restore, the "not delivered" mark, the demo receiver, and the
    docs in English and Italian, including the guarantees row.
+
+## Implementation (2026-12-18)
+
+- `src/magister/hooks.py`, `server/config.py` (`hooks:`), `server/app.py` (build, wrap,
+  restore, bind, re-notify, close), `server/room.py` (line key from the run id, the mark),
+  `telemetry.py` (instruments), `cli.py` (demo flag). **`engine.py`, `restore.py` and
+  `line.py` are unchanged** (prediction 2).
+- The demo receiver is `deploy/hooks/receiver.py` (the repository has no `examples/` folder);
+  docs in `docs/hooks.md` and `docs/hooks.it.md`.
+- Prediction 1 is tested with a fixed clock. With a **shared `SimClock`**, delivery records in
+  the control chain read the same clock, so a run's timestamps (and hashes) can shift when
+  hooks are configured; contents and order are unchanged. Golden chains run without hooks and
+  are unaffected. Hosts use the wall clock.
+- Python's `is_global` calls some multicast addresses global; the guard also refuses multicast,
+  reserved, unspecified, loopback, link-local, private and site-local addresses explicitly.
+- Prediction 5 (control-chain growth at 1.5 million records) is not measured yet.
+- Second-model review of the implementation (Sonnet, 2026-12-18): approved, no blocking
+  findings. Fixed: the server warns at start for each line key that cannot be linked (N-a); a
+  port is allowed bare only when it is the scheme's own (443 for https, 80 for http), any other
+  port needs `host:port`, also with `allow_private_addresses` (N-b); the deadline now also ends a
+  stalled TLS handshake (N-c); the "not delivered" index is kept per hook, a URL that cannot be
+  parsed is a `refused_url` outcome, and the demo receiver bounds its remembered ids and refuses
+  a missing, negative or oversized `Content-Length` (N-d). The four-thread DNS pool is shared by
+  all hooks; each lookup is still bounded by its attempt's deadline.
 
 ## Review
 
