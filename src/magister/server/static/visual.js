@@ -66,6 +66,8 @@
     return key;
   }
   function tf(key, values) {
+    // one: the key's "_one" form when it has one ("1 decisione simulata", not "1 decisioni")
+    if (values && values.n === 1 && t(key + "_one") !== key + "_one") key += "_one";
     return t(key).replace(/\{([a-z_]+)\}/g, (_, name) => (Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : ""));
   }
   function applyStatic() {
@@ -197,7 +199,9 @@
     const live = !o.model_simulated ? tip(chip("◆ " + t("model_live") + (o.model_provider ? ": " + o.model_provider + " / " + (o.model_name || "?") : ""), "warn"), t("tip_model_live")) : null;
     return [
       live || tip(chip("◇ " + t("model_sim"), "sim"), t("tip_model_sim")),
-      o.people_simulated ? tip(chip(t("people_sim"), "sim"), t("tip_people_sim")) : tip(chip("👤 " + t("people_real"), "human"), t("tip_people_real")),
+      o.people_simulated ? tip(chip(t("people_sim"), "sim"), t("tip_people_sim"))
+        : o.simulated_decisions ? simChip(o)
+          : tip(chip("👤 " + t("people_real"), "human"), t("tip_people_real")),
     ];
   }
   function alertBox(message) {
@@ -624,7 +628,7 @@
     const header = h("section", { class: "card" },
       h("div", { class: "row spread" }, h("h1", { class: "mono break" }, run.id), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? chip("● " + t("live"), "info") : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), run.live ? chip("● " + t("live"), "info") : chip(t("history"), "warn")),
       costLine(run),
       h("p", { class: "links small" },
         link(["audit", run.id], t("open_audit")), " · ", link(["costs", run.id], t("open_costs")), " · ", link(["compare", run.id], t("compare_with")), " · ",
@@ -759,7 +763,7 @@
     const rows = (items) => items.map((i) => ({ label: i.key, value: i.cost_usd, display: money(i.cost_usd) + " · " + tf("n_calls", { n: i.calls }) }));
     const runRows = runs.map((r) => h("tr", null,
       h("td", null, link(["costs", r.run_id], h("span", { class: "mono" }, r.run_id)), h("br"), h("span", { class: "muted small" }, r.line_title)),
-      h("td", null, statusChip(r.status), " ", demoChip(r), " ", r.model_simulated ? chip("◇ " + t("model_sim"), "sim") : chip("◆ " + t("model_live"), "warn")),
+      h("td", null, statusChip(r.status), " ", demoChip(r), " ", simChip(r), " ", r.model_simulated ? chip("◇ " + t("model_sim"), "sim") : chip("◆ " + t("model_live"), "warn")),
       h("td", { class: "num" }, money(r.cost_usd)),
       h("td", { class: "num" }, r.budget_usd ? money(r.budget_usd) + " (" + Math.round((r.cost_usd / r.budget_usd) * 100) + "%)" : "–"),
       c.finops ? [h("td", { class: "num" }, r.first_pass_rate === null ? "–" : Math.round(r.first_pass_rate * 100) + "%"),
@@ -838,7 +842,7 @@
     const lane = (label, story) => h("section", { class: "card lane" },
       h("h2", null, label + " · ", link(["story", story.run.id], h("span", { class: "mono" }, story.run.id))),
       h("p", { class: "muted small" }, t("started_by"), " ", story.run.triggered_by, " · ", money(story.run.cost_usd)),
-      h("div", { class: "chips" }, provenanceChips(story.run), simChip(story.run)),
+      h("div", { class: "chips" }, provenanceChips(story.run)),
       lineDiagram(story, { compact: true, focusable: false }),
       h("h3", null, t("gate_history")), gateHistory(story),
       h("details", null, h("summary", null, t("narration_title")), narrationList(story.narration)));
