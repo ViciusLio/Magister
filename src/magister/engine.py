@@ -1718,8 +1718,18 @@ class Engine:
                 if gate.on_reject == "end" or run.attempts[gate.id] > gate.max_retries:
                     self._finish(run, RunStatus.REJECTED, f"rejected at gate '{gate.id}'")
                     return run
-                run.feedback.setdefault(gate.on_reject, []).append(note)
-                run.cursor = run.line.index_of(gate.on_reject)
+                target = run.line.index_of(gate.on_reject)
+                group = run.line.parallel_group(target)
+                # A rejection sent to a parallel group runs every member again (ADR 0016, rule
+                # 5), so every member gets the note: each must know why it runs again.
+                members = (
+                    [gate.on_reject]
+                    if group is None
+                    else [s.id for s in run.line.stations[group[1] : group[2] + 1]]
+                )
+                for member in members:
+                    run.feedback.setdefault(member, []).append(note)
+                run.cursor = target
             elif decision is Decision.APPROVE:
                 run.cursor += 1
             # EDIT: the cursor stays on the gate, which reopens for the edited artifacts.

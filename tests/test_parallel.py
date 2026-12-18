@@ -337,7 +337,8 @@ def test_a_rejection_at_the_gate_runs_the_whole_group_again_with_the_note() -> N
     assert attempts[-3:] == [("a", 2), ("b", 2), ("c", 2)]
     a2 = run.artifacts.current("a")[0].payload
     assert a2 == {"text": "a-2 fixed", "feedback": ["cite pages"]}
-    assert run.artifacts.current("b")[0].payload["feedback"] == []
+    # every member runs again, so every member gets the note
+    assert run.artifacts.current("b")[0].payload["feedback"] == ["cite pages"]
     assert [r.type for r in run.audit.records()].count("parallel.started") == 2
 
 

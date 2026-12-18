@@ -206,6 +206,7 @@ class LineDef(BaseModel):
                 for inp in s.inputs:
                     earlier_non_gate(inp, s.id, "reads from")
 
+        self._check_parallel_groups(index)
         # Reviewed artifacts stay `proposed` until their gate approves them, and nothing may
         # read proposed artifacts: a reader placed before that gate could never run.
         for s in self.stations:
@@ -216,7 +217,6 @@ class LineDef(BaseModel):
                         f"'{s.id}' reads '{inp}' before gate '{gate_id}' has approved it"
                     )
 
-        self._check_parallel_groups(index)
         self._check_side_effects()
         return self
 

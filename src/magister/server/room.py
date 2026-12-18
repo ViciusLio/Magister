@@ -324,6 +324,9 @@ class ControlRoom:
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
                 host_data=_host_data(line_key, live),
+                # ADR 0016: a parallel step's worst case, in the terms of the run budget
+                branch_calls=spec.live_asks_per_run * (1 + spec.live_json_repairs),
+                branch_prompt_bytes=spec.live_prompt_bytes,
             )
         except Exception:
             if not self.store.records(run_id):  # refused before anything was recorded
