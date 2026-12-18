@@ -39,6 +39,9 @@ class DecisionIn(_In):
     seen_context_sha256: dict[str, str] | None = Field(default=None, max_length=200)
     # Ids the page listed without showing their content (too large): recorded as not seen.
     unseen_context: list[str] | None = Field(default=None, max_length=200)
+    # ADR 0025: at an end gate with a closure, the artifacts the person opened; the others are
+    # recorded as `unopened`. Omitted: none is known to be opened.
+    opened: list[str] | None = Field(default=None, max_length=300)
     # Edits: the replacement of each artifact as JSON text, parsed by the server.
     replacements: dict[str, str] | None = Field(default=None, max_length=100)
 
@@ -222,6 +225,9 @@ class GateDetail(BaseModel):
     context: list[ArtifactOut]
     side_effects: list[SideEffectOut]
     acts_on: list[ArtifactOut]  # read by side_effects, not under review; full content if small
+    # ADR 0025: the orchestration messages under review at an end gate (shown collapsed; the
+    # ones the person opens are sent back as `opened`)
+    closure: list[str] = []
     initial: InitialOut  # every station, the side effects included, can read it
 
 

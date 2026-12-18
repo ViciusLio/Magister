@@ -93,3 +93,12 @@ I nuovi record sono in [Audit](audit.md#orchestrations-adr-0025). Lo stato si sa
 di round (formato 3, migrato dal formato 2). Dopo un riavvio, un run fermo a un gate è ripristinato;
 un master o un worker con record dopo la posizione salvata non viene mai rieseguito, e il run
 termina.
+
+## La linea di punta
+
+`orchestrated_change` nel pack sdlc è una linea intera costruita così: la
+[fabbrica che ha costruito Magister](usecases/factory-that-built-magister.it.md). Si prova offline
+con `magister demo factory` (e `--persona rubberstamp`), oppure si avvia nella Control Room con il
+modello simulato: il reparto disegna ogni ondata di worker sotto il master, con il verdetto del
+supervisore e i contatori di round e compiti; il gate finale mostra chiusi i messaggi della
+chiusura e registra come `unopened` quelli che la persona non ha aperto.

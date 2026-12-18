@@ -285,6 +285,10 @@ only copy of a fact (what a tip says is also on the page or in these docs).
   started yet is queued. Model calls are counted by their `station` field, since branches
   interleave in the chain. A counter says how many AI agents are working now in the run. Lines
   without groups are drawn one station per row, as before.
+  A master of an orchestrated line (ADR 0025) shows its waves under its card: one card per worker
+  task (kind, task id, model, cost, state), the supervisor's verdict after each wave (written or
+  missing, advisory), and the round, task and worker counters against the line's bounds. Worker
+  records never count as the master's attempts; their calls count in the master's cost.
   Who decided at a gate is shown to people with a role only. Everything comes from the audit
   chain and the line definition (`GET /api/v1/visual/runs/{id}/floor`); the floor adds no
   engine data and decides nothing.
