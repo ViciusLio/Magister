@@ -14,12 +14,12 @@ from magister_dd.demo import lanes, main, run_demo
 
 # (records, head) of each rehearsal. A change here is a change of the chain: explain it.
 GOLDEN: dict[tuple[str, bool], tuple[int, str]] = {
-    ("careful", False): (52, "7eb3defce002ed80052f9dda798de5ced5d83cf05b67b304072271d89569b896"),
+    ("careful", False): (52, "86720494d0a4515dad7fdddf622ed83a6d9524daaf58bb6083a64e996a41e5d5"),
     ("rubberstamp", False): (
         26,
-        "3c66b047ae0708662e00e59252d1e5ca2fe4a3a729f4ffc68366f2febeab8a8e",
+        "10f7d29b77d40b47264b18eeeba1fb9b16400eeacbfa5b301fbce0a291855ecd",
     ),
-    ("careful", True): (64, "ea2b5570663fde802033cc256a7e46f8fbba9d9be4a6f24aa973f108f656f4f8"),
+    ("careful", True): (64, "48d4945e39b4ef460b53766838ab3604315ee6eea9d0dbb6012dbcda9b448942"),
 }
 
 

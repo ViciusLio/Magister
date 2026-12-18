@@ -275,6 +275,36 @@ def test_a_run_andon_stays_pulled_across_a_restart(site: Site, line: LineDef) ->
     assert _status(again) is RunStatus.AWAITING_GATE
 
 
+def test_a_second_pull_keeps_the_first_reason_across_a_restart(site: Site, line: LineDef) -> None:
+    """Every pull is recorded, the first reason stays, and restore reads it so (review B1)."""
+    world = World()
+    first, store, _ = site.engine()
+    run = _start(first, line, world)
+    first.pull_andon(run, BOB, "first")
+    first.pull_andon(run, BOB, "second")
+    assert _types(store, run.id).count("andon.pulled") == 2
+    second, _, _ = site.engine()
+    second.restore(world.rebind)
+    again = _only(second)
+    assert _status(again) is RunStatus.STOPPED and again.andon is not None
+    assert again.andon.reason == "first"
+    second.release_andon(again, BOB, "checked")
+    assert _status(again) is RunStatus.AWAITING_GATE
+
+
+def test_a_manual_pull_after_an_automatic_one_survives_a_restart(site: Site, line: LineDef) -> None:
+    world = World()
+    first, _, _ = site.engine()
+    run = _start(first, line, world)
+    first._auto_andon(run, "budget_exceeded")
+    first.pull_andon(run, BOB, "and I agree")
+    second, _, _ = site.engine()
+    second.restore(world.rebind)
+    again = _only(second)
+    assert _status(again) is RunStatus.STOPPED and again.andon is not None
+    assert again.andon.reason == "budget_exceeded" and again.andon.automatic
+
+
 # ---------------------------------------------------------- a station executing at the crash
 def test_a_station_with_side_effects_interrupted_by_a_crash_is_never_re_run(
     site: Site, line: LineDef

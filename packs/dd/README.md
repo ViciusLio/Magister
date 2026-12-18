@@ -34,12 +34,15 @@ magister demo dd --live --provider NAME
 ```
 
 Legal and financial run on the `large` tier, technical and the inspector on `small`
-([ADR 0023](../../docs/adr/0023-per-station-model-selection.md)). The run budget defaults to the
-owner's $3, or the line's worst case with those models if higher
-([ADR 0024](../../docs/adr/0024-live-run-budget-from-the-lines-worst-case.md),
+([ADR 0023](../../docs/adr/0023-per-station-model-selection.md)). The run budget is the
+owner's $3 ([ADR 0024](../../docs/adr/0024-live-run-budget-from-the-lines-worst-case.md),
 `magister_dd.budget`); with the prices in [docs/models.md](../../docs/models.md) the worst case
-is about $2.8. The provider's cap (`budget_usd` in the models config) must have at least that
-much left, or the demo refuses to start. The intake refuses a dossier above 300 pages or 3 MB, and a reviewer's section
+is about $2.8. The demo never raises it silently: with other prices, if the worst case is above
+$3 it refuses to start until you pass `--budget-usd`, and it refuses any budget above the
+owner's $7 a run. The provider's cap (`budget_usd` in the models config) must also have at least
+the worst case left, or the demo refuses to start. In the Control Room (`live_lines`) a cap below
+the worst case is not refused: the server logs ADR 0024's warning at startup, and a run may stop
+at the cap halfway (Andon `provider_budget_exceeded`). The intake refuses a dossier above 300 pages or 3 MB, and a reviewer's section
 above its limit (legal and financial 150 KB, technical 60 KB; the inspector reads at most
 40 KB): nothing is cut silently.
 

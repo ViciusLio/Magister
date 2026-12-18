@@ -69,3 +69,14 @@ def test_a_verbatim_quote_passes_and_the_result_says_what_it_does_not_prove(
     out = _check(tmp_path, _review("contract", 2, "The cap also applies to breaches"))
     assert out["citations"]["all_quotes_found_on_their_page"] is True
     assert out["citations"]["proves_claims_are_right"] is False
+
+
+@pytest.mark.parametrize("quote", [" " * 12, "\n\t" * 6, "   ab      ", "ab"])
+def test_a_quote_must_have_content(quote: str) -> None:
+    from pydantic import ValidationError
+
+    from magister_dd.schemas import Citation
+
+    with pytest.raises(ValidationError):
+        Citation(document="contract", page=1, quote=quote)
+    assert Citation(document="contract", page=1, quote="  twelve months  ").quote

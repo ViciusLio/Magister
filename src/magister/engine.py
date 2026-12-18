@@ -657,8 +657,9 @@ def parallel_safe(handler: _H) -> _H:
     (ADR 0016, rule 6). The contract: it uses only its `StationContext` (its own copies of
     inputs and initial data, its own `ctx.llm`), keeps no mutable state shared with other calls
     unless it locks it itself, and does not rely on the calling thread (thread-locals, signal
-    handlers, the working directory). `Engine.start` refuses a group member whose handler is
-    not registered so."""
+    handlers, the working directory). It calls `ctx.llm` only from the thread it was called on,
+    never from threads of its own: the branch's share and checks assume one caller.
+    `Engine.start` refuses a group member whose handler is not registered so."""
     setattr(handler, PARALLEL_SAFE_ATTR, True)
     return handler
 
@@ -1505,6 +1506,7 @@ class Engine:
                 raise LineStopped("the parallel step does not fit in the run budget")
             for provider, need in sorted(first_calls.items()):
                 left = provider_left.get(provider)
+                need = round(need, 8)  # a sum of floats: 0.1 * 3 must fit 0.30
                 if left is not None and need > left:
                     self._auto_andon(
                         run,
@@ -1576,10 +1578,19 @@ class Engine:
                 step.dead = True
                 outcome, crash = "dead", exc
         finally:
-            branch.release_share()  # on every exit, however the branch ended (section 3)
-            telemetry.parallel_branches.add(-1, {"line": run.line.name})
-            step.leave(st.id)
-            step.results.put((st.id, outcome, crash))
+            # Each in its own guard, the report to the step last of all and always: a join
+            # that never hears from a branch would hold the run for good.
+            try:
+                branch.release_share()  # on every exit, however the branch ended (section 3)
+            except BaseException as exc:  # pragma: no cover - a lock or a float cannot fail
+                crash = crash or exc
+            try:
+                telemetry.parallel_branches.add(-1, {"line": run.line.name})
+                step.leave(st.id)
+            except BaseException as exc:  # pragma: no cover
+                crash = crash or exc
+            finally:
+                step.results.put((st.id, outcome, crash))
 
     def _execute(self, run: Run, st: StationDef, branch: _Branch | None = None) -> None:
         """Run one station. A branch of a parallel step (ADR 0016) records its group, reads
@@ -2014,13 +2025,14 @@ class Engine:
         if run.status in TERMINAL:
             raise MagisterError("the run has already ended")
         with run.commit:
-            # Recorded (who pulled, and why) even when the Andon is already pulled, but the
-            # first reason stays: a release must answer the stop that happened first.
+            # Stop first: an unwritable chain must not leave the run running. Recorded (who
+            # pulled, and why) even when the Andon is already pulled, but the first reason
+            # stays: a release must answer the stop that happened first.
+            if run.andon is None:
+                run.andon = AndonState(reason=reason, by=principal.id, automatic=False)
             run.audit.append(
                 "andon.pulled", principal.id, scope="run", automatic=False, reason=reason
             )
-            if run.andon is None:
-                run.andon = AndonState(reason=reason, by=principal.id, automatic=False)
         telemetry.andon_pulled.add(1, {"automatic": False, "reason": reason})
         self._halt_if_idle(run)
         return run

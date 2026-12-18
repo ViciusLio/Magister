@@ -31,6 +31,7 @@ from .handlers import AGENT_SYSTEMS, live_system
 __all__ = [
     "ASKS_PER_RUN",
     "LIVE_BUDGET_USD",
+    "MAX_LIVE_BUDGET_USD",
     "NOTE_BYTES",
     "WorstCase",
     "default_budget_usd",
@@ -44,6 +45,7 @@ __all__ = [
 ASKS_PER_RUN = 1
 NOTE_BYTES = 4_000  # the rejection notes a reviewer gets back, and the prompt's framing
 LIVE_BUDGET_USD = 3.00
+MAX_LIVE_BUDGET_USD = 7.00  # the most the owner allows a live demo run to spend
 
 
 def station_prompt_bytes() -> dict[str, int]:

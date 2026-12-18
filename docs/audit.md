@@ -49,6 +49,7 @@ position. Records written only for parallel groups (other chains keep their byte
 | `station.cancelled` | `agent:<id>` or `tool:<id>` | `station`, `reason` (`sibling_failed:<id>` or `andon`), `attempt`, `parallel` |
 | `station.started`, `station.finished`, `station.failed`, `gate.violation`, `station.interrupted` | as usual | gain `parallel: <group>` for group members |
 | `andon.pulled` (automatic) | `magister` | `step_max_usd` when the members' shares did not fit the run budget; `step_first_calls_usd` when the provider cap could not cover their first calls; `share_left_usd` and `station` when a branch's call did not fit its member's share. Sequential lines get no new field |
+| `andon.pulled` (any line) | person or `magister` | The Andon is idempotent: an automatic pull on a run already stopped writes nothing (two branches hitting a limit at once give one record). A manual or global pull is always recorded, one record per pull, also during an overrun the engine already stopped; the run keeps the first reason, and restore reads the first `andon.pulled` since the last `andon.released` |
 
 A view reads the stations between `parallel.started` and `parallel.joined` as lanes: each from its
 `station.started` to its `station.finished` (or `station.cancelled`), with `llm.call` ticks by

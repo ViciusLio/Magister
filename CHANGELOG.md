@@ -82,7 +82,8 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   silently. Three stories: careful (reviews sent back once, all three rerun together),
   rubberstamp (stopped by the citation check), `--chaos` (a cost spike stops the three at the
   budget Andon mid-step). Live variant at the owner's $3 budget (worst case about $2.8 with the
-  documented prices; the live demo refuses a provider cap with less than that left), Control
+  documented prices; the live demo never raises the $3 silently, refuses more than $7 a run,
+  and refuses a provider cap with less than the worst case left), Control
   Room lines and use-case card, CI workflow.
 
 - **Guided demo and visual views in the Control Room** (ADR 0020, Accepted): read-only views at

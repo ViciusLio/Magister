@@ -165,3 +165,47 @@ def test_the_live_demo_refuses_a_provider_cap_below_the_worst_case(
     assert demo.main(["--live", "--provider", "fake"]) == 2
     err = capsys.readouterr().err
     assert "provider cap has $1.0000 left, below the line's worst case $2.7" in err
+
+
+class Pricier(Capped):
+    """Three times the documented prices, no provider cap: the worst case is above $3."""
+
+    def remaining_budget_usd(self) -> float | None:
+        return None
+
+    def estimate_max_cost_usd(self, *, system: str, prompt: str) -> float:
+        return 3 * super().estimate_max_cost_usd(system=system, prompt=prompt)
+
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter:
+        return Pricier(model, max_tokens)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ([], "is above the default $3.00: pass --budget-usd (at most $7.00)"),
+        (["--budget-usd", "7.5"], "--budget-usd is above the owner's $7.00 a run"),
+    ],
+)
+def test_the_live_demo_never_raises_the_owners_budget_silently(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    extra: list[str],
+    message: str,
+) -> None:
+    import magister.live
+
+    from magister_dd import demo
+
+    class Registry:
+        def router(self, provider: str, *, model: str | None = None) -> Pricier:
+            return Pricier(None)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        magister.live.ModelRegistry, "from_file", staticmethod(lambda *a, **k: Registry())
+    )
+    assert demo.main(["--live", "--provider", "fake", *extra]) == 2
+    assert message in capsys.readouterr().err

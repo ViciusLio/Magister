@@ -18,7 +18,8 @@ class Citation(BaseModel):
     page: int = Field(ge=1, le=500)
     # The passage relied on, verbatim: check_citations proves it is on that page (and nothing
     # more: not that it supports the claim).
-    quote: str = Field(min_length=8, max_length=300)
+    # At least 8 characters from its first to its last non-blank: never only whitespace.
+    quote: str = Field(min_length=8, max_length=300, pattern=r"\S[\s\S]{6,}\S")
 
 
 class Finding(BaseModel):

@@ -464,6 +464,8 @@ What the code settled that the text above left open (engine `src/magister/engine
   member gets the note, so no member re-runs without knowing why.
 - **Parallel-safe** (question 11): `magister.parallel_safe(handler)` marks a handler (an
   attribute on the function); `Engine.start` refuses a member whose handler is not marked.
+  A marked handler calls `ctx.llm` only from the thread it is called on, never from threads
+  of its own (the branch's share and checks assume one caller).
 - **State format 2** (question 12): the document always has `parallel` (null outside a step)
   and `station_bounds` (null without a table); the migration from format 1 adds both as null.
   The saved bounds must equal those recorded in `run.started`.

@@ -1000,3 +1000,120 @@ def test_a_restore_with_handlers_not_marked_parallel_safe_is_refused(db: Path) -
     unmarked = dict(HANDLERS, review=lambda ctx: review(ctx))
     report = second.restore(_rebind(unmarked))
     assert "not marked parallel-safe" in report.ended[run.id]
+
+
+# ------------------------------------------------- the provider cap at admission (review S1)
+class CappedAdapter(SlowAdapter):
+    """The provider's cap has `left` USD left."""
+
+    def __init__(self, *, left: float, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.left = left
+
+    def remaining_budget_usd(self) -> float | None:
+        return self.left
+
+
+def test_a_provider_cap_below_the_first_calls_stops_the_step_before_any_branch() -> None:
+    adapter = CappedAdapter(left=0.25, together=1, worst=0.10)
+    engine = Engine(dict(HANDLERS))
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10))
+    assert status(run) is RunStatus.STOPPED and adapter.calls == 0
+    records = run.audit.records()
+    pulled = next(r for r in records if r.type == "andon.pulled")
+    assert pulled.data["reason"] == "provider_budget_exceeded"
+    assert pulled.data["provider"] == "fake"
+    assert pulled.data["provider_remaining_usd"] == pytest.approx(0.25)
+    assert pulled.data["step_first_calls_usd"] == pytest.approx(0.30)  # three first calls
+    started = {r.data["station"] for r in records if r.type == "station.started"}
+    assert started == {"intake"} and run.reserved_usd == 0  # no member started
+    verify_records(records)
+
+
+def test_a_provider_cap_that_covers_the_first_calls_lets_the_step_run() -> None:
+    adapter = CappedAdapter(left=0.30, together=3, worst=0.10)
+    engine = Engine(dict(HANDLERS))
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10))
+    assert status(run) is RunStatus.AWAITING_GATE and adapter.calls == 6
+
+
+# --------------------------------------------------------- real races (review S2), live order
+def test_branches_racing_for_a_tight_budget_always_give_one_andon_and_no_overspend() -> None:
+    for _ in range(20):
+        adapter = RecordingAdapter(together=1, worst=0.10, cost=0.10)  # no barrier: real races
+        engine = Engine(dict(HANDLERS))
+        run = engine.start(
+            par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10, calls=1)
+        )
+        records = run.audit.records()
+        assert [r.data["reason"] for r in records if r.type == "andon.pulled"] == [
+            "budget_exceeded"
+        ]
+        # Each branch's first call fits its share; whichever second call comes first pulls the
+        # Andon, and a branch that had not called yet stops before calling. Never more than
+        # one call per share, never more than the budget.
+        assert 1 <= adapter.calls <= 3
+        assert run.cost_usd == pytest.approx(0.10 * adapter.calls)
+        assert run.reserved_usd == 0 and status(run) is RunStatus.STOPPED
+        verify_records(records)
+
+
+def _pull_when_in_flight(adapter: SlowAdapter, *pulls: Any) -> threading.Thread:
+    """Once three calls are in flight, run every pull at the same time, then let them finish."""
+
+    def main() -> None:
+        deadline = time.monotonic() + 5
+        while adapter.in_flight < 3 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        workers = [threading.Thread(target=p) for p in pulls]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join(5)
+        assert adapter.hold is not None
+        adapter.hold.set()
+
+    thread = threading.Thread(target=main, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_a_manual_pull_mid_call_stops_every_branch_in_flight() -> None:
+    adapter = SlowAdapter(together=3, worst=0.10, hold=threading.Event())
+    engine = Engine(dict(HANDLERS))
+    puller = _pull_when_in_flight(
+        adapter, lambda: engine.pull_andon(engine.runs()[0], BOB, "looks wrong")
+    )
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10))
+    puller.join(5)
+    assert status(run) is RunStatus.STOPPED and adapter.calls == 3  # sent calls finish...
+    records = run.audit.records()
+    assert sum(r.type == "llm.call" for r in records) == 3  # ...are charged and recorded
+    assert sum(r.type == "station.cancelled" for r in records) == 3
+    assert run.cost_usd == pytest.approx(0.03) and run.reserved_usd == 0
+    verify_records(records)
+    engine.release_andon(run, BOB, "checked")
+    assert status(run) is RunStatus.AWAITING_GATE
+
+
+def test_a_global_and_a_manual_pull_at_once_mid_step() -> None:
+    adapter = SlowAdapter(together=3, worst=0.10, hold=threading.Event())
+    engine = Engine(dict(HANDLERS))
+    puller = _pull_when_in_flight(
+        adapter,
+        lambda: engine.pull_andon(engine.runs()[0], BOB, "mine"),
+        lambda: engine.pull_global_andon(BOB, "everyone"),
+    )
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10))
+    puller.join(5)
+    assert status(run) is RunStatus.STOPPED
+    records = run.audit.records()
+    scopes = sorted(r.data["scope"] for r in records if r.type == "andon.pulled")
+    assert scopes == ["global", "run"]
+    assert run.andon is not None and run.andon.reason == "mine"
+    verify_records(records)
+    engine.release_andon(run, BOB, "mine is fine")
+    assert status(run) is RunStatus.STOPPED  # the global Andon still holds it
+    engine.release_global_andon(BOB, "all clear")
+    assert status(run) is RunStatus.AWAITING_GATE
+    verify_records(run.audit.records())

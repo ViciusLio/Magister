@@ -668,7 +668,7 @@ def _check_money_and_andon(doc: Mapping[str, Any], known: Sequence[AuditRecord])
     for r in known:
         if r.data.get("scope") == "global":
             continue  # the global Andon is not the run's own
-        if r.type == "andon.pulled":
+        if r.type == "andon.pulled" and andon is None:  # a later pull keeps the first reason
             andon = {
                 "reason": r.data.get("reason"),
                 "by": r.actor,
