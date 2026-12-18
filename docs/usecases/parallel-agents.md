@@ -2,9 +2,10 @@
 
 *Italiano: [parallel-agents.it.md](parallel-agents.it.md)*
 
-- Status: **design only**, for [ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Accepted 2026-12-18, not implemented yet). Nothing here runs until the engine supports
-  `parallel:` groups; it is the use case to build first (ADR 0016, question 8).
+- Status: **implemented** in the DD pack ([packs/dd](../../packs/dd/README.md),
+  `magister demo dd`), on the engine's `parallel:` groups of
+  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md) (Accepted 2026-12-18; in review in
+  [#60](https://github.com/ViciusLio/Magister/pull/60)).
 - Purpose: show several agents working **at the same time on one case**, under the same gates,
   budget and audit as every other Magister line.
 
@@ -193,25 +194,28 @@ Prices as recorded in [Models](../models.md) (USD per 1M tokens, standard tier, 
 2026-12-17; they change): `large` = `claude-sonnet-5-5` **2 in / 10 out**, `small` =
 `claude-haiku-5-5` **0.10 / 0.50**. As ADR 0024 counts, one token per byte
 of the largest request, every answer as long as `max_tokens`, each AI station run twice (once,
-plus one retry from its gate), each run making two calls (one ask, one JSON repair).
+plus one retry from its gate), each run making two calls (one ask, one JSON repair). The largest
+request is the intake limit plus the system message (instructions and the answer's JSON Schema)
+and 4 KB for the reviewers' notes (`magister_dd.budget.station_prompt_bytes`, checked by
+`packs/dd/tests/test_dd_line.py`).
 
 | Station | Largest request | `max_tokens` | Per call | Calls | Worst case |
 |---|---|---|---|---|---|
-| `legal_review` (`large`) | 150 KB | 3000 | $0.3300 | 4 | $1.3200 |
-| `financial_review` (`large`) | 150 KB | 3000 | $0.3300 | 4 | $1.3200 |
-| `technical_review` (`small`) | 60 KB | 1500 | $0.0068 | 4 | $0.0270 |
-| `cross_check` (`small`) | 40 KB | 800 | $0.0044 | 4 | $0.0176 |
-| **Line** | | | | 16 | **$2.68** |
+| `legal_review` (`large`) | 156 KB | 3000 | $0.3417 | 4 | $1.3669 |
+| `financial_review` (`large`) | 156 KB | 3000 | $0.3419 | 4 | $1.3674 |
+| `technical_review` (`small`) | 66 KB | 1500 | $0.0073 | 4 | $0.0293 |
+| `cross_check` (`small`) | 46 KB | 800 | $0.0050 | 4 | $0.0200 |
+| **Line** | | | | 16 | **$2.78** |
 
 - **Live run budget: $3.00.** It is above the worst case, so no `allow_low_budget` is needed and
   the run cannot stop at the Andon for budget unless a provider charges more than its own estimate.
 - **Step admission** (ADR 0016, section 3): before the three reviewers start, one share per
-  member is reserved: $0.66 + $0.66 + $0.01 = **$1.33**. If it does not fit, none of the three
+  member is reserved: $0.68 + $0.68 + $0.01 = **$1.38**. If it does not fit, none of the three
   starts (Andon `budget_exceeded`).
-- **Each call** is checked against its own member's remaining share; at most $0.33 + $0.33 +
-  $0.01 = **$0.67** is in flight at once, each call also reserved atomically in the provider
+- **Each call** is checked against its own member's remaining share; at most $0.34 + $0.34 +
+  $0.01 = **$0.69** is in flight at once, each call also reserved atomically in the provider
   ledger.
-- The line's total ($2.68) is the same as if the reviewers ran one after another: parallelism
+- The line's total ($2.78) is the same as if the reviewers ran one after another: parallelism
   changes how much is reserved at once, not how much can be spent. A normal run costs far less
   (real requests are a fraction of a token per byte, answers shorter than `max_tokens`).
 - The simulator budget in the YAML ($0.05) stays for rehearsals (ADR 0024, item 4).

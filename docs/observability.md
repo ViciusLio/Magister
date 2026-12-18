@@ -10,6 +10,7 @@ is exported and nothing breaks.
 |---|---|
 | `magister.run.advance` | one stretch of execution of a run (`magister.run_id`, `magister.line`) |
 | `magister.station <id>` | one station execution (`magister.station`, `magister.station.kind`) |
+| `magister.parallel <group>` | one execution of a parallel step (`magister.parallel.group`, `magister.parallel.branches`); each branch's `magister.station <id>` span is its child ([ADR 0016](adr/0016-parallel-stations-in-one-run.md)) |
 | `magister.llm.call` | one model call, with GenAI attributes: `gen_ai.system` (the provider name for real models), `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`. No prompt or answer text, and never a key |
 
 ## Metrics
@@ -23,6 +24,9 @@ is exported and nothing breaks.
 | `magister.andon.pulled` | counter | Andon pulls |
 | `magister.llm.cost` | counter (USD) | model spend |
 | `magister.llm.tokens` | counter | tokens, by direction |
+| `magister.parallel.steps` | counter | parallel steps joined, by `line` and `outcome` (ADR 0016) |
+| `magister.parallel.branches` | up-down counter | branches of parallel steps running now |
+| `magister.parallel.step.duration` | histogram (s) | wall time of a parallel step, from admission to join, by `line` and `outcome` |
 | `magister.audit.checkpoints` | counter | audit checkpoints published to an anchor, by `outcome` (`published`, `failed`); ADR 0022 |
 
 ## Minimal setup

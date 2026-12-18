@@ -27,6 +27,7 @@ from ..audit import (
     run_provenance,
     verify_records,
 )
+from ..budget import station_bounds
 from ..engine import (
     TERMINAL,
     AndonState,
@@ -324,6 +325,15 @@ class ControlRoom:
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
                 host_data=_host_data(line_key, live),
+                # ADR 0016, question 9: the per-station table, in the run budget's terms
+                station_bounds=station_bounds(
+                    line,
+                    adapter,
+                    prompt_bytes=spec.live_prompt_bytes,
+                    asks_per_run=spec.live_asks_per_run,
+                    json_repairs=spec.live_json_repairs,
+                    station_prompt_bytes=spec.live_station_prompt_bytes,
+                ),
             )
         except Exception:
             if not self.store.records(run_id):  # refused before anything was recorded

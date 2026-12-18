@@ -352,6 +352,38 @@ def test_global_andon_halts_every_active_run_and_blocks_new_work(
         r.audit.verify()
 
 
+def test_a_second_global_pull_is_recorded_but_keeps_the_first_reason(
+    engine: Engine, line: LineDef
+) -> None:
+    run = start(engine, line)
+    engine.pull_global_andon(BOB, "incident")
+    engine.pull_global_andon(BOB, "second look")
+    pulls = [r for r in run.audit.records() if r.type == "andon.pulled"]
+    assert [r.data["reason"] for r in pulls] == ["incident", "second look"]
+    assert engine._global_andon is not None and engine._global_andon.reason == "incident"
+    engine.release_global_andon(BOB, "all clear")
+    assert status(run) is RunStatus.AWAITING_GATE
+    run.audit.verify()
+
+
+def test_a_pull_stops_the_run_even_when_its_record_cannot_be_written(
+    engine: Engine, line: LineDef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop first, then record (review B2): an unwritable chain must not leave it running."""
+    run = start(engine, line)
+    append = run.audit.append
+
+    def failing(type_: str, *args: Any, **kwargs: Any) -> Any:
+        if type_ == "andon.pulled":
+            raise OSError("disk full")
+        return append(type_, *args, **kwargs)
+
+    monkeypatch.setattr(run.audit, "append", failing)
+    with pytest.raises(OSError):
+        engine.pull_andon(run, BOB, "stop it")
+    assert run.andon is not None and run.andon.reason == "stop it"
+
+
 def test_agents_cannot_pull_the_andon(engine: Engine, line: LineDef) -> None:
     run = start(engine, line)
     with pytest.raises(PermissionDenied):

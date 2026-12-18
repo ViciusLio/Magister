@@ -4,7 +4,7 @@ __version__ = "0.1.0b1"  # the only place the version is written (pyproject read
 
 from .artifacts import Artifact, ArtifactStatus
 from .audit import AuditLog, AuditRecord, MemoryAuditStore, SqliteAuditStore, verify_records
-from .engine import Decision, Engine, Run, RunStatus, StationContext
+from .engine import Decision, Engine, Run, RunStatus, StationContext, parallel_safe
 from .errors import (
     ArtifactIntegrityError,
     AuditIntegrityError,
@@ -51,5 +51,6 @@ __all__ = [
     "__version__",
     "compose_prompt",
     "load_line",
+    "parallel_safe",
     "verify_records",
 ]

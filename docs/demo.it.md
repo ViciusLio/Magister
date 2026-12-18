@@ -516,7 +516,9 @@ uno spazio più lungo:
 > **SDD pack** (Codespace o Linux): `magister demo sdd --persona careful`, poi
 > `--persona rubberstamp` (la pubblicazione rifiuta). **HR pack** (solo proposte, candidati
 > sintetici, ogni sistema): `magister demo hr`, oppure `magister demo hr --lang it` per la storia
-> in italiano.
+> in italiano. **DD pack** (tre agenti in parallelo, ogni sistema): `magister demo dd` mostra i tre
+> revisori come corsie sovrapposte; `magister demo dd --chaos` li ferma tutti e tre all'Andon del
+> budget a metà passo.
 
 **Di'** (da [Garanzie](guarantees.md)):
 

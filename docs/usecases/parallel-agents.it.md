@@ -2,9 +2,10 @@
 
 *English: [parallel-agents.md](parallel-agents.md)*
 
-- Stato: **solo progetto**, per l'[ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Accepted il 2026-12-18, non ancora implementato). Niente di questo gira finché il motore non
-  supporta i gruppi `parallel:`; è il caso d'uso da costruire per primo (ADR 0016, domanda 8).
+- Stato: **implementato** nel pacchetto DD ([packs/dd](../../packs/dd/README.md),
+  `magister demo dd`), sui gruppi `parallel:` del motore dell'
+  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md) (Accepted il 2026-12-18; in revisione
+  in [#60](https://github.com/ViciusLio/Magister/pull/60)).
 - Scopo: mostrare più agenti che lavorano **nello stesso momento sullo stesso caso**, con gli
   stessi gate, budget e audit di ogni altra linea Magister.
 
@@ -147,26 +148,28 @@ il 2026-12-17; cambiano): `large` = `claude-sonnet-5-5` **2 in ingresso / 10 in 
 `claude-haiku-5-5` **0,10 / 0,50**. Come conta l'ADR 0024: un token
 per byte della richiesta più grande, ogni risposta lunga quanto `max_tokens`, ogni stazione AI
 eseguita due volte (una, più un nuovo tentativo dal suo gate), ogni esecuzione con due chiamate
-(una richiesta, una riparazione del JSON).
+(una richiesta, una riparazione del JSON). La richiesta più grande è il limite dell'intake più il
+messaggio di sistema (istruzioni e JSON Schema della risposta) e 4 KB per le note dei revisori
+(`magister_dd.budget.station_prompt_bytes`, verificato da `packs/dd/tests/test_dd_line.py`).
 
 | Stazione | Richiesta più grande | `max_tokens` | Per chiamata | Chiamate | Caso peggiore |
 |---|---|---|---|---|---|
-| `legal_review` (`large`) | 150 KB | 3000 | $0,3300 | 4 | $1,3200 |
-| `financial_review` (`large`) | 150 KB | 3000 | $0,3300 | 4 | $1,3200 |
-| `technical_review` (`small`) | 60 KB | 1500 | $0,0068 | 4 | $0,0270 |
-| `cross_check` (`small`) | 40 KB | 800 | $0,0044 | 4 | $0,0176 |
-| **Linea** | | | | 16 | **$2,68** |
+| `legal_review` (`large`) | 156 KB | 3000 | $0,3417 | 4 | $1,3669 |
+| `financial_review` (`large`) | 156 KB | 3000 | $0,3419 | 4 | $1,3674 |
+| `technical_review` (`small`) | 66 KB | 1500 | $0,0073 | 4 | $0,0293 |
+| `cross_check` (`small`) | 46 KB | 800 | $0,0050 | 4 | $0,0200 |
+| **Linea** | | | | 16 | **$2,78** |
 
 - **Budget della run live: $3,00.** È sopra il caso peggiore, quindi non serve
   `allow_low_budget` e la run non può fermarsi all'Andon per budget, salvo un provider che addebiti
   più della propria stima.
 - **Ammissione del passo** (ADR 0016, sezione 3): prima che partano i tre revisori si prenota una
-  quota per membro: $0,66 + $0,66 + $0,01 = **$1,33**. Se non ci sta, nessuno dei tre parte
+  quota per membro: $0,68 + $0,68 + $0,01 = **$1,38**. Se non ci sta, nessuno dei tre parte
   (Andon `budget_exceeded`).
 - **Ogni chiamata** è controllata contro la quota residua del proprio membro; in volo ci sono al
-  massimo $0,33 + $0,33 + $0,01 = **$0,67**, e ogni chiamata è prenotata anche in modo atomico nel
+  massimo $0,34 + $0,34 + $0,01 = **$0,69**, e ogni chiamata è prenotata anche in modo atomico nel
   registro di spesa del provider.
-- Il totale della linea ($2,68) è lo stesso che se i revisori girassero uno dopo l'altro: il
+- Il totale della linea ($2,78) è lo stesso che se i revisori girassero uno dopo l'altro: il
   parallelismo cambia quanto si prenota insieme, non quanto si può spendere. Una run normale costa
   molto meno (le richieste reali sono una frazione di token per byte, le risposte più corte di
   `max_tokens`).

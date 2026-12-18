@@ -14,18 +14,33 @@ point (the packs' `--live` demos, the Control Room's `live_lines`) therefore def
 - **Per-call bound**: the adapter's own `estimate_max_cost_usd` for a request of
   `prompt_bytes` (one token per byte, answers as long as `max_tokens`), using the adapter
   the station really calls (ADR 0023: its own model and max_tokens, through the router).
-  An adapter that cannot bound a call counts as free here; the engine refuses it anyway.
+  A pack whose stations send requests of very different sizes may give a station its own
+  limit (`station_prompt_bytes`). An adapter that cannot bound a call counts as free here;
+  the engine refuses it anyway.
+
+`station_bounds` gives the same terms per station, the table `Engine.start` takes for a line
+with parallel groups (ADR 0016, question 9): each member's share of a parallel step is its
+per-call bound times its calls per execution.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from .engine import station_adapter
 from .line import AI_KINDS, LineDef, StationKind
 from .llm import BudgetAware, LLMAdapter
 
-__all__ = ["WorstCase", "default_budget_usd", "max_model_calls", "runs_per_station", "worst_case"]
+__all__ = [
+    "WorstCase",
+    "default_budget_usd",
+    "max_model_calls",
+    "runs_per_station",
+    "station_bounds",
+    "worst_case",
+]
 
 
 def runs_per_station(line: LineDef) -> dict[str, int]:
@@ -63,6 +78,43 @@ class WorstCase:
         )
 
 
+def _per_call(
+    line: LineDef,
+    adapter: LLMAdapter,
+    station_id: str,
+    prompt_bytes: int,
+    station_prompt_bytes: Mapping[str, int] | None,
+) -> float:
+    size = (station_prompt_bytes or {}).get(station_id, prompt_bytes)
+    each = station_adapter(adapter, line, station_id)
+    if not isinstance(each, BudgetAware):
+        return 0.0
+    return float(each.estimate_max_cost_usd(system="", prompt="x" * size))
+
+
+def station_bounds(
+    line: LineDef,
+    adapter: LLMAdapter,
+    *,
+    prompt_bytes: int,
+    asks_per_run: int = 1,
+    json_repairs: int = 1,
+    station_prompt_bytes: Mapping[str, int] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Per AI station of `line`: its per-call bound with the adapter it is routed to and its
+    calls per execution, the table `Engine.start(station_bounds=...)` takes (ADR 0016)."""
+    calls = asks_per_run * (1 + json_repairs)
+    return {
+        sid: {
+            "per_call_usd": round(
+                _per_call(line, adapter, sid, prompt_bytes, station_prompt_bytes), 8
+            ),
+            "calls": calls,
+        }
+        for sid in runs_per_station(line)
+    }
+
+
 def worst_case(
     line: LineDef,
     adapter: LLMAdapter,
@@ -70,17 +122,14 @@ def worst_case(
     prompt_bytes: int,
     asks_per_run: int = 1,
     json_repairs: int = 1,
+    station_prompt_bytes: Mapping[str, int] | None = None,
 ) -> WorstCase:
     """The worst case of one run of `line` with `adapter` (a model router, or one adapter)."""
-    prompt = "x" * prompt_bytes
     calls_per_run = asks_per_run * (1 + json_repairs)
     total = 0.0
     dearest = 0.0
     for station_id, runs in runs_per_station(line).items():
-        each = station_adapter(adapter, line, station_id)
-        per_call = 0.0
-        if isinstance(each, BudgetAware):
-            per_call = float(each.estimate_max_cost_usd(system="", prompt=prompt))
+        per_call = _per_call(line, adapter, station_id, prompt_bytes, station_prompt_bytes)
         total += runs * calls_per_run * per_call
         dearest = max(dearest, per_call)
     return WorstCase(

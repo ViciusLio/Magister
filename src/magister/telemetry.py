@@ -20,3 +20,14 @@ llm_tokens = _meter.create_counter("magister.llm.tokens", description="Tokens, b
 runs_restored = _meter.create_counter(
     "magister.runs.restored", description="Saved runs at a restart, by outcome (ADR 0013)"
 )
+parallel_steps = _meter.create_counter(
+    "magister.parallel.steps", description="Parallel steps joined, by line and outcome (ADR 0016)"
+)
+parallel_branches = _meter.create_up_down_counter(
+    "magister.parallel.branches", description="Branches of parallel steps running now"
+)
+parallel_step_seconds = _meter.create_histogram(
+    "magister.parallel.step.duration",
+    unit="s",
+    description="Wall time of a parallel step, from admission to join, by line and outcome",
+)

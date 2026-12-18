@@ -33,6 +33,28 @@ decision.
   The per-provider spend ledger that enforces provider caps across runs and restarts is kept in
   two tables of its own (`spend_ledger`, `spend_reservations`), never in the audit table.
 
+## Parallel steps (ADR 0016)
+
+A line can run several stations of one run at the same time (a `parallel` group,
+[ADR 0016](adr/0016-parallel-stations-in-one-run.md), Accepted). The chain stays **one total
+order**, signed and verified as always; records of different branches interleave in the order
+the engine wrote them, and each `llm.call` names its `station`, so attribution never depends on
+position. Records written only for parallel groups (other chains keep their bytes):
+
+| Record | Actor | Fields |
+|---|---|---|
+| `run.started` | person | `station_bounds` (per AI station: `per_call_usd`, `calls`), only for a line with a parallel group when the host passed the table |
+| `parallel.started` | `magister` | `group`, `stations` (in line order), `max_parallel`, `shares_usd` (per member, when the run has a bounds table: the share of the run budget reserved before any branch starts), `already_finished` (a step resumed after an Andon) |
+| `parallel.joined` | `magister` | `group`, `outcome` (`completed`, `failed`, `stopped`, `interrupted_before_start`), `finished`, `cancelled`, `not_started`, `failed` (the branch that failed or was refused, when one did) |
+| `station.cancelled` | `agent:<id>` or `tool:<id>` | `station`, `reason` (`sibling_failed:<id>` or `andon`), `attempt`, `parallel` |
+| `station.started`, `station.finished`, `station.failed`, `gate.violation`, `station.interrupted` | as usual | gain `parallel: <group>` for group members |
+| `andon.pulled` (automatic) | `magister` | `step_max_usd` when the members' shares did not fit the run budget; `step_first_calls_usd` when the provider cap could not cover their first calls; `share_left_usd` and `station` when a branch's call did not fit its member's share. Sequential lines get no new field |
+| `andon.pulled` (any line) | person or `magister` | The Andon is idempotent: an automatic pull on a run already stopped writes nothing (two branches hitting a limit at once give one record). A manual or global pull is always recorded, one record per pull, also during an overrun the engine already stopped; the run keeps the first reason, and restore reads the first `andon.pulled` since the last `andon.released` |
+
+A view reads the stations between `parallel.started` and `parallel.joined` as lanes: each from its
+`station.started` to its `station.finished` (or `station.cancelled`), with `llm.call` ticks by
+station. Overlapping intervals show the work was parallel (`magister demo dd` prints them).
+
 ## Provenance: simulated model and people
 
 Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)

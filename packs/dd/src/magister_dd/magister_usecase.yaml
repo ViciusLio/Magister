@@ -1,0 +1,64 @@
+# Use-case card for the Control Room's guided demo (/visual, docs/packs.md).
+# Synthetic dossier only (ADR 0016, docs/usecases/parallel-agents.md).
+version: 1
+pack: dd
+lines: [vendor_due_diligence, vendor_due_diligence_live]
+demo: magister demo dd
+docs: docs/usecases/parallel-agents.md
+en:
+  title: Vendor due diligence (three agents in parallel)
+  problem: >-
+    Before signing a three-year contract, a company checks the vendor: the contract, two annual
+    reports and a security questionnaire. Three independent reviews would take three times as
+    long one after the other. The dossier is synthetic.
+  agents: >-
+    A legal, a financial and a technical reviewer read the same intake AT THE SAME TIME, each
+    with its own model tier (legal and financial large, technical small). Code computes the
+    ratios and checks that every finding cites a real page; an inspector looks for
+    contradictions between the reviews.
+  humans: >-
+    A validator approves, edits or sends back the three reviews (all three run again, each with
+    the note) and then approves the findings. The person who started the run cannot approve it.
+    The manager can pull the Andon at any time: every agent stops at its next check.
+  simulated: >-
+    The vendor and its documents are invented. The model is simulated in vendor_due_diligence;
+    the live variant uses real models only if the server opts it in.
+  watch: >-
+    Watch three cards lit at once and their calls interleave in one audit chain. Approve the
+    reviews without reading: the citation check stops the line.
+  hints:
+    gate_reviews: >-
+      The legal review cites a pending 6.5 million EUR claim; the financial review says there is
+      no litigation exposure, and T3 cites page 5 of a three-page questionnaire. Reject with a
+      note that names the provision and T3: the three reviewers run again, together.
+    gate_findings: >-
+      The inspector compares the approved reviews. Approve when they are consistent.
+it:
+  title: Due diligence di un fornitore (tre agenti in parallelo)
+  problem: >-
+    Prima di firmare un contratto triennale un'azienda verifica il fornitore: il contratto, due
+    bilanci e un questionario di sicurezza. Tre revisioni indipendenti, una dopo l'altra,
+    richiederebbero il triplo del tempo. Il dossier è sintetico.
+  agents: >-
+    Un revisore legale, uno finanziario e uno tecnico leggono lo stesso intake NELLO STESSO
+    MOMENTO, ciascuno con il suo livello di modello (legale e finanziario large, tecnico small).
+    Il codice calcola gli indici e controlla che ogni rilievo citi una pagina vera; un ispettore
+    cerca le contraddizioni tra le revisioni.
+  humans: >-
+    Un validatore approva, modifica o rimanda indietro le tre revisioni (ripartono tutte e tre,
+    ognuna con la nota) e poi approva i rilievi. Chi ha avviato la run non può approvarla. Il
+    manager può tirare l'Andon in qualsiasi momento: ogni agente si ferma al controllo successivo.
+  simulated: >-
+    Il fornitore e i suoi documenti sono inventati. In vendor_due_diligence il modello è
+    simulato; la variante live usa modelli reali solo se il server la abilita.
+  watch: >-
+    Guarda tre schede accese insieme e le loro chiamate alternarsi in un'unica catena di audit.
+    Approva le revisioni senza leggerle: il controllo delle citazioni ferma la linea.
+  hints:
+    gate_reviews: >-
+      La revisione legale cita una causa pendente da 6,5 milioni di EUR; quella finanziaria dice
+      che non c'è esposizione per contenziosi, e T3 cita la pagina 5 di un questionario di tre
+      pagine. Rifiuta con una nota che contiene le parole "provision" (il fondo rischi) e "T3": i
+      tre revisori ripartono insieme.
+    gate_findings: >-
+      L'ispettore confronta le revisioni approvate. Approva quando sono coerenti.

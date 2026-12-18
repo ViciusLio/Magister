@@ -725,6 +725,7 @@ def _bind_live_lines(
             prompt_bytes=chosen_spec.live_prompt_bytes,
             asks_per_run=chosen_spec.live_asks_per_run,
             json_repairs=chosen_spec.live_json_repairs,
+            station_prompt_bytes=chosen_spec.live_station_prompt_bytes,
         )
         if entry.budget_usd is None:
             budget = default_budget_usd(worst)
