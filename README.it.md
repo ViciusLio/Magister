@@ -73,7 +73,7 @@ guida che spiega ogni passaggio in parole semplici (10 minuti, offline, senza ch
 git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
+.venv\Scripts\python -m pip install -e ".[server,documents]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
 $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 .venv\Scripts\python deploy\magister_demo.py config
 .venv\Scripts\python deploy\magister_demo.py tokens
@@ -85,7 +85,7 @@ $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
+pip install -e ".[server,documents]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
 export MAGISTER_DEMO_DATA="$PWD/demo-data"
 python deploy/magister_demo.py config
 python deploy/magister_demo.py tokens
@@ -191,7 +191,7 @@ Dettagli: [Casi d'uso](docs/use-cases.it.md).
 ## Sviluppo
 
 ```bash
-pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/sdlc
+pip install -e ".[server,documents]" -e packs/data -e packs/spec -e packs/pm -e packs/sdlc
 pip install pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx
 ruff check . && ruff format --check . && mypy && pytest
 ```

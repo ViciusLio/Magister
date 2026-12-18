@@ -50,7 +50,7 @@ python -m venv .venv
 ```
 
 The other packs install the same way: add `-e packs/spec`, `-e packs/pm` or `-e packs/sdlc`.
-Add the web service with `pip install -e ".[server]"` and real models with
+Add the web service (and the readers for uploaded xlsx, docx and pdf, the `documents` extra) with `pip install -e ".[server,documents]"` and real models with
 `pip install -e ".[live]"`.
 
 ## 2. Watch a factory run (about a minute, offline)
@@ -102,7 +102,7 @@ that were not closed. See [Audit trail](audit.md).
 ## 4. Give people a web page
 
 ```bash
-pip install -e ".[server]"
+pip install -e ".[server,documents]"
 magister serve --hash-token          # prints a new token and its SHA-256 for the config
 magister serve --config server.yaml  # http://127.0.0.1:8000
 ```
