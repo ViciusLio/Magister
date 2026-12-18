@@ -276,7 +276,9 @@ RULES_SYSTEM = (
 # Only a real model gets this sentence: the simulated script was written for RULES_SYSTEM, and
 # the simulator's token counts (in the golden audit chains) are taken on the system message.
 RULES_LIVE_SYSTEM = (
-    f"{RULES_SYSTEM} Each map_columns target must be one of: {', '.join(CANONICAL_COLUMNS)}."
+    f"{RULES_SYSTEM} Each map_columns target must be one of: {', '.join(CANONICAL_COLUMNS)}. "
+    # real-provider test, run 4: a model listed both `sku` and `SKU` and was refused
+    "Source headers match case-insensitively: list each once (Date or date, not both)."
 )
 
 
