@@ -3,12 +3,13 @@
 Status legend: [ ] todo · [~] in progress (an open pull request, or partly done) · [x] done (on `main`)
 
 This page records where the project stands and what comes next. It gives no dates: work is
-ordered, not scheduled. Last updated 2026-12-17.
+ordered, not scheduled. Last updated 2026-12-18.
 
 ## Where it stands
 
-**Beta 0.1.0b1, not production-ready.** On `main`: the core, six reference packs (data, spec,
-pm, sdlc, sdd, hr), the Control Room with its guided demo, real-model adapters with per-station model
+**Beta 0.1.0b1, not production-ready.** On `main`: the core, seven reference packs (data, spec,
+pm, sdlc, sdd, hr, dd), parallel stations in one run, orchestrated lines with a tool master and the
+flagship `orchestrated_change`, the Control Room with its guided demo, real-model adapters with per-station model
 selection, FinOps reports, opt-in persistence of run state, opt-in signed audit checkpoints, and
 production artefacts (image, Helm chart, observability) tested in CI only. Version 0.1.0b1 is not
 tagged and not on PyPI: on 2026-12-17 the owner decided not to publish for now, so everyone
@@ -20,16 +21,33 @@ production is in the [production-readiness checklist](production-readiness.md).
 
 ## Still open
 
+Pull requests open on 2026-12-18; nothing in them is on `main` until it merges.
+
 | PR | ADR | What it would add |
 |---|---|---|
-| [#45](https://github.com/ViciusLio/Magister/pull/45) | none | Line budgets that cover the worst case of a real run, in every pack (work in progress) |
+| [#68](https://github.com/ViciusLio/Magister/pull/68) | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs and document triage, step 2: hardened document extraction and gate coverage |
+| [#70](https://github.com/ViciusLio/Magister/pull/70) | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: a prompt agent, `magister run`, `check` and `new`, `line_files`, a first-line page |
+| [#71](https://github.com/ViciusLio/Magister/pull/71) | [0016](adr/0016-parallel-stations-in-one-run.md), [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Refactor: the parallel scheduler moves into `parallel.py`, plus follow-ups to the flagship |
 
-| PR B (this branch, draft) | [0025](adr/0025-orchestrated-lines-master-and-workers.md) | The flagship line `orchestrated_change`, "the factory that built Magister" (sdlc pack, `magister demo factory`, tool master, golden chains), the factory floor's waves of workers, internal gates and `opened` at the end gate in the Control Room. Builds on #67; tests proposed, not run (sandbox tail is a follow-up). Second-model review pending |
-| [#67](https://github.com/ViciusLio/Magister/pull/67) | [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Phase 2 of ADR 0025, tool master only: `orchestrates:` stations (rounds and waves of declared worker kinds under mandatory bounds, plans over the bounds refused never trimmed, internal plan and results gates, a required end gate over the whole `derived_from` closure, advisory supervisor, model/provider separation, distinct approvers), worst-case budget and bounds table, audit records, restore, state format 3. Flagship line and Control Room waves in a follow-up PR. Second-model review pending |
-| [#60](https://github.com/ViciusLio/Magister/pull/60) | [0016](adr/0016-parallel-stations-in-one-run.md) | Implementation of ADR 0016 as accepted after the second-model review (all 13 questions): `parallel:` groups in the engine (one budget share per member from the host's per-station table, each call checked against its member's share, deterministic turns with a timeout in rehearsals, fail fast, idempotent Andon across branches, restore that never re-runs a branch and re-runs a step no branch had started, state format 2) and the DD pack, `magister demo dd` (intake limits, verbatim-quote citation check, live at $3). Second-model review of the implementation pending |
-| [#58](https://github.com/ViciusLio/Magister/pull/58) | [0016](adr/0016-parallel-stations-in-one-run.md) | ADR 0016 **Accepted** 2026-12-18 (all 13 questions, after a second-model review; not implemented): parallel stations inside one run (opt-in `parallel:` groups, one budget share per member reserved before a step starts, one audit chain with interleaved branches) and the [parallel-agents use case](usecases/parallel-agents.md) (multi-reviewer due diligence). Also [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) **Accepted** 2026-12-18 (all 15 questions, after a second-model review; not implemented): orchestrated lines, a master dispatching to workers under declared bounds, communication only through the master, and the flagship use case [the factory that built Magister](usecases/factory-that-built-magister.md). Recommended order: 0016 with the due diligence, then 0025. Live limit $7 for `orchestrated_change` (owner decision under ADR 0024 item 5). Design only: no engine code in this PR |
+## Merged on 2026-12-18
 
-Nothing in it is on `main` until it merges.
+| PR | What it added |
+|---|---|
+| [#45](https://github.com/ViciusLio/Magister/pull/45) | Every live entry point defaults to the line's routed worst case (ADR 0024) |
+| [#53](https://github.com/ViciusLio/Magister/pull/53) | First real-provider test (Anthropic) and the documentation gaps it found ([report](real-provider-test.md)) |
+| [#54](https://github.com/ViciusLio/Magister/pull/54), [#56](https://github.com/ViciusLio/Magister/pull/56) | Data pack fixes found by the real-provider test: `propose_rules` names the columns, per-station `max_tokens`, case-insensitive headers |
+| [#55](https://github.com/ViciusLio/Magister/pull/55) | Real-provider test, run 4 from the Control Room |
+| [#57](https://github.com/ViciusLio/Magister/pull/57) | Control Room: a "what is happening" panel, each line's story, and why a station failed |
+| [#58](https://github.com/ViciusLio/Magister/pull/58) | ADR 0016 (parallel stations) and ADR 0025 (orchestrated lines) Accepted, with the [parallel-agents](usecases/parallel-agents.md) and [factory](usecases/factory-that-built-magister.md) use cases |
+| [#59](https://github.com/ViciusLio/Magister/pull/59) | Control Room: a factory floor for each run, who is at work now, ready for parallel stations |
+| [#60](https://github.com/ViciusLio/Magister/pull/60) | Parallel stations inside one run (ADR 0016): `parallel:` groups in the engine, state format 2, and the DD pack with `magister demo dd` |
+| [#61](https://github.com/ViciusLio/Magister/pull/61), [#63](https://github.com/ViciusLio/Magister/pull/63) | DD demo: the citation check shown at the gate, a suggested note, paced reviewers; output room for Haiku and the Anthropic worst case in the docs |
+| [#62](https://github.com/ViciusLio/Magister/pull/62) | Control Room: a run still starting shows as running, not as history |
+| [#64](https://github.com/ViciusLio/Magister/pull/64) | ADR 0026, run inputs at start and document triage (Accepted; design only) |
+| [#65](https://github.com/ViciusLio/Magister/pull/65) | ADR 0028, lines without a pack (design only) |
+| [#66](https://github.com/ViciusLio/Magister/pull/66) | ADR 0027, an automatic evaluator before the gate (Accepted; design only) |
+| [#67](https://github.com/ViciusLio/Magister/pull/67) | Orchestrated lines with a tool master (ADR 0025 phase 2): `orchestrates:` stations, bounds, plan and results gates, worst-case budget, state format 3 |
+| [#69](https://github.com/ViciusLio/Magister/pull/69) | The flagship line `orchestrated_change`, "the factory that built Magister" (sdlc pack, `magister demo factory`, golden chains). Its tests are written, not run |
 
 ## Merged on 2026-12-17
 
@@ -92,7 +110,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0013](adr/0013-persistent-run-state.md) | Persistent run state | Accepted 2026-12-17 |
 | [0014](adr/0014-sdlc-check-isolation-separate-user.md) | SDLC checks behind a separate-user boundary | Accepted 2026-12-17 |
 | [0015](adr/0015-governed-sdd-pack.md) | Governed SDD pack | Accepted 2026-12-17 |
-| [0016](adr/0016-parallel-stations-in-one-run.md) | Parallel stations inside one run | Accepted 2026-12-18; implemented in #60 (in review) |
+| [0016](adr/0016-parallel-stations-in-one-run.md) | Parallel stations inside one run | Accepted 2026-12-18; implemented in #60 (merged) |
 | [0017](adr/0017-hr-pack-hiring-round.md) | HR pack, propose-only hiring round | Accepted 2026-12-17 |
 | [0018](adr/0018-pm-pack-weekly-status.md) | PM pack | Proposed (implemented on `main`) |
 | [0019](adr/0019-beta-to-production-compatibility-rules.md) | Beta-to-production compatibility rules | Accepted 2026-12-17 |
@@ -100,10 +118,11 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0021](adr/0021-pluggable-identity-and-secrets.md) | Pluggable identity and secrets | Accepted 2026-12-17 |
 | [0022](adr/0022-signed-checkpoints-and-external-anchors.md) | Signed checkpoints and external anchors | Accepted 2026-12-17 |
 | [0023](adr/0023-per-station-model-selection.md) | Per-station model selection | Accepted 2026-12-17 |
-| [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Accepted 2026-12-18 (not implemented, builds on 0016) |
-| [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18 (not implemented; second-model review pending) |
-| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations); phase 1 (deterministic check) implemented, AI judge is phase 2 |
-| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; not implemented) |
+| [0024](adr/0024-live-run-budget-from-the-lines-worst-case.md) | Live run budget from the line's worst case | Accepted 2026-12-18; implemented in #45 (merged) |
+| [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Accepted 2026-12-18; phase 2 (tool master) and the flagship line implemented in #67 and #69 (merged); the AI master (phase 2b) is not built |
+| [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18; implementation in review in #68 |
+| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations); phase 1 (deterministic check) in review in #73, the AI judge is phase 2 |
+| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; implementation in review in #70) |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 
@@ -149,6 +168,16 @@ Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION
 - [x] Demo runbook (EN/IT), use-case map (EN/IT), devcontainer, presentation site (EN/IT), the
   making of Magister (EN/IT)
 
+### Parallel agents and orchestrated lines (2026-12-18)
+- [x] Parallel stations inside one run: `parallel:` groups, one budget share per member, one audit
+  chain (ADR 0016, PR #60)
+- [x] DD pack: vendor due diligence with three reviewer agents in parallel, `magister demo dd`
+  (PR #60, #61, #63)
+- [x] Orchestrated lines with a deterministic (tool) master: rounds and waves of declared worker
+  kinds under bounds, internal gates, an end gate over the whole closure (ADR 0025, PR #67)
+- [x] The flagship line `orchestrated_change`, `magister demo factory`: it writes tests but does
+  not run them, and ends in a pull-request proposal in a local outbox (PR #69)
+
 ### Control Room and production
 - [x] Control Room v0: approvals, run detail with audit verification, Andon, EN/IT, light and dark
 - [x] `/api/v1` with an OpenAPI description; token identities, sessions with CSRF protection
@@ -156,11 +185,11 @@ Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION
 - [x] Visual views and the guided demo, demo mode with simulated people (ADR 0020)
 - [x] "What is happening" panel in the Control Room: plain-language step, whose move, what each
   button does, and why a run stopped with the station's error (finding 8 of
-  `docs/real-provider-test.md`; draft PR, 2026-12-18), and each line's story ("what this line is
+  `docs/real-provider-test.md`; PR #57), and each line's story ("what this line is
   about", gate by gate, from the pack's use-case card)
 - [x] Factory floor in the Control Room: each run as stations (agent, inspector, code, gate) with
   role, model and tier, hand-offs with hashes, cost and state, and an "at work now" card across
-  runs; built from the audit chain and the line, no new engine data (draft PR, 2026-12-18)
+  runs; built from the audit chain and the line, no new engine data (PR #59)
 - [x] Identity and secrets behind providers (ADR 0021): token digests and environment variables
   by default; SSO through an OIDC-fronting proxy (`trusted_header`) and secret files
   (`secrets: {provider: file}`)
@@ -181,7 +210,7 @@ done.
 - [ ] Collect colleagues' evaluations ([Guide for evaluators](evaluate.md)) and act on them
 - [ ] Tag `v0.1.0b1` and publish: deferred by the owner on 2026-12-17; the workflow is ready,
   not used ([Releasing](releasing.md))
-- [~] Line budgets that cover the worst case of a real run in every pack (PR #45)
+- [x] Line budgets that cover the worst case of a real run in every pack (PR #45, merged 2026-12-18)
 - [ ] Exercise every live line against at least one real provider, with
   `magister models check` first, and record the result
 - [ ] Second-model review of per-station model selection (ADR 0023); per-line tier overrides in

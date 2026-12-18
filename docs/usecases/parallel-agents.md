@@ -4,7 +4,7 @@
 
 - Status: **implemented** in the DD pack ([packs/dd](../../packs/dd/README.md),
   `magister demo dd`), on the engine's `parallel:` groups of
-  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md) (Accepted 2026-12-18; in review in
+  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md) (Accepted 2026-12-18; merged in
   [#60](https://github.com/ViciusLio/Magister/pull/60)).
 - Purpose: show several agents working **at the same time on one case**, under the same gates,
   budget and audit as every other Magister line.

@@ -27,8 +27,8 @@ agents or inspectors, which can only read.
 | Hiring round, propose-only | `magister-hr` | on `main`, ADR 0017 Accepted; demo only | yes, opt-in, your key; synthetic candidates only | Windows, macOS, Linux |
 | Cost per delivered output (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
-| Multi-reviewer due diligence (agents in parallel) | `magister-dd` | in review ([#60](https://github.com/ViciusLio/Magister/pull/60)), [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Accepted; synthetic dossier | yes, opt-in, your key | Windows, macOS, Linux |
-| The factory that built Magister (master and workers) | `magister-sdlc` | design only, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Accepted, not implemented | | |
+| Multi-reviewer due diligence (agents in parallel) | `magister-dd` | on `main` ([#60](https://github.com/ViciusLio/Magister/pull/60)), [ADR 0016](adr/0016-parallel-stations-in-one-run.md); synthetic dossier | yes, opt-in, your key | Windows, macOS, Linux |
+| The factory that built Magister (master and workers) | `magister-sdlc` | on `main`, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md): deterministic master, simulated only, tests written not run | no | Windows, macOS, Linux |
 
 ## Retail sales consolidation (data pack)
 
@@ -172,7 +172,7 @@ decides, Magister applies nothing. See [FinOps](finops.md).
 
 Stations of one run can run at the same time when the line puts them in a `parallel` group
 ([ADR 0016](adr/0016-parallel-stations-in-one-run.md), Accepted 2026-12-18), under the same
-gates, budget and audit. Orchestrated lines are accepted but not implemented yet:
+gates, budget and audit. Orchestrated lines (a deterministic master) are implemented; an AI master is not:
 
 - [Multi-reviewer due diligence](usecases/parallel-agents.md): `(intake)` → legal, financial and
   technical reviewers **at the same time** → `[gate]` → `(citations)` → inspector → `[gate]` →
@@ -184,8 +184,7 @@ gates, budget and audit. Orchestrated lines are accepted but not implemented yet
   parallel, a supervisor checks each wave, an Architect decides, then the sdlc pack's sandbox and
   pull request. Orchestrated lines, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Accepted).
 
-The due diligence runs today (in review); next comes the factory with a deterministic master,
-then an AI master (ADR 0025).
+Both run today with a simulated model. An AI master (ADR 0025, phase 2b) is not built.
 
 ## Commercial (planned)
 
