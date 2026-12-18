@@ -2,7 +2,9 @@
 
 - Status: **Accepted** (2026-12-18) by the Architect: all 12 decisions and the audit rules
   below; decision 2 revised by the Architect the same day. Not implemented yet.
-  Second-model review: changes required, applied in this version (see "Review").
+  Second-model review: changes required, applied in this version (see "Review"). Fable
+  architecture review: recommendations accepted by the Architect on 2026-12-18 (see "Fable
+  architecture review").
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0004 (inspectors advise, never decide), ADR 0007
   and ADR 0024 (worst-case budget), ADR 0008 (what was simulated), ADR 0009 (what the person
@@ -114,12 +116,29 @@ plus `max_extracted_bytes` (`LineSpec.live_station_prompt_bytes`).
 `max_extracted_bytes` is the **total** over all the run's files, not a per-file limit, so the
 worst case does not depend on how the text is split.
 
-**Body size.** `max_body_bytes` (`config.py:112`) is one global cap that `SecurityMiddleware`
-applies to every route. Raising it for uploads would raise it for every route. Step 2 adds a
-per-route cap instead: a new `max_upload_body_bytes` in the server config, applied by the
-middleware to the start route only, while every other route keeps `max_body_bytes`. A line whose
-`max_input_bytes`, base64-encoded, cannot fit `max_upload_body_bytes` is refused when the server
-loads it, so the limit people see is the one that applies.
+**Default limits** (Fable review, accepted 2026-12-18). A line that declares `run_inputs:`
+gets these unless it sets a **smaller** value. A larger value is refused when the line loads:
+
+| Limit | Default |
+|---|---|
+| `max_input_bytes` (per file) | 5 MiB |
+| `max_files` (per run) | 3 |
+| `max_pdf_pages` (per file) | 50 |
+| `max_sheets` (per xlsx) | 10 |
+| `max_cells` (per xlsx) | 50,000 |
+| `max_extracted_bytes` (total per run) | 200 KiB |
+
+**Body size: a dedicated upload route** (Fable review). `max_body_bytes` (`config.py:112`) is
+one global cap, 256 KiB by default, that `SecurityMiddleware` applies to every route. A file
+goes to its own route instead, as raw bytes (not base64 inside JSON), with that route's cap set
+to the line's `max_input_bytes`. Every other route keeps `max_body_bytes`. The upload returns an
+opaque, single-use upload id, bound to the person and the line and valid for a short time. The
+start request carries only those ids, so `StartRunIn` stays small JSON.
+
+- **Chosen: a dedicated raw-bytes route.**
+- Base64 inside the start request under a per-route JSON cap (the first version of this text).
+  Rejected: one third larger, a JSON parser holding megabytes, and a cap that has to be guessed.
+- Raise `max_body_bytes`. Rejected: every route would accept 5 MiB bodies.
 
 ### 2. Formats: text, Markdown, CSV, xlsx, docx and pdf in the beta, each behind a hardened parser
 
@@ -164,19 +183,25 @@ In the beta: `text/plain`, `text/markdown` and `text/csv` (strict UTF-8), xlsx, 
   and line feed are refused. Bidirectional controls, zero-width characters and Unicode tag
   characters (U+E0000 to U+E007F) are **flagged** and shown visibly marked at the gate. A CSV is
   extracted as its text and is not parsed into rows.
-- **Isolation:** binary formats are extracted in a separate process with a wall-clock timeout.
+- **xlsx output:** extracted per sheet, in a section named after the sheet, each value with
+  its cell address (`B7: 1200`), so the agents and the person at the gate can point to the
+  source. The Fable review rates spreadsheet quality as the larger risk: a value without its
+  row and column headers is easy to misread.
+- **Isolation, mandatory:** every binary format is extracted in a separate process with a hard
+  wall-clock timeout, and the process is killed when the timeout expires. This is mandatory,
+  not a hardening option: pypdf has had hang vulnerabilities (CVE-2025-62707, CVE-2026-24688).
   On Linux the process also gets a memory limit (`RLIMIT_AS`). On Windows only the timeout
   applies in the beta: a Job object memory limit is deferred, and the docs say so. A timeout or
   crash refuses the input.
 
 **Per-format limits** sit in the line's `run_inputs:` block, next to the decision 1 limits:
-pages (pdf), sheets, rows and cells (xlsx), paragraphs (docx), and extracted bytes for every
-format. Larger input is refused, never truncated (decision 1).
+pages (pdf), sheets and cells (xlsx), and extracted bytes for every format, with the defaults
+of decision 1. Larger input is refused, never truncated (decision 1).
 
 **How the limits reach the worst case.** The price of a station's largest request is not
 read from `LineDef`: it is a host property, `LineSpec.live_station_prompt_bytes`
-(`hosting.py:66-69`), passed to `magister.budget` (`budget.py:85-88`). So in step 2 the
-triage pack's `LineSpec` **computes** it from the line's `run_inputs`. For each station it adds
+(`hosting.py:66-69`), passed to `magister.budget` (`budget.py:85-88`). So whoever hosts a line
+with `run_inputs` **computes** it from the line's `run_inputs` (a helper in the core does it). For each station it adds
 the station's fixed prompt and the **serialised** size of everything it reads:
 
 - the document goes into the prompt as plain text in a `compose_prompt` section, so it counts at
@@ -184,16 +209,20 @@ the station's fixed prompt and the **serialised** size of everything it reads:
 - whatever is serialised as JSON (the manifest, the plan) counts at its largest escaped size.
   Because the C0 control characters other than tab and line feed are refused, and
   `canonical_json` keeps non-ASCII as UTF-8 (`ensure_ascii=False`), escaping at most doubles a
-  string. The pack prices each JSON part at twice its bound.
+  string. Each JSON part is priced at twice its bound.
 
-A test checks that the computed value is at least the largest prompt the pack can build. A
+A test checks that the computed value is at least the largest prompt that can be built. A
 larger limit means a larger budget, which the Architect accepted.
 
-**Dependencies:** the parsers come in an optional extra, `magister[documents]`, with pinned
-versions. Without the extra installed, only the text formats are offered, and the start dialog
-says so. The libraries are chosen in step 2, after the Fable architecture review. Candidates:
-`defusedxml`, `openpyxl` in read-only mode with cached values, a docx reader working on
-`word/document.xml` through `defusedxml`, and `pypdf` with page limits.
+**Dependencies** (Fable review, accepted): the parsers come in an optional extra,
+`magister[documents]`, with pinned versions. Without the extra installed, only the text formats
+are offered, and the start dialog says so.
+
+- `defusedxml` for every XML part, everywhere.
+- xlsx: our own zip pre-scan first (content types, `vbaProject.bin`, entry sizes and
+  compression ratio), then `openpyxl` with `read_only=True` and `data_only=True`.
+- docx: `zipfile` plus `defusedxml`, after the same pre-scan. Not `python-docx` or `lxml`.
+- pdf: `pypdf`, pinned to a recent version, always inside the isolated process.
 
 **Order:** step 2 implements the text formats first, then the binary ones.
 
@@ -337,9 +366,12 @@ one of `seen_context_sha256` or `unseen_context`. That check lives in the server
 not in the engine.
 
 **The threshold counts JSON bytes** (N6 of the review). The 64 KiB limit applies to the
-artifact's canonical JSON (text plus manifest, with escapes). So the first slice caps the text
-at **48 KiB**, which leaves room for the manifest and the escapes. A document between 48 KiB and
-the line's `max_extracted_bytes` (binary formats) is recorded as not read in full.
+artifact's canonical JSON (text plus manifest, with escapes), not to the text alone. A
+document whose artifact is above it is recorded as not read in full. With the 200 KiB default
+`max_extracted_bytes` that will be common, and the page says so plainly. A line that wants every
+document shown in full sets `max_extracted_bytes` to 48 KiB, which leaves room for the manifest
+and the escapes. *Revised after the Fable review:* the first version capped the slice's text at
+48 KiB.
 
 - **Chosen: one carrier, the existing `unseen_context`, coverage required,** extended in the page
   to the intake's document, not only to what a side-effect step will read (`app.js:1393`).
@@ -385,7 +417,13 @@ leaves a trace:
 
 ### 11. One generic line written by a developer
 
-The `triage` pack ships one line. Lines written by users in the Control Room are out of scope.
+One triage line, written by a developer. Lines written by users in the Control Room are out of
+scope.
+
+*Revised after the Fable review (2026-12-18):* the triage line is **YAML only**. It uses
+built-in handlers that ADR 0028 (coming) adds: a "prompt agent" and a "document reader". So no
+`triage` pack is built. Step 2 of this ADR delivers the run inputs alone; the triage line comes
+once the built-in handlers land.
 
 - **Chosen: one developer-written line.**
 - A line built from the triage plan. Rejected: that is an orchestrated line (ADR 0025) and a
@@ -426,14 +464,13 @@ the orchestrator session.
 
 ## The first slice (step 2)
 
-A new generic pack, `packs/triage`, with one line `triage`:
+One generic line, `triage` (*first version: a new pack `packs/triage`; revised after the Fable
+review, see below*):
 
-1. **Start.** The Control Room start dialog gets an upload or paste box. The page sends the
-   bytes base64-encoded (exact bytes, predictable size) in a new optional field of
-   `StartRunIn`. The server checks format and limits, extracts, hashes, and refuses anything
-   outside them before anything is recorded. First the text formats, with one file of at most
-   48 KiB of text (decision 7). Then xlsx, docx and pdf behind `magister[documents]`, with
-   larger limits. The upload's base64 must fit `max_upload_body_bytes` (decision 1).
+1. **Start.** The Control Room start dialog gets an upload or paste box. The page sends each
+   file as raw bytes to the dedicated upload route (decision 1), then starts the run with the
+   upload ids. The server checks format and limits, extracts in the isolated process, hashes,
+   and refuses anything outside them before anything is recorded.
 2. **`intake`** (tool): checks the limits again and the hashes against the manifest, and
    releases the `document` artifact (extracted text and manifest). Deterministic.
 3. **`triage`** (agent): reads `document`, returns `{proposed_activities, open_questions}`,
@@ -449,20 +486,27 @@ A new generic pack, `packs/triage`, with one line `triage`:
 - `engine.py`: one keyword on `Engine.start` and the conditional `inputs` field in
   `run.started` (coordinated with ADR 0025). No change to `_check_unseen`.
 - `restore.py`: check the manifest against the saved text.
-- `server/models.py`: the upload field on `StartRunIn`, a per-value cap on
+- `server/models.py`: the upload ids on `StartRunIn`, a per-value cap on
   `DecisionIn.replacements`.
-- `server/config.py`: `max_upload_body_bytes`, `max_edit_bytes`, and `accept_live_inputs` on
-  `live_lines`.
-- `server/middleware.py`: the per-route body cap.
+- `server/config.py`: `max_edit_bytes`, and `accept_live_inputs` on `live_lines`.
+- `server/middleware.py` and `server/app.py`: the dedicated upload route with its own cap.
 - `server/room.py`: extraction at start, the intake document shown at the gate, and the
   coverage check.
+- A new module for extraction (`magister.documents`), never `engine.py`.
 - `server/static/app.js` with its EN and IT texts: the upload box, "not read in full", and the
   flags.
 - `docs/audit.md`.
-- The new pack `packs/triage`. Where the triage code lives (core or pack) may change after the
-  Fable architecture review.
+- No triage pack: the triage line is YAML on the ADR 0028 built-in handlers.
 
-It runs on the simulated model with a prepared synthetic document, and on a live model only
+*Revised after the Fable review:* this line is YAML on the ADR 0028 built-in handlers, so it
+comes after them. **Step 2 of this ADR delivers the run inputs alone:** the upload route, the
+`inputs` field in `run.started`, the extraction module for the six formats in
+`magister[documents]`, the gate carrier and coverage (decision 7), the injection framing helper
+(decision 5b), the edit size bound (decision 6), the Control Room upload box, and tests with
+malicious fixtures (zip bomb, xlsm renamed to xlsx, XXE, encrypted pdf, huge sheet). The
+extraction lives in its own module, not in `engine.py`.
+
+The line runs on the simulated model with a prepared synthetic document, and on a live model only
 behind decision 3. The worst case prices the triage and worker stations with
 `max_extracted_bytes`. Control Room texts in English and Italian. Docs, CHANGELOG, tests.
 
@@ -522,14 +566,28 @@ claim checked against the code first:
 - **N2:** pricing computed by the pack's `LineSpec`; `max_extracted_bytes` is a total; JSON
   parts priced at twice their bound. See decision 2.
 - **N3:** `max_edit_bytes` per replacement. See decision 6.
-- **N4:** `max_upload_body_bytes` on the start route only. See decision 1.
+- **N4:** a cap for uploads only, not a global one. It became the dedicated upload route
+  after the Fable review. See decision 1.
 - **N5:** coverage of the document required by the server. See decision 7.
-- **N6:** text capped at 48 KiB in the first slice. See decision 7.
+- **N6:** the threshold counts JSON bytes. See decision 7.
 - **N7:** workers re-validate an edited plan. See decision 6.
 - **N8:** the parser hardening details. See decision 2.
 - **N9:** every trace a document leaves. See decision 10.
 - **N10:** unsourced claim removed; the `inputs` field added to `docs/audit.md`.
-- **N11:** the "narrow" sentence replaced by `max_upload_body_bytes`.
+- **N11:** the "narrow" sentence replaced by the default limits, which a line can only lower.
+  See decision 1.
 
 Deferred, and listed under "Open items": the Windows memory limit, a per-line edit bound in the
 line itself, and salted hashes.
+
+## Fable architecture review
+
+Accepted by the Architect on 2026-12-18 and recorded above:
+
+- the default limits (decision 1);
+- the dedicated raw-bytes upload route, which replaces base64 in JSON (decision 1);
+- the libraries (decision 2);
+- mandatory process isolation because of the pypdf hang CVEs (decision 2);
+- xlsx extracted per sheet with cell addresses (decision 2);
+- the triage line as YAML on the ADR 0028 built-in handlers, with no triage pack
+  (decision 11 and the first slice).
