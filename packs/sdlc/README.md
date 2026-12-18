@@ -1,5 +1,39 @@
 # Magister SDLC pack
 
+Two lines:
+
+- **`orchestrated_change`**, the flagship: ["the factory that built Magister"](../../docs/usecases/factory-that-built-magister.md)
+  ([ADR 0025](../../docs/adr/0025-orchestrated-lines-master-and-workers.md), phase 2: tool
+  master). Runs on every platform and in the Control Room.
+- **`change_request_to_pr`**: the sandbox line, below (Linux).
+
+## The factory that built Magister (`orchestrated_change`)
+
+```
+ticket ─ master ⇉ [plan gate] ⇉ wave of workers ⇉ supervisor ⇉ … ─ [gate_architect] ─ change_summary ─ [gate_release] ─ open_pr
+```
+
+```bash
+magister demo factory                          # Ada opens every artifact at the end gate (exit 0)
+magister demo factory --persona rubberstamp    # she opens none: all 25 are recorded as unopened
+```
+
+A deterministic master plans ticket REP-21 ("add CSV export to the report module") in rounds:
+two spec writers, then two coders and two test writers at the same time, then a fix for the
+supervisor's open issue and two reviews on another provider. Every plan waits at a plan gate;
+the Architect approves the bundle and the 24 messages behind it at `gate_architect`; the pull
+request (`bitbucket_outbox/REP-21.pr.json`) is built from the approved worker artifacts by id and
+hash. **The line ends in a pull request proposal in the outbox; no real pull request is opened.
+The tests are written by the workers but not run in this line**, so it runs no model-written
+code. Running them in the sandbox (ADR 0014) and opening a real pull request is a documented
+follow-up, Linux only. Worst case and
+bounds: `magister_sdlc.factory_budget` computes them ($5.62 with `REFERENCE_PRICES`, the prices of
+docs/models.md, limit $7; the figure here is a copy of what the engine computes). In
+the Control Room (`orchestrated_change`, simulated model), the factory floor shows each wave of
+workers under the master; with `demo_pace_ms` the four workers of round 2 are seen at once.
+
+## The sandbox line (`change_request_to_pr`)
+
 Reference line **`change_request_to_pr`** (v2): a ticket becomes a pull request, with a person
 approving the spec, the code and the release. Design and limits: [ADR 0011](../../docs/adr/0011-sdlc-pack-change-request-to-pr.md) (Proposed).
 

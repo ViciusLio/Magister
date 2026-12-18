@@ -1,0 +1,77 @@
+# SDLC flagship line: "The factory that built Magister" (ADR 0025, phase 2: tool master).
+# docs/usecases/factory-that-built-magister.md
+#
+# A deterministic master plans the change in rounds: specs first, then code and tests per spec,
+# then reviews on another provider, and a fix when the supervisor reports an open issue. Each
+# round's workers run in parallel as one wave (ADR 0016 machinery). A person approves every
+# plan (plan gates), the Architect approves the whole change at gate_architect: the bundle and
+# every message in its derived_from closure, by id and hash.
+#
+# What this line does NOT do (unlike change_request_to_pr): it runs no model-written code.
+# The tests the workers write are proposed in the pull request, not run here, so the line runs
+# on any host and in the Control Room. Running them behind the ADR 0014 boundary is a follow-up.
+name: orchestrated_change
+version: 1
+# The cap of a simulated rehearsal (its calls cost cents). It is not the live bound: a live
+# run's budget is the engine-computed worst case, magister_sdlc.factory_budget.worst_case
+# ($5.62 with REFERENCE_PRICES), under the owner's limit LIVE_BUDGET_USD ($7).
+budget_usd: 0.25
+separation_of_duties: true
+stations:
+  - id: ticket
+    kind: tool
+    handler: factory.ticket
+    side_effect: read
+
+  - id: master
+    kind: tool
+    handler: factory.master
+    side_effect: read
+    inputs: [ticket]
+    orchestrates:
+      max_workers: 4
+      max_rounds: 4
+      max_tasks: 10
+      max_plan_attempts: 2
+      max_task_bytes: 8000
+      max_attachment_bytes: 48000
+      max_result_bytes: 16000
+      max_input_bytes: 16000
+      plan_gate: every_round
+      results_gate: false
+      on_worker_failure: report_to_master
+      supervisor: supervisor
+      workers:
+        - {kind: spec_writer, station_kind: agent, handler: factory.spec_writer, model: large,
+           max_tokens: 4000, max_tasks: 2}
+        - {kind: coder, station_kind: agent, handler: factory.coder, model: large,
+           max_tokens: 8000, max_tasks: 4}
+        - {kind: test_writer, station_kind: agent, handler: factory.test_writer, model: small,
+           max_tokens: 4000, max_tasks: 2}
+        - {kind: reviewer, station_kind: agent, handler: factory.reviewer, model: review,
+           max_tokens: 3000, max_tasks: 2, different_provider_from: [coder]}
+        - {kind: supervisor, station_kind: inspector, handler: factory.supervisor, model: small,
+           max_tokens: 1500}
+
+  - id: gate_architect
+    kind: gate
+    reviews: [master]
+    on_reject: master
+    max_retries: 1
+
+  - id: change_summary
+    kind: tool
+    handler: factory.change_summary
+    inputs: [ticket, master]
+    side_effect: read
+
+  - id: gate_release
+    kind: gate
+    reviews: [change_summary]
+    on_reject: end
+
+  - id: open_pr
+    kind: tool
+    handler: factory.open_pr
+    inputs: [ticket, master, change_summary]
+    side_effect: write

@@ -209,6 +209,22 @@ position is never run again: one `station.interrupted` per task, and the run end
 Metrics: `magister.orchestration.rounds` and `magister.orchestration.tasks` (by kind and outcome),
 plus those of parallel steps; spans `magister.parallel <master>:r<round>`.
 
+## The flagship line
+
+`orchestrated_change` in the sdlc pack is a whole line built this way: the
+[factory that built Magister](usecases/factory-that-built-magister.md). Try it offline with
+`magister demo factory` (and `--persona rubberstamp`), or start it in the Control Room with the
+simulated model: the factory floor draws each wave of workers under the master, with the
+supervisor's verdict and the round and task counters; the end gate shows the closure's messages
+collapsed and records those the person did not open as `unopened`.
+
+What "opened" means: at the end gate, the Control Room shows the bundle in full and each
+message collapsed; a message counts as opened when the person expands it on the page, which
+records that it was shown, not that it was read. The bundle, shown in full, always counts as
+opened there, so the page can record at most the 24 messages as unopened. The command-line
+demo has no page: its `careful` persona declares every artifact opened and `rubberstamp`
+declares none, so `rubberstamp` records 25, the bundle included.
+
 ## What it does not do (yet)
 
 - An AI master (phase 2b, with the tighter bounds of the

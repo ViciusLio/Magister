@@ -2,34 +2,47 @@
 
 > **Agents run the line. Humans hold the cord.**
 
-Magister is an open-source Python framework for running **factories of AI agents under human
-control**: you describe the work as a production line, agents do the steps, and the engine stops
-at **gates** where a person must decide before anything is written or sent. Every step, model
-call and decision goes into a tamper-evident audit trail that you can check with one command.
+Magister is an open-source Python engine for **agent-factory lines**: you describe the work as a
+line of stations (code, AI agents, inspectors, gates), and several agents can work at once.
 
-**Who it is for:** teams that want AI agents to do real work but need a person to approve the
-results, a hard spending limit, and a record that shows who decided what and on which evidence.
-That covers engineering leads, data and operations teams, and the people who answer for
-compliance (EU AI Act, audits).
+- **People decide at gates.** The engine stops at a gate until a person approves, edits or sends
+  the work back. No AI output that a gate has not approved can reach a step that writes or sends.
+- **Separation of duties.** Whoever starts a run cannot approve it; nobody approves their own edit.
+- **Worst-case budgets.** The engine works out the most a run can cost before it starts, and its
+  Andon stops the run before a model call could exceed the budget.
+- **A hash-chained audit.** Every step, model call and decision is in a tamper-evident record
+  that `magister audit verify` checks.
+- **Observable and mapped to the EU AI Act** (a mapping, not a certification, and without a
+  legal review: [AI Act](docs/ai-act.md)).
 
-🇮🇹 [Leggi in italiano](README.it.md) · 🎞️ [Presentation for non-developers (EN/IT)](https://viciuslio.github.io/Magister/) · 📖 [Glossary](docs/glossary.md)
+🇮🇹 [Leggi in italiano](README.it.md) · 🎞️ [Presentation for non-developers (EN/IT)](https://viciuslio.github.io/Magister/) · 📖 [Glossary](docs/glossary.md) · 🧭 [Documentation index](docs/README.md)
 
-**Evaluating Magister for your team?** Start with the [Guide for evaluators](docs/evaluate.md)
-([Italiano](docs/evaluate.it.md)): a 30-minute path through the demo, what to look for, and a
-[feedback form](https://github.com/ViciusLio/Magister/issues/new?template=evaluation-feedback.yml).
+> **Status: beta (0.1.0b1). It is not production-ready.** Magister is **not on PyPI** and no
+> release is planned yet: install it from this repository, as below, or open it in a GitHub
+> Codespace. **The model is simulated by default**: every demo below runs offline with a
+> simulated model and simulated people. Real providers are supported with your own key (opt-in,
+> billed); real-provider tests so far are the data demo and the due diligence line, on
+> Anthropic only ([report](docs/real-provider-test.md)). What the engine enforces, and what it does not, is in
+> [Guarantees](docs/guarantees.md); what is missing before production is in the
+> [production-readiness checklist](docs/production-readiness.md).
 
-> **Status: beta (0.1.0b1). It is not production-ready.** Magister is not published on PyPI:
-> install it from this repository, as below, or open the repository in a GitHub Codespace or
-> its devcontainer. Real model providers are supported, but they have been
-> tested only against a local fake server, not against a real provider. Every demo below runs
-> offline with a simulated model and simulated people. What the engine enforces today, and what
-> it does not, is in [Guarantees](docs/guarantees.md); what is missing before production is in
-> the [production-readiness checklist](docs/production-readiness.md).
+## Three demos to see first
+
+Install once (see [How to start](#quick-start-the-guided-demo-10-minutes-offline-no-api-key)), then:
+
+| Demo | Command | What you see |
+|---|---|---|
+| **Vendor due diligence**: three agents in parallel | `magister demo dd` | Legal, financial and technical reviewers read one synthetic dossier **at the same time**; a person approves their reviews, a code check verifies every citation, and only then is the report filed. Use case: [parallel agents](docs/usecases/parallel-agents.md) · [pack](packs/dd/README.md) |
+| **The factory that built Magister**: a master and waves of workers | `magister demo factory` | A master plans a software change in rounds; spec, coder, test and review workers run in parallel waves; a supervisor checks each wave; an Architect decides at the gates. **The line writes tests but does not run them**, and ends in a pull-request proposal in a local outbox, not a real pull request. Use case: [the factory](docs/usecases/factory-that-built-magister.md) · [pack](packs/sdlc/README.md#the-factory-that-built-magister-orchestrated_change) |
+| **Retail data**: daily sales consolidation | `magister demo data` | The first line, with a validator who can be careful or careless (`--persona rubberstamp`): a planted error is caught by a deterministic check and the last step refuses to publish. Use case: [retail sales](docs/use-cases.md#retail-sales-consolidation-data-pack) · [pack](packs/data/README.md) |
+
+Each demo prints its result and writes an audit trail you can check with `magister audit verify`.
+The same lines run in the Control Room, in your browser, with the people at the gates.
 
 ## Quick start: the guided demo (10 minutes, offline, no API key)
 
-The first thing to try is the **guided demo**: the Control Room in your browser, with a coach
-that explains each step in plain words. You need Python 3.10 or later and git.
+You need Python 3.10 or later and git. The guided demo is the Control Room in your browser, with
+a coach that explains each step in plain words (10 minutes, offline, no API key).
 
 **Windows (PowerShell)**
 
@@ -37,7 +50,7 @@ that explains each step in plain words. You need Python 3.10 or later and git.
 git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
 $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 .venv\Scripts\python deploy\magister_demo.py config
 .venv\Scripts\python deploy\magister_demo.py tokens
@@ -49,7 +62,7 @@ $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
 export MAGISTER_DEMO_DATA="$PWD/demo-data"
 python deploy/magister_demo.py config
 python deploy/magister_demo.py tokens
@@ -58,43 +71,45 @@ magister serve --demo --demo-tokens demo-data/identities/tokens.json --config de
 
 `config` writes a server config for four demo people (anna, architect; vera and hugo,
 validators; marco, manager), and `tokens` prints their sign-in tokens. The last command starts
-the Control Room on your machine only, in demo mode: a red *DEMO, not for real use* banner is
-always shown.
+the **Control Room** on your machine only, in demo mode: a red *DEMO, not for real use* banner
+is always shown.
 
-Then:
+Then open <http://127.0.0.1:8000/visual#/guide>, paste anna's token, choose the scenario
+**Alone at the keyboard**, start a run from the Runs page and follow the coach. At each gate,
+press **Let vera decide (simulated)**: you cannot approve your own run, so a simulated second
+person decides, and the audit chain records that she was simulated.
 
-1. Open <http://127.0.0.1:8000/visual#/guide> and paste anna's token.
-2. Choose the scenario **Alone at the keyboard** (in Italian, *Da solo alla tastiera*).
-3. Start a run of a line from the Control Room's Runs page. At each gate, press
-   **Let vera decide (simulated)**: you cannot approve your own run, so a simulated second
-   person decides, and the audit chain records that she was simulated.
-4. Follow the coach. The other scenarios show a rejection and rework, separation of duties,
-   a careless validator stopped by a deterministic check, the Andon and a tampered audit trail.
-
-The full script for presenting it to others: [demo runbook](docs/demo.md)
-([Italiano](docs/demo.it.md)).
-
-### Or on the command line only (5 minutes)
+Command line only, no browser (5 minutes): the demos in the table above, then
 
 ```powershell
-.venv\Scripts\magister demo data --persona rubberstamp --out demo-run
-.venv\Scripts\magister audit verify --db demo-run/audit.db
+magister audit verify --db demo-run/audit.db
 ```
 
-(On Linux and macOS: `magister demo data --persona rubberstamp --out demo-run`, then
-`magister audit verify --db demo-run/audit.db`.) A careless validator (`rubberstamp`) approves
-every gate without reading. The data has a planted error, so a deterministic check
-(`reconcile`) finds mismatches and the last step refuses to publish. The run ends as `failed`,
-the expected outcome for this persona, so the command exits 0. `audit verify` checks the run's
-hash chain. Open `demo-run/report.html` for the full story.
+after `magister demo data --persona rubberstamp --out demo-run`. (On Windows, call
+`.venv\Scripts\magister` if the environment is not activated.) The run ends as `failed`, the
+expected outcome for that persona, so the command exits 0.
 
-Next steps:
+**Where the docs are:** the [documentation index](docs/README.md) is organised by reader (first
+visit, demo presenter, pack author, operator, security and compliance reviewer).
+[Getting started](docs/getting-started.md) has every install and every command; the
+[demo runbook](docs/demo.md) ([Italiano](docs/demo.it.md)) is the script for presenting it;
+[Real models](docs/models.md) shows how to use your own API key;
+[Your first line in 10 minutes](docs/first-line.md) builds a line in YAML, with no Python. Evaluating Magister for your
+team? Start with the [Guide for evaluators](docs/evaluate.md) ([Italiano](docs/evaluate.it.md)).
 
-- Try the other validators: `magister demo data --persona careful`, `hasty`, `absent`, or
-  `--chaos` for a cost spike that stops the line, and the other demos (`magister demo spec`,
-  `magister demo pm`). See [Getting started](docs/getting-started.md).
-- Use a real model with your own API key: [Real models](docs/models.md).
-- Build your own line, YAML only, no Python: [Your first line in 10 minutes](docs/first-line.md).
+## In progress, not done
+
+Open pull requests; none of this is on `main` as a finished feature.
+
+- **Run inputs from uploaded files** and document triage: [ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md).
+- **YAML lines without a pack** (`magister run`, built-in handlers): [ADR 0028](docs/adr/0028-lines-without-a-pack.md),
+  [Your first line in 10 minutes](docs/first-line.md).
+- **An automatic evaluator before the gate**: [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)
+  (accepted; phase 1 not built).
+
+Also not built: an AI master for orchestrated lines (the factory's master is deterministic
+code), and running the factory's tests in a sandbox ([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md)).
+The full list is in the [roadmap](docs/ROADMAP.md).
 
 ## How it works, in one picture
 
@@ -103,16 +118,15 @@ ingest ─ profile ─ [ GATE ] ─ propose rules ─ [ GATE ] ─ transform ─
   tool    agent      human       agent          human       tool       tool                human    tool
 ```
 
-- **Gates are structural.** No AI output that a gate has not approved can reach a step that
-  writes or sends. The engine refuses such a line when it loads it.
-- **Separation of duties.** The person who starts a run cannot approve it, and nobody approves
-  their own edit.
-- **Andon.** A person can stop one run or all of them at any time. The engine also stops a run
-  by itself before a model call could exceed the budget.
-- **Tamper-evident audit.** A hash chain of every step, verifiable with `magister audit verify`.
-- **Observable.** OpenTelemetry traces and metrics.
-- **AI Act oriented.** Features map to human-oversight, record-keeping and transparency duties.
-  This is a mapping, not a certification, and it has not had a legal review ([AI Act](docs/ai-act.md)).
+- **Gates are structural.** The engine refuses a line that lets unapproved AI output reach a
+  step that writes or sends, when it loads the line.
+- **Parallel stations** ([ADR 0016](docs/adr/0016-parallel-stations-in-one-run.md)): members of a
+  group run at once, each with its own share of the budget, in one audit chain.
+- **Orchestrated lines** ([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md)): a
+  master dispatches workers of declared kinds under declared bounds; they talk only through the
+  master. See [Orchestrated lines](docs/orchestration.md).
+- **Andon.** A person can stop one run or all of them; the engine also stops a run by itself on budget.
+- **Tamper-evident audit** and **OpenTelemetry** traces and metrics.
 
 The words in bold are explained in the [Glossary](docs/glossary.md).
 
@@ -122,6 +136,8 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 
 | Use case | Pack | Status | In the demo | With a real model |
 |---|---|---|---|---|
+| Vendor due diligence, three agents in parallel | `packs/dd` | on `main`; synthetic dossier | simulated model and people | opt-in with your key (`--live`); worst case about $5.33 on Anthropic |
+| The factory that built Magister (master and workers) | `packs/sdlc`, line `orchestrated_change` | on `main`; deterministic master; tests written, not run | simulated model and people | not available yet |
 | Daily sales consolidation (data) | `packs/data` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Change request to approved specification | `packs/spec` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Weekly project status and RAID log | `packs/pm` | on `main` | simulated model and people | opt-in with your key (`--live`) |
@@ -132,20 +148,20 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 | Request to quote to contract draft | commercial | planned, not started | | |
 
 "Opt-in with your key" means the code path exists and its tests run against a local fake
-server; nobody has yet run these lines against a real provider in this project. In every demo the people
-at the gates are scripted personas; in the [Control Room](docs/control-room.md) they are real.
-Details per use case: [Use cases](docs/use-cases.md).
+server; apart from the data demo and the due diligence line, nobody has run these lines against a
+real provider in this project. In every demo the people at the gates are scripted personas; in the
+[Control Room](docs/control-room.md) they are real. Details: [Use cases](docs/use-cases.md).
 
 ## Documentation
 
-Start at the [documentation index](docs/README.md): it is organised by reader (first-time
-visitor, demo presenter, pack author, operator, security and compliance reviewer).
-
 | | |
 |---|---|
+| [Documentation index](docs/README.md) | by reader: first visit, demo, pack author, operator, security |
 | [Glossary](docs/glossary.md) · [Concepts](docs/concepts.md) | the words Magister uses, in plain language |
 | [Getting started](docs/getting-started.md) | install, every demo, every command |
+| [Your first line in 10 minutes](docs/first-line.md) | a line in YAML, run from the command line |
 | [Guarantees](docs/guarantees.md) | what the engine enforces, and what it does not |
+| [Architecture decisions](docs/adr/) | why each design decision was taken |
 | [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) | where it stands and where it goes |
 
 ## Develop

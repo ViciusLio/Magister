@@ -408,7 +408,7 @@ def test_at_work_now_counts_runs_not_parallel_stations(server: Server) -> None:
     assert after["active_runs"] == 1 and [w["run_id"] for w in after["workers"]] == [second["id"]]
 
 
-PACKS = ("data", "hr", "pm", "spec")
+PACKS = ("data", "hr", "pm", "sdlc", "spec")
 
 
 @pytest.mark.parametrize("pack", PACKS)
@@ -446,3 +446,59 @@ def test_floor_strings_exist_in_both_languages_and_the_page_shows_it() -> None:
         assert "una dopo l'altra" in text and "gruppo parallelo" in text
     assert "Several runs" in en["fl_now_note"] and 'id: "floor"' in code
     assert "floor.lanes" in code and "floor-parallel" in code and "fl_agents_now" in code
+
+
+# ------------------------------------------------------------ orchestrations (ADR 0025)
+def _orchestrated_run() -> Any:
+    from ..test_orchestration import engine, start, through
+
+    eng = engine()
+    return through(eng, start(eng))
+
+
+def test_a_master_shows_its_waves_of_workers_and_their_supervisor() -> None:
+    from magister.server.floor import build_orchestrations
+
+    run = _orchestrated_run()
+    bounds = {"master": {"max_rounds": 3, "max_tasks": 6, "max_workers": 3}}
+    (o,) = build_orchestrations(run.audit.records(), bounds)
+    assert (o.station, o.orchestration, o.round, o.tasks, o.max_tasks) == ("master", 1, 2, 3, 6)
+    assert [(w.round, [t.kind for t in w.tasks], w.outcome, w.verdict) for w in o.waves] == [
+        (1, ["coder", "coder"], "completed", "written"),
+        (2, ["reviewer"], "completed", "written"),
+    ]
+    assert all(t.state == "done" and t.calls == 1 for w in o.waves for t in w.tasks)
+    assert (
+        o.waves[0].tasks[0].model == "sim-1:large" and o.waves[1].tasks[0].model == "sim-1:review"
+    )
+    assert o.waves[0].supervisor is not None and o.waves[0].supervisor.task == "r1"
+    assert o.messages == 2 + 3 + 3 + 2 + 1  # plans, tasks, results, verdicts, the bundle
+
+
+def test_workers_at_work_are_lit_and_do_not_count_as_their_masters_attempts() -> None:
+    records = _orchestrated_run().audit.records()
+    # Cut the chain while round 1's two coders are at work.
+    second = next(
+        i
+        for i, r in enumerate(records)
+        if r.type == "station.started" and (r.data.get("worker") or {}).get("task") == "t2"
+    )
+    cut = records[: second + 1]
+    floor = _floor_of(cut, orchestrations={"master": {"max_rounds": 3}})
+    (o,) = floor.orchestrations
+    assert [t.state for t in o.waves[0].tasks] == ["working", "working"]
+    assert floor.agents_working >= 2
+    lit = {w.station for w in workers(floor)}
+    assert {"master/coder/t1", "master/coder/t2"} <= lit
+    # The same chain, over: nothing is at work any more.
+    over = _floor_of(cut, status="failed", orchestrations={"master": {"max_rounds": 3}})
+    assert [t.state for t in over.orchestrations[0].waves[0].tasks] == ["stopped", "stopped"]
+
+
+def test_the_story_counts_one_attempt_of_the_master_whatever_its_workers_did() -> None:
+    from magister.server.story import build_story
+
+    run = _orchestrated_run()
+    story = build_story(_parallel_story().run, run.audit.records(), line=run.line)
+    master = next(s for s in story.stations if s.id == "master")
+    assert master.attempts == 1 and master.calls == 5  # 3 workers and 2 supervisor calls

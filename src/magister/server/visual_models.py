@@ -369,6 +369,47 @@ class FloorGroup(BaseModel):
     failed: str | None = None  # the branch that failed or was refused, when there is one
 
 
+class FloorTask(BaseModel):
+    """One worker task of an orchestration (ADR 0025), from the records that carry `worker`."""
+
+    task: str  # t<n>, or r<round> for the supervisor
+    kind: str  # the worker kind
+    round: int
+    supervisor: bool = False
+    # queued, working, done, question, refused, cancelled; stopped: the run ended first
+    state: str
+    model: str | None = None  # the model that answered its latest call
+    calls: int = 0
+    cost_usd: float = 0.0
+
+
+class FloorWave(BaseModel):
+    """One round's wave of workers, from `parallel.started` (group `<master>:r<round>`)."""
+
+    round: int
+    group: str
+    tasks: list[FloorTask]
+    outcome: str | None = None  # from `parallel.joined`; None: still running
+    supervisor: FloorTask | None = None
+    verdict: str | None = None  # written, missing (the supervisor failed), None: not yet
+
+
+class FloorOrchestration(BaseModel):
+    """A master and its workers (ADR 0025): the round and task counters against their bounds,
+    and every wave of the latest orchestration (an end-gate send-back starts a new one)."""
+
+    station: str
+    orchestration: int  # 1, then 2 after an end-gate send-back
+    round: int
+    max_rounds: int | None = None
+    tasks: int = 0
+    max_tasks: int | None = None
+    max_workers: int | None = None
+    messages: int = 0  # message.sent records of this orchestration
+    refused: str | None = None  # the code of `orchestration.refused`, when a plan was refused
+    waves: list[FloorWave] = []
+
+
 class Floor(BaseModel):
     run_id: str
     line: str
@@ -383,6 +424,7 @@ class Floor(BaseModel):
     lanes: list[list[str]] = []
     groups: list[FloorGroup] = []
     agents_working: int = 0  # AI agents and inspectors at work now in this run
+    orchestrations: list[FloorOrchestration] = []  # masters and their waves (ADR 0025)
 
 
 class FloorWorker(BaseModel):

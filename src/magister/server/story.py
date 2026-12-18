@@ -531,7 +531,13 @@ def build_story(
 
     for r in records:
         data = r.data if isinstance(r.data, dict) else {}
-        if r.type == "station.started":
+        # A worker of an orchestration (ADR 0025) names its master as `station` and carries
+        # `worker`: its start, end or failure is not the master's (the floor draws it in its
+        # wave); its model calls count in the master's cost.
+        worker = isinstance(data.get("worker"), dict)
+        if worker and r.type in ("station.started", "station.finished", "station.failed"):
+            pass
+        elif r.type == "station.started":
             st = station(data.get("station"))
             if st is not None:
                 st.state, st.attempts = "running", st.attempts + 1

@@ -2,35 +2,51 @@
 
 > **Gli agenti fanno girare la linea. Gli umani tengono la corda.**
 
-Magister è un framework Python open source per gestire **fabbriche di agenti AI sotto controllo
-umano**: descrivi il lavoro come una linea di produzione, gli agenti svolgono i passaggi e il
-motore si ferma ai **gate**, dove una persona deve decidere prima che qualcosa venga scritto o
-inviato. Ogni passaggio, chiamata al modello e decisione finisce in un registro a prova di
-manomissione, che puoi verificare con un solo comando.
+Magister è un motore Python open source per **linee di fabbrica di agenti**: descrivi il lavoro
+come una linea di stazioni (codice, agenti AI, ispettori, gate), e più agenti possono lavorare
+nello stesso momento.
 
-**Per chi è:** per i team che vogliono far fare lavoro vero agli agenti AI ma hanno bisogno che
-una persona approvi i risultati, di un limite di spesa che regge davvero e di un registro che
-mostri chi ha deciso cosa e su quali evidenze. Quindi responsabili tecnici, team dati e
-operations, e chi risponde della conformità (EU AI Act, audit).
+- **Le persone decidono ai gate.** Il motore si ferma a un gate finché una persona approva,
+  modifica o rimanda indietro il lavoro. Nessun output AI non approvato da un gate può
+  raggiungere un passaggio che scrive o invia.
+- **Separazione dei compiti.** Chi avvia una run non può approvarla; nessuno approva la propria
+  modifica.
+- **Budget sul caso peggiore.** Il motore calcola prima dell'avvio il massimo che una run può
+  costare, e l'Andon la ferma prima che una chiamata al modello possa superare il budget.
+- **Un registro di audit a catena di hash.** Ogni passaggio, chiamata al modello e decisione sta
+  in un registro a prova di manomissione che `magister audit verify` controlla.
+- **Osservabile e mappato sull'AI Act** (una mappatura, non una certificazione, e senza
+  revisione legale: [AI Act](docs/ai-act.md), in inglese).
 
-🇬🇧 [Read in English](README.md) · 🎞️ [Presentazione per chi non è sviluppatore (IT/EN)](https://viciuslio.github.io/Magister/) · 📖 [Glossario](docs/glossary.it.md)
+🇬🇧 [Read in English](README.md) · 🎞️ [Presentazione per chi non è sviluppatore (IT/EN)](https://viciuslio.github.io/Magister/) · 📖 [Glossario](docs/glossary.it.md) · 🧭 [Indice della documentazione](docs/README.md) (in inglese)
 
-**Stai valutando Magister per il tuo team?** Parti dalla [Guida per chi valuta](docs/evaluate.it.md)
-([English](docs/evaluate.md)): un percorso di 30 minuti nella demo, cosa osservare, e un
-[modulo per il riscontro](https://github.com/ViciusLio/Magister/issues/new?template=evaluation-feedback.yml).
+> **Stato: beta (0.1.0b1). Non è pronto per la produzione.** Magister **non è su PyPI** e non è
+> prevista una release: si installa da questo repository, come sotto, oppure si apre in un
+> GitHub Codespace. **Il modello è simulato di default**: tutte le demo qui sotto girano offline
+> con un modello e persone simulati. I provider reali sono supportati con la tua chiave
+> (su richiesta, a pagamento); le prove con un provider vero finora sono la demo dati e la linea di due
+> diligence, solo su Anthropic ([relazione](docs/real-provider-test.md), in inglese). Cosa impone il
+> motore, e cosa no, è nelle [garanzie](docs/guarantees.md) (in inglese); cosa manca prima della
+> produzione è nella [checklist per la produzione](docs/production-readiness.it.md).
 
-> **Stato: beta (0.1.0b1). Non è pronto per la produzione.** Magister non è pubblicato su
-> PyPI: si installa da questo repository, come sotto, oppure si apre il repository in un GitHub
-> Codespace o nel suo devcontainer. I provider di modelli reali sono supportati,
-> ma sono stati provati solo contro un finto server locale, non contro un provider vero. Tutte
-> le demo qui sotto girano offline con un modello simulato e persone simulate. Cosa impone oggi
-> il motore, e cosa no, è nella [pagina delle garanzie](docs/guarantees.md) (in inglese); cosa
-> manca prima della produzione è nella [checklist per la produzione](docs/production-readiness.it.md).
+## Tre demo da vedere per prime
+
+Installa una volta (vedi [Come iniziare](#avvio-rapido-la-demo-guidata-10-minuti-offline-senza-chiavi-api)), poi:
+
+| Demo | Comando | Cosa vedi |
+|---|---|---|
+| **Due diligence su un fornitore**: tre agenti in parallelo | `magister demo dd` | Tre revisori (legale, finanziario, tecnico) leggono **nello stesso momento** un fascicolo sintetico; una persona approva le revisioni, un controllo nel codice verifica ogni citazione, e solo dopo il rapporto viene archiviato. Caso d'uso: [agenti in parallelo](docs/usecases/parallel-agents.it.md) · [pack](packs/dd/README.md) |
+| **La fabbrica che ha costruito Magister**: un master e ondate di worker | `magister demo factory` | Un master pianifica una modifica software a round; worker di specifica, codice, test e revisione girano in ondate parallele; un supervisore controlla ogni ondata; un Architetto decide ai gate. **La linea scrive i test ma non li esegue**, e finisce in una proposta di pull request in una cartella locale, non in una pull request vera. Caso d'uso: [la fabbrica](docs/usecases/factory-that-built-magister.it.md) · [pack](packs/sdlc/README.md#the-factory-that-built-magister-orchestrated_change) |
+| **Dati retail**: consolidamento vendite giornaliero | `magister demo data` | La prima linea, con un validatore che può essere attento o distratto (`--persona rubberstamp`): un errore piazzato apposta viene trovato da un controllo deterministico e l'ultimo passaggio si rifiuta di pubblicare. Caso d'uso: [vendite retail](docs/use-cases.it.md) · [pack](packs/data/README.md) |
+
+Ogni demo stampa il suo esito e scrive un registro di audit che puoi controllare con
+`magister audit verify`. Le stesse linee girano nella Control Room, nel browser, con le persone
+ai gate.
 
 ## Avvio rapido: la demo guidata (10 minuti, offline, senza chiavi API)
 
-La prima cosa da provare è la **demo guidata**: la Control Room nel browser, con una guida che
-spiega ogni passaggio in parole semplici. Servono Python 3.10 o successivo e git.
+Servono Python 3.10 o successivo e git. La demo guidata è la Control Room nel browser, con una
+guida che spiega ogni passaggio in parole semplici (10 minuti, offline, senza chiavi API).
 
 **Windows (PowerShell)**
 
@@ -38,7 +54,7 @@ spiega ogni passaggio in parole semplici. Servono Python 3.10 o successivo e git
 git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
 $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 .venv\Scripts\python deploy\magister_demo.py config
 .venv\Scripts\python deploy\magister_demo.py tokens
@@ -50,7 +66,7 @@ $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm
+pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
 export MAGISTER_DEMO_DATA="$PWD/demo-data"
 python deploy/magister_demo.py config
 python deploy/magister_demo.py tokens
@@ -59,46 +75,45 @@ magister serve --demo --demo-tokens demo-data/identities/tokens.json --config de
 
 `config` scrive la configurazione del server per quattro persone della demo (anna, architetta;
 vera e hugo, validatori; marco, gestore), e `tokens` stampa i loro token di accesso. L'ultimo
-comando avvia la Control Room solo sul tuo computer, in modalità demo: è sempre visibile una
+comando avvia la **Control Room** solo sul tuo computer, in modalità demo: è sempre visibile una
 fascia rossa *DEMO, not for real use*.
 
-Poi:
+Poi apri <http://127.0.0.1:8000/visual#/guide>, incolla il token di anna, scegli lo scenario
+**Da solo alla tastiera**, avvia una run dalla pagina Esecuzioni e segui la guida. A ogni gate
+premi **Fai decidere vera (persona simulata)**: non puoi approvare la tua run, quindi decide una
+seconda persona simulata, e la catena di audit registra che era simulata.
 
-1. Apri <http://127.0.0.1:8000/visual#/guide> e incolla il token di anna.
-2. Scegli lo scenario **Da solo alla tastiera**.
-3. Avvia un'esecuzione di una linea dalla pagina Esecuzioni della Control Room. A ogni gate
-   premi **Fai decidere vera (persona simulata)**: non puoi approvare la tua esecuzione, quindi
-   decide una seconda persona simulata, e la catena di audit registra che era simulata.
-4. Segui la guida. Gli altri scenari mostrano un rifiuto con rilavorazione, la separazione dei
-   compiti, un validatore distratto fermato da un controllo deterministico, l'Andon e un
-   registro di audit manomesso.
-
-Il copione completo per presentarla ad altri: [copione della demo](docs/demo.it.md).
-
-### Oppure solo da riga di comando (5 minuti)
+Solo da riga di comando, senza browser (5 minuti): le demo della tabella qui sopra, poi
 
 ```powershell
-.venv\Scripts\magister demo data --persona rubberstamp --out demo-run
-.venv\Scripts\magister audit verify --db demo-run/audit.db
+magister audit verify --db demo-run/audit.db
 ```
 
-(Su Linux e macOS: `magister demo data --persona rubberstamp --out demo-run`, poi
-`magister audit verify --db demo-run/audit.db`.) Un validatore distratto (`rubberstamp`)
-approva tutti i gate senza leggere. I dati contengono un errore piazzato apposta, quindi un
-controllo deterministico (`reconcile`) trova le differenze e l'ultimo passaggio si rifiuta di
-pubblicare. La run finisce `failed`, l'esito atteso per questa persona, quindi il comando esce
-con 0. `audit verify` controlla la catena di hash della run. Apri `demo-run/report.html` per la
-storia completa.
+dopo `magister demo data --persona rubberstamp --out demo-run`. (Su Windows usa
+`.venv\Scripts\magister` se l'ambiente non è attivato.) La run finisce `failed`, l'esito atteso
+per quella persona, quindi il comando esce con 0.
 
-Prossimi passi:
+**Dove sono i documenti:** l'[indice della documentazione](docs/README.md) (in inglese) è
+organizzato per tipo di lettore. [Getting started](docs/getting-started.md) ha ogni
+installazione e ogni comando; il [copione della demo](docs/demo.it.md) serve a presentarla;
+[modelli per stazione](docs/models.it.md) spiega come usare la tua chiave API;
+[La tua prima linea in 10 minuti](docs/first-line.it.md) costruisce una linea in YAML, senza Python. Stai valutando
+Magister per il tuo team? Parti dalla [Guida per chi valuta](docs/evaluate.it.md).
 
-- Prova gli altri validatori: `magister demo data --persona careful`, `hasty`, `absent`, oppure
-  `--chaos` per un picco di costo che ferma la linea, e le altre demo (`magister demo spec`,
-  `magister demo pm`). Vedi [Getting started](docs/getting-started.md) (in inglese).
-- Costruisci una tua linea, solo YAML, senza Python:
+## In corso, non finito
+
+Pull request aperte; niente di tutto questo è su `main` come funzione finita.
+
+- **Input di una run da file caricati** e triage dei documenti: [ADR 0026](docs/adr/0026-run-inputs-and-document-triage.md) (in inglese).
+- **Linee in YAML senza un pack** (`magister run`, handler incorporati): [ADR 0028](docs/adr/0028-lines-without-a-pack.md),
   [La tua prima linea in 10 minuti](docs/first-line.it.md).
-- Usa un modello reale con la tua chiave API: [Modelli reali](docs/models.md) (in inglese) e
-  [modelli per stazione](docs/models.it.md).
+- **Un valutatore automatico prima del gate**: [ADR 0027](docs/adr/0027-automatic-evaluator-before-the-gate.md)
+  (accettato; fase 1 non costruita).
+
+Non è costruito neppure un master AI per le linee orchestrate (il master della fabbrica è codice
+deterministico), né l'esecuzione dei test della fabbrica in un sandbox
+([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md)). L'elenco completo è nella
+[roadmap](docs/ROADMAP.md).
 
 ## Come funziona, in un'immagine
 
@@ -107,18 +122,15 @@ ingest ─ profile ─ [ GATE ] ─ regole ─ [ GATE ] ─ transform ─ reconc
  tool     agente    umano     agente    umano      tool        tool                umano    tool
 ```
 
-- **I gate sono strutturali.** Nessun output AI non approvato da un gate può raggiungere un
-  passaggio che scrive o invia. Il motore rifiuta una linea del genere già quando la carica.
-- **Separazione dei compiti.** Chi avvia una run non può approvarla, e nessuno approva la
-  propria modifica.
-- **Andon.** Una persona può fermare una run o tutte, in qualsiasi momento. Il motore ferma una
-  run anche da solo, prima che una chiamata al modello possa superare il budget.
-- **Registro a prova di manomissione.** Una catena di hash di ogni passaggio, verificabile con
-  `magister audit verify`.
-- **Osservabile.** Tracce e metriche OpenTelemetry.
-- **Orientato all'AI Act.** Le funzioni corrispondono a obblighi di supervisione umana,
-  registrazione e trasparenza. È una mappatura, non una certificazione, e non ha ancora avuto
-  una revisione legale ([AI Act](docs/ai-act.md), in inglese).
+- **I gate sono strutturali.** Il motore rifiuta, già quando la carica, una linea che lascia
+  arrivare output AI non approvato a un passaggio che scrive o invia.
+- **Stazioni in parallelo** ([ADR 0016](docs/adr/0016-parallel-stations-in-one-run.md)): i membri
+  di un gruppo girano insieme, ognuno con la sua quota di budget, in un'unica catena di audit.
+- **Linee orchestrate** ([ADR 0025](docs/adr/0025-orchestrated-lines-master-and-workers.md)): un
+  master assegna lavoro a worker di tipi dichiarati entro limiti dichiarati; parlano solo
+  attraverso il master. Vedi [Linee orchestrate](docs/orchestration.it.md).
+- **Andon.** Una persona può fermare una run o tutte; il motore ferma una run anche da solo sul budget.
+- **Registro a prova di manomissione** e tracce e metriche **OpenTelemetry**.
 
 Le parole in grassetto sono spiegate nel [Glossario](docs/glossary.it.md).
 
@@ -128,6 +140,8 @@ Il motore non conosce alcun dominio. Ogni caso d'uso è un **pack** con la sua l
 
 | Caso d'uso | Pack | Stato | Nella demo | Con un modello reale |
 |---|---|---|---|---|
+| Due diligence su un fornitore, tre agenti in parallelo | `packs/dd` | su `main`; fascicolo sintetico | modello e persone simulati | su richiesta, con la tua chiave (`--live`); caso peggiore circa 5,33 $ su Anthropic |
+| La fabbrica che ha costruito Magister (master e worker) | `packs/sdlc`, linea `orchestrated_change` | su `main`; master deterministico; test scritti, non eseguiti | modello e persone simulati | non ancora disponibile |
 | Consolidamento vendite giornaliero (dati) | `packs/data` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Dalla richiesta di modifica alla specifica approvata | `packs/spec` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Stato settimanale di progetto e registro RAID | `packs/pm` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
@@ -138,25 +152,21 @@ Il motore non conosce alcun dominio. Ogni caso d'uso è un **pack** con la sua l
 | Dalla richiesta al preventivo alla bozza di contratto | commerciale | pianificato, non iniziato | | |
 
 "Su richiesta, con la tua chiave" vuol dire che il codice esiste e i suoi test girano contro un
-finto server locale; in questo progetto nessuno ha ancora fatto girare queste linee contro un
-provider vero. In tutte le demo le persone ai gate sono personaggi scriptati; nella
-[Control Room](docs/control-room.md) sono persone vere. Dettagli per caso d'uso:
-[Casi d'uso](docs/use-cases.it.md).
+finto server locale; a parte la demo dati e la linea di due diligence, in questo progetto
+nessuno ha fatto girare queste linee contro un provider vero. In tutte le demo le persone ai
+gate sono personaggi scriptati; nella [Control Room](docs/control-room.md) sono persone vere.
+Dettagli: [Casi d'uso](docs/use-cases.it.md).
 
 ## Documentazione
 
-Parti dall'[indice della documentazione](docs/README.md) (in inglese): è organizzato per tipo
-di lettore (chi arriva per la prima volta, chi presenta la demo, chi scrive un pack, chi lo
-gestisce, chi ne verifica sicurezza e conformità). Sono in italiano anche il
-[glossario](docs/glossary.it.md), i [casi d'uso](docs/use-cases.it.md), il
-[copione della demo](docs/demo.it.md), [FinOps](docs/finops.it.md) e il
-[confronto con Orca](docs/comparisons/orca.it.md).
-
 | | |
 |---|---|
+| [Indice della documentazione](docs/README.md) | per tipo di lettore (in inglese) |
 | [Glossario](docs/glossary.it.md) · [Concepts](docs/concepts.md) | le parole di Magister, in parole semplici |
 | [Getting started](docs/getting-started.md) | installazione, tutte le demo, tutti i comandi |
+| [La tua prima linea in 10 minuti](docs/first-line.it.md) | una linea in YAML, eseguita da riga di comando |
 | [Guarantees](docs/guarantees.md) | cosa impone il motore e cosa no |
+| [Decisioni di architettura](docs/adr/) | perché è stata presa ogni decisione di progetto |
 | [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) | a che punto è e dove va |
 
 ## Sviluppo
