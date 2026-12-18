@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import dataclasses
 import json
 import logging
 import math
+import queue
 import re
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -145,6 +148,21 @@ class RestoreReport:
 
 
 @dataclass
+class ParallelState:
+    """Where a run is inside a parallel step (ADR 0016), saved with its state (ADR 0013).
+
+    `finished`: members done (their artifacts are in the run); a released Andon runs only the
+    others. `executing`: members this execution of the step runs, with the attempt each will
+    record in its `station.started` (`attempts`): a restore that finds that record in the chain
+    knows the branch was interrupted and never runs it again."""
+
+    group: str
+    finished: list[str] = field(default_factory=list)
+    executing: list[str] = field(default_factory=list)
+    attempts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
 class Run:
     id: str
     line: LineDef
@@ -178,7 +196,17 @@ class Run:
     simulated_decisions: int = 0
     # What the host needs to re-bind the run after a restart (ADR 0013): JSON, never secrets.
     host_data: dict[str, Any] = field(default_factory=dict)
+    # ADR 0016: worst cases of model calls sent and not yet charged (per-call reservations).
+    in_flight_usd: float = 0.0
+    # ADR 0016: the parallel step the run is in (running, or stopped inside it), else None.
+    parallel: ParallelState | None = None
+    # ADR 0016, step admission: calls one AI branch can make, and the largest prompt it sends.
+    branch_calls: int = 2
+    branch_prompt_bytes: int = 0
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
+    # Shared run state that parallel branches touch (cost, reservations, artifacts, executions)
+    # changes under this lock; `lock` stays with the thread that advances the run (ADR 0016).
+    commit: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
 
 def _utc_now() -> datetime:
@@ -227,15 +255,25 @@ class _NoLLM:
 
 
 class _MeteredLLM:
-    """Wraps the adapter: checks the Andon, records every call, enforces the budget."""
+    """Wraps the adapter: checks the Andon, records every call, enforces the budget.
 
-    def __init__(self, engine: Engine, run: Run, station: StationDef) -> None:
+    Every call reserves its worst case against the run budget before it is sent, and the
+    reservation is replaced by the real charge in the same critical section that writes its
+    `llm.call` (ADR 0016): calls of parallel branches of one run cannot together overspend. In
+    a sequential run nothing is in flight at any check, so its records are unchanged."""
+
+    def __init__(
+        self, engine: Engine, run: Run, station: StationDef, branch: _Branch | None = None
+    ) -> None:
         self._engine = engine
         self._run = run
         self._station = station
+        self._branch = branch
 
     def complete(self, *, system: str, prompt: str, purpose: str | None = None) -> LLMResponse:
         engine, run, st = self._engine, self._run, self._station
+        if self._branch is not None:
+            self._branch.checkpoint()  # a turn in a rehearsal; stops a cancelled branch
         if engine._stopped(run):
             raise LineStopped("the Andon is pulled")
         adapter = run.llm if run.llm is not None else engine._llm
@@ -254,8 +292,42 @@ class _MeteredLLM:
                 f"model adapter '{getattr(adapter, 'provider', '?')}' cannot bound the cost of a "
                 "call: implement BudgetAware (or declare simulated = True for a free simulator)"
             )
-        self._check_budget(adapter, system, prompt)
-        left = None if run.budget_usd is None else max(run.budget_usd - run.cost_usd, 0.0)
+        estimate, left = self._check_budget(adapter, system, prompt)  # reserves `estimate`
+        try:
+            response = self._call(adapter, system, prompt, left)
+        except BaseException:
+            self._release(estimate)
+            raise
+        with run.commit:
+            self._release(estimate)
+            run.cost_usd = round(run.cost_usd + response.cost_usd, 8)
+            try:
+                self._append_call(response, system, prompt, purpose)
+            except Exception:
+                # The call was billed: it must not vanish. The station fails and its
+                # `station.failed` record carries the charge (review 2026-12-04, item 1).
+                raise ModelCallError(
+                    "the audit record of a billed model call could not be written",
+                    charged_usd=response.cost_usd,
+                ) from None
+            over = run.budget_usd is not None and run.cost_usd > run.budget_usd
+            if over and run.andon is None:
+                engine._auto_andon(
+                    run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
+                )
+        attrs = {"station": st.id, "model": response.model}
+        telemetry.llm_cost.add(response.cost_usd, attrs)
+        telemetry.llm_tokens.add(response.tokens_in, {**attrs, "direction": "in"})
+        telemetry.llm_tokens.add(response.tokens_out, {**attrs, "direction": "out"})
+        if over:
+            raise LineStopped("budget exceeded")
+        return response
+
+    def _call(
+        self, adapter: LLMAdapter, system: str, prompt: str, left: float | None
+    ) -> LLMResponse:
+        """Send the call (no lock held) and check the answer's provenance."""
+        engine, run, st = self._engine, self._run, self._station
         with telemetry.tracer.start_as_current_span(
             "magister.llm.call",
             attributes={"magister.station": st.id},
@@ -273,11 +345,13 @@ class _MeteredLLM:
                 span.set_attribute("error.type", type(exc).__name__)
                 self._record_failed_call(adapter, exc)
                 if isinstance(exc, ModelBudgetExceeded):
-                    engine._auto_andon(
-                        run,
-                        "provider_budget_exceeded",
-                        provider=_clean(str(getattr(adapter, "provider", "unknown")), 60),
-                    )
+                    with run.commit:
+                        if run.andon is None:
+                            engine._auto_andon(
+                                run,
+                                "provider_budget_exceeded",
+                                provider=_clean(str(getattr(adapter, "provider", "unknown")), 60),
+                            )
                     raise LineStopped("the provider's budget cap would be exceeded") from None
                 raise
             if (response.provider == SIMULATED_PROVIDER) != declares_simulated(adapter):
@@ -295,26 +369,14 @@ class _MeteredLLM:
             span.set_attribute("gen_ai.request.model", response.model)
             span.set_attribute("gen_ai.usage.input_tokens", response.tokens_in)
             span.set_attribute("gen_ai.usage.output_tokens", response.tokens_out)
-        run.cost_usd = round(run.cost_usd + response.cost_usd, 8)
-        try:
-            self._append_call(response, system, prompt, purpose)
-        except Exception:
-            # The call was billed: it must not vanish. The station fails and its
-            # `station.failed` record carries the charge (review 2026-12-04, item 1).
-            raise ModelCallError(
-                "the audit record of a billed model call could not be written",
-                charged_usd=response.cost_usd,
-            ) from None
-        attrs = {"station": st.id, "model": response.model}
-        telemetry.llm_cost.add(response.cost_usd, attrs)
-        telemetry.llm_tokens.add(response.tokens_in, {**attrs, "direction": "in"})
-        telemetry.llm_tokens.add(response.tokens_out, {**attrs, "direction": "out"})
-        if run.budget_usd is not None and run.cost_usd > run.budget_usd:
-            engine._auto_andon(
-                run, "budget_exceeded", spent_usd=run.cost_usd, budget_usd=run.budget_usd
-            )
-            raise LineStopped("budget exceeded")
         return response
+
+    def _release(self, estimate: float) -> None:
+        if estimate <= 0:
+            return
+        run = self._run
+        with run.commit:
+            run.in_flight_usd = max(round(run.in_flight_usd - estimate, 8), 0.0)
 
     def _append_call(
         self, response: LLMResponse, system: str, prompt: str, purpose: str | None
@@ -336,9 +398,13 @@ class _MeteredLLM:
             **self._optional_fields(response, purpose),
         )
 
-    def _check_budget(self, adapter: LLMAdapter, system: str, prompt: str) -> None:
-        """Stop before the call if past spend, or past spend plus the adapter's worst case,
-        would exceed the run's budget or the provider's own cap (ADR 0007)."""
+    def _check_budget(
+        self, adapter: LLMAdapter, system: str, prompt: str
+    ) -> tuple[float, float | None]:
+        """Stop before the call if past spend, plus what other calls of the run have in flight,
+        plus the adapter's worst case would exceed the run's budget, or the worst case the
+        provider's own cap (ADR 0007). Otherwise reserve the worst case (ADR 0016) and return
+        it, with what the run budget leaves for this call (None: no run budget)."""
         engine, run = self._engine, self._run
         estimate = 0.0
         provider_left: float | None = None
@@ -355,24 +421,38 @@ class _MeteredLLM:
                 provider_left = _usd(raw_left)
                 if provider_left is None:
                     raise MagisterError("the model adapter reported an invalid provider cap")
-        if run.budget_usd is not None and (
-            run.cost_usd >= run.budget_usd
-            or (estimate > 0 and run.cost_usd + estimate > run.budget_usd)
-        ):
-            details: dict[str, Any] = {"spent_usd": run.cost_usd, "budget_usd": run.budget_usd}
-            if estimate > 0:
-                details["next_call_max_usd"] = round(estimate, 8)
-            engine._auto_andon(run, "budget_exceeded", **details)
-            raise LineStopped("budget exhausted before the call")
-        if provider_left is not None and (provider_left <= 0 or estimate > provider_left):
-            engine._auto_andon(
-                run,
-                "provider_budget_exceeded",
-                provider=str(getattr(adapter, "provider", "unknown")),
-                provider_remaining_usd=round(max(provider_left, 0.0), 8),
-                next_call_max_usd=round(estimate, 8),
+        with run.commit:
+            if run.andon is not None:
+                # another branch of this run pulled it meanwhile: one record, not two
+                raise LineStopped("the Andon is pulled")
+            in_flight = run.in_flight_usd
+            if run.budget_usd is not None and (
+                run.cost_usd >= run.budget_usd
+                or (estimate > 0 and run.cost_usd + in_flight + estimate > run.budget_usd)
+            ):
+                details: dict[str, Any] = {"spent_usd": run.cost_usd, "budget_usd": run.budget_usd}
+                if estimate > 0:
+                    details["next_call_max_usd"] = round(estimate, 8)
+                if in_flight > 0:
+                    details["in_flight_usd"] = round(in_flight, 8)
+                engine._auto_andon(run, "budget_exceeded", **details)
+                raise LineStopped("budget exhausted before the call")
+            if provider_left is not None and (provider_left <= 0 or estimate > provider_left):
+                engine._auto_andon(
+                    run,
+                    "provider_budget_exceeded",
+                    provider=str(getattr(adapter, "provider", "unknown")),
+                    provider_remaining_usd=round(max(provider_left, 0.0), 8),
+                    next_call_max_usd=round(estimate, 8),
+                )
+                raise LineStopped("the provider's budget cap would be exceeded")
+            left = (
+                None
+                if run.budget_usd is None
+                else max(run.budget_usd - run.cost_usd - in_flight, 0.0)
             )
-            raise LineStopped("the provider's budget cap would be exceeded")
+            run.in_flight_usd = round(in_flight + estimate, 8)
+        return estimate, left
 
     def _record_failed_call(self, adapter: LLMAdapter, exc: ModelCallError) -> None:
         """A failed call the provider may have billed: charge the run and record it."""
@@ -380,22 +460,23 @@ class _MeteredLLM:
         charged = exc.charged_usd if math.isfinite(exc.charged_usd) else 0.0
         if charged <= 0:
             return
-        run.cost_usd = round(run.cost_usd + charged, 8)
         telemetry.llm_cost.add(charged, {"station": st.id, "model": "unknown"})
-        try:
-            run.audit.append(
-                "llm.call_failed",
-                f"agent:{st.id}",
-                station=st.id,
-                provider=_recorded_provider(adapter),
-                error_type=type(exc).__name__,
-                error=_clean(str(exc), 300),
-                charged_usd=charged,
-            )
-        except Exception:
-            # The original error goes on; `station.failed` (retried) carries `charged_usd`
-            # and the closing record the run's cost, so the charge is not lost.
-            log.error("could not write llm.call_failed for run %s", run.id)
+        with run.commit:
+            run.cost_usd = round(run.cost_usd + charged, 8)
+            try:
+                run.audit.append(
+                    "llm.call_failed",
+                    f"agent:{st.id}",
+                    station=st.id,
+                    provider=_recorded_provider(adapter),
+                    error_type=type(exc).__name__,
+                    error=_clean(str(exc), 300),
+                    charged_usd=charged,
+                )
+            except Exception:
+                # The original error goes on; `station.failed` (retried) carries `charged_usd`
+                # and the closing record the run's cost, so the charge is not lost.
+                log.error("could not write llm.call_failed for run %s", run.id)
 
     @staticmethod
     def _optional_fields(response: LLMResponse, purpose: str | None) -> dict[str, Any]:
@@ -546,6 +627,137 @@ def _spent_cap(value: object) -> bool:
     )
 
 
+# ----------------------------------------------------------------- parallel steps (ADR 0016)
+class _Cancelled(LineStopped):
+    """A branch stops at a check: a sibling failed (`sibling_failed:<id>`) or an Andon."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"branch cancelled ({reason})")
+        self.reason = reason
+
+
+class _Dead(BaseException):
+    """A sibling branch raised a BaseException (the process is going down): write nothing."""
+
+
+class _Turns:
+    """Deterministic round-robin turns (ADR 0016, section 5). Only the branch holding the turn
+    runs; it passes the turn on at fixed points (after `station.started`, before each model
+    call, before committing its artifacts) to the next running branch in line order. At most
+    `width` branches run; the next waiting one joins when one ends. The interleaving of the
+    records is then a pure function of the line and the script, so a rehearsal's chain head is
+    reproducible, and still shows branches overlapping."""
+
+    def __init__(self, order: Sequence[str], width: int) -> None:
+        self._rank = {bid: i for i, bid in enumerate(order)}
+        self._active = list(order[:width])
+        self._waiting = list(order[width:])
+        self._turn: str | None = self._active[0] if self._active else None
+        self._cv = threading.Condition()
+
+    def _next_after(self, bid: str) -> str | None:
+        if not self._active:
+            return None
+        later = [b for b in self._active if self._rank[b] > self._rank[bid]]
+        return later[0] if later else self._active[0]
+
+    def wait(self, bid: str) -> None:
+        with self._cv:
+            while self._turn != bid:
+                self._cv.wait()
+
+    def pass_turn(self, bid: str) -> None:
+        with self._cv:
+            self._turn = self._next_after(bid)
+            self._cv.notify_all()
+            while self._turn != bid:
+                self._cv.wait()
+
+    def done(self, bid: str) -> None:
+        with self._cv:
+            if bid in self._active:
+                self._active.remove(bid)
+                if self._waiting:
+                    self._active.append(self._waiting.pop(0))
+                    self._active.sort(key=self._rank.__getitem__)
+            elif bid in self._waiting:
+                self._waiting.remove(bid)
+            if self._turn == bid or self._turn is None:
+                self._turn = self._next_after(bid)
+            self._cv.notify_all()
+
+
+class _Step:
+    """One execution of a parallel step: what its branches share."""
+
+    def __init__(self, group: str, order: Sequence[str], width: int, deterministic: bool) -> None:
+        self.group = group
+        self.turns = _Turns(order, width) if deterministic else None
+        self.slots = None if deterministic else threading.BoundedSemaphore(width)
+        self.results: queue.Queue[tuple[str, str, BaseException | None]] = queue.Queue()
+        self.failed_by: str | None = None  # the first branch that failed: the others stop
+        self.failure: str | None = None  # the reason the run ends with
+        self.dead = False
+        self._lock = threading.Lock()
+
+    def enter(self, bid: str) -> None:
+        if self.turns is not None:
+            self.turns.wait(bid)
+        else:
+            assert self.slots is not None  # noqa: S101
+            self.slots.acquire()
+
+    def leave(self, bid: str) -> None:
+        if self.turns is not None:
+            self.turns.done(bid)
+        else:
+            assert self.slots is not None  # noqa: S101
+            self.slots.release()
+
+    def fail(self, bid: str, reason: str) -> None:
+        with self._lock:
+            if self.failed_by is None:
+                self.failed_by, self.failure = bid, reason
+
+
+class _Branch:
+    """One member of a parallel step, run on its own thread."""
+
+    def __init__(self, engine: Engine, run: Run, step: _Step, station: StationDef, attempt: int):
+        self.engine = engine
+        self.run = run
+        self.step = step
+        self.station = station
+        self.attempt = attempt
+        self.started = False  # its `station.started` is written
+
+    @property
+    def group(self) -> str:
+        return self.step.group
+
+    def check(self) -> None:
+        """Stop here if the process is going down, a sibling failed or an Andon is pulled."""
+        step = self.step
+        if step.dead:
+            raise _Dead
+        if step.failed_by is not None and step.failed_by != self.station.id:
+            raise _Cancelled(f"sibling_failed:{step.failed_by}")
+        if self.engine._stopped(self.run):
+            raise _Cancelled("andon")
+
+    def checkpoint(self) -> None:
+        """A fixed point: pass the turn on (rehearsals), then check."""
+        if self.step.turns is not None:
+            self.step.turns.pass_turn(self.station.id)
+        self.check()
+
+
+@dataclass
+class _StepOutcome:
+    outcome: str  # completed, failed, stopped
+    failure: str | None = None
+
+
 class Engine:
     def __init__(
         self,
@@ -560,6 +772,8 @@ class Engine:
         denial_window_seconds: float = 60.0,
         people_simulated: bool | None = None,
         state_store: RunStateStore | None = None,
+        max_parallel: int = 4,
+        deterministic_parallel: bool | None = None,
     ) -> None:
         """`denial_window_seconds`: refusals of the same kind by the same principal on the same
         chain are written once per window; the next record carries how many were not written,
@@ -572,7 +786,15 @@ class Engine:
 
         `state_store` (ADR 0013): the state of every run that has not ended is saved there, so
         `restore` can bring runs back after a restart. Without it nothing is saved and no
-        record changes."""
+        record changes.
+
+        `max_parallel` (ADR 0016): how many branches of one parallel step run at once.
+        `deterministic_parallel`: branches take turns in a fixed order (reproducible chains);
+        None (the default) does so exactly when the run's model is simulated."""
+        if isinstance(max_parallel, bool) or not isinstance(max_parallel, int) or max_parallel < 1:
+            raise ValueError("max_parallel must be a positive integer")
+        self._max_parallel = max_parallel
+        self._deterministic_parallel = _flag("deterministic_parallel", deterministic_parallel)
         self._directory = (
             {k.strip().casefold(): v for k, v in directory.items()} if directory else None
         )
@@ -750,6 +972,8 @@ class Engine:
         people_simulated: bool | None = None,
         demo: bool = False,
         host_data: Mapping[str, Any] | None = None,
+        branch_calls: int = 2,
+        branch_prompt_bytes: int = 0,
     ) -> Run:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
         replace the engine's own for this run only, so one engine (one directory, one global
@@ -761,7 +985,18 @@ class Engine:
         real model needs a manager or an architect as `triggered_by` (ADR 0010).
 
         `host_data`: JSON the host needs to re-bind the run after a restart (ADR 0013), saved
-        with the run's state when the engine has a state store. Never put secrets in it."""
+        with the run's state when the engine has a state store. Never put secrets in it.
+
+        `branch_calls` and `branch_prompt_bytes` (ADR 0016): the most model calls one AI
+        branch of a parallel step can make (asks x (1 + JSON repairs)) and the largest prompt
+        it sends, the terms of the step's worst case reserved before any branch starts. Live
+        hosts pass the same terms as for the run budget (ADR 0024)."""
+        for name, value, low in (
+            ("branch_calls", branch_calls, 1),
+            ("branch_prompt_bytes", branch_prompt_bytes, 0),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < low:
+                raise ValueError(f"{name} must be an integer of at least {low}")
         adapter = llm if llm is not None else self._llm
         model_simulated = adapter is None or declares_simulated(adapter)
         self.check_can_start(
@@ -816,6 +1051,8 @@ class Engine:
             people_simulated=people_simulated,
             demo=demo,
             host_data=host,
+            branch_calls=branch_calls,
+            branch_prompt_bytes=branch_prompt_bytes,
         )
         # Written only when the flag is false, so full rehearsals keep their exact bytes.
         provenance = (
@@ -877,6 +1114,11 @@ class Engine:
             if station.kind is StationKind.GATE:
                 self._open_gate(run, station)
                 break
+            group = run.line.parallel_group(run.cursor)
+            if group is not None:
+                if not self._advance_group(run, station, group):
+                    break
+                continue
             try:
                 # Saved before the station's first record: after a crash, the engine knows
                 # it was executing and never runs it again (ADR 0013). If the state cannot
@@ -913,10 +1155,275 @@ class Engine:
             run.cursor += 1
             self._save_quietly(run)  # between stations
 
-    def _execute(self, run: Run, st: StationDef) -> None:
+    def _advance_group(self, run: Run, first: StationDef, group: tuple[str, int, int]) -> bool:
+        """Run a parallel step; True when the run moves on past it (ADR 0016)."""
+        name, start, end = group
+        try:
+            if start != run.cursor:
+                raise MagisterError(f"the run is inside parallel group '{name}', not at its start")
+            result = self._execute_group(run, name, start, end)
+        except LineStopped:
+            self._halt(run)
+            return False
+        except GateViolation as exc:  # before any branch started
+            self._try_append(run, "gate.violation", "magister", station=first.id, detail=str(exc))
+            self._finish_safely(run, f"gate violation at '{first.id}'")
+            return False
+        except Exception as exc:  # before any branch started (admission, saving, a record)
+            self._try_append(
+                run,
+                "station.failed",
+                f"agent:{first.id}" if first.kind is not StationKind.TOOL else f"tool:{first.id}",
+                station=first.id,
+                error_type=type(exc).__name__,
+                error=_clean(str(exc), 300),
+                parallel=name,
+            )
+            self._finish_safely(run, f"station '{first.id}' failed")
+            return False
+        if result.outcome == "failed":
+            self._finish_safely(run, result.failure or f"parallel group '{name}' failed")
+            return False
+        if result.outcome == "stopped":
+            self._halt(run)
+            self._save_quietly(run)
+            return False
+        run.parallel = None
+        run.cursor = end + 1
+        self._save_quietly(run)  # after the join
+        return True
+
+    def _execute_group(self, run: Run, name: str, start: int, end: int) -> _StepOutcome:
+        """One execution of a parallel step: admit it against the budget, run its unfinished
+        members as branches at the same time, join them (ADR 0016, sections 2-4 and 8)."""
+        members = run.line.stations[start : end + 1]
+        state = run.parallel if run.parallel is not None and run.parallel.group == name else None
+        if state is None:
+            state = ParallelState(group=name)
+        to_run = [m for m in members if m.id not in state.finished]
+        if not to_run:  # every member finished before an Andon stopped the run
+            return _StepOutcome("completed")
+        step_max = self._admit_step(run, to_run)
+        state.executing = [m.id for m in to_run]
+        state.attempts = {m.id: run.executions.get(m.id, 0) + 1 for m in to_run}
+        run.parallel = state
+        # Saved before the step's first record: after a crash, a branch whose station.started
+        # is in the chain is never run again (ADR 0013, ADR 0016 section 7).
+        self._save(run)
+        deterministic = (
+            run.model_simulated
+            if self._deterministic_parallel is None
+            else self._deterministic_parallel
+        )
+        width = min(self._max_parallel, len(to_run))
+        run.audit.append(
+            "parallel.started",
+            "magister",
+            group=name,
+            stations=[m.id for m in to_run],
+            max_parallel=width,
+            **({"step_max_usd": step_max} if step_max is not None else {}),
+            **({"already_finished": list(state.finished)} if state.finished else {}),
+        )
+        step = _Step(name, [m.id for m in to_run], width, deterministic)
+        branches = [_Branch(self, run, step, m, state.attempts[m.id]) for m in to_run]
+        began = time.monotonic()
+        outcomes: dict[str, str] = {}
+        crash: BaseException | None = None
+        with telemetry.tracer.start_as_current_span(
+            f"magister.parallel {name}",
+            attributes={
+                "magister.run_id": run.id,
+                "magister.parallel.group": name,
+                "magister.parallel.branches": len(to_run),
+            },
+        ):
+            for branch in branches:
+                context = contextvars.copy_context()  # the step span is the branch's parent
+                threading.Thread(
+                    target=context.run,
+                    args=(self._branch_main, run, branch),
+                    name=f"magister-{run.id}-{branch.station.id}",
+                    daemon=True,
+                ).start()
+            try:
+                while len(outcomes) < len(branches):
+                    try:
+                        bid, outcome, exc = step.results.get(timeout=0.2)
+                    except queue.Empty:
+                        continue
+                    outcomes[bid] = outcome
+                    if exc is not None and crash is None:
+                        crash = exc
+                    if outcome == "finished":
+                        state.finished.append(bid)
+                        state.executing.remove(bid)
+                        if crash is None and not step.dead:
+                            self._save_quietly(run)  # this branch will not run again
+            except BaseException:
+                step.dead = True  # the process is going down: no branch writes anything more
+                raise
+        if crash is not None:
+            raise crash  # nothing is saved or recorded after it (ADR 0013)
+        order = [m.id for m in to_run]
+        finished = [b for b in order if outcomes[b] == "finished"]
+        cancelled = [b for b in order if outcomes[b] == "cancelled"]
+        not_started = [b for b in order if outcomes[b] == "not_started"]
+        if step.failed_by is not None:
+            result = _StepOutcome("failed", step.failure)
+        elif cancelled or not_started:
+            result = _StepOutcome("stopped")
+        else:
+            result = _StepOutcome("completed")
+        state.executing, state.attempts = [], {}
+        run.audit.append(
+            "parallel.joined",
+            "magister",
+            group=name,
+            outcome=result.outcome,
+            finished=finished,
+            cancelled=cancelled,
+            **({"not_started": not_started} if not_started else {}),
+        )
+        telemetry.parallel_steps.add(1, {"line": run.line.name, "outcome": result.outcome})
+        telemetry.parallel_step_seconds.record(
+            time.monotonic() - began, {"line": run.line.name, "outcome": result.outcome}
+        )
+        return result
+
+    def _admit_step(self, run: Run, members: Sequence[StationDef]) -> float | None:
+        """Step admission (ADR 0016, section 3): the worst case of one execution of every AI
+        member must fit in what the run budget leaves, or no branch starts (an automatic
+        Andon, all or nothing). The provider cap must cover the first call of every branch
+        (not binding: each call still reserves its own worst case in the provider ledger).
+        Returns the step's worst case for a real model, None for a simulated one."""
+        if run.model_simulated:
+            return None
+        base = run.llm if run.llm is not None else self._llm
+        if base is None:
+            return None
+        prompt = "x" * run.branch_prompt_bytes
+        total = 0.0
+        first_calls: dict[str, float] = {}
+        provider_left: dict[str, float] = {}
+        for st in members:
+            if st.kind not in AI_KINDS:
+                continue
+            adapter = station_adapter(base, run.line, st.id)
+            if not isinstance(adapter, BudgetAware):
+                continue  # refused at its first call (and at start)
+            per_call = _usd(adapter.estimate_max_cost_usd(system="", prompt=prompt))
+            if per_call is None:
+                raise MagisterError("the model adapter gave no valid worst-case cost for the call")
+            total += run.branch_calls * per_call
+            provider = _recorded_provider(adapter)
+            first_calls[provider] = first_calls.get(provider, 0.0) + per_call
+            raw_left = adapter.remaining_budget_usd()
+            if raw_left is not None:
+                left = 0.0 if _spent_cap(raw_left) else _usd(raw_left)
+                if left is None:
+                    raise MagisterError("the model adapter reported an invalid provider cap")
+                provider_left[provider] = min(provider_left.get(provider, left), left)
+        total = round(total, 8)
+        with run.commit:
+            if run.andon is not None:
+                raise LineStopped("the Andon is pulled")
+            if run.budget_usd is not None and (
+                run.cost_usd + run.in_flight_usd + total > run.budget_usd
+            ):
+                self._auto_andon(
+                    run,
+                    "budget_exceeded",
+                    spent_usd=run.cost_usd,
+                    budget_usd=run.budget_usd,
+                    step_max_usd=total,
+                )
+                raise LineStopped("the parallel step does not fit in the run budget")
+            for provider, need in sorted(first_calls.items()):
+                left = provider_left.get(provider)
+                if left is not None and need > left:
+                    self._auto_andon(
+                        run,
+                        "provider_budget_exceeded",
+                        provider=provider,
+                        provider_remaining_usd=round(left, 8),
+                        step_first_calls_usd=round(need, 8),
+                    )
+                    raise LineStopped("the provider's cap cannot cover the parallel step")
+        return total
+
+    def _branch_main(self, run: Run, branch: _Branch) -> None:
+        """A branch's thread: run its station, record how it ended, report to the step."""
+        step, st = branch.step, branch.station
         actor = f"agent:{st.id}" if st.kind is not StationKind.TOOL else f"tool:{st.id}"
-        attempt = run.executions.get(st.id, 0) + 1
-        run.executions[st.id] = attempt
+        outcome, crash = "failed", None
+        telemetry.parallel_branches.add(1, {"line": run.line.name})
+        try:
+            step.enter(st.id)
+            try:
+                branch.check()
+                self._execute(run, st, branch)
+                outcome = "finished"
+            except _Dead:
+                outcome = "dead"
+            except LineStopped as exc:  # a cancelled branch, or the Andon (budget, a person)
+                reason = exc.reason if isinstance(exc, _Cancelled) else "andon"
+                if branch.started:
+                    self._try_append(
+                        run,
+                        "station.cancelled",
+                        actor,
+                        station=st.id,
+                        reason=reason,
+                        attempt=branch.attempt,
+                        parallel=step.group,
+                    )
+                outcome = "cancelled" if branch.started else "not_started"
+            except GateViolation as exc:  # includes ArtifactIntegrityError
+                self._try_append(
+                    run,
+                    "gate.violation",
+                    "magister",
+                    station=st.id,
+                    detail=str(exc),
+                    parallel=step.group,
+                )
+                step.fail(st.id, f"gate violation at '{st.id}'")
+            except Exception as exc:
+                charged = getattr(exc, "charged_usd", 0.0)
+                extra = (
+                    {"charged_usd": charged}
+                    if isinstance(charged, float) and math.isfinite(charged) and charged > 0
+                    else {}
+                )
+                self._try_append(
+                    run,
+                    "station.failed",
+                    actor,
+                    station=st.id,
+                    error_type=type(exc).__name__,
+                    error=_clean(str(exc), 300),
+                    parallel=step.group,
+                    **extra,
+                )
+                step.fail(st.id, f"station '{st.id}' failed")
+            except BaseException as exc:  # the process is going down (a crash in a handler)
+                step.dead = True
+                outcome, crash = "dead", exc
+        finally:
+            telemetry.parallel_branches.add(-1, {"line": run.line.name})
+            step.leave(st.id)
+            step.results.put((st.id, outcome, crash))
+
+    def _execute(self, run: Run, st: StationDef, branch: _Branch | None = None) -> None:
+        """Run one station. A branch of a parallel step (ADR 0016) records its group, reads
+        its own copy of its inputs, writes under the run's commit lock and checks for a stop
+        before it commits."""
+        actor = f"agent:{st.id}" if st.kind is not StationKind.TOOL else f"tool:{st.id}"
+        group: dict[str, Any] = {} if branch is None else {"parallel": branch.group}
+        with run.commit:
+            attempt = branch.attempt if branch is not None else run.executions.get(st.id, 0) + 1
+            run.executions[st.id] = attempt
         with telemetry.tracer.start_as_current_span(
             f"magister.station {st.id}",
             record_exception=False,  # exception texts may quote model output: never in spans
@@ -928,16 +1435,22 @@ class Engine:
                 "magister.attempt": attempt,
             },
         ):
-            inputs, consumed = self._collect_inputs(run, st)
-            run.audit.append(
-                "station.started",
-                actor,
-                station=st.id,
-                kind=st.kind.value,
-                side_effect=st.side_effect.value,
-                attempt=attempt,
-                consumed=consumed,
-            )
+            with run.commit:
+                inputs, consumed = self._collect_inputs(run, st)
+                run.audit.append(
+                    "station.started",
+                    actor,
+                    station=st.id,
+                    kind=st.kind.value,
+                    side_effect=st.side_effect.value,
+                    attempt=attempt,
+                    consumed=consumed,
+                    **group,
+                )
+                if branch is not None:
+                    branch.started = True
+            if branch is not None:
+                branch.checkpoint()  # the siblings start too
             ctx = StationContext(
                 run_id=run.id,
                 station=st,
@@ -948,36 +1461,43 @@ class Engine:
                 inputs=inputs,
                 feedback=list(run.feedback.get(st.id, [])),
                 attempt=attempt,
-                llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st),
+                llm=_NoLLM() if st.kind is StationKind.TOOL else _MeteredLLM(self, run, st, branch),
             )
             assert st.handler is not None  # noqa: S101  (guaranteed by the line validator)
             handlers = run.handlers if run.handlers is not None else self._handlers
             outputs = handlers[st.handler](ctx)
+            if branch is not None:
+                branch.checkpoint()  # a sibling failed or an Andon: commit nothing
             if self._stopped(run):  # a handler may have swallowed LineStopped; commit nothing
                 raise LineStopped("the Andon was pulled while the station ran")
             if not outputs:
                 raise MagisterError(f"station '{st.id}' produced no artifacts")
             gated = run.line.reviewing_gate(st.id) is not None
             produced: list[str] = []
-            for name, payload in outputs.items():
-                artifact = run.artifacts.add(
-                    station_id=st.id,
-                    name=name,
-                    payload=payload,
-                    status=ArtifactStatus.PROPOSED if gated else ArtifactStatus.RELEASED,
-                    produced_by=actor,
-                    derived_from=tuple(consumed),
-                )
-                produced.append(artifact.id)
+            with run.commit:
+                if branch is not None:
+                    branch.check()  # nothing is committed after a sibling failed
+                for name, payload in outputs.items():
+                    artifact = run.artifacts.add(
+                        station_id=st.id,
+                        name=name,
+                        payload=payload,
+                        status=ArtifactStatus.PROPOSED if gated else ArtifactStatus.RELEASED,
+                        produced_by=actor,
+                        derived_from=tuple(consumed),
+                    )
+                    produced.append(artifact.id)
+                    run.audit.append(
+                        "artifact.proposed" if gated else "artifact.released",
+                        actor,
+                        artifact=artifact.id,
+                        content_sha256=artifact.content_hash,
+                        derived_from=consumed,
+                        ai_generated=st.kind is not StationKind.TOOL,
+                    )
                 run.audit.append(
-                    "artifact.proposed" if gated else "artifact.released",
-                    actor,
-                    artifact=artifact.id,
-                    content_sha256=artifact.content_hash,
-                    derived_from=consumed,
-                    ai_generated=st.kind is not StationKind.TOOL,
+                    "station.finished", actor, station=st.id, artifacts=produced, **group
                 )
-            run.audit.append("station.finished", actor, station=st.id, artifacts=produced)
 
     def _collect_inputs(
         self, run: Run, st: StationDef
@@ -1465,7 +1985,8 @@ class Engine:
                 return
             from .restore import run_document
 
-            document = run_document(run, executing)
+            with run.commit:  # branches of a parallel step write under it (ADR 0016)
+                document = run_document(run, executing)
             raw = canonical_json(document)
             mac = state_mac(self._audit_key, raw) if self._audit_key is not None else ""
             blob = canonical_json({"mac": mac, "state": document}).decode("utf-8")

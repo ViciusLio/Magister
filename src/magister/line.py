@@ -36,6 +36,10 @@ class SideEffect(str, Enum):
 MODEL_REF_PATTERN = r"^[a-z][a-z0-9_-]{0,31}(/[\x21-\x7e]{1,200})?$"
 MAX_TOKENS_LIMIT = 200_000  # same bound as `max_tokens` in the models config
 _MODEL_FIELDS = ("model", "max_tokens")
+# Fields left out of the fingerprint when unset, so lines written before them keep their
+# `line_sha256` and every recorded chain keeps verifying (ADR 0023, ADR 0016).
+_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel")
+PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
 
 
 class StationDef(BaseModel):
@@ -53,9 +57,21 @@ class StationDef(BaseModel):
     # default, then whatever the host chose (the CLI provider, the server's live binding).
     model: str | None = Field(default=None, pattern=MODEL_REF_PATTERN)
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
+    # ADR 0016: consecutive stations naming the same group run at the same time, in one run.
+    parallel: str | None = Field(default=None, pattern=PARALLEL_GROUP_PATTERN)
 
     @model_validator(mode="after")
     def _check_kind(self) -> StationDef:
+        if self.parallel is not None:
+            # ADR 0016 rules 2 and 4: gates stay sequential barriers, and a member never leaves
+            # a half-done effect on the world when a sibling fails.
+            if self.kind is StationKind.GATE:
+                raise ValueError(f"gate '{self.id}' cannot be in a parallel group")
+            if self.side_effect is not SideEffect.READ:
+                raise ValueError(
+                    f"station '{self.id}' ({self.side_effect.value}) cannot be in a parallel "
+                    "group: only stations with side_effect read can run in parallel"
+                )
         if self.kind not in AI_KINDS and (self.model is not None or self.max_tokens is not None):
             raise ValueError(
                 f"only AI stations (agent, inspector) can choose a model ('{self.id}')"
@@ -120,6 +136,33 @@ class LineDef(BaseModel):
         refs = {self.station_model(s.id)[0] for s in self.stations if s.kind in AI_KINDS}
         return sorted(r for r in refs if r is not None)
 
+    def parallel_group(self, index: int) -> tuple[str, int, int] | None:
+        """The parallel group (ADR 0016) of the station at `index`: its name and the indices of
+        its first and last member (inclusive). None for a station that is in no group."""
+        name = self.stations[index].parallel
+        if name is None:
+            return None
+        start = index
+        while start > 0 and self.stations[start - 1].parallel == name:
+            start -= 1
+        end = index
+        while end + 1 < len(self.stations) and self.stations[end + 1].parallel == name:
+            end += 1
+        return name, start, end
+
+    def parallel_groups(self) -> list[tuple[str, int, int]]:
+        """Every parallel group of the line, in line order."""
+        groups: list[tuple[str, int, int]] = []
+        i = 0
+        while i < len(self.stations):
+            group = self.parallel_group(i)
+            if group is None:
+                i += 1
+                continue
+            groups.append(group)
+            i = group[2] + 1
+        return groups
+
     def reviewing_gate(self, station_id: str) -> StationDef | None:
         for s in self.stations:
             if s.kind is StationKind.GATE and station_id in s.reviews:
@@ -173,8 +216,42 @@ class LineDef(BaseModel):
                         f"'{s.id}' reads '{inp}' before gate '{gate_id}' has approved it"
                     )
 
+        self._check_parallel_groups(index)
         self._check_side_effects()
         return self
+
+    def _check_parallel_groups(self, index: dict[str, int]) -> None:
+        """ADR 0016, rules 1, 3 and 5 (rules 2 and 4 are checked per station)."""
+        seen: set[str] = set()
+        for name, start, end in self.parallel_groups():
+            if name in seen:
+                raise ValueError(
+                    f"parallel group '{name}' is not contiguous: its members must be consecutive"
+                )
+            seen.add(name)
+            if end == start:
+                raise ValueError(f"parallel group '{name}' needs at least two stations")
+            members = {s.id for s in self.stations[start : end + 1]}
+            for s in self.stations[start : end + 1]:
+                inside = sorted(set(s.inputs) & members)
+                if inside:
+                    raise ValueError(
+                        f"'{s.id}' reads '{inside[0]}' of its own parallel group '{name}': "
+                        "members of a group run at the same time and cannot read each other"
+                    )
+            first = self.stations[start].id
+            for g in self.stations:
+                if (
+                    g.kind is StationKind.GATE
+                    and g.on_reject in members
+                    and g.on_reject != first
+                    and index[g.on_reject] > start
+                ):
+                    raise ValueError(
+                        f"gate '{g.id}' sends rejections to '{g.on_reject}', inside parallel "
+                        f"group '{name}': send them to its first member '{first}' (the whole "
+                        "group runs again)"
+                    )
 
     def _ancestors(self, station_id: str) -> set[str]:
         seen: set[str] = set()
@@ -205,12 +282,13 @@ class LineDef(BaseModel):
     def fingerprint(self) -> str:
         """Hash of the whole definition; the engine re-checks it while a run is live.
 
-        The per-station model fields (ADR 0023) count when set, so choosing another model or
-        token limit makes another line; when unset they are left out, so every line written
-        before them keeps the fingerprint (and the audit chains) it always had."""
+        The per-station model fields (ADR 0023) and the parallel group (ADR 0016) count when
+        set, so choosing another model or running stations together makes another line; when
+        unset they are left out, so every line written before them keeps the fingerprint (and
+        the audit chains) it always had."""
         data = self.model_dump(mode="json")
         for holder in (data, *data["stations"]):
-            for key in _MODEL_FIELDS:
+            for key in _OPTIONAL_FIELDS:
                 if holder.get(key) is None:
                     holder.pop(key, None)
         return sha256_hex(data)

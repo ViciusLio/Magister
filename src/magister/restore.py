@@ -33,6 +33,7 @@ from .engine import (
     AndonState,
     Engine,
     GateRequest,
+    ParallelState,
     Rebind,
     RestoredRun,
     RestoreReport,
@@ -59,7 +60,9 @@ UNVERIFIABLE_CONTROL = "control_chain_unverifiable"
 class _Refused(Exception):
     """The saved state cannot be trusted or used: the run is ended, failed."""
 
-    def __init__(self, reason: str, interrupted: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, reason: str, interrupted: dict[str, Any] | list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.interrupted = interrupted
@@ -90,9 +93,26 @@ def _artifact(a: Artifact) -> dict[str, Any]:
 
 
 def run_document(run: Run, executing: str | None) -> dict[str, Any]:
-    """The JSON document saved for a live run. `executing`: the station about to run."""
+    """The JSON document saved for a live run. `executing`: the station about to run. Inside
+    a parallel step (ADR 0016) `parallel` says which members finished and which are executing,
+    with the attempt each records; it is present only then."""
     gate = run.pending_gate
+    par = run.parallel
+    extra: dict[str, Any] = {}
+    if par is not None:
+        extra["parallel"] = {
+            "group": par.group,
+            "finished": list(par.finished),
+            "executing": list(par.executing),
+            "attempts": dict(par.attempts),
+        }
+    if (run.branch_calls, run.branch_prompt_bytes) != (2, 0):
+        extra["branch_bounds"] = {
+            "calls": run.branch_calls,
+            "prompt_bytes": run.branch_prompt_bytes,
+        }
     return {
+        **extra,
         "format": _state_module.STATE_FORMAT,
         "run_id": run.id,
         "chain": {"seq": run.audit.length, "head": run.audit.head},
@@ -277,8 +297,9 @@ def _end(engine: Engine, run_id: str, records: Sequence[AuditRecord], refusal: _
         simulated=records[0].simulated,
         key=engine._audit_key,
     )
-    if refusal.interrupted is not None:
-        audit.append("station.interrupted", "magister", **refusal.interrupted)
+    interrupted = refusal.interrupted
+    for item in [interrupted] if isinstance(interrupted, dict) else interrupted or []:
+        audit.append("station.interrupted", "magister", **item)
     audit.append(
         "run.ended",
         "magister",
@@ -419,6 +440,7 @@ def _rebuild_from(
                     "attempt": int(doc["executions"].get(executing, 0)) + 1,
                 },
             )
+    parallel = _parallel(doc, line, records)
     unexplained = sorted({r.type for r in after if r.type not in NEUTRAL_TYPES})
     if unexplained:
         raise _Refused(
@@ -487,6 +509,11 @@ def _rebuild_from(
 
     andon = doc["andon"]
     resume = doc["resume_status"]
+    bounds = _branch_bounds(doc)
+    if parallel is not None:
+        group = line.parallel_group(int(doc["cursor"]))
+        if group is None or group[0] != parallel.group or group[1] != int(doc["cursor"]):
+            raise _Refused("the saved parallel step is not where the run's cursor is")
     return Run(
         id=run_id,
         line=line,
@@ -519,12 +546,85 @@ def _rebuild_from(
         model_simulated=model_simulated,
         people_simulated=people_simulated,
         host_data=dict(host_data),
+        parallel=parallel,
+        branch_calls=bounds[0],
+        branch_prompt_bytes=bounds[1],
         # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
         demo=started.get("demo") is True,
         simulated_decisions=sum(
             1 for r in known if r.type == "gate.decided" and r.data.get("simulated_person") is True
         ),
     )
+
+
+def _parallel(
+    doc: Mapping[str, Any], line: LineDef, records: Sequence[AuditRecord]
+) -> ParallelState | None:
+    """The saved parallel step (ADR 0016, section 7). A member that was executing and whose
+    `station.started` (with the attempt saved for it) is in the chain was interrupted: it is
+    never run again and the run ends, failed, with one `station.interrupted` per such branch.
+    Members that had not started yet may run after a manager releases the restart Andon."""
+    item = doc.get("parallel")
+    if item is None:
+        return None
+    if not isinstance(item, dict):
+        raise _Refused("the saved parallel step is invalid")
+    group = str(item["group"])
+    found = [g for g in line.parallel_groups() if g[0] == group]
+    if not found:
+        raise _Refused("the saved parallel step names no group of the line")
+    _, start, end = found[0]
+    members = [s.id for s in line.stations[start : end + 1]]
+    finished = [str(x) for x in item["finished"]]
+    executing = [str(x) for x in item["executing"]]
+    attempts = {str(k): int(v) for k, v in item["attempts"].items()}
+    if (
+        not set(finished) <= set(members)
+        or not set(executing) <= set(members)
+        or set(finished) & set(executing)
+        or set(attempts) != set(executing)
+    ):
+        raise _Refused("the saved parallel step is invalid")
+    interrupted: list[dict[str, Any]] = []
+    for sid in members:
+        if sid not in executing:
+            continue
+        if any(
+            r.type == "station.started"
+            and r.data.get("station") == sid
+            and r.data.get("attempt") == attempts[sid]
+            for r in records
+        ):
+            station = line.station(sid)
+            interrupted.append(
+                {
+                    "station": sid,
+                    "kind": station.kind.value,
+                    "side_effect": station.side_effect.value,
+                    "attempt": attempts[sid],
+                    "parallel": group,
+                }
+            )
+    if interrupted:
+        names = ", ".join(i["station"] for i in interrupted)
+        raise _Refused(
+            f"parallel group '{group}' had {names} executing when the engine stopped; "
+            "they are not re-run",
+            interrupted=interrupted,
+        )
+    return ParallelState(group=group, finished=finished, executing=executing, attempts=attempts)
+
+
+def _branch_bounds(doc: Mapping[str, Any]) -> tuple[int, int]:
+    item = doc.get("branch_bounds")
+    if item is None:
+        return 2, 0
+    calls, prompt = item["calls"], item["prompt_bytes"]
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (calls, prompt)):
+        raise _Refused("the saved branch bounds are invalid")
+    if calls < 1 or prompt < 0:
+        raise _Refused("the saved branch bounds are invalid")
+    return calls, prompt
 
 
 def _check_money_and_andon(doc: Mapping[str, Any], known: Sequence[AuditRecord]) -> None:
