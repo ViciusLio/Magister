@@ -8,7 +8,8 @@ cost. The findings are reported, not fixed, where they touch gates, audit, budge
 **Current state.** Runs 1 and 2 stopped at `propose_rules`. After the fixes for findings 2 and
 3 (PR #54), run 3 completed end to end: the data demo now runs to publication with a real
 provider (see [Run 3](#run-3-after-the-fixes-pr-54)). Still open: findings 1, 4 and 5, and the
-proposal to record `stop_reason` (finding 2, Architect's decision).
+proposal to record `stop_reason` (finding 2, Architect's decision). The parallel due diligence line also
+completed live after an output-limit fix (see [Runs 6 and 7](#runs-6-and-7-parallel-due-diligence-in-the-control-room)).
 
 | | |
 |---|---|
@@ -222,6 +223,48 @@ Same server, config and people as run 4, restarted on the PR #56 branch (`5ab60e
 - **Still open.** Findings 8 and 9 (the run page and the coach do not explain a failure; the
   worst case is not shown at startup) and the plain-language guidance a first-time user needs
   to follow a run are being worked on separately.
+
+## Runs 6 and 7: parallel due diligence in the Control Room
+
+`vendor_due_diligence_live` (packs/dd, ADR 0016) on main `1d7f01a`, the same server and people
+as run 4 with `server.dd.yaml`: tiers `large` = `claude-sonnet-5-5` ($2 / $10) for the legal and
+financial reviewers, `small` = `claude-haiku-5-5` for the technical reviewer and `cross_check`.
+No `budget_usd` in `live_lines`, so the run budget is the line's worst case.
+
+- **Worst case: $5.33, not the $2.78 in the DD docs.** The docs left out the ×2 input bound the
+  engine applies to Anthropic (`AnthropicAdapter.input_multiplier`, cache writes); a
+  `budget_usd: 3.00` was refused at startup. Within the owner's $7. *Docs fixed in PR #63.*
+- **Run 6: failed at `technical_review`.** The three reviewers started in the same second and
+  answered within 2 s of each other. Legal and financial (Sonnet) finished; `technical_review`
+  (Haiku) used its full 1500 output tokens on the ask and again on the JSON repair, and stopped
+  with `invalid structured answer after 1 repair(s): Review: summary: Field required`. Same
+  cause as finding 2 (thinking counts against `max_tokens`; `stop_reason` is not read). Cost
+  $0.0317; audit OK, 24 records.
+- **Fix (PR #63):** `technical_review` 1500 → 4096 and `cross_check` 800 → 2048 output tokens;
+  the worst case moves to $5.3336.
+- **Run 7: completed.** Every station done and the report filed, both gates decided by a real
+  person (`hugo`). `technical_review` answered in 1982 tokens and `cross_check` in 1884, both above
+  the old limits, so the fix was needed. `check_citations` passed.
+
+| Station | Model | Output tokens | Cost |
+|---|---|---|---|
+| `legal_review` | claude-sonnet-5-5 | 963 | $0.0126 |
+| `financial_review` | claude-sonnet-5-5 | 1508 | $0.0179 |
+| `technical_review` | claude-haiku-5-5 | 1982 | $0.0011 |
+| `cross_check` | claude-haiku-5-5 | 1884 | $0.0014 |
+
+- **Cost.** Reserved: $5.3337. Actual: $0.0329 over 4 calls, about 1/160 of the reserve.
+- **Parallel bounds recorded.** `run.started` carries `station_bounds` (legal 0.6538, financial
+  0.6541, technical 0.0152, cross_check 0.0102 per call, two calls each) and the per-station
+  model routing, as ADR 0016 requires for a live parallel run.
+- **Audit.** `magister audit verify --db cr.db --key-file audit.key`: OK, 39 records, head
+  `3aefbb2b867298e4`, `model live, people real`.
+- **The gate_reviews loop was not exercised.** At `gate_reviews` the person wrote the prepared
+  rejection note but chose *approve*, so the group did not run again. A live rejection of a
+  parallel group is still untested.
+- **Finding 10 (display).** The startup line and `GET /lines` name only the provider's default
+  model (`claude-haiku-5-5`) for this line, though two of its stations run on Sonnet; the
+  per-station models show only in the run's costs and in `run.started`.
 
 ## Not done
 
