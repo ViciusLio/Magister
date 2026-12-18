@@ -83,6 +83,17 @@ def test_the_live_rules_system_message_names_every_canonical_column() -> None:
         assert f'"{column}"' in live, column
 
 
+def test_live_rules_prompt_says_headers_match_case_insensitively():
+    """Real-provider test, run 4: claude-haiku-5-5 mapped both `sku` and `SKU`, which the
+    validator refuses; a real model is told that one entry covers every spelling."""
+    from magister_data.handlers import RULES_LIVE_SYSTEM
+    from magister_data.schemas import MapColumns
+
+    assert "match case-insensitively: list each once" in RULES_LIVE_SYSTEM
+    with pytest.raises(ValidationError, match="case-insensitive"):
+        MapColumns(op="map_columns", id="R1", why="w", mapping={"sku": "sku", "SKU": "sku"})
+
+
 def test_the_schema_enum_does_not_change_validation() -> None:
     """The enum shapes the schema only: the validator still names the unknown target."""
     with pytest.raises(ValidationError, match="unknown target columns: sale_date"):
