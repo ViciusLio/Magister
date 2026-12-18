@@ -99,8 +99,7 @@ def _records(room: ControlRoom, run_id: str) -> list[AuditRecord]:
 def _line_for(room: ControlRoom, run_id: str, records: Sequence[AuditRecord]) -> LineDef | None:
     """The run's line definition: the live run's own, or an installed line with exactly the
     fingerprint the chain recorded. Otherwise None (stations are rebuilt from the records)."""
-    with room._lock:
-        run = room._runs.get(run_id)
+    run = room.find(run_id)  # live, or still starting
     if run is not None:
         return run.line
     if not records:
@@ -114,8 +113,7 @@ def _line_for(room: ControlRoom, run_id: str, records: Sequence[AuditRecord]) ->
 
 
 def _summary(room: ControlRoom, run_id: str, records: list[AuditRecord]) -> RunSummary:
-    with room._lock:
-        run = room._runs.get(run_id)
+    run = room.find(run_id)  # live, or still starting
     if run is not None:
         return room.summary(run)
     if not records:
