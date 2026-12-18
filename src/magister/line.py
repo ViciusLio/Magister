@@ -38,8 +38,131 @@ MAX_TOKENS_LIMIT = 200_000  # same bound as `max_tokens` in the models config
 _MODEL_FIELDS = ("model", "max_tokens")
 # Fields left out of the fingerprint when unset, so lines written before them keep their
 # `line_sha256` and every recorded chain keeps verifying (ADR 0023, ADR 0016).
-_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel")
+_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel", "orchestrates")
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
+STATION_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
+
+# ADR 0025, rule 1 and question 15: engine limits of an orchestration.
+MAX_WORKERS_LIMIT = 8
+MAX_ROUNDS_LIMIT = 6
+MAX_TASKS_LIMIT = 24
+MAX_PLAN_ATTEMPTS_LIMIT = 3
+MAX_MESSAGE_BYTES_LIMIT = 200_000
+
+
+class PlanGate(str, Enum):
+    EVERY_ROUND = "every_round"
+    FIRST_ROUND = "first_round"
+
+
+class WorkerFailure(str, Enum):
+    FAIL_RUN = "fail_run"
+    REPORT_TO_MASTER = "report_to_master"
+
+
+class WorkerKindDef(BaseModel):
+    """A declared worker kind of an orchestration (ADR 0025, section 1): like a station without
+    a position. AI kinds choose a model like an AI station (ADR 0023)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: str = Field(pattern=STATION_ID_PATTERN, max_length=40)
+    station_kind: StationKind
+    handler: str = Field(min_length=1)
+    side_effect: SideEffect = SideEffect.READ
+    model: str | None = Field(default=None, pattern=MODEL_REF_PATTERN)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
+    # The kind's own cap; its effective cap is min(this, the orchestration's max_tasks).
+    max_tasks: int | None = Field(default=None, ge=1, le=MAX_TASKS_LIMIT)
+    # Rule 8: refused at start when the named kinds resolve to the same model (or provider).
+    different_model_from: tuple[str, ...] = ()
+    different_provider_from: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _check(self) -> WorkerKindDef:
+        if self.station_kind is StationKind.GATE:
+            raise ValueError(f"worker kind '{self.kind}' cannot be a gate")
+        if self.station_kind is StationKind.TOOL and "side_effect" not in self.model_fields_set:
+            raise ValueError(f"tool worker kind '{self.kind}' must declare its side_effect")
+        if self.side_effect is not SideEffect.READ:
+            # Rule 4: anything that writes or calls out happens after the end gate.
+            raise ValueError(
+                f"worker kind '{self.kind}' must have side_effect read: writes and external "
+                "calls belong to stations after the end gate"
+            )
+        if self.station_kind not in AI_KINDS and (
+            self.model is not None or self.max_tokens is not None
+        ):
+            raise ValueError(f"only AI worker kinds can choose a model ('{self.kind}')")
+        return self
+
+
+class OrchestrationDef(BaseModel):
+    """The `orchestrates:` block of a master station (ADR 0025, section 2). Every bound is
+    required: there is no unbounded orchestration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_workers: int = Field(ge=1, le=MAX_WORKERS_LIMIT)
+    max_rounds: int = Field(ge=1, le=MAX_ROUNDS_LIMIT)
+    max_tasks: int = Field(ge=1, le=MAX_TASKS_LIMIT)
+    max_plan_attempts: int = Field(ge=1, le=MAX_PLAN_ATTEMPTS_LIMIT)
+    max_task_bytes: int = Field(ge=1, le=MAX_MESSAGE_BYTES_LIMIT)
+    max_attachment_bytes: int = Field(ge=1, le=MAX_MESSAGE_BYTES_LIMIT)
+    max_result_bytes: int = Field(ge=1, le=MAX_MESSAGE_BYTES_LIMIT)
+    # The master's inputs and the run's initial data together, as canonical JSON: a per-run
+    # input bound, so the master's largest request is known before the run (ADR 0025,
+    # section 4). Optional for a tool master (it calls no model); a larger input fails the run.
+    max_input_bytes: int | None = Field(default=None, ge=1, le=MAX_MESSAGE_BYTES_LIMIT)
+    plan_gate: PlanGate = PlanGate.EVERY_ROUND
+    results_gate: bool = False
+    on_worker_failure: WorkerFailure = WorkerFailure.FAIL_RUN
+    supervisor: str | None = None
+    distinct_approvers: bool = False
+    workers: tuple[WorkerKindDef, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> OrchestrationDef:
+        names = [w.kind for w in self.workers]
+        if len(set(names)) != len(names):
+            raise ValueError("worker kind names must be unique")
+        if self.supervisor is not None:
+            sup = self.kind(self.supervisor)
+            if sup is None:
+                raise ValueError(f"supervisor '{self.supervisor}' is not a declared worker kind")
+            if sup.station_kind is not StationKind.INSPECTOR:
+                raise ValueError(f"supervisor kind '{self.supervisor}' must be an inspector")
+        if not self.dispatchable():
+            raise ValueError(
+                "an orchestration needs at least one worker kind besides the supervisor"
+            )
+        for w in self.workers:
+            for other in (*w.different_model_from, *w.different_provider_from):
+                apart = self.kind(other)
+                if other == w.kind or apart is None:
+                    raise ValueError(
+                        f"worker kind '{w.kind}' must be kept apart from another declared kind, "
+                        f"not '{other}'"
+                    )
+                if apart.station_kind not in AI_KINDS or w.station_kind not in AI_KINDS:
+                    raise ValueError(
+                        f"different_model_from / different_provider_from need AI kinds "
+                        f"('{w.kind}', '{other}')"
+                    )
+        return self
+
+    def kind(self, name: str) -> WorkerKindDef | None:
+        return next((w for w in self.workers if w.kind == name), None)
+
+    def dispatchable(self) -> list[WorkerKindDef]:
+        """The kinds a plan may name: every kind but the supervisor (section 1)."""
+        return [w for w in self.workers if w.kind != self.supervisor]
+
+    def effective_cap(self, name: str) -> int:
+        """Rule 5: min(kind max_tasks, total max_tasks)."""
+        w = self.kind(name)
+        own = w.max_tasks if w is not None and w.max_tasks is not None else self.max_tasks
+        return min(own, self.max_tasks)
 
 
 class StationDef(BaseModel):
@@ -59,9 +182,31 @@ class StationDef(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
     # ADR 0016: consecutive stations naming the same group run at the same time, in one run.
     parallel: str | None = Field(default=None, pattern=PARALLEL_GROUP_PATTERN)
+    # ADR 0025: this station is the master of an orchestration of worker agents.
+    orchestrates: OrchestrationDef | None = None
 
     @model_validator(mode="after")
     def _check_kind(self) -> StationDef:
+        if self.orchestrates is not None:
+            if self.kind is not StationKind.TOOL:
+                # ADR 0025, question 11: a deterministic tool master first; an AI master is
+                # phase 2b, with its own bounds (the use case's tighter settings).
+                raise ValueError(
+                    f"station '{self.id}' orchestrates workers: the master must be a tool "
+                    "(an AI master is not supported yet)"
+                )
+            if self.side_effect is not SideEffect.READ:
+                raise ValueError(f"master '{self.id}' must have side_effect read")
+            if self.parallel is not None:
+                raise ValueError(f"master '{self.id}' cannot be in a parallel group")
+            o = self.orchestrates
+            if o.plan_gate is PlanGate.FIRST_ROUND and not (
+                self.kind is StationKind.TOOL or o.results_gate
+            ):  # rule 6 (always true for a tool master; kept for the AI master of phase 2b)
+                raise ValueError(
+                    f"master '{self.id}': plan_gate first_round needs a tool master or "
+                    "results_gate: true"
+                )
         if self.parallel is not None:
             # ADR 0016 rules 2 and 4: gates stay sequential barriers, and a member never leaves
             # a half-done effect on the world when a sibling fails.
@@ -134,9 +279,42 @@ class LineDef(BaseModel):
         max_tokens = st.max_tokens if st.max_tokens is not None else self.max_tokens
         return model, max_tokens
 
+    def kind_model(self, station_id: str, kind: str) -> tuple[str | None, int | None]:
+        """The model reference and max output tokens of worker kind `kind` of the master
+        `station_id` (ADR 0025: routing is kind-aware), else the line's default."""
+        orch = self.station(station_id).orchestrates
+        w = orch.kind(kind) if orch is not None else None
+        if w is None:
+            raise KeyError(f"{station_id}.{kind}")
+        if w.station_kind not in AI_KINDS:
+            return None, None
+        model = w.model if w.model is not None else self.model
+        max_tokens = w.max_tokens if w.max_tokens is not None else self.max_tokens
+        return model, max_tokens
+
+    def orchestrating(self) -> list[StationDef]:
+        """The master stations of the line (ADR 0025), in line order."""
+        return [s for s in self.stations if s.orchestrates is not None]
+
+    def ai_kinds(self) -> list[tuple[str, str]]:
+        """(master id, kind) for every AI worker kind of the line, in line order."""
+        return [
+            (s.id, w.kind)
+            for s in self.orchestrating()
+            for w in s.orchestrates.workers  # type: ignore[union-attr]
+            if w.station_kind in AI_KINDS
+        ]
+
+    def counts_as_ai(self, station_id: str) -> bool:
+        """An AI station, or a master whose bundle carries what AI workers wrote (rule 2)."""
+        st = self.station(station_id)
+        return st.kind in AI_KINDS or st.orchestrates is not None
+
     def referenced_models(self) -> list[str]:
-        """Every model reference the line's AI stations resolve to, sorted, no duplicates."""
+        """Every model reference the line's AI stations and worker kinds resolve to, sorted,
+        no duplicates."""
         refs = {self.station_model(s.id)[0] for s in self.stations if s.kind in AI_KINDS}
+        refs |= {self.kind_model(sid, kind)[0] for sid, kind in self.ai_kinds()}
         return sorted(r for r in refs if r is not None)
 
     def parallel_group(self, index: int) -> tuple[str, int, int] | None:
@@ -221,6 +399,13 @@ class LineDef(BaseModel):
                     )
 
         self._check_side_effects()
+        for m in self.orchestrating():
+            # ADR 0025, section 5: the end gate is required, after the master.
+            if self.reviewing_gate(m.id) is None:
+                raise ValueError(
+                    f"master '{m.id}' needs an end gate: a gate after it must review it "
+                    "(ADR 0025, section 5)"
+                )
         return self
 
     def _check_parallel_groups(self, index: dict[str, int]) -> None:
@@ -269,12 +454,13 @@ class LineDef(BaseModel):
         return seen
 
     def _check_side_effects(self) -> None:
-        """No AI output may reach a write/external station without a human gate in between."""
+        """No AI output may reach a write/external station without a human gate in between. A
+        master counts as AI whatever its kind (ADR 0025, rule 2)."""
         for s in self.stations:
             if s.kind is StationKind.GATE or s.side_effect is SideEffect.READ:
                 continue
             for anc in self._ancestors(s.id):
-                if self.station(anc).kind not in AI_KINDS:
+                if not self.counts_as_ai(anc):
                     continue
                 gate = self.reviewing_gate(anc)
                 if gate is None or self.index_of(gate.id) >= self.index_of(s.id):
@@ -291,7 +477,7 @@ class LineDef(BaseModel):
         unset they are left out, so every line written before them keeps the fingerprint (and
         the audit chains) it always had."""
         data = self.model_dump(mode="json")
-        for holder in (data, *data["stations"]):
+        for holder in (data, *data["stations"]):  # an orchestrates block counts when set
             for key in _OPTIONAL_FIELDS:
                 if holder.get(key) is None:
                     holder.pop(key, None)

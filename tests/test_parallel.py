@@ -180,7 +180,7 @@ def test_a_line_without_groups_keeps_its_fingerprint_and_a_group_changes_it() ->
     plain = par_line(PAR_LINE.replace(", parallel: reviews", ""))
     data = plain.model_dump(mode="json")
     for st in data["stations"]:
-        for key in ("model", "max_tokens", "parallel"):
+        for key in ("model", "max_tokens", "parallel", "orchestrates"):
             st.pop(key)
     data.pop("model"), data.pop("max_tokens"), data.pop("max_parallel")
     from magister.audit import sha256_hex
@@ -854,6 +854,57 @@ def test_a_crash_in_the_middle_of_a_step_ends_the_run_and_reruns_no_branch(db: P
     calls = sum(r.data["cost_usd"] for r in records if r.type == "llm.call")
     assert records[-1].data["cost_usd"] == pytest.approx(calls)  # the calls made are charged
     assert state.items() == []
+
+
+def test_a_crash_after_a_sibling_finished_mid_step_reruns_no_branch(db: Path) -> None:
+    """Review N1: the state is saved when a and c finish, while b has started and called its
+    model; the process then dies. b's start is in the saved chain: interrupted, never re-run."""
+    sent: list[str] = []
+    b_called, saved = threading.Event(), threading.Event()
+
+    class Watch(MemoryRunStateStore):
+        def put(self, run_id: str, blob: str) -> None:
+            super().put(run_id, blob)
+            if '"executing":["b"]' in blob:
+                saved.set()  # saved mid-step: a and c finished, b still executing
+
+    @parallel_safe
+    def racing(ctx: StationContext) -> dict[str, Any]:
+        if ctx.station.id == "b":
+            ctx.llm.complete(system="You review.", prompt="b")
+            sent.append("b")
+            b_called.set()
+            assert saved.wait(10)
+            raise Crash
+        assert b_called.wait(10)
+        return review(ctx)
+
+    handlers = dict(HANDLERS, review=racing)
+    state = Watch()
+    store = SqliteAuditStore(db)
+    first = Engine(
+        {},
+        audit_store=store,
+        clock=SimClock(),
+        audit_key=KEY,
+        state_store=state,
+        deterministic_parallel=False,
+    )
+    with pytest.raises(Crash):
+        first.start(par_line(), triggered_by=BOB, handlers=handlers, llm=SimulatedLLM(SCRIPT))
+    assert saved.is_set()
+    run_id = first.runs()[0].id
+    survivor = MemoryRunStateStore()
+    for rid, blob in state.items():
+        survivor.put(rid, blob)
+    second = Engine({}, audit_store=store, clock=SimClock(), audit_key=KEY, state_store=survivor)
+    report = second.restore(_rebind(handlers))
+    assert "not re-run" in report.ended[run_id], report
+    assert sent == ["b"]  # never executed again
+    records = store.records(run_id)
+    interrupted = [r.data for r in records if r.type == "station.interrupted"]
+    assert [i["station"] for i in interrupted] == ["b"]
+    verify_records(records, key=KEY, require_sealed=True)
 
 
 def test_a_crash_before_any_branch_started_restores_the_run_stopped(db: Path) -> None:
