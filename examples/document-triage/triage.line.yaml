@@ -1,0 +1,120 @@
+# Document triage (ADR 0026 and ADR 0028): YAML only, no Python.
+#
+# A person uploads one document. The triage agent proposes activities and lists open questions.
+# A person answers the questions by rejecting with a note (the agent plans again with the
+# answers) or approves the plan. Two fixed workers then run at the same time on the approved
+# plan and the document, and a person reviews their work before the run ends.
+# Nothing here writes or calls out: every output stays in the run, for people to use.
+name: document_triage
+version: 1
+budget_usd: 0.5            # the simulator's budget; a real model gets the computed worst case
+max_tokens: 1500
+run_inputs:
+  max_files: 1
+  max_extracted_bytes: 65536
+  intake_station: intake
+stations:
+  - id: intake              # re-checks the uploaded file and releases it as `document`
+    kind: tool
+    side_effect: read
+    handler: builtin.document_reader
+
+  - id: triage
+    kind: agent
+    handler: builtin.prompt_agent
+    inputs: [intake]
+    prompt:
+      system: You are an operations analyst who triages incoming documents for a small team.
+      instructions: |
+        Read the document in the section "document".
+        Propose at most five concrete activities the team should carry out because of it.
+        For each, give a short id (a1, a2, ...), a title, the role that should own it, why it
+        is needed (cite the part of the document), and a priority.
+        List the questions you cannot answer from the document and that block the plan.
+        If the section "feedback" answers earlier questions, use the answers and do not ask
+        them again.
+      data:
+        document: inputs.intake.document.text
+      output: plan
+      output_schema:
+        type: object
+        properties:
+          proposed_activities:
+            type: array
+            maxItems: 5
+            items:
+              type: object
+              properties:
+                id: {type: string, maxLength: 8}
+                title: {type: string, maxLength: 120}
+                owner_role: {type: string, enum: [procurement, finance, legal, it, operations]}
+                why: {type: string, maxLength: 400}
+                priority: {type: string, enum: [high, medium, low]}
+              required: [id, title, owner_role, why, priority]
+          open_questions:
+            type: array
+            maxItems: 5
+            items: {type: string, maxLength: 300}
+        required: [proposed_activities, open_questions]
+
+  - id: plan_review          # answer the questions with a rejection note, or approve the plan
+    kind: gate
+    reviews: [triage]
+    on_reject: triage
+    max_retries: 2
+
+  - id: brief
+    kind: agent
+    handler: builtin.prompt_agent
+    inputs: [intake, triage]
+    parallel: workers
+    prompt:
+      system: You write one-page briefs for managers.
+      instructions: |
+        Write a brief of the document in the section "document" for the manager who approved
+        the plan in the section "plan": what is asked, by when, for how much, and the main
+        risk. Quote dates and amounts exactly as the document gives them.
+      data:
+        document: inputs.intake.document.text
+        plan: inputs.triage.plan.proposed_activities
+      output: brief
+      output_schema:
+        type: object
+        properties:
+          summary: {type: string, maxLength: 1200}
+          key_dates: {type: array, maxItems: 8, items: {type: string, maxLength: 120}}
+          amounts: {type: array, maxItems: 8, items: {type: string, maxLength: 120}}
+          main_risk: {type: string, maxLength: 400}
+        required: [summary, key_dates, amounts, main_risk]
+
+  - id: checklist
+    kind: agent
+    handler: builtin.prompt_agent
+    inputs: [intake, triage]
+    parallel: workers
+    prompt:
+      system: You turn approved plans into checklists people can follow.
+      instructions: |
+        For each activity in the section "plan", write the steps to carry it out, using only
+        what the document in the section "document" says. Keep each activity's id.
+      data:
+        document: inputs.intake.document.text
+        plan: inputs.triage.plan.proposed_activities
+      output: checklist
+      output_schema:
+        type: object
+        properties:
+          tasks:
+            type: array
+            maxItems: 5
+            items:
+              type: object
+              properties:
+                activity_id: {type: string, maxLength: 8}
+                steps: {type: array, maxItems: 6, items: {type: string, maxLength: 200}}
+              required: [activity_id, steps]
+        required: [tasks]
+
+  - id: final_review         # a person checks the brief and the checklist before the run ends
+    kind: gate
+    reviews: [brief, checklist]

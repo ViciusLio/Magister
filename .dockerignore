@@ -9,6 +9,7 @@
 !packs/data/
 !packs/sdlc/
 !deploy/magister_demo.py
+!examples/document-triage/
 **/__pycache__
 **/*.py[cod]
 **/.env

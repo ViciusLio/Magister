@@ -210,6 +210,9 @@ print(run.status)  # RunStatus.AWAITING_GATE
 
 ## Prossimi passi
 
+- [Triage di documenti](../examples/document-triage/README.md): una linea solo YAML che legge
+  un documento caricato con `builtin.document_reader`, fa rispondere a una persona alle domande
+  dell'agente a un gate, poi esegue due worker in parallelo.
 - [Glossario](glossary.it.md): stazioni, gate, Andon, audit.
 - [Guarantees](guarantees.md): cosa il motore garantisce e cosa no.
 - [Modelli reali](models.it.md): provider, chiavi e budget.

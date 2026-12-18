@@ -40,6 +40,8 @@ RUN pip install ".[server,live]" ./packs/data ./packs/sdlc \
  && magister version
 
 COPY --chmod=755 deploy/magister_demo.py /usr/local/bin/magister-demo
+# The YAML-only document-triage line (ADR 0028), read-only for the server user.
+COPY examples/document-triage /opt/magister/examples/document-triage
 
 # The named volume mounted here starts as a copy of this folder, so it belongs to the user.
 RUN mkdir -p /data && chown magister:magister /data && chmod 700 /data
