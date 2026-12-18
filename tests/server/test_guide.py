@@ -865,3 +865,149 @@ def test_a_validator_who_started_is_sent_to_the_others(server: Server) -> None:
     run = server.start(who="vera")
     nxt = _texts(_coach(server, run["id"], "vera"), "next")
     assert "anna (architect) or hugo (validator)" in nxt
+
+
+# ============================================ the "what is happening" panel (finding 8)
+BAD_ANSWER_ERROR = (
+    "invalid structured answer after 1 repair(s): source headers must be unique and non-empty "
+    "(case-insensitive)"
+)
+
+
+def _failing_line(exc: Exception) -> Any:
+    """The toy line whose agent station raises `exc` (a model answer that never validates)."""
+    from magister import LineDef, SimulatedLLM, StationContext
+    from magister.hosting import LineSpec, RunBundle
+
+    from .conftest import TOY
+
+    def build(workspace: Path) -> RunBundle:
+        def draft(ctx: StationContext) -> dict[str, Any]:
+            raise exc
+
+        def publish(ctx: StationContext) -> dict[str, Any]:
+            return {}
+
+        return RunBundle(
+            handlers={"draft": draft, "publish": publish},
+            llm=SimulatedLLM({"draft": ["x"]}),
+            initial={},
+        )
+
+    return LineSpec(
+        name="broken",
+        title="Broken line",
+        description="An agent whose answer never validates.",
+        line=LineDef.from_yaml(TOY.replace("name: toy", "name: broken")),
+        simulated=True,
+        build=build,
+    )
+
+
+def _bad_answer() -> Exception:
+    from magister.structured import StructuredOutputError
+
+    return StructuredOutputError(BAD_ANSWER_ERROR)
+
+
+def test_a_failed_ai_station_says_why_in_plain_words_and_shows_its_error(
+    make_server: MakeServer,
+) -> None:
+    srv = make_server(lines={**toy_lines(), "broken": _failing_line(_bad_answer())})
+    run = srv.start(line="broken", who="marco")
+    coach = _coach(srv, run["id"], "marco")
+    assert coach["status"] == "failed" and coach["failed_station"] == "draft"
+    assert coach["reason"] and coach["reason"].startswith(
+        "The AI station `draft` answered, but not in the form this line requires."
+    )
+    assert coach["reason"] in _texts(coach, "now")
+    # The station's own error, for people (finding 8 of docs/real-provider-test.md).
+    assert coach["reason_raw"] == BAD_ANSWER_ERROR
+    assert "start a new run" in _texts(coach, "next")
+    assert "anna (architect) or marco (manager)" not in _texts(coach, "next")  # simulated line
+    assert coach["step"] == "failed" and coach["attention"] is True and coach["actor"] is None
+    it = _coach(srv, run["id"], "vera", lang="it")
+    assert it["reason"] and it["reason"].startswith("La stazione IA `draft` ha risposto")
+    assert it["reason_raw"] == BAD_ANSWER_ERROR
+    # Agent and system tokens: the plain reason (from the error's class), never the text.
+    for who in ("bot", "ci"):
+        other = _coach(srv, run["id"], who)
+        assert other["reason"] == coach["reason"]
+        assert other["reason_raw"] is None
+        assert "source headers" not in str(other)
+        assert other["actors"] == []
+
+
+@pytest.mark.parametrize(
+    ("exc", "start"),
+    [
+        ("model_call", "The AI station `draft` could not get an answer from the model"),
+        ("cap", "The provider's own spending cap refused a call of `draft`"),
+        ("other", "The AI station `draft` stopped with an error."),
+    ],
+)
+def test_each_kind_of_ai_failure_has_its_own_plain_reason(
+    make_server: MakeServer, exc: str, start: str
+) -> None:
+    from magister.errors import ModelBudgetExceeded, ModelCallError
+
+    error = {
+        "model_call": ModelCallError("connection reset"),
+        "cap": ModelBudgetExceeded("provider budget reached"),
+        "other": KeyError("columns"),
+    }[exc]
+    srv = make_server(lines={"broken": _failing_line(error)})
+    run = srv.start(line="broken", who="marco")
+    coach = _coach(srv, run["id"], "anna")
+    assert coach["reason"] and coach["reason"].startswith(start)
+    assert coach["reason_raw"]
+
+
+def test_the_run_page_api_keeps_the_error_for_people_only(make_server: MakeServer) -> None:
+    srv = make_server(lines={"broken": _failing_line(_bad_answer())})
+    run = srv.start(line="broken", who="marco")
+    story = _story(srv, run["id"], "marco")
+    assert any("source headers must be unique" in n["text"] for n in story["narration"])
+    bot = srv.client.get(f"{V}/runs/{run['id']}/story", headers=bearer("bot")).json()
+    assert not any("source headers" in n["text"] for n in bot["narration"])
+
+
+def test_the_panel_says_whose_move_it_is_at_a_gate(server: Server) -> None:
+    run = server.start(who="marco")
+    vera = _coach(server, run["id"], "vera")
+    assert (vera["step"], vera["actor"], vera["attention"]) == ("gate_you", "you", True)
+    assert vera["actors"] == ["anna (architect)", "hugo (validator)", "vera (validator)"]
+    # The manager who started it must hand over: the panel opens for him too.
+    marco = _coach(server, run["id"], "marco")
+    assert (marco["step"], marco["actor"], marco["attention"]) == ("gate_other", "others", True)
+    assert "vera (validator)" in marco["actors"]
+    assert _coach(server, run["id"], "marco", lang="it")["actors"][-1] == "vera (validatore)"
+    # Tokens without a role watch and get no names.
+    bot = _coach(server, run["id"], "bot")
+    assert (bot["step"], bot["attention"], bot["actors"]) == ("gate_watch", False, [])
+
+
+def test_the_panel_steps_follow_the_run(server: Server) -> None:
+    run = server.start(who="anna")
+    anna = _coach(server, run["id"], "anna")  # an architect, but she started it
+    assert (anna["step"], anna["actor"]) == ("gate_other", "others")
+    assert server.decide(run["id"], "vera", "approve").status_code == 200
+    done = _coach(server, run["id"], "anna")
+    assert (done["step"], done["attention"], done["actor"]) == ("completed", True, None)
+    assert done["failed_station"] is None and done["reason_raw"] is None
+
+
+def test_the_andon_stop_says_who_may_release_it(server: Server) -> None:
+    run = server.start(who="marco")
+    csrf = server.login("marco")
+    res = server.client.post(
+        f"/api/v1/runs/{run['id']}/andon",
+        json={"reason": "checking", "confirm": True},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 200, res.text
+    marco = _coach(server, run["id"], "marco")
+    assert (marco["step"], marco["actor"], marco["attention"]) == ("stopped", "you", True)
+    vera = _coach(server, run["id"], "vera")
+    assert (vera["step"], vera["actor"]) == ("stopped", "others")
+    assert vera["actors"] == ["anna (architect)", "marco (manager)"]

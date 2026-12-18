@@ -250,6 +250,19 @@ class Coach(BaseModel):
     reason_raw: str | None = None
     # At a gate whose work under review is a failing check report: said before approving
     check_warning: str | None = None
+    # The "what is happening" panel. `step`: running, gate_you (this viewer can decide),
+    # gate_other (someone else must: this viewer started the run or edited the work),
+    # gate_watch (this viewer's role does not decide), gate_nobody, stopped, global_andon,
+    # completed, failed, rejected, ended, interrupted, unreadable. `attention`: the step needs
+    # this viewer (the page opens the panel by itself). `actor`: whose move it is: you,
+    # others, nobody, machine (no person needed now) or None (the run is over). `actors`:
+    # who may act, as "id (role)" (people only). `failed_station`: the station whose
+    # `station.failed` ended the run. Presentation only: the engine still decides.
+    step: str = ""
+    attention: bool = False
+    actor: str | None = None
+    actors: list[str] = []
+    failed_station: str | None = None
 
 
 class ScenarioStep(BaseModel):

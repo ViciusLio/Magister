@@ -222,8 +222,9 @@ COACH: dict[str, dict[str, str]] = {
         "you_edited": "You edited this work, so a second person must approve it.",
         "you_can": "You can decide: Control Room, Approvals, gate `{gate}`.",
         "you_watch": "Your role does not decide gates. Managers watch cost and can pull the Andon.",
-        "private_window": "Sign in as another person in a private browser window (see "
-        "Demo people).",
+        "private_window": "That person signs in on their own computer, or, on one computer, "
+        "in a private browser window (Ctrl+Shift+N) with their own token (in demo mode: see Demo "
+        "people).",
         "refused": "The engine already refused {names} at this gate; the refusal is in the "
         "audit trail.",
         "tip_reject": "Reject with a note to see the agent redo the work ({left} of {max} "
@@ -248,6 +249,26 @@ COACH: dict[str, dict[str, str]] = {
         "failed_check": "A deterministic check stopped the run even though people approved "
         "the work: a safety net that does not depend on people.",
         "failed_agent": "An AI station failed; nothing after it ran.",
+        "failed_bad_answer": "The AI station `{station}` answered, but not in the form this "
+        "line requires. It was asked to correct the answer and the correction was refused too, "
+        "so the engine stopped the run instead of guessing. Nothing after `{station}` ran and "
+        "nothing was published.",
+        "failed_model_call": "The AI station `{station}` could not get an answer from the model: "
+        "the call to the provider failed (network, key, rate limit or an outage). Nothing after "
+        "it ran and nothing was published.",
+        "failed_provider_cap": "The provider's own spending cap refused a call of `{station}`, "
+        "so nothing more was spent. Nothing after it ran and nothing was published.",
+        "failed_agent_named": "The AI station `{station}` stopped with an error. Nothing after "
+        "it ran and nothing was published.",
+        "failed_tool_named": "The step `{station}` (no AI) refused to go on. Nothing after it "
+        "ran and nothing was published.",
+        "failed_next": "What now: the run cannot be resumed. To try again, {names} can start a "
+        "new run (with a real model it is billed again). If the same error comes back, the line "
+        "needs a fix: give the architect the technical detail.",
+        "failed_next_anyone": "What now: the run cannot be resumed. To try again, start a new run "
+        "(with a real model it is billed again). If the same error comes back, the line needs a "
+        "fix: give the architect the technical detail.",
+        "running_wait": "Nobody needs to do anything now: wait, the page updates by itself.",
         "failed_other": "The run stopped: {why}.",
         "rejected": "A person rejected the work at `{gate}` and the run ended. Nothing was "
         "published.",
@@ -309,8 +330,9 @@ COACH: dict[str, dict[str, str]] = {
         "you_can": "Puoi decidere tu: Control Room, Approvazioni, gate `{gate}`.",
         "you_watch": "Il tuo ruolo non decide ai gate. I manager controllano i costi e possono "
         "tirare l'Andon.",
-        "private_window": "Entra come un'altra persona in una finestra privata "
-        "del browser (vedi Persone della demo).",
+        "private_window": "Quella persona entra dal suo computer oppure, sullo stesso computer, "
+        "in una finestra privata del browser (Ctrl+Maiusc+N) con il proprio token (in modalità "
+        "demo: vedi Persone della demo).",
         "refused": "Il motore ha già rifiutato {names} a questo gate; il rifiuto è nel "
         "registro di audit.",
         "tip_reject": "Rifiuta con una nota per vedere l'agente rifare il lavoro "
@@ -335,6 +357,27 @@ COACH: dict[str, dict[str, str]] = {
         "failed_check": "Un controllo deterministico ha fermato l'esecuzione anche se le "
         "persone avevano approvato: una rete di sicurezza che non dipende dalle persone.",
         "failed_agent": "Una stazione IA è fallita; nulla dopo di lei è stato eseguito.",
+        "failed_bad_answer": "La stazione IA `{station}` ha risposto, ma non nella forma che "
+        "questa linea richiede. Le è stato chiesto di correggere la risposta e anche la correzione "
+        "è stata rifiutata, quindi il motore ha fermato l'esecuzione invece di tirare a "
+        "indovinare. Dopo `{station}` non è stato eseguito nulla e non è stato pubblicato nulla.",
+        "failed_model_call": "La stazione IA `{station}` non ha avuto risposta dal modello: la "
+        "chiamata al fornitore è fallita (rete, chiave, limite di richieste o un disservizio). "
+        "Dopo di lei non è stato eseguito nulla e non è stato pubblicato nulla.",
+        "failed_provider_cap": "Il tetto di spesa del fornitore ha rifiutato una chiamata di "
+        "`{station}`, quindi non si è speso altro. Dopo di lei non è stato eseguito nulla e non è "
+        "stato pubblicato nulla.",
+        "failed_agent_named": "La stazione IA `{station}` si è fermata con un errore. Dopo di lei "
+        "non è stato eseguito nulla e non è stato pubblicato nulla.",
+        "failed_tool_named": "Il passo `{station}` (senza IA) ha rifiutato di andare avanti. Dopo "
+        "di lui non è stato eseguito nulla e non è stato pubblicato nulla.",
+        "failed_next": "E adesso: l'esecuzione non può riprendere. Per riprovare, {names} può "
+        "avviare una nuova esecuzione (con un modello reale si paga di nuovo). Se torna lo stesso "
+        "errore, la linea va corretta: passa all'architetto il dettaglio tecnico.",
+        "failed_next_anyone": "E adesso: l'esecuzione non può riprendere. Per riprovare, avvia "
+        "una nuova esecuzione (con un modello reale si paga di nuovo). Se torna lo stesso errore, "
+        "la linea va corretta: passa all'architetto il dettaglio tecnico.",
+        "running_wait": "Adesso nessuno deve fare nulla: aspetta, la pagina si aggiorna da sola.",
         "failed_other": "L'esecuzione si è fermata: {why}.",
         "rejected": "Una persona ha rifiutato il lavoro a `{gate}` e l'esecuzione è finita. "
         "Non è stato pubblicato nulla.",
@@ -521,6 +564,33 @@ class CoachInput:
     # viewer who may read payloads), and the last station failure's own text.
     checks: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     failed_error: str | None = None
+    # The failure's exception class name (`station.failed.error_type`): structure, not free
+    # text, so it picks the plain-language reason for every reader.
+    failed_type: str | None = None
+
+
+# Exception class names (`station.failed.error_type`) and the plain reason each one gets.
+BAD_ANSWER = frozenset(
+    {"StructuredOutputError", "MalformedModelOutput", "ValidationError", "JSONDecodeError"}
+)
+PROVIDER_CAP = frozenset({"ModelBudgetExceeded"})
+MODEL_CALL = frozenset({"ModelCallError"})
+# Steps of the panel that need the viewer: the page opens it by itself on these.
+ATTENTION = frozenset(
+    {
+        "gate_you",
+        "gate_other",
+        "gate_nobody",
+        "stopped",
+        "global_andon",
+        "completed",
+        "failed",
+        "rejected",
+        "ended",
+        "interrupted",
+        "unreadable",
+    }
+)
 
 
 def deciders(inp: CoachInput) -> list[Principal]:
@@ -556,6 +626,54 @@ def _after_gate(story: RunStory, gate: str) -> StationState | None:
     return None
 
 
+def _failure_reason(inp: CoachInput, st: StationState | None, lang: str) -> str:
+    """A station's failure in plain words, from its kind and the exception's class name."""
+    if st is None:
+        return _t(lang, "failed_other", why=inp.story.run.end_reason or "?")
+    kind = inp.failed_type or ""
+    if st.kind == "tool":
+        return _t(lang, "failed_tool_named", station=st.id)
+    if kind in BAD_ANSWER:
+        return _t(lang, "failed_bad_answer", station=st.id)
+    if kind in PROVIDER_CAP:
+        return _t(lang, "failed_provider_cap", station=st.id)
+    if kind in MODEL_CALL:
+        return _t(lang, "failed_model_call", station=st.id)
+    return _t(lang, "failed_agent_named", station=st.id)
+
+
+def _who_acts(inp: CoachInput, names_visible: bool) -> tuple[str, str | None, list[Principal]]:
+    """The panel's step, whose move it is, and who may act."""
+    story, run = inp.story, inp.story.run
+    status = run.status
+    if status == "unreadable":
+        return "unreadable", None, []
+    if inp.global_andon and status not in ("completed", "failed", "rejected", "ended"):
+        able = [p for p in _humans(inp.directory) if p.has(Permission.RELEASE_ANDON)]
+        mine = any(p.id == inp.viewer.id for p in able)
+        return "global_andon", "you" if mine else ("others" if able else "nobody"), able
+    if status == "awaiting_gate" and story.current is not None:
+        who = deciders(inp)
+        viewer = inp.viewer
+        if any(p.id == viewer.id for p in who):
+            return "gate_you", "you", who
+        if not who:
+            return "gate_nobody", "nobody", []
+        started = inp.sod and viewer.id == run.triggered_by
+        if names_visible and (started or viewer.id in inp.editors):
+            return "gate_other", "others", who
+        return "gate_watch", "others", who
+    if status == "running":
+        return "running", "machine", []
+    if status == "stopped":
+        able = [p for p in _humans(inp.directory) if p.has(Permission.RELEASE_ANDON)]
+        mine = any(p.id == inp.viewer.id for p in able)
+        return "stopped", "you" if mine else ("others" if able else "nobody"), able
+    if status in ("completed", "failed", "rejected", "ended", "interrupted"):
+        return status, None, []
+    return status or "", None, []
+
+
 def coach(inp: CoachInput, lang: str = "en") -> Coach:
     """What is happening now, what to do next, and tips, for one run and one viewer."""
     lang = _lang(lang)
@@ -563,6 +681,7 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
     names_visible = inp.viewer.kind is PrincipalKind.HUMAN and inp.viewer.role is not None
     items: list[CoachItem] = []
     reason: str | None = None
+    failed_station: str | None = None
     warning: list[str] = []  # the gate's check warning, if any (one)
 
     def add(kind: str, key: str, concept: str | None = None, **values: Any) -> None:
@@ -592,6 +711,7 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
             add("now", "running_tool_write", "side_effect", station=current.id)
         else:
             add("now", "running_tool", "tool", station=current.id)
+        add("next", "running_wait")
     elif status == "stopped":
         andon = run.andon
         if andon is not None and andon.automatic and "budget" in andon.reason:
@@ -611,6 +731,7 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
         add("next", "completed_next", "audit")
     elif status == "failed":
         st = current
+        failed_station = st.id if st is not None else None
         found = _failed_check(inp, st)
         if st is not None and st.kind == "tool" and found is not None:
             check, counts = found
@@ -623,12 +744,24 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
             # SimulationError: a scripted model got a note it has no answer for (ADR 0003)
             reason = _t(lang, "sim_unmatched")
             items.append(CoachItem(kind="now", text=reason, concept="provenance"))
-        elif st is not None and st.kind == "tool":
-            add("now", "failed_check", "tool")
-        elif st is not None and st.kind in ("agent", "inspector"):
-            add("now", "failed_agent", "agent")
         else:
-            add("now", "failed_other", why=run.end_reason or "?")
+            # Any other failure: said in plain words from the station's kind and the
+            # exception's class; the station's own text goes in `reason_raw` (people only).
+            reason = _failure_reason(inp, st, lang)
+            concept = "tool" if st is not None and st.kind == "tool" else "agent"
+            items.append(CoachItem(kind="now", text=reason, concept=concept))
+            approved = any(r.decision == "approve" for g in story.gates for r in g.rounds)
+            if st is not None and st.kind == "tool" and approved:
+                add("why", "failed_check", "tool")
+        starters = [
+            p
+            for p in _humans(inp.directory)
+            if run.model_simulated or p.has(Permission.START_LIVE_RUN)
+        ]
+        if names_visible and starters:
+            add("next", "failed_next", "roles", names=_people(starters, lang))
+        else:
+            add("next", "failed_next_anyone", "roles")
         add("tip", "tip_compare")
     elif status in ("rejected", "ended"):
         gate = next(
@@ -674,6 +807,7 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
             add("why", "model_sim_mixed" if mixed else "model_sim", "provenance")
         else:
             add("why", "model_live", "provenance", provider=run.model_provider or "?")
+    step, actor, able = _who_acts(inp, names_visible)
     return Coach(
         run_id=run.id,
         status=status,
@@ -684,6 +818,11 @@ def coach(inp: CoachInput, lang: str = "en") -> Coach:
         reason=reason,
         reason_raw=inp.failed_error if names_visible and reason else None,
         check_warning=warning[0] if warning else None,
+        step=step,
+        attention=step in ATTENTION,
+        actor=actor,
+        actors=[_people([p], lang) for p in able] if names_visible else [],
+        failed_station=failed_station,
     )
 
 
