@@ -2062,14 +2062,20 @@ class Engine:
         self._authenticate(principal)
         self._require_andon(None, principal, Permission.PULL_ANDON)
         self.control_log().append("andon.pulled", principal.id, scope="global", reason=reason)
-        self._global_andon = AndonState(reason=reason, by=principal.id, automatic=False)
+        if self._global_andon is None:  # a second pull is recorded; the first reason stays
+            self._global_andon = AndonState(reason=reason, by=principal.id, automatic=False)
         failed = []
         for run in list(self._runs):
             if run.status not in TERMINAL:
                 try:
-                    run.audit.append(
-                        "andon.pulled", principal.id, scope="global", automatic=False, reason=reason
-                    )
+                    with run.commit:  # in one order with the branches' commits (ADR 0016)
+                        run.audit.append(
+                            "andon.pulled",
+                            principal.id,
+                            scope="global",
+                            automatic=False,
+                            reason=reason,
+                        )
                 except Exception:  # its chain cannot be written; the global flag still stops it
                     failed.append(run.id)
                 self._halt_if_idle(run)

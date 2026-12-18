@@ -38,7 +38,8 @@ Legal and financial run on the `large` tier, technical and the inspector on `sma
 owner's $3, or the line's worst case with those models if higher
 ([ADR 0024](../../docs/adr/0024-live-run-budget-from-the-lines-worst-case.md),
 `magister_dd.budget`); with the prices in [docs/models.md](../../docs/models.md) the worst case
-is about $2.8. The intake refuses a dossier above 300 pages or 3 MB, and a reviewer's section
+is about $2.8. The provider's cap (`budget_usd` in the models config) must have at least that
+much left, or the demo refuses to start. The intake refuses a dossier above 300 pages or 3 MB, and a reviewer's section
 above its limit (legal and financial 150 KB, technical 60 KB; the inspector reads at most
 40 KB): nothing is cut silently.
 

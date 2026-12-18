@@ -28,7 +28,8 @@ _COMMON = (
     "Vendor due diligence on a synthetic dossier: legal, financial and technical reviewer "
     "agents work AT THE SAME TIME (a parallel group, ADR 0016), then a person approves their "
     "reviews, a code check verifies every citation, an inspector looks for contradictions, a "
-    "person approves the findings, and the report is filed."
+    "person approves the findings, and the report is filed. The citation check proves only that "
+    "each cited page exists and holds the quoted passage, not that the claim is right."
 )
 DESCRIPTION = (
     _COMMON + " Simulated model: the first financial review misses a provision for a pending "

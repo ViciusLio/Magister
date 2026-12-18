@@ -313,6 +313,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             registry.close()
             return 2
+        cap_left = adapter.remaining_budget_usd()
+        if cap_left is not None and cap_left < worst.total_usd and not args.allow_low_budget:
+            print(
+                f"error: the provider cap has ${cap_left:.4f} left, below the line's worst case "
+                f"${worst.total_usd:.4f}: raise budget_usd in the models config, or pass "
+                "--allow-low-budget",
+                file=sys.stderr,
+            )
+            registry.close()
+            return 2
 
     root: Path = args.workdir or Path(tempfile.mkdtemp(prefix="magister-dd-demo-"))
     try:

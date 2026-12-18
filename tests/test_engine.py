@@ -352,6 +352,20 @@ def test_global_andon_halts_every_active_run_and_blocks_new_work(
         r.audit.verify()
 
 
+def test_a_second_global_pull_is_recorded_but_keeps_the_first_reason(
+    engine: Engine, line: LineDef
+) -> None:
+    run = start(engine, line)
+    engine.pull_global_andon(BOB, "incident")
+    engine.pull_global_andon(BOB, "second look")
+    pulls = [r for r in run.audit.records() if r.type == "andon.pulled"]
+    assert [r.data["reason"] for r in pulls] == ["incident", "second look"]
+    assert engine._global_andon is not None and engine._global_andon.reason == "incident"
+    engine.release_global_andon(BOB, "all clear")
+    assert status(run) is RunStatus.AWAITING_GATE
+    run.audit.verify()
+
+
 def test_agents_cannot_pull_the_andon(engine: Engine, line: LineDef) -> None:
     run = start(engine, line)
     with pytest.raises(PermissionDenied):

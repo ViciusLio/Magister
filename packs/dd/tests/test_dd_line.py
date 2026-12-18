@@ -130,3 +130,38 @@ def test_the_report_needs_every_reviewer_reviewed_at_a_gate() -> None:
     data = _variant(gate_reviews={"reviews": ["legal_review", "financial_review"]})
     with pytest.raises(LineDefinitionError, match="technical_review"):
         LineDef.from_dict(data)
+
+
+class Capped(Tokens):
+    """The documented prices, with a provider cap that has only $1 left."""
+
+    def remaining_budget_usd(self) -> float | None:
+        return 1.0
+
+    def check_line(self, line: LineDef) -> None:
+        pass
+
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter:
+        return Capped(model, max_tokens)
+
+
+def test_the_live_demo_refuses_a_provider_cap_below_the_worst_case(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import magister.live
+
+    from magister_dd import demo
+
+    class Registry:
+        def router(self, provider: str, *, model: str | None = None) -> Capped:
+            return Capped(None)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        magister.live.ModelRegistry, "from_file", staticmethod(lambda *a, **k: Registry())
+    )
+    assert demo.main(["--live", "--provider", "fake"]) == 2
+    err = capsys.readouterr().err
+    assert "provider cap has $1.0000 left, below the line's worst case $2.7" in err
