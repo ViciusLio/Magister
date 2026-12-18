@@ -16,16 +16,17 @@ Two candidates were considered.
 |---|---|---|
 | Shape | one analyst agent per branch file, then a merger agent, then a gate | legal, financial and technical reviewers in parallel, a human gate, an inspector, a second human gate |
 | Number of agents | known only at run time (one per file) | fixed by the line (three) |
-| Engine feature needed | **dynamic fan-out**, deferred by ADR 0016 (alternative 5, question 7) | **static groups**, the first version of ADR 0016 |
-| Worst-case budget before the run (ADR 0024) | depends on the data; needs a declared `max_branches` | computed from the line, as today |
+| Engine feature needed | **dynamic fan-out**, designed in ADR 0025 (orchestrated lines), on top of ADR 0016 | **static groups**, the first version of ADR 0016 |
+| Worst-case budget before the run (ADR 0024) | depends on the data; needs declared bounds (ADR 0025: `max_workers`, `max_tasks`) | computed from the line, as today |
 | What the audience sees | the same agent several times | three different roles, prompts and models side by side |
 | Overlap with existing packs | close to the data pack's retail consolidation | new (the planned commercial pack) |
 
 **Chosen: the multi-reviewer due diligence.** It needs only the static groups ADR 0016 proposes
 first, its worst case is known before the run starts, and it shows what the Architect asked for:
 distinct agents, each with its own role and model tier, visibly working at once, then a human
-validator, a code check and an inspector. The consolidation case becomes a good second demo once
-dynamic fan-out has its own ADR.
+validator, a code check and an inspector. The consolidation case fits ADR 0025 (a master that
+dispatches one analyst per file); the flagship for that ADR is
+[the factory that built Magister](factory-that-built-magister.md).
 
 ## The scenario
 

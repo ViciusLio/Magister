@@ -10,6 +10,8 @@
 - Needs: a second-model review before it is accepted (it touches gates, audit and budgets;
   AGENTS.md). The author's own review is lean (see "Review" at the end).
 - Use case: [Parallel agents: multi-reviewer due diligence](../usecases/parallel-agents.md)
+- Followed by: [ADR 0025](0025-orchestrated-lines-master-and-workers.md), orchestrated lines
+  (dynamic fan-out under a master), which builds on this ADR
 
 ## Context
 
@@ -264,7 +266,9 @@ per reading), and so the chain head. Golden chains need a defined order:
 5. **Dynamic fan-out** (one branch per input item, N known only at run time, e.g. one analyst per
    branch file). Deferred: the worst case is then data-dependent, so ADR 0024's "budget from
    the line" would need a declared bound (`max_branches`) and the line fingerprint would not say
-   how many agents ran. Static groups come first; see the Architect questions.
+   how many agents ran. Static groups come first; dynamic fan-out is now designed, with declared
+   bounds and a master that dispatches, in
+   [ADR 0025](0025-orchestrated-lines-master-and-workers.md) (Proposed, 2026-12-18).
 6. **Commit all branches' records at the join, in line order** (no interleaving in the chain).
    Deterministic without a scheduler, but a billed call would sit outside the chain until the
    join (a crash would lose it, against review 2026-12-04, item 1) and the chain would not
@@ -322,9 +326,11 @@ Each with the author's recommendation.
 6. **On restart, end the run if any branch was interrupted (ADR 0013 unchanged)?**
    Recommendation: yes for now. Re-running interrupted `read` AI branches would be safe but
    spends money twice without a person deciding it.
-7. **Static groups first, dynamic fan-out (one agent per input item) as a later ADR?**
-   Recommendation: yes. It needs a declared `max_branches` bound for the worst case, and
-   possibly child runs (alternative 4).
+7. **Static groups first, dynamic fan-out after them?**
+   Recommendation: yes. The "later" is now
+   [ADR 0025](0025-orchestrated-lines-master-and-workers.md) (orchestrated lines: a master
+   dispatching to workers within declared `max_workers`, `max_rounds` and `max_tasks`), which
+   builds on this ADR and replaces the `max_branches` idea above.
 8. **Which use case to build first?**
    Recommendation: the multi-reviewer due diligence in
    [usecases/parallel-agents.md](../usecases/parallel-agents.md): three fixed reviewers fit

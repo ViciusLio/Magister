@@ -24,7 +24,7 @@ production is in the [production-readiness checklist](production-readiness.md).
 |---|---|---|
 | [#45](https://github.com/ViciusLio/Magister/pull/45) | none | Line budgets that cover the worst case of a real run, in every pack (work in progress) |
 
-| [#58](https://github.com/ViciusLio/Magister/pull/58) | [0016](adr/0016-parallel-stations-in-one-run.md) | Design only: parallel stations inside one run (opt-in `parallel:` groups, budget reserved before a step starts, one audit chain with interleaved branches) and the [parallel-agents use case](usecases/parallel-agents.md) (multi-reviewer due diligence). No engine code until the Architect decides the eight questions in the ADR |
+| [#58](https://github.com/ViciusLio/Magister/pull/58) | [0016](adr/0016-parallel-stations-in-one-run.md) | Design only: parallel stations inside one run (opt-in `parallel:` groups, budget reserved before a step starts, one audit chain with interleaved branches) and the [parallel-agents use case](usecases/parallel-agents.md) (multi-reviewer due diligence). Also [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Proposed): orchestrated lines, a master dispatching to workers under declared bounds, communication only through the master, and the flagship use case [the factory that built Magister](usecases/factory-that-built-magister.md). Recommended order: 0016 with the due diligence, then 0025. No engine code until the Architect decides (8 + 11 questions) |
 
 Nothing in it is on `main` until it merges.
 
@@ -97,6 +97,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0021](adr/0021-pluggable-identity-and-secrets.md) | Pluggable identity and secrets | Accepted 2026-12-17 |
 | [0022](adr/0022-signed-checkpoints-and-external-anchors.md) | Signed checkpoints and external anchors | Accepted 2026-12-17 |
 | [0023](adr/0023-per-station-model-selection.md) | Per-station model selection | Accepted 2026-12-17 |
+| [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Proposed 2026-12-18 (design only, builds on 0016) |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 

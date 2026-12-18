@@ -16,8 +16,8 @@ Sono stati considerati due candidati.
 |---|---|---|
 | Forma | un agente analista per file di filiale, poi un agente che unisce, poi un gate | revisori legale, finanziario e tecnico in parallelo, un gate umano, un ispettore, un secondo gate umano |
 | Numero di agenti | noto solo durante la run (uno per file) | fissato dalla linea (tre) |
-| Funzione del motore richiesta | **fan-out dinamico**, rinviato dall'ADR 0016 (alternativa 5, domanda 7) | **gruppi statici**, la prima versione dell'ADR 0016 |
-| Budget del caso peggiore prima della run (ADR 0024) | dipende dai dati; serve un limite dichiarato `max_branches` | calcolato dalla linea, come oggi |
+| Funzione del motore richiesta | **fan-out dinamico**, progettato nell'ADR 0025 (linee orchestrate), sopra l'ADR 0016 | **gruppi statici**, la prima versione dell'ADR 0016 |
+| Budget del caso peggiore prima della run (ADR 0024) | dipende dai dati; servono limiti dichiarati (ADR 0025: `max_workers`, `max_tasks`) | calcolato dalla linea, come oggi |
 | Cosa vede il pubblico | lo stesso agente più volte | tre ruoli, prompt e modelli diversi affiancati |
 | Sovrapposizione con i pack esistenti | vicino al consolidamento vendite retail del pack data | nuovo (il pack commerciale previsto) |
 
@@ -25,7 +25,8 @@ Sono stati considerati due candidati.
 propone per primi, il suo caso peggiore è noto prima che la run parta, e mostra quello che ha
 chiesto l'Architetto: agenti distinti, ognuno con il suo ruolo e il suo livello di modello, che
 lavorano visibilmente insieme, poi un validatore umano, un controllo in codice e un ispettore. Il
-consolidamento diventa una buona seconda demo quando il fan-out dinamico avrà il suo ADR.
+consolidamento si adatta all'ADR 0025 (un master che assegna un analista per file); la demo di
+punta di quell'ADR è [la fabbrica che ha costruito Magister](factory-that-built-magister.it.md).
 
 ## Lo scenario
 
