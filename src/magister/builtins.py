@@ -23,11 +23,14 @@ import yaml
 
 from .audit import canonical_json
 from .budget import runs_per_station
+from .documents.limits import INITIAL_KEY, RunInputs, sha256_text
 from .engine import Handler, StationContext, parallel_safe
 from .errors import MagisterError, SimulationError
 from .line import LineDef, StationDef
 from .prompt_spec import (
     BYTES_PER_CHAR,
+    DOCUMENT_ARTIFACT,
+    DOCUMENT_READER,
     NOTE_CHARS,
     PROMPT_AGENT,
     PromptDef,
@@ -84,6 +87,21 @@ def _utf8(text: str) -> int:
     return len(text.encode("utf-8", "replace"))
 
 
+# The document reader (decision 8): each file's heading ("file: NAME (fmt); flags: ...") and
+# separator, and each file's manifest as JSON, counted generously (names are at most 120
+# characters, ADR 0026). The run-time check holds the reader to these bounds.
+_FILE_HEADING_BYTES = 512 + 120 * BYTES_PER_CHAR
+_FILE_MANIFEST_BYTES = 2_048 + 120 * BYTES_PER_CHAR
+
+
+def document_bounds(limits: RunInputs) -> dict[str, int]:
+    """The most bytes the reader's `document` takes when sent: its text, its manifest (JSON)
+    and the whole artifact (JSON: text escaping at most doubles it, C0 being refused)."""
+    text = limits.max_extracted_bytes + limits.max_files * _FILE_HEADING_BYTES
+    manifest = 2 + limits.max_files * (_FILE_MANIFEST_BYTES + 1)
+    return {"text": text, "manifest": manifest, "": 2 * text + manifest + 64}
+
+
 def _value_bound(line: LineDef, station: StationDef, name: str) -> int | None:
     """The most bytes data `name` of `station` may take when sent, or None if unbounded."""
     entry = station.prompt.data[name]  # type: ignore[union-attr]
@@ -92,6 +110,9 @@ def _value_bound(line: LineDef, station: StationDef, name: str) -> int | None:
     parts = parse_path(entry.path)
     if parts[0] == "inputs":
         source = line.station(parts[1])
+        limits = getattr(line, "run_inputs", None)
+        if source.handler == DOCUMENT_READER and limits is not None:
+            return document_bounds(limits)[parts[3] if len(parts) > 3 else ""]
         if source.prompt is not None:
             sub = subschema(source.prompt.output_schema, parts[3:])
             return None if sub is None else text_bound(sub)
@@ -170,6 +191,8 @@ def _prompt_agent(line: LineDef) -> Handler:
                             f"data '{name}' does not match the schema of '{parts[1]}' "
                             f"(an edit at a gate?): {exc}"
                         ) from None
+            if parts[0] == "inputs" and line.station(parts[1]).handler == DOCUMENT_READER:
+                _check_document_value(value, parts[3:], name)
             text = _render(value)
             bound = _value_bound(line, st, name)
             if bound is not None and _utf8(text) > bound:
@@ -205,11 +228,66 @@ def _prompt_agent(line: LineDef) -> Handler:
     return handler
 
 
+def _check_document_value(value: Any, fields: tuple[str, ...], name: str) -> None:
+    """A reviewer may edit the document artifact at a gate: its shape is checked again."""
+    ok = {
+        (): isinstance(value, Mapping) and set(value) == {"text", "manifest"},
+        ("text",): isinstance(value, str),
+        ("manifest",): isinstance(value, list),
+    }.get(fields, False)
+    if not ok:
+        raise PromptDataError(f"data '{name}' is not the document the reader released")
+
+
+def _document_reader(line: LineDef) -> Handler:
+    limits = getattr(line, "run_inputs", None)
+
+    def handler(ctx: StationContext) -> Mapping[str, Any]:
+        if limits is None:  # the line validator makes this impossible
+            raise PromptDataError("this line declares no run_inputs")
+        entries = ctx.initial.get(INITIAL_KEY)
+        if not isinstance(entries, list) or not entries:
+            raise PromptDataError("this run has no uploaded documents")
+        limits.check_counts(len(entries))
+        parts: list[str] = []
+        manifest: list[dict[str, Any]] = []
+        total = 0
+        for entry in entries:
+            text = entry.get("text") if isinstance(entry, Mapping) else None
+            if not isinstance(text, str):
+                raise PromptDataError("an uploaded document has no extracted text")
+            if sha256_text(text) != entry.get("text_sha256"):
+                raise PromptDataError(f"'{entry.get('name')}': the text does not match its hash")
+            if entry.get("format") not in limits.formats:
+                raise PromptDataError(f"'{entry.get('name')}': format not accepted by this line")
+            total += len(text.encode("utf-8"))
+            meta = {k: v for k, v in entry.items() if k != "text"}
+            manifest.append(meta)
+            head = f"file: {meta.get('name')} ({meta.get('format')})"
+            if meta.get("flags"):
+                head += f"; flags: {', '.join(str(f) for f in meta['flags'])}"
+            parts.append(f"{head}\n\n{text}")
+        if total > limits.max_extracted_bytes:
+            raise PromptDataError(
+                f"the extracted text ({total} bytes) is above max_extracted_bytes"
+            )
+        document = {"text": "\n\n".join(parts), "manifest": manifest}
+        bounds = document_bounds(limits)
+        too_long = _utf8(document["text"]) > bounds["text"]
+        if too_long or len(canonical_json(manifest)) > bounds["manifest"]:
+            raise PromptDataError("the document is above the bound the budget was computed from")
+        return {DOCUMENT_ARTIFACT: document}
+
+    return handler
+
+
 def builtin_handlers(line: LineDef) -> dict[str, Handler]:
     """The built-in handlers bound to `line` (they read upstream schemas from it)."""
     handlers: dict[str, Handler] = {}
     if any(s.prompt is not None for s in line.stations):
         handlers[PROMPT_AGENT] = _prompt_agent(line)
+    if any(s.handler == DOCUMENT_READER for s in line.stations):
+        handlers[DOCUMENT_READER] = _document_reader(line)
     return handlers
 
 

@@ -28,7 +28,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 BUILTIN_PREFIX = "builtin."
 PROMPT_AGENT = "builtin.prompt_agent"
 DOCUMENT_READER = "builtin.document_reader"
-KNOWN_BUILTINS = frozenset({PROMPT_AGENT})
+KNOWN_BUILTINS = frozenset({PROMPT_AGENT, DOCUMENT_READER})
+# What the document reader releases (decision 8): one artifact with these fields.
+DOCUMENT_ARTIFACT = "document"
+DOCUMENT_FIELDS = ("text", "manifest")
 # Bumped whenever the built-in's request layout changes (what the fingerprint cannot cover):
 # recorded in the run's host data (ADR 0028, decision 4).
 BUILTINS_VERSION = "prompt_agent/1"
@@ -390,6 +393,13 @@ def check_station(station: Any) -> None:
         raise ValueError(f"station '{sid}': unknown built-in handler '{handler}'")
     if station.prompt is not None and handler != PROMPT_AGENT:
         raise ValueError(f"station '{sid}': a prompt block needs handler {PROMPT_AGENT}")
+    if handler == DOCUMENT_READER:
+        if station.kind.value != "tool" or station.side_effect.value != "read":
+            raise ValueError(f"station '{sid}': {DOCUMENT_READER} is a tool with side_effect read")
+        if station.inputs:
+            raise ValueError(
+                f"station '{sid}': {DOCUMENT_READER} reads the run inputs, no stations"
+            )
     if handler == PROMPT_AGENT:
         if station.kind.value not in ("agent", "inspector"):
             raise ValueError(f"station '{sid}': {PROMPT_AGENT} is for agent and inspector stations")
@@ -400,6 +410,14 @@ def check_station(station: Any) -> None:
 def check_line(line: Any) -> None:
     """Line-level rules for prompt agents (called by `LineDef`); ValueError if broken."""
     agents = {s.id: s for s in line.stations if s.prompt is not None}
+    readers = {s.id for s in line.stations if s.handler == DOCUMENT_READER}
+    run_inputs = getattr(line, "run_inputs", None)
+    intake = getattr(run_inputs, "intake_station", None)
+    for sid in readers:
+        if sid != intake:
+            raise ValueError(
+                f"station '{sid}': {DOCUMENT_READER} must be the line's run_inputs.intake_station"
+            )
     for st in line.stations:  # ADR 0028, 3g: worker kinds keep Python handlers for now
         orch = getattr(st, "orchestrates", None)
         for worker in getattr(orch, "workers", ()) or ():
@@ -422,6 +440,17 @@ def check_line(line: Any) -> None:
                 raise ValueError(
                     f"station '{st.id}': data '{name}' reads '{source}', which is not in its inputs"
                 )
+            if source in readers:
+                if (
+                    parts[2] != DOCUMENT_ARTIFACT
+                    or len(parts) > 4
+                    or (len(parts) == 4 and parts[3] not in DOCUMENT_FIELDS)
+                ):
+                    raise ValueError(
+                        f"station '{st.id}': data '{name}': '{source}' releases "
+                        f"'{DOCUMENT_ARTIFACT}' with the fields text and manifest"
+                    )
+                continue
             upstream = agents.get(source)
             if upstream is None:
                 continue  # a Python handler: names are checked at run time

@@ -1,0 +1,54 @@
+# Scripted answers for the simulated document triage (magister run --answers, or `answers:`
+# in the server's line_files). The story: the first plan asks two questions; a person answers
+# them in a rejection note that names Finance; the agent plans again with the answers; after
+# approval the two workers run at the same time.
+triage:
+  - proposed_activities:
+      - {id: a1, title: "Onboard Imballi Delta as supplier", owner_role: procurement,
+         why: "Cartotecnica Alfa stops serving the region on 31 January 2027.", priority: high}
+      - {id: a2, title: "Get the signed data-processing agreement", owner_role: legal,
+         why: "Portal access requires it and it has not been sent.", priority: high}
+      - {id: a3, title: "Open supplier portal access", owner_role: it,
+         why: "Imballi Delta asked for access to receive orders.", priority: medium}
+    open_questions:
+      - "Who approves the EUR 4,800 tooling cost, above the plant's EUR 3,000 limit?"
+      - "Is a trial run on the automatic packing machine needed before the first order?"
+  - when: ["Finance"]
+    section: feedback
+    answer:
+      proposed_activities:
+        - {id: a1, title: "Onboard Imballi Delta as supplier", owner_role: procurement,
+           why: "Cartotecnica Alfa stops serving the region on 31 January 2027.", priority: high}
+        - {id: a2, title: "Get the signed data-processing agreement", owner_role: legal,
+           why: "Portal access requires it and it has not been sent.", priority: high}
+        - {id: a3, title: "Approve the EUR 4,800 tooling cost", owner_role: finance,
+           why: "Above the plant's EUR 3,000 limit; the reviewer named Finance as approver.",
+           priority: high}
+        - {id: a4, title: "Run a packing-machine trial with 200 boxes", owner_role: operations,
+           why: "The reviewer asked for a trial before the first order.", priority: medium}
+        - {id: a5, title: "Open supplier portal access after a2", owner_role: it,
+           why: "Imballi Delta asked for access; the agreement comes first.", priority: medium}
+      open_questions: []
+
+brief:
+  - summary: >-
+      Plant operations asks Procurement to onboard Imballi Delta S.r.l. as the new box supplier
+      before Cartotecnica Alfa stops serving the region on 31 January 2027. The quote is
+      40,000 boxes a month at EUR 0.62 each plus EUR 4,800 of tooling, valid until
+      15 January 2027. Finance approves the tooling; a packing-machine trial comes first.
+    key_dates: ["31 January 2027", "15 January 2027", "20 December 2026", "30 June 2027"]
+    amounts: ["EUR 0.62 per box", "EUR 4,800 tooling", "EUR 3,000 plant limit"]
+    main_risk: >-
+      The price expires on 15 January 2027 and the data-processing agreement is still missing:
+      either can delay the first order past 31 January 2027.
+
+checklist:
+  - tasks:
+      - {activity_id: a1, steps: ["Confirm the quote before 15 January 2027",
+                                  "Register Imballi Delta in the supplier list"]}
+      - {activity_id: a2, steps: ["Send the data-processing agreement",
+                                  "Check the signed copy before portal access"]}
+      - {activity_id: a3, steps: ["Ask Finance to approve EUR 4,800 of tooling"]}
+      - {activity_id: a4, steps: ["Order 200 B-12 boxes", "Run them on the packing machine",
+                                  "Record the result for Procurement"]}
+      - {activity_id: a5, steps: ["Open portal access once a2 is done"]}

@@ -54,6 +54,14 @@ def add_parsers(sub: Any) -> None:
     )
     run.add_argument("--input-file", help="initial data from a YAML or JSON mapping")
     run.add_argument(
+        "--file",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="a document for a line with run_inputs (text, Markdown, CSV; xlsx, docx and pdf "
+        "with magister[documents]); extracted and checked as the Control Room does (ADR 0026)",
+    )
+    run.add_argument(
         "--decisions",
         help="gate decisions from a YAML list of {gate, by, decision: approve|reject, note}; "
         "without it, and without a terminal, the run stops at the first gate",
@@ -216,6 +224,34 @@ def _initial(args: argparse.Namespace) -> dict[str, Any]:
     return data
 
 
+def _documents(line: LineDef, paths: list[str], starter: str) -> list[dict[str, Any]] | None:
+    """The `--file` documents, extracted with the line's limits (ADR 0026); None without any."""
+    if not paths:
+        if line.run_inputs is not None and line.run_inputs.min_files > 0:
+            raise MagisterError(f"this line needs at least {line.run_inputs.min_files} --file")
+        return None
+    if line.run_inputs is None:
+        raise MagisterError("this line declares no run_inputs: it takes no --file")
+    from .documents import extract
+
+    limits = line.run_inputs
+    limits.check_counts(len(paths))
+    entries: list[dict[str, Any]] = []
+    left = limits.max_extracted_bytes
+    for name in paths:
+        path = Path(name)
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise MagisterError(f"cannot read {path.name}: {type(exc).__name__}") from None
+        entry = extract(
+            raw, name=path.name, media_type="", limits=limits, supplied_by=starter, budget=left
+        )
+        left -= len(str(entry["text"]).encode("utf-8"))
+        entries.append(entry)
+    return entries
+
+
 def _decisions(path: str | None) -> Iterator[dict[str, Any]] | None:
     if path is None:
         return None
@@ -254,6 +290,7 @@ def _run(loaded: YamlLine, args: argparse.Namespace, stdin: TextIO, out: TextIO)
         initial = _initial(args)
         decisions = _decisions(args.decisions)
         starter = Principal.human(args.starter, Role.MANAGER)
+        documents = _documents(line, args.file, starter.id)
     except (MagisterError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -283,7 +320,12 @@ def _run(loaded: YamlLine, args: argparse.Namespace, stdin: TextIO, out: TextIO)
             people_simulated=decisions is not None,  # a file decides, not a person (ADR 0008)
         )
         run = engine.start(
-            line, triggered_by=starter, initial=initial, host_data=host, station_bounds=bounds
+            line,
+            triggered_by=starter,
+            initial=initial,
+            host_data=host,
+            station_bounds=bounds,
+            run_inputs=documents,
         )
         status = _drive(engine, run, decisions, stdin, out)
         _report(run, out)
