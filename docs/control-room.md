@@ -249,7 +249,10 @@ only copy of a fact (what a tip says is also on the page or in these docs).
   what each button does (Approve, Reject, Edit, Stop, Release, and the live confirmation), and
   why a run stopped. It opens by itself once per step that needs you: a gate you may decide, a
   gate you started and someone else must decide, a stop, the end or failure of a run, the live
-  confirmation. Close it with × or Escape; the 💬 button reopens it. When an AI station fails,
+  confirmation. It opens by itself only on a screen wide enough to keep it beside the page (1200
+  pixels or more); on a narrower screen it would cover the buttons you need, so the 💬 button is
+  marked *new* instead and you open it when you want. Close it with × or Escape; the 💬 button
+  reopens it. When an AI station fails,
   the panel and the run page say why in plain words (an answer in the wrong form after its
   repair, a provider call that failed, the provider's spending cap) and show the engine's own
   error text from the `station.failed` record, to people with a role only (agent and system

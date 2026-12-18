@@ -395,10 +395,25 @@
   // confirmation) and can be closed and reopened. It only explains: the server decides.
   const panel = { key: "", local: false, active: new Set() };
   const OVER = ["completed", "failed", "rejected", "ended", "interrupted", "unreadable"];
+  // The panel opens by itself only where it fits beside the page (the CSS gives it room from
+  // 1200px). On a narrower screen it would cover the buttons the person needs, so the 💬 button
+  // is flagged instead and the person opens the panel when they want.
+  const PANEL_ROOM = "(min-width: 1200px)";
+  function flagPanel(on) {
+    const btn = $("now-open");
+    const flag = $("now-flag");
+    if (btn) btn.classList.toggle("np-flagged", on);
+    if (flag) flag.hidden = !on;
+  }
+  function panelAutoOpen() {
+    if (window.matchMedia && window.matchMedia(PANEL_ROOM).matches) setPanelOpen(true, false);
+    else flagPanel(true);
+  }
   function setPanelOpen(open, byUser) {
     const box = $("now-panel");
     const btn = $("now-open");
     if (!box || !btn) return;
+    if (open) flagPanel(false);
     box.hidden = !open;
     btn.setAttribute("aria-expanded", open ? "true" : "false");
     document.body.classList.toggle("np-open", open);
@@ -492,7 +507,7 @@
       npSection(t("np_turn"), npTurn({ actor: "you" })),
       npSection(t("np_buttons"), npButtons([[t("live_confirm_start"), t("np_btn_confirm")], [t("cancel"), t("np_btn_cancel")]])),
       npSection(t("np_more"), h("p", null, t("np_live_after"))));
-    setPanelOpen(true, false);
+    panelAutoOpen();
   }
   function endLiveConfirm() {
     if (!panel.local) return;
@@ -550,7 +565,7 @@
     const relevant = !OVER.includes(c.step) || here === c.run_id || panel.active.has(c.run_id);
     if (c.attention && relevant && load(seenKey) !== mark) {
       save(seenKey, mark);
-      setPanelOpen(true, false);
+      panelAutoOpen();
     }
   }
 

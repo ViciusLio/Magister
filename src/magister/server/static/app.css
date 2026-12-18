@@ -762,6 +762,24 @@ dialog::backdrop {
   color: var(--accent-text);
   box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
 }
+.now-open.np-flagged {
+  outline: 3px solid var(--warn, #d97706);
+  outline-offset: 2px;
+  animation: np-nudge 1.6s ease-in-out 3;
+}
+.np-flag {
+  font-weight: 700;
+}
+@keyframes np-nudge {
+  50% {
+    transform: scale(1.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now-open.np-flagged {
+    animation: none;
+  }
+}
 .now-open[aria-expanded="true"],
 .now-open[hidden] {
   display: none;

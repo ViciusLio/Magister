@@ -44,6 +44,14 @@ def test_the_page_has_the_panel_and_a_button_to_reopen_it() -> None:
     # Opens by itself on the coach's `attention`, once per step and person; closes on Esc.
     assert "c.attention" in code and '"magister.panel." + state.me.principal.id' in code
     assert 'ev.key === "Escape"' in code
+    # It opens by itself only where it fits beside the page (the CSS gives it room from
+    # 1200px); on a narrower screen it would cover the page's buttons, so the 💬 button is
+    # flagged instead. Every automatic opening goes through that check.
+    assert 'PANEL_ROOM = "(min-width: 1200px)"' in code
+    assert code.count("setPanelOpen(true, false)") == 1  # only inside panelAutoOpen
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    assert "@media (min-width: 1200px)" in css and "body.np-open" in css
+    assert 'id="now-flag"' in html and 'data-i18n="np_flag"' in html
     # The engine's error is shown as text, only when the server sent it (people only).
     assert "c.reason_raw ?" in code and "visibleText(c.reason_raw)" in code
 
