@@ -6,7 +6,11 @@ ADR 0023 gave two stations of the line their own model tier (`small`, `max_token
 is another line (another fingerprint, `sim-1:small` in their `llm.call` records, a
 `model_routing` table in `run.started`), so its chains
 have new heads (`GOLDEN`). The same line without those fields must still give the old bytes:
-the per-station model fields change nothing for a line that does not use them."""
+the per-station model fields change nothing for a line that does not use them.
+
+The first real-provider test (docs/real-provider-test.md) gave every AI station its own
+`max_tokens` (profile 2048, propose_rules 4096, generate_tests 2048, inspect 1024): another
+line fingerprint again, so `GOLDEN` was renewed; `BEFORE_ADR_0023` did not change."""
 
 from __future__ import annotations
 
@@ -33,14 +37,14 @@ BEFORE_ADR_0023 = {
 }
 
 GOLDEN = {
-    ("careful", False): (42, "a3b76ae4b34e9b39ddab282290f951ca36b9d2e7835bd6d92bfd4389cb328b76"),
-    ("hasty", False): (33, "a15fb26e2b9c6f6be068a453fdc7d9cce6d4b0df17600787819e6207e5f6c2ea"),
-    ("absent", False): (9, "a0806550f341c03c0eab9042778c782318538ef8e201898ce5ec6f06d1ea8701"),
-    ("careful", True): (47, "a800eac8d9a966767f53130320ecfc68bb7d8313fa2a7d22b9fbc00cb16d0f83"),
-    ("hasty", True): (38, "fbf249a583b7021d69e6e235e654c51806ab6161f7a4f8bc35d15c914934e25d"),
+    ("careful", False): (42, "6fb0873b9ac974f684f937a9f1150c8c66f50880c668a29bd1490496036814a4"),
+    ("hasty", False): (33, "22b2f6f7f7168fea1541f259a3c562750374166ed916317e374eca3a7ffa0c37"),
+    ("absent", False): (9, "209341caa2207ad725fa2cf7c04375f5d10032f7e1e3d080793d62787aa96920"),
+    ("careful", True): (47, "a16b5f3a03426187a2943c3e6e50aac3dce8c60d26891b1e5dc71bf11d079bca"),
+    ("hasty", True): (38, "83cc4943c46982e0f72ce59fb8923bcd248eacb92c90e9af5df87c2fb359f44b"),
     ("rubberstamp", False): (
         35,
-        "3d200c33939db6fedb51d2e86cb6d2a97bbef7a20cdf060807552ee23d459c25",
+        "dd493488cfa4f1b63d9087fc555b35b56f056f3c10a9a69101d7b35dae7fe3e0",
     ),
 }
 

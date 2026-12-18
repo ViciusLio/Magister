@@ -120,8 +120,9 @@ sotto [packs/](../packs/) e in [Casi d'uso](use-cases.it.md).
 ## Facoltativo: un'esecuzione con un modello reale
 
 Solo se vuoi, con **la tua chiave API**. Costa denaro vero, anche se poco. Gli adattatori sono
-stati costruiti contro un finto server locale e Anthropic è stato chiamato davvero una sola volta
-([primo test con un provider reale](real-provider-test.md), in inglese), quindi qui il tuo
+stati costruiti contro un finto server locale; solo Anthropic è stato chiamato davvero, e con
+lui la demo data arriva fino in fondo ([primo test con un provider reale](real-provider-test.md),
+in inglese). Gli altri provider non sono verificati, quindi qui il tuo
 riscontro vale di più.
 
 ```powershell

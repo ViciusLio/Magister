@@ -55,7 +55,7 @@ magister demo data --out demo\careful
   final status    completed (expected for 'careful': completed)
   published       yes
   model cost      $0.0110 over 5 calls
-  audit chain     verified, head a3b76ae4b34e9b39 (42 records)
+  audit chain     verified, head 6fb0873b9ac974f6 (42 records)
 ```
 
 Un modello reale: copia la configurazione d'esempio, tieni un provider, metti la chiave
@@ -75,10 +75,11 @@ providers:
     api_key_env: GROQ_API_KEY
     model: openai/gpt-oss-120b
     budget_usd: 1.00   # tetto per questo provider nel registro della spesa
-    # Niente prezzi, di proposito: ogni chiamata è addebitata al suo tetto (0,05 USD a chiamata
-    # con il max_tokens di default), un limite superiore e mai zero, così lo stop sul budget del
-    # segmento 3 può scattare. Il "{input: 0, output: 0}" dell'esempio è giusto per un piano
-    # gratuito ma rende zero ogni caso peggiore.
+    # Niente prezzi, di proposito: ogni chiamata è addebitata al suo tetto (0,05 USD ogni 1024
+    # token iniziati del max_tokens della stazione: da 0,05 a 0,20 USD a chiamata sulla linea
+    # data), un limite superiore e mai zero, così lo stop sul budget del segmento 3 può scattare.
+    # Il "{input: 0, output: 0}" dell'esempio è giusto per un piano gratuito ma rende zero ogni
+    # caso peggiore.
 ```
 
 ```powershell
@@ -135,7 +136,7 @@ Per il segmento con modello reale nella Control Room, ferma il server (Ctrl+C), 
 ```powershell
 $env:GROQ_API_KEY = "<la tua chiave>"
 $env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
-# budget del run: il caso peggiore della linea, qui 0,60 USD (MAGISTER_DEMO_LIVE_BUDGET_USD per
+# budget del run: il caso peggiore della linea, qui 1,70 USD (MAGISTER_DEMO_LIVE_BUDGET_USD per
 # fissarne un altro); tetto del provider 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
 python deploy\magister_demo.py config      # ora dice: Live models: ON for retail_sales_live
 magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
@@ -300,7 +301,7 @@ $env:GROQ_API_KEY = "segnaposto-non-una-chiave"   # solo per questo stop; per il
 magister demo data --live --provider groq --budget-usd 0.01 --allow-low-budget --ledger demo\spend.db --out demo\live-stop
 ```
 
-**Aspettati** (senza prezzi, il caso peggiore di ogni chiamata è il suo tetto di 0,05 USD, più
+**Aspettati** (senza prezzi, il caso peggiore di ogni chiamata è il suo tetto, almeno 0,05 USD, più
 dell'intero budget, e il motore si ferma prima della prima chiamata):
 
 ```
@@ -314,7 +315,7 @@ dell'intero budget, e il motore si ferma prima della prima chiamata):
 partito nulla, non si è speso nulla, e lo stop è nel registro di audit." Poi il run reale:
 
 ```powershell
-magister demo data --live --provider groq --budget-usd 0.65 --ledger demo\spend.db --out demo\live
+magister demo data --live --provider groq --budget-usd 1.75 --ledger demo\spend.db --out demo\live
 magister models --ledger demo\spend.db list
 magister audit verify --db demo\live\audit.db
 ```

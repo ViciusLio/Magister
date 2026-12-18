@@ -43,7 +43,13 @@ class _Rule(_Strict):
 
 class MapColumns(_Rule):
     op: Literal["map_columns"]
-    mapping: dict[str, str]  # source header (any case) -> canonical column
+    # source header (any case) -> canonical column. The enum only shapes the JSON Schema a
+    # real model is given (it must know the allowed targets); validation stays below.
+    mapping: dict[str, str] = Field(
+        json_schema_extra={
+            "additionalProperties": {"type": "string", "enum": list(CANONICAL_COLUMNS)}
+        },
+    )
 
     @field_validator("mapping")
     @classmethod

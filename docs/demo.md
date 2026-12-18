@@ -53,7 +53,7 @@ magister demo data --out demo\careful
   final status    completed (expected for 'careful': completed)
   published       yes
   model cost      $0.0110 over 5 calls
-  audit chain     verified, head a3b76ae4b34e9b39 (42 records)
+  audit chain     verified, head 6fb0873b9ac974f6 (42 records)
 ```
 
 A real model: copy the example config, keep one provider, put the key in the environment.
@@ -72,8 +72,9 @@ providers:
     api_key_env: GROQ_API_KEY
     model: openai/gpt-oss-120b
     budget_usd: 1.00   # cap for this provider in the ledger
-    # No prices on purpose: each call is charged its cap (0.05 USD per call with the default
-    # max_tokens), an upper bound and never zero, so the budget stop in segment 3 can fire.
+    # No prices on purpose: each call is charged its cap (0.05 USD per started 1024 tokens of
+    # the station's max_tokens: 0.05 to 0.20 USD a call on the data line), an upper bound
+    # and never zero, so the budget stop in segment 3 can fire.
     # The example's "{input: 0, output: 0}" is right for a free tier but makes every worst
     # case zero.
 ```
@@ -128,7 +129,7 @@ For the real-model segment in the Control Room, stop the server (Ctrl+C), then:
 ```powershell
 $env:GROQ_API_KEY = "<your key>"
 $env:MAGISTER_DEMO_LIVE_PROVIDER = "groq"
-# run budget: the line's worst case, 0.60 USD here (MAGISTER_DEMO_LIVE_BUDGET_USD to set another);
+# run budget: the line's worst case, 1.70 USD here (MAGISTER_DEMO_LIVE_BUDGET_USD to set another);
 # provider cap 1.00 (MAGISTER_DEMO_PROVIDER_CAP_USD)
 python deploy\magister_demo.py config      # now says: Live models: ON for retail_sales_live
 magister serve --config demo-data\config\server.yaml --db demo-data\magister.db
@@ -287,7 +288,7 @@ $env:GROQ_API_KEY = "placeholder-not-a-real-key"   # only for this stop; use the
 magister demo data --live --provider groq --budget-usd 0.01 --allow-low-budget --ledger demo\spend.db --out demo\live-stop
 ```
 
-**Expect** (no prices configured, so each call's worst case is its 0.05 USD cap, more than
+**Expect** (no prices configured, so each call's worst case is its cap, at least 0.05 USD, more than
 the whole budget, and the engine stops before the first call):
 
 ```
@@ -301,7 +302,7 @@ the whole budget, and the engine stops before the first call):
 sent, nothing was spent, and the stop is in the audit trail." Then the real run:
 
 ```powershell
-magister demo data --live --provider groq --budget-usd 0.65 --ledger demo\spend.db --out demo\live
+magister demo data --live --provider groq --budget-usd 1.75 --ledger demo\spend.db --out demo\live
 magister models --ledger demo\spend.db list
 magister audit verify --db demo\live\audit.db
 ```

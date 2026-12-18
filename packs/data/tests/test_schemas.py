@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from magister_data.schemas import (
     InspectorNote,
     MalformedModelOutput,
+    MapColumns,
     RuleSet,
     TestSuite,
     parse_model_json,
@@ -60,3 +62,30 @@ def test_fence_parsing_is_linear_on_hostile_input() -> None:
     assert time.perf_counter() - begin < 1.0
     many_fences = "```x```" * 50_000 + '```json {"comment": "late"} ```'
     assert parse_model_json(many_fences, InspectorNote).comment == "late"
+
+
+def test_the_live_rules_system_message_names_every_canonical_column() -> None:
+    """A real model is told which target columns are allowed (real-provider test, finding 3:
+    claude-haiku-5-5 mapped a column to an invented `sale_date`)."""
+    import json
+
+    from magister_data.handlers import AGENT_SYSTEMS, RULES_LIVE_SYSTEM, live_system
+    from magister_data.schemas import CANONICAL_COLUMNS, RuleSet
+
+    assert AGENT_SYSTEMS["propose_rules"] == (RULES_LIVE_SYSTEM, RuleSet)
+    live = live_system(*AGENT_SYSTEMS["propose_rules"])
+    instructions = live.split("The JSON object must validate", 1)[0]
+    assert f"target must be one of: {', '.join(CANONICAL_COLUMNS)}." in instructions
+    schema = json.loads(live.split("this JSON Schema: ", 1)[1])
+    targets = schema["$defs"]["MapColumns"]["properties"]["mapping"]["additionalProperties"]
+    assert targets["enum"] == list(CANONICAL_COLUMNS)
+    for column in CANONICAL_COLUMNS:
+        assert f'"{column}"' in live, column
+
+
+def test_the_schema_enum_does_not_change_validation() -> None:
+    """The enum shapes the schema only: the validator still names the unknown target."""
+    with pytest.raises(ValidationError, match="unknown target columns: sale_date"):
+        MapColumns.model_validate(
+            {"id": "R1", "op": "map_columns", "why": "w", "mapping": {"data": "sale_date"}}
+        )

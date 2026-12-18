@@ -273,6 +273,12 @@ RULES_SYSTEM = (
     'Answer with one JSON object: {"target_schema": [...], "rules": [...], "rationale": str}.'
 )
 
+# Only a real model gets this sentence: the simulated script was written for RULES_SYSTEM, and
+# the simulator's token counts (in the golden audit chains) are taken on the system message.
+RULES_LIVE_SYSTEM = (
+    f"{RULES_SYSTEM} Each map_columns target must be one of: {', '.join(CANONICAL_COLUMNS)}."
+)
+
 
 def propose_rules(ctx: StationContext, *, repairs: int = 0) -> Mapping[str, Any]:
     exports = ctx.inputs["ingest"]["exports"]
@@ -289,7 +295,8 @@ def propose_rules(ctx: StationContext, *, repairs: int = 0) -> Mapping[str, Any]
         f"Approved profile: {_dumps(profile_facts)}\nBranch exports: {_dumps(samples)}",
         **_feedback_sections(ctx.feedback),
     )
-    ruleset = _ask(ctx, RULES_SYSTEM, prompt, RuleSet, repairs)
+    system = RULES_LIVE_SYSTEM if repairs else RULES_SYSTEM
+    ruleset = _ask(ctx, system, prompt, RuleSet, repairs)
     return {
         "rules": {
             "ruleset": ruleset.model_dump(mode="json"),
@@ -636,10 +643,10 @@ def catalogue(ctx: StationContext, *, root: Path) -> Mapping[str, Any]:
     return {"entry": entry}
 
 
-# Each AI station's system message and answer model, for the live budget's worst case.
+# Each AI station's live system message and answer model, for the live budget's worst case.
 AGENT_SYSTEMS: dict[str, tuple[str, type[BaseModel]]] = {
     "profile": (PROFILE_SYSTEM, ProfileFindings),
-    "propose_rules": (RULES_SYSTEM, RuleSet),
+    "propose_rules": (RULES_LIVE_SYSTEM, RuleSet),
     "generate_tests": (TESTS_SYSTEM, TestSuite),
     "inspect": (INSPECT_SYSTEM, InspectorNote),
 }

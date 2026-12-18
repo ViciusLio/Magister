@@ -6,7 +6,8 @@ work, and what is deliberately not supported. Line budgets in Italian:
 [models.it.md](models.it.md). Design and trade-offs: [ADR 0007](adr/0007-live-llm-adapters.md).
 
 > Status: the adapters were built against a local fake HTTP server. Anthropic was first called
-> for real on 2026-12-18 ([first real-provider test](real-provider-test.md)); every other
+> for real on 2026-12-18, and the data demo completes end to end with it
+> ([first real-provider test](real-provider-test.md)); every other
 > provider is still unverified. Use `magister models check` to verify a provider with your key.
 
 ## In five minutes
@@ -243,7 +244,7 @@ host's model: `claude-sonnet-5-5` 2 / 10.
 
 | Line | Calls | Largest request (bytes) | Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash | No prices | Sonnet 5.5 | YAML (simulator) |
 |---|---|---|---|---|---|---|---|---|
-| data `retail_sales_consolidation` | 12 | 17,798 | $0.05 | $0.03 | $0.46 | $0.60 | $1.04 | $0.03 |
+| data `retail_sales_consolidation` | 12 | 17,943 | $0.06 | $0.04 | $0.59 | $1.70 | $1.21 | $0.03 |
 | spec `change_request_to_spec` | 18 | 101,236 | $0.38 | $0.20 | $3.01 | $0.90 | $7.66 | $0.05 |
 | pm `weekly_project_status` | 36 | 202,455 | $1.50 | $0.77 | $11.49 | $1.80 | $29.90 | $0.25 |
 | sdlc `change_request_to_pr` | 14 | 12,000 | $0.05 | $0.03 | $0.47 | $0.70 | $0.96 | $0.05 |
@@ -321,7 +322,11 @@ tiers:
   another tier makes another line; what a tier resolves to lives in your models file.
 - **In simulation** the simulator records a station that names `small` as `sim-1:small` at its
   usual price, and fails a scripted answer longer than the station's `max_tokens` (in words).
-- The data pack's line asks for `small` and 512 tokens on `generate_tests` and `inspect`.
+- The data pack's line asks for `small` on `generate_tests` and `inspect`, and sets every AI
+  station's `max_tokens`: `profile` 2048, `propose_rules` 4096, `generate_tests` 2048, `inspect`
+  1024 (sized after the first real-provider test, [real-provider-test.md](real-provider-test.md)).
+  These override the provider's `max_tokens`, so its data row above does not use the 2048 or 1024
+  of the reference configs.
   `magister costs recommend` proposes such a change for you as a hypothesis
   ([FinOps](finops.md#recommendations)); it never applies it.
 - In Python, hosts pass `ModelRegistry.router(provider, model=...)` where they passed

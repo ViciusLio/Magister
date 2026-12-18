@@ -206,6 +206,15 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Fixed
 
+- Data pack, after the first real-provider test ([docs/real-provider-test.md](docs/real-provider-test.md)):
+  a real model is now told the allowed target columns of `map_columns`, in the live system
+  message of `propose_rules` and as an enum in its JSON Schema, both built from
+  `CANONICAL_COLUMNS` (finding 3: a model invented `sale_date`). Every AI station of
+  `retail_sales_consolidation` sets its own `max_tokens`: `profile` 2048, `propose_rules` 4096
+  (1024 cut a real answer twice, finding 2), `generate_tests` 2048 and `inspect` 1024 (were
+  512). The live worst case goes up: 12 calls, $0.06 with Haiku 5.5, $1.70 with a provider
+  without prices (was $0.05 and $0.60); docs updated. The simulator gets the same prompts as
+  before; the line fingerprint changes, so the demo's golden chain heads were renewed.
 - A simulated person can decide a gate only in a run started as a demo run with a simulated
   model; the engine refuses it otherwise and records `gate.decision_denied` (before, only the
   server checked demo mode, so a run restored on a server restarted with `--demo` could take a

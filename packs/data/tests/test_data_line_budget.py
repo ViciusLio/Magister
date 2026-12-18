@@ -143,16 +143,23 @@ def test_the_reference_request_is_twice_the_demos_largest(
     """The reference request size is not a guess: it is at least twice the largest live
     request of the demo (live system message with the JSON Schema, prompt, repair answer)."""
     seen: list[int] = []
-    original = SimulatedLLM.complete
+    original = SimulatedLLM._answer  # every call, routed to a station model or not
 
-    def recording(self: SimulatedLLM, *, system: str, prompt: str, station_id: str) -> LLMResponse:
-        reply = original(self, system=system, prompt=prompt, station_id=station_id)
-        instructions, model = AGENT_SYSTEMS[station_id]
-        live = live_system(instructions, model)
+    def recording(
+        self: SimulatedLLM,
+        system: str,
+        prompt: str,
+        station_id: str,
+        model: str,
+        max_tokens: int | None,
+    ) -> LLMResponse:
+        reply = original(self, system, prompt, station_id, model, max_tokens)
+        instructions, answer_model = AGENT_SYSTEMS[station_id]
+        live = live_system(instructions, answer_model)
         seen.append(len(live.encode()) + len(prompt.encode()) + len(reply.text.encode()))
         return reply
 
-    monkeypatch.setattr(SimulatedLLM, "complete", recording)
+    monkeypatch.setattr(SimulatedLLM, "_answer", recording)
     out = tmp_path / "run"
     demo.main(["--out", str(out)])
     assert seen and 2 * max(seen) <= REFERENCE_REQUEST_BYTES, max(seen)
