@@ -40,6 +40,16 @@ CONFIG = DATA / "config"
 PEOPLE = (("anna", "architect"), ("vera", "validator"), ("hugo", "validator"), ("marco", "manager"))
 PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 MODEL = re.compile(r"^[!-~]{1,200}$")
+# The YAML-only document-triage line (ADR 0028): baked into the image, or next to this script
+# in a checkout. Hosted only when the file is there.
+EXAMPLES = Path(
+    os.environ.get(
+        "MAGISTER_DEMO_EXAMPLES",
+        "/opt/magister/examples"
+        if Path("/opt/magister/examples").is_dir()
+        else Path(__file__).resolve().parent.parent / "examples",
+    )
+)
 HOST = "127.0.0.1"  # the server binds loopback only; see deploy/compose.yaml for the port
 PORT = "8000"
 
@@ -157,6 +167,24 @@ def live_config() -> tuple[dict[str, object], dict[str, object] | None]:
     }, models
 
 
+def yaml_line_files() -> list[dict[str, object]]:
+    """The document-triage line, simulated with its scripted answers, when its files exist."""
+    folder = EXAMPLES / "document-triage"
+    line = folder / "triage.line.yaml"
+    if not line.is_file():
+        return []
+    entry: dict[str, object] = {
+        "file": str(line),
+        "title": "Document triage (YAML only)",
+        "description": "Upload a document; an agent proposes activities and questions, a "
+        "person answers and approves, then two fixed workers prepare a brief and a checklist.",
+    }
+    answers = folder / "triage.answers.yaml"
+    if answers.is_file():
+        entry["answers"] = str(answers)
+    return [entry]
+
+
 def prepare() -> Path:
     tokens = effective_tokens()
     key = audit_key()
@@ -173,6 +201,9 @@ def prepare() -> Path:
     }
     if pace_ms():
         server["demo_pace_ms"] = pace_ms()
+    line_files = yaml_line_files()
+    if line_files:
+        server["line_files"] = line_files
     extra, models = live_config()
     server.update(extra)
     models_path = CONFIG / "magister.models.yaml"

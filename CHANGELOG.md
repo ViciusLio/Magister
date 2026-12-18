@@ -26,6 +26,12 @@ stay verifiable.
   variant when the worst case can be computed; optional Python `handlers` file.
 - Per-station JSON repairs in `magister.budget` (`station_json_repairs`).
 - Load errors as short sentences naming the station and field.
+- `builtin.document_reader`: the intake station of a line with `run_inputs:` (ADR 0026)
+  re-checks each uploaded file's text against its hash and the line's limits, and releases the
+  artifact `document` (`text`, `manifest`). Prompt agents read `inputs.<intake>.document.text`.
+  `magister run --file PATH` uploads documents from the command line.
+- Example: [document triage](examples/document-triage/README.md), YAML only. The demo stack
+  hosts it in the Control Room when the files are present.
 - Docs: [Your first line in 10 minutes](docs/first-line.md) ([Italiano](docs/first-line.it.md)),
   run by the tests.
 

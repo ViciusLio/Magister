@@ -206,6 +206,9 @@ print(run.status)  # RunStatus.AWAITING_GATE
 
 ## Next
 
+- [Document triage](../examples/document-triage/README.md): a YAML-only line that reads an
+  uploaded document with `builtin.document_reader`, has a person answer the agent's questions
+  at a gate, then runs two workers at the same time.
 - [Concepts](concepts.md): stations, gates, Andon, audit.
 - [Guarantees](guarantees.md): what the engine enforces, and what it does not.
 - [Real models](models.md): providers, keys and budgets.

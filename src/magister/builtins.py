@@ -271,12 +271,12 @@ def _document_reader(line: LineDef) -> Handler:
             raise PromptDataError(
                 f"the extracted text ({total} bytes) is above max_extracted_bytes"
             )
-        document = {"text": "\n\n".join(parts), "manifest": manifest}
+        text = "\n\n".join(parts)
         bounds = document_bounds(limits)
-        too_long = _utf8(document["text"]) > bounds["text"]
+        too_long = _utf8(text) > bounds["text"]
         if too_long or len(canonical_json(manifest)) > bounds["manifest"]:
             raise PromptDataError("the document is above the bound the budget was computed from")
-        return {DOCUMENT_ARTIFACT: document}
+        return {DOCUMENT_ARTIFACT: {"text": text, "manifest": manifest}}
 
     return handler
 
