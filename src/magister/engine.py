@@ -1156,7 +1156,8 @@ class Engine:
             self._save_quietly(run)  # between stations
 
     def _advance_group(self, run: Run, first: StationDef, group: tuple[str, int, int]) -> bool:
-        """Run a parallel step; True when the run moves on past it (ADR 0016)."""
+        """Run a parallel step; True when the run goes on (past the step, or into it again
+        after a stop that was released meanwhile), False when it rests or ends (ADR 0016)."""
         name, start, end = group
         try:
             if start != run.cursor:
@@ -1185,8 +1186,11 @@ class Engine:
             self._finish_safely(run, result.failure or f"parallel group '{name}' failed")
             return False
         if result.outcome == "stopped":
+            if not self._stopped(run):
+                # the stop was released while the branches wound down (a global pull racing a
+                # global release): run the unfinished members again, nothing is skipped
+                return True
             self._halt(run)
-            self._save_quietly(run)
             return False
         run.parallel = None
         run.cursor = end + 1
