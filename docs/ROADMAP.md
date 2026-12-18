@@ -14,7 +14,8 @@ production artefacts (image, Helm chart, observability) tested in CI only. Versi
 tagged and not on PyPI: on 2026-12-17 the owner decided not to publish for now, so everyone
 installs from a clone of the repository or a Codespace. The release workflow is ready, not used
 ([Releasing](releasing.md)). Colleagues evaluate it first: [Guide for evaluators](evaluate.md). Real model
-providers have been exercised only against a local fake server. What is still missing before
+providers have been exercised against a local fake server, and Anthropic once for real
+([first real-provider test](real-provider-test.md): the data demo stops at `propose_rules`). What is still missing before
 production is in the [production-readiness checklist](production-readiness.md).
 
 ## Still open
