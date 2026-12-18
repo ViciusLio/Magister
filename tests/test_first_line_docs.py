@@ -55,8 +55,9 @@ def test_the_page_runs_as_written(
     body = "\n".join(ln for ln in written.splitlines() if not ln.startswith("# ")) + "\n"
     assert body == found["greet.line.yaml"]
     answers = (tmp_path / "greet.answers.yaml").read_text(encoding="utf-8")
-    assert "\n".join(ln for ln in answers.splitlines() if not ln.startswith("# ")) + "\n" == (
-        found["greet.answers.yaml"]
+    assert (
+        "\n".join(ln for ln in answers.splitlines() if not ln.startswith("# ")) + "\n"
+        == (found["greet.answers.yaml"])
     )
     (tmp_path / "decisions.yaml").write_text(found["decisions.yaml"], encoding="utf-8")
 

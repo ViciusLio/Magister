@@ -315,7 +315,7 @@ def test_a_yaml_line_runs_end_to_end_on_generic_answers() -> None:
     assert art.name == "greeting" and art.payload == {"text": "<draft.text>", "tone": "warm"}
     decide(engine, run, VERA, "approve")
     decide(engine, run, VERA, "approve")
-    assert run.status is RunStatus.COMPLETED
+    assert run.status.value == "completed"
     assert run.artifacts.current("polish")[0].payload == {"text": "<polish.text>"}
     run.audit.verify()
 
@@ -444,7 +444,7 @@ def test_the_computed_bound_covers_the_largest_request() -> None:
         inputs={"draft": {"greeting": {"text": widest, "tone": "formal"}}},
         feedback=[],
         attempt=1,
-        llm=capture,  # type: ignore[arg-type]
+        llm=capture,
     )
     with pytest.raises(MagisterError, match="stop here"):
         builtin_handlers(line)["builtin.prompt_agent"](ctx)
@@ -459,7 +459,7 @@ def test_the_computed_bound_covers_the_largest_request() -> None:
         inputs={},
         feedback=[note, note],  # max_retries 2: at most two notes
         attempt=3,
-        llm=capture,  # type: ignore[arg-type]
+        llm=capture,
     )
     with pytest.raises(MagisterError, match="stop here"):
         builtin_handlers(line)["builtin.prompt_agent"](draft_ctx)
@@ -510,7 +510,7 @@ def test_the_worst_case_uses_each_stations_bound_and_repairs() -> None:
     assert terms.station_json_repairs == {"draft": 3, "polish": 1}
     worst = worst_case(
         line,
-        Priced(),  # type: ignore[arg-type]
+        Priced(),
         prompt_bytes=1,
         station_prompt_bytes=terms.station_prompt_bytes,
         station_json_repairs=terms.station_json_repairs,
@@ -537,6 +537,7 @@ def test_a_yaml_file_gives_a_simulated_and_a_live_spec(tmp_path: Path) -> None:
     sim, live = specs["hello"], specs["hello_live"]
     assert sim.simulated is True and live.live_variant and sim.resume and live.resume
     assert live.live_station_json_repairs == {"draft": 1, "polish": 1}
+    assert sim.host_data is not None and live.host_data is not None
     assert sim.host_data["builtins"] == "prompt_agent/1"
     assert sim.host_data["answers_sha256"] == "generic"
     assert "answers_sha256" not in live.host_data
@@ -671,3 +672,14 @@ def test_a_broken_line_is_a_readable_error(
     code, _, err = run_cli(["check", str(path)], capsys)
     assert code == 2
     assert err.startswith("error: station 'polish': data 'greeting': 'inputs.draft.greeting.mood'")
+
+
+def test_worker_kinds_cannot_use_a_built_in_yet() -> None:
+    from .test_orchestration import LINE as ORCH
+
+    with pytest.raises(LineDefinitionError, match="worker kind 'coder' cannot use a built-in"):
+        make(
+            ORCH.replace(
+                "handler: worker, model: large", "handler: builtin.prompt_agent, model: large"
+            )
+        )
