@@ -239,3 +239,30 @@ def test_the_backend_refuses_rewrites(durable: Backend) -> None:
         with pytest.raises(durable.backend_error, match=message):
             attempt("r1")
         assert store.records("r1") == before, what
+
+
+def test_threads_appending_through_one_log_give_one_gapless_verifying_chain(
+    backend: Backend,
+) -> None:
+    """ADR 0016: the branches of a parallel step append to one run's chain at once."""
+    store = backend.open()
+    log = AuditLog("par", store, clock=SimClock(), key=KEY)
+    log.append("run.started", "bob", line="toy")
+    start = threading.Barrier(6)
+
+    def branch(i: int) -> None:
+        start.wait(timeout=10)
+        for n in range(10):
+            log.append("llm.call", f"agent:b{i}", station=f"b{i}", n=n)
+
+    threads = [threading.Thread(target=branch, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    records = store.records("par")
+    assert [r.seq for r in records] == list(range(61))
+    assert verify_records(records, key=KEY, expect_head=log.head) == log.head
+    for i in range(6):  # each branch's records keep their own order
+        mine = [r.data["n"] for r in records if r.data.get("station") == f"b{i}"]
+        assert mine == list(range(10))

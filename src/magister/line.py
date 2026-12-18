@@ -222,13 +222,14 @@ class LineDef(BaseModel):
 
     def _check_parallel_groups(self, index: dict[str, int]) -> None:
         """ADR 0016, rules 1, 3 and 5 (rules 2 and 4 are checked per station)."""
-        seen: set[str] = set()
-        for name, start, end in self.parallel_groups():
-            if name in seen:
+        groups = self.parallel_groups()
+        names = [g[0] for g in groups]
+        for name in names:
+            if names.count(name) > 1:
                 raise ValueError(
                     f"parallel group '{name}' is not contiguous: its members must be consecutive"
                 )
-            seen.add(name)
+        for name, start, end in groups:
             if end == start:
                 raise ValueError(f"parallel group '{name}' needs at least two stations")
             members = {s.id for s in self.stations[start : end + 1]}
