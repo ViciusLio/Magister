@@ -64,7 +64,9 @@ server works with `kind: openai` and a `base_url` (HTTPS, or HTTP to a loopback 
 
 Free tiers change: check each provider's own page before relying on one.
 
-On 2026-12-17 the `groq` default became `openai/gpt-oss-120b`: Groq shut down
+**To verify (not verified against the endpoint):** on 2026-12-17 the `groq` default became
+`openai/gpt-oss-120b`, listed by Groq as a production model at 0.33 / 0.71 USD per 1M tokens
+(input / output) on 2026-12-17. Groq shut down
 `llama-3.3-70b-versatile` (and `llama-3.1-8b-instant`) on 2026-08-16 for free and developer
 tiers and names `openai/gpt-oss-120b` as the replacement
 ([deprecations](https://console.groq.com/docs/deprecations)). A config that still sets the old
@@ -198,6 +200,8 @@ base64-encoded); other secrets in model output are not redacted.
 
 ## Line budgets
 
+Decision: [ADR 0024](adr/0024-live-run-budget-from-the-lines-worst-case.md) (Accepted).
+
 A line's own `budget_usd` (in its YAML file) is the **simulator's demo budget**: a few cents,
 tuned so the simulated stories (the `--chaos` cost spike, for example) stop where they should.
 It is part of the line's fingerprint and of every recorded chain head, so it stays as it is.
@@ -215,7 +219,8 @@ worst case = sum over AI stations of runs x asks per run x (1 + JSON repairs) x 
 
 - **Runs**: once, plus `max_retries` for every later gate that sends a rejection back to the
   station or to an earlier one. Each run asks once (pm: twice, the grounding re-ask), and each
-  ask may need one JSON repair.
+  ask may need one JSON repair. A re-run after an Andon release is not counted: on a live run
+  only a real manager releases the Andon, and the release grants the extra budget it needs.
 - **Per-call bound**: the adapter's own bound (see *Cost and budgets*) for the largest request
   the pack can send, using the model **each station is routed to** (ADR 0023: its own model and
   `max_tokens`). A `tiers:` section that sends a station to a dearer model raises the worst

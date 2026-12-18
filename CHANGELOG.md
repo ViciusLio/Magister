@@ -188,6 +188,15 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   computed worst case as the run budget and print it at start. `--budget-usd` requires `--live`.
   A run stopped by the Andon exits 3 (spec); simulated demos exit 0 when the persona's scripted
   outcome happened.
+- **Live run budgets** ([ADR 0024](docs/adr/0024-live-run-budget-from-the-lines-worst-case.md)):
+  a live run with no configured budget (`magister demo data|pm|spec|sdlc --live` without
+  `--budget-usd`, a Control Room `live_lines` entry without `budget_usd`, `deploy/` with
+  `MAGISTER_DEMO_LIVE_BUDGET_USD` empty) uses the line's worst case, computed per routed
+  station, and says so at startup. **Upgrade effect:** a configured budget below that worst case
+  is refused at startup (demos exit 2, the Control Room does not start) until it is raised,
+  removed, or accepted with `--allow-low-budget` / `allow_low_budget: true`. The line YAML
+  budgets are unchanged (they are the simulator's). The `groq` preset's default model is
+  `openai/gpt-oss-120b` (Groq shut down `llama-3.3-70b-versatile` on 2026-08-16; to verify).
 - `magister serve` refuses a busy port with `error: port N is in use: try --port N+1` (exit 2).
 - CI: concurrency cancels superseded PR runs; docs-only changes run only the link check; PRs
   test Python 3.10 and 3.13, main and a nightly run test 3.10-3.13; pip and Playwright caches.

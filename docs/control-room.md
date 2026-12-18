@@ -186,6 +186,9 @@ live_lines:
   worst case with that model (unless `allow_low_budget: true`). Without `budget_usd` the run
   budget is that worst case, logged at startup ([Line budgets](models.md#line-budgets)); the
   line's own `budget_usd` is the simulator's. It also needs the `live` extra (httpx).
+- **Upgrade note ([ADR 0024](adr/0024-live-run-budget-from-the-lines-worst-case.md)).** A
+  `live_lines` entry whose `budget_usd` was below the line's worst case now stops the server at
+  startup: raise the budget, remove it (the worst case is used), or set `allow_low_budget: true`.
 - **Who may start.** Only a **manager** or an **architect** can start a run with a real model
   (permission `start_live_run`). Validators, system tokens and agent tokens are refused (403); the
   refusal is written to the engine's control chain as `run.start_denied`, coalesced like other

@@ -70,6 +70,15 @@ tiers:
 
 ## Budget delle linee
 
+Decisione: [ADR 0024](adr/0024-live-run-budget-from-the-lines-worst-case.md) (Accepted).
+
+**Da verificare (non verificato sull'endpoint):** dal 2026-12-17 il modello di default del
+preset `groq` è `openai/gpt-oss-120b`, che Groq elencava il 2026-12-17 come modello di
+produzione a 0,33 / 0,71 USD per 1M di token (input / output). Groq ha spento
+`llama-3.3-70b-versatile` (e `llama-3.1-8b-instant`) il 2026-08-16 per i livelli free e
+developer ([deprecations](https://console.groq.com/docs/deprecations)): un file dei modelli che
+imposta ancora il vecchio `model` riceve un errore da Groq.
+
 Il `budget_usd` di una linea (nel suo file YAML) è il **budget delle demo simulate**: pochi
 centesimi, tarati perché le storie simulate (per esempio il picco di costo di `--chaos`) si
 fermino dove devono. Fa parte dell'impronta della linea e di ogni testa di catena registrata,
@@ -90,7 +99,9 @@ limite per chiamata
 
 - **Run**: una volta, più `max_retries` per ogni gate successivo che rimanda un rifiuto alla
   stazione o a una precedente. Ogni run chiede una volta (pm: due, la seconda richiesta sul
-  grounding) e ogni richiesta può avere una riparazione del JSON.
+  grounding) e ogni richiesta può avere una riparazione del JSON. Una nuova esecuzione dopo il
+  rilascio dell'Andon non viene contata: in un run dal vivo solo un manager reale rilascia
+  l'Andon, e il rilascio concede il budget in più che serve.
 - **Limite per chiamata**: il limite dell'adattatore (vedi *Cost and budgets* in models.md) per
   la richiesta più grande che il pack può inviare, con il modello **a cui è instradata ogni
   stazione** (ADR 0023: il suo modello e il suo `max_tokens`). Una sezione `tiers:` che manda
