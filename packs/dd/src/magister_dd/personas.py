@@ -40,7 +40,8 @@ def _reviews(run: Run) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for aid in run.pending_gate.artifact_ids:
         artifact = run.artifacts.get(aid)
-        out[artifact.station_id] = artifact.payload
+        if artifact.name != "report":  # a reviewer's own citation check sits next to its review
+            out[artifact.station_id] = artifact.payload
     return out
 
 

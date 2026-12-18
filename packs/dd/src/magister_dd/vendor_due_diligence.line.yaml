@@ -7,7 +7,11 @@
 #   them, and gate_reviews sends rejections to the first member: the whole group runs again,
 #   and every member gets the reviewer's note;
 # - the three reviews are AI output reviewed by gate_reviews before check_citations and
-#   cross_check read them (a reader may not sit before the gate that approves what it reads);
+#   cross_check read them: nothing reads a proposed artifact, so no station can check them
+#   before that gate. Each reviewer therefore also files its own citation check next to its
+#   review (`report`, computed in code from the parsed answer, never by the model): the
+#   person at gate_reviews sees it before deciding. check_citations repeats it after the gate
+#   and stops the line, whatever people approved;
 # - compile_report (write) has four AI ancestors (the three reviewers and cross_check); each is
 #   reviewed by a gate before it, so the strict per-ancestor check holds whatever the fan-out;
 # - before the group starts, the engine reserves the group's worst case against the run budget
@@ -62,7 +66,7 @@ stations:
     max_retries: 1
   - id: check_citations
     kind: tool
-    handler: dd.check_citations # every finding must cite a page the dossier has
+    handler: dd.check_citations # every citation: its page exists and holds the quote, or stop
     inputs: [intake, legal_review, financial_review, technical_review]
     side_effect: read
   - id: cross_check

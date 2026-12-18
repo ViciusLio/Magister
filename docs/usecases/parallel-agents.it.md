@@ -90,6 +90,13 @@ Perché è valida:
   leggere le revisioni, quindi le revisioni vengono approvate prima, a `gate_reviews`.
   L'alternativa (un solo gate finale che garantisce le revisioni tramite l'ispettore)
   richiederebbe l'ADR 0005, che è rinviato.
+- **Il controllo delle citazioni, prima e dopo quel gate.** Nessuna stazione può controllare le
+  revisioni prima di `gate_reviews`, perché niente legge un artefatto `proposed`. Così l'handler
+  di ogni revisore deposita anche il proprio controllo delle citazioni accanto alla revisione
+  (un artefatto `report` calcolato dal codice sulla risposta già validata, non dal modello): chi
+  decide al gate vede una pagina che non esiste prima di decidere, e la persona prudente
+  simulata del Control Room rimanda indietro le revisioni per questo. `check_citations` ripete
+  il controllo dopo il gate e ferma la linea se una persona ha approvato comunque.
 - **Effetti collaterali:** `compile_report` (`write`) ha quattro antenati AI (i tre revisori e
   `cross_check`). Ognuno è rivisto da un gate che lo precede, quindi il controllo rigoroso per
   ogni antenato regge qualunque sia il fan-out (ADR 0016, sezione 6).

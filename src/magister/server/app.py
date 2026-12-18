@@ -521,6 +521,7 @@ def create_app(
         live=live,
         providers=providers,
         state_store=state_store,
+        demo_pace_ms=config.demo_pace_ms,
     )
     if state_store is not None:
         room.restore()

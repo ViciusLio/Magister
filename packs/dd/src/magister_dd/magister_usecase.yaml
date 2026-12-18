@@ -14,8 +14,9 @@ en:
   agents: >-
     A legal, a financial and a technical reviewer read the same intake AT THE SAME TIME, each
     with its own model tier (legal and financial large, technical small). Code computes the
-    ratios and checks that every finding cites a real page; an inspector looks for
-    contradictions between the reviews.
+    ratios and checks every citation: next to each review, so the person at the gate sees a
+    page that does not exist, and again after the gate, where it stops the line; an inspector
+    looks for contradictions between the reviews.
   humans: >-
     A validator approves, edits or sends back the three reviews (all three run again, each with
     the note) and then approves the findings. The person who started the run cannot approve it.
@@ -24,15 +25,22 @@ en:
     The vendor and its documents are invented. The model is simulated in vendor_due_diligence;
     the live variant uses real models only if the server opts it in.
   watch: >-
-    Watch three cards lit at once and their calls interleave in one audit chain. Approve the
-    reviews without reading: the citation check stops the line.
+    Watch three cards lit at once and their calls interleave in one audit chain. The technical
+    review's citation check fails at the gate: send the reviews back and all three run again.
+    Approve them without reading instead: the citation check after the gate stops the line.
   hints:
     gate_reviews: >-
-      The legal review cites a pending 6.5 million EUR claim; the financial review says there is
-      no litigation exposure, and T3 cites page 5 of a three-page questionnaire. Reject with a
-      note that names the provision and T3: the three reviewers run again, together.
+      The citation check next to the technical review fails: T3 cites page 5 of a three-page
+      questionnaire. The legal review also cites a pending 6.5 million EUR claim that the
+      financial review misses. Reject with the suggested note (it names the provision and T3):
+      the three reviewers run again, together.
     gate_findings: >-
       The inspector compares the approved reviews. Approve when they are consistent.
+  notes:
+    gate_reviews: >-
+      Financial review: the legal review cites a pending 6.5 million EUR claim (annual_report_2025
+      p.3); say whether there is a provision for it. T3 cites security_questionnaire p.5, which
+      does not exist.
 it:
   title: Due diligence di un fornitore (tre agenti in parallelo)
   problem: >-
@@ -42,8 +50,9 @@ it:
   agents: >-
     Un revisore legale, uno finanziario e uno tecnico leggono lo stesso intake NELLO STESSO
     MOMENTO, ciascuno con il suo livello di modello (legale e finanziario large, tecnico small).
-    Il codice calcola gli indici e controlla che ogni rilievo citi una pagina vera; un ispettore
-    cerca le contraddizioni tra le revisioni.
+    Il codice calcola gli indici e controlla ogni citazione: accanto a ogni revisione, così chi
+    decide al gate vede una pagina che non esiste, e di nuovo dopo il gate, dove ferma la linea;
+    un ispettore cerca le contraddizioni tra le revisioni.
   humans: >-
     Un validatore approva, modifica o rimanda indietro le tre revisioni (ripartono tutte e tre,
     ognuna con la nota) e poi approva i rilievi. Chi ha avviato la run non può approvarla. Il
@@ -53,12 +62,19 @@ it:
     simulato; la variante live usa modelli reali solo se il server la abilita.
   watch: >-
     Guarda tre schede accese insieme e le loro chiamate alternarsi in un'unica catena di audit.
-    Approva le revisioni senza leggerle: il controllo delle citazioni ferma la linea.
+    Al gate il controllo delle citazioni della revisione tecnica fallisce: rimanda indietro le
+    revisioni e ripartono tutte e tre. Se invece le approvi senza leggerle, il controllo delle
+    citazioni dopo il gate ferma la linea.
   hints:
     gate_reviews: >-
-      La revisione legale cita una causa pendente da 6,5 milioni di EUR; quella finanziaria dice
-      che non c'è esposizione per contenziosi, e T3 cita la pagina 5 di un questionario di tre
-      pagine. Rifiuta con una nota che contiene le parole "provision" (il fondo rischi) e "T3": i
-      tre revisori ripartono insieme.
+      Il controllo delle citazioni accanto alla revisione tecnica fallisce: T3 cita la pagina 5
+      di un questionario di tre pagine. La revisione legale cita anche una causa pendente da 6,5
+      milioni di EUR che quella finanziaria non considera. Rifiuta con la nota suggerita (nomina
+      "provision", il fondo rischi, e T3): i tre revisori ripartono insieme.
     gate_findings: >-
       L'ispettore confronta le revisioni approvate. Approva quando sono coerenti.
+  notes:
+    gate_reviews: >-
+      Revisione finanziaria: la revisione legale cita una causa pendente da 6,5 milioni di EUR
+      (annual_report_2025 p.3); dite se c'è un accantonamento (provision) per questa causa. T3
+      cita security_questionnaire p.5, che non esiste.

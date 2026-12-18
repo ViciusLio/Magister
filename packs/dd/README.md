@@ -55,7 +55,7 @@ above its limit (legal and financial 150 KB, technical 60 KB; the inspector read
 | `legal_review` | agent, `large`, **parallel: reviews** | liability, termination, data processing, litigation |
 | `financial_review` | agent, `large`, **parallel: reviews** | trend, margins, liquidity, leverage, provisions |
 | `technical_review` | agent, `small`, **parallel: reviews** | certifications, incidents, sub-processors |
-| `gate_reviews` | gate | a person approves, edits or sends back the three reviews (the whole group runs again, every member gets the note) |
+| `gate_reviews` | gate | a person approves, edits or sends back the three reviews (the whole group runs again, every member gets the note); next to each review its own citation check, computed in code, shows a page that does not exist before anyone decides |
 | `check_citations` | tool | every citation must name a page the dossier has and quote a passage that is on it, verbatim, or the line stops (it does not prove the claim is right: the gates do) |
 | `cross_check` | inspector, `small` | contradictions and gaps between the approved reviews |
 | `gate_findings` | gate | a person approves the inspector's findings |

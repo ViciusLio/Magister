@@ -518,7 +518,14 @@ uno spazio più lungo:
 > sintetici, ogni sistema): `magister demo hr`, oppure `magister demo hr --lang it` per la storia
 > in italiano. **DD pack** (tre agenti in parallelo, ogni sistema): `magister demo dd` mostra i tre
 > revisori come corsie sovrapposte; `magister demo dd --chaos` li ferma tutti e tre all'Andon del
-> budget a metà passo.
+> budget a metà passo. Nel Control Room (`vendor_due_diligence`) il controllo delle citazioni
+> della revisione tecnica fallisce a `gate_reviews`: rimanda indietro le revisioni (con la nota
+> suggerita, o una persona prudente simulata) e ripartono tutte e tre. Per *vedere* tre schede
+> accese insieme, rallenta il simulatore: `demo_pace_ms: 2000` nella configurazione del server
+> di `magister serve --demo`, oppure `MAGISTER_DEMO_PACE_MS=2000` per la demo in container, e
+> apri il Reparto in una seconda scheda prima di avviare la run. Ogni chiamata simulata aspetta
+> davvero 2 secondi; i record di audit non cambiano. È spento per default e non ha effetto fuori
+> dalla modalità demo.
 
 **Di'** (da [Garanzie](guarantees.md)):
 
