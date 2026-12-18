@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus, ArtifactStore
@@ -115,6 +115,7 @@ class StationContext:
 
 
 Handler = Callable[[StationContext], Mapping[str, Any]]
+_H = TypeVar("_H", bound=Handler)
 
 
 @dataclass(frozen=True)
@@ -651,7 +652,7 @@ def _spent_cap(value: object) -> bool:
 PARALLEL_SAFE_ATTR = "magister_parallel_safe"
 
 
-def parallel_safe(handler: Handler) -> Handler:
+def parallel_safe(handler: _H) -> _H:
     """Register `handler` as safe to run on its own thread, as a member of a parallel group
     (ADR 0016, rule 6). The contract: it uses only its `StationContext` (its own copies of
     inputs and initial data, its own `ctx.llm`), keeps no mutable state shared with other calls
