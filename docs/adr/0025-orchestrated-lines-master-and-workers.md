@@ -370,8 +370,9 @@ a notes folder (a peer channel). An orchestrated line deliberately does not.
 
 ## Architect decisions
 
-Decided on 2026-12-18: "ok" to all 15 recommendations, with the review's fixes. Each decision is
-recorded under its question.
+Decided on 2026-12-18: "ok" to all 15 recommendations, with the review's fixes. Questions 1 to
+11 are the original ones; 12 to 15 came from the second-model review. Each decision is recorded
+under its question.
 
 1. **One station with an `orchestrates:` block, run in rounds by the engine,** rather than child
    runs or an external orchestrator? Recommendation: yes; child runs to revisit for long-lived
@@ -399,28 +400,35 @@ recorded under its question.
 9. **`different_model_from` for reviewer kinds, refused at start when the models match, and
    optional `distinct_approvers`?** Recommendation: yes to both, opt-in per line.
    **Decision: accepted**, with `different_provider_from` added and `distinct_approvers` defined
-   across all rounds (question 14).
+   across all rounds (see "Further points" below).
 10. **Restore: gates restorable, interrupted master or worker ends the run?**
     Recommendation: yes, as ADR 0013 and ADR 0016. **Decision: accepted**, with the state saved
     at every round boundary and a person-decided restart left for later.
 11. **Build order: ADR 0016 with the due diligence first, then this ADR with the flagship line?**
     Recommendation: yes. **Decision: accepted**: tool master first; an AI master as phase 2b
     (see the use case).
-12. **Plan attempts: `max_plan_attempts` per round, counted in the worst case, internal gates
-    with their own state (not line stations), and an edited plan re-validated against the
-    bounds?** (review B2, S5) Recommendation: yes. **Decision: accepted.**
-13. **Message bounds and the injection contract: `max_task_bytes`, `max_attachment_bytes`,
-    `max_result_bytes` required; structured, schema-checked, capped worker messages shown to the
-    master as neutralised data; real prompt sizes in every per-call bound?** (review S1, S2)
+12. **Byte bounds for tasks, attachments and results** (`max_task_bytes`,
+    `max_attachment_bytes`, `max_result_bytes`), with a plan over them refused? (review S1)
     Recommendation: yes. **Decision: accepted.**
-14. **Model and approver separation: `different_provider_from` next to `different_model_from`,
-    documented as proving only configured names; `distinct_approvers` meaning "decided no plan or
-    results gate of the run in any round"?** (review S8) Recommendation: yes, both opt-in per
-    line. **Decision: accepted.**
-15. **Live budget for the flagship: a per-line live limit of $7 for `orchestrated_change`
-    (owner decision under ADR 0024 item 5), `change_request_to_pr` staying at $1, and provider
-    caps at least their share of the worst case?** Recommendation: yes. **Decision: accepted**
-    (the owner allowed up to $7 for a live demo that works well).
+13. **The injection contract:** structured, schema-validated results; worker text framed to the
+    master as untrusted data with the section-marker neutralisation; attachments by id; capped
+    free text; `first_round` allowed only with a tool master or with `results_gate`? (review S2)
+    Recommendation: yes. **Decision: accepted.**
+14. **An end-gate send-back resets the round and task counters, and the worst case counts the
+    retries?** (review N1) Recommendation: yes. **Decision: accepted.**
+15. **Numeric engine limits: `max_workers` 8, `max_rounds` 6, `max_tasks` 24?** (review N4)
+    Recommendation: yes. **Decision: accepted.**
+
+Further points decided on 2026-12-18, not as separate questions:
+
+- **Plan attempts and internal gates** (`max_plan_attempts` per round, counted in the worst case;
+  internal gates with their own attempts and feedback, never looked up as line stations; an
+  edited plan re-validated against the bounds): the review's B2 and S5 fixes, accepted with them.
+- **`different_provider_from` and `distinct_approvers` across all rounds**, with what they prove
+  documented (rule 8, section 5): part of question 9, as decided.
+- **The $7 per-line live limit** for `orchestrated_change` (with `change_request_to_pr` at $1 and
+  provider caps at least their share of the worst case): the owner's budget decision, under
+  ADR 0024 item 5 (see Consequences).
 
 ## Review
 
