@@ -274,11 +274,16 @@ only copy of a fact (what a tip says is also on the page or in these docs).
   with their hash), its calls, tokens and cost, its state (waiting its turn, working, a person
   decides, done, refused, stopped) and the attempt number after a rework. Arrows between cards
   name the hand-offs. The station working now is lit, and the floor refreshes with the page.
-  Stations of one parallel group (ADR 0016, from the line's `parallel` field or the group their
-  `station.started` record names) sit side by side and can be lit together: a station counts as
-  working while its latest `station.started` has no `station.finished` or `station.failed`
-  after it, and a counter says how many AI agents are working now in the run. Lines without
-  groups are drawn one station per row, as before.
+  Stations of one parallel group (ADR 0016: `parallel: <group>` on the line's member stations
+  and on their `station.started` / `station.finished`) sit side by side and can be lit
+  together. The floor reads the group from `parallel.started` (members in line order,
+  `max_parallel`) and its result from `parallel.joined` (all finished, one failed and the others
+  were cancelled, stopped by the Andon). A lane runs from its `station.started` to its
+  `station.finished`, `station.failed` or `station.cancelled`: while open the station is
+  working, a cancelled one says why (a sibling failed, or the Andon), and a member that has not
+  started yet is queued. Model calls are counted by their `station` field, since branches
+  interleave in the chain. A counter says how many AI agents are working now in the run. Lines
+  without groups are drawn one station per row, as before.
   Who decided at a gate is shown to people with a role only. Everything comes from the audit
   chain and the line definition (`GET /api/v1/visual/runs/{id}/floor`); the floor adds no
   engine data and decides nothing.

@@ -947,7 +947,10 @@ details.story > summary {
 .floor-st.fk-inspector { border-left-color: var(--ai); border-style: dashed; border-left-style: solid; }
 .floor-st.fk-tool { border-left-color: var(--sim); background: var(--surface-2); }
 .floor-st.fk-gate { border-left-color: var(--warn); background: var(--warn-bg); }
-.floor-st.fs-idle { opacity: 0.7; }
+.floor-st.fs-idle,
+.floor-st.fs-queued { opacity: 0.7; }
+.floor-st.fs-queued { border-style: dotted; border-left-style: solid; }
+.floor-st.fs-cancelled,
 .floor-st.fs-refused,
 .floor-st.fs-stopped { border-color: var(--bad); }
 .floor-st.is-current {

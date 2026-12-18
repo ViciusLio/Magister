@@ -334,7 +334,8 @@ class FloorStation(BaseModel):
     side_effect: str
     role: str  # one plain sentence: the pack's own, or one per kind
     state: str  # the story's state (pending, running, done, waiting, ...)
-    floor_state: str  # idle, working, done, deciding, refused, stopped
+    # idle, queued, working, done, deciding, refused, cancelled, stopped
+    floor_state: str
     current: bool
     attempts: int
     model: FloorModel | None  # AI stations only
@@ -348,12 +349,24 @@ class FloorStation(BaseModel):
     decided_by: str | None = None  # gates: who decided the latest round (people only)
     decision: str | None = None
     group: str | None = None  # its parallel group (ADR 0016); None: it works on its own
+    # Why the engine stopped this branch (`station.cancelled`): sibling_failed:<id> or andon.
+    cancelled: str | None = None
 
 
 class FloorHandoff(BaseModel):
     source: str
     target: str
     artifacts: list[str]  # what was handed over (the source's latest artifacts)
+
+
+class FloorGroup(BaseModel):
+    """A parallel group of the run (ADR 0016), from `parallel.started` and `parallel.joined`."""
+
+    group: str
+    stations: list[str]  # in line order
+    max_parallel: int | None = None
+    outcome: str | None = None  # completed, failed, stopped, interrupted_before_start; None: open
+    failed: str | None = None  # the branch that failed or was refused, when there is one
 
 
 class Floor(BaseModel):
@@ -368,6 +381,7 @@ class Floor(BaseModel):
     # Rows of the floor in line order: one station each, or the stations of one parallel group
     # side by side (they work at the same time).
     lanes: list[list[str]] = []
+    groups: list[FloorGroup] = []
     agents_working: int = 0  # AI agents and inspectors at work now in this run
 
 

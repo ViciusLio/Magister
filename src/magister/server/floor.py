@@ -20,6 +20,7 @@ from .guide import UseCase
 from .visual_models import (
     Floor,
     FloorArtifact,
+    FloorGroup,
     FloorHandoff,
     FloorModel,
     FloorStation,
@@ -61,6 +62,10 @@ FLOOR_STATE = {
     "failed": "refused",
     "stopped": "stopped",
 }
+# How a station's attempt ends, and what the floor shows once it has.
+ENDED = {"station.finished": "done", "station.failed": "refused", "station.cancelled": "cancelled"}
+# A run that is over: nothing in it is at work or queued any more.
+RUN_OVER = frozenset({"completed", "failed", "rejected", "ended", "interrupted", "unreadable"})
 
 
 def _data(r: AuditRecord) -> Mapping[str, Any]:
@@ -84,22 +89,25 @@ def _str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-# Where a station's parallel group can come from (ADR 0016, parallel stations inside a run): the
-# line definition's `parallel` field, or the group its `station.started` record names. Lines
-# without either are sequential and drawn as before.
-GROUP_KEYS = ("parallel", "group")
+# Parallel stations inside a run (ADR 0016, section 4). A member station carries
+# `parallel: <group>` in the line and on its `station.started` / `station.finished`; the engine
+# writes `parallel.started` (group, stations, max_parallel, shares_usd) and `parallel.joined`
+# (group, outcome, finished, cancelled, not_started, failed), and `station.cancelled` (station,
+# reason) for a branch it stops. Lines without groups are sequential and drawn as before.
 
 
 def line_groups(line: Any) -> dict[str, str]:
-    """Station id -> parallel group, from a line definition that declares groups."""
+    """Station id -> parallel group, from the line definition's `parallel` field."""
     groups: dict[str, str] = {}
     for st in getattr(line, "stations", ()) or ():
-        for key in GROUP_KEYS:
-            group = _str(getattr(st, key, None))
-            if group:
-                groups[st.id] = group
-                break
+        group = _str(getattr(st, "parallel", None))
+        if group:
+            groups[st.id] = group
     return groups
+
+
+def _ids(value: Any) -> list[str]:
+    return [v for v in value if isinstance(v, str) and v] if isinstance(value, list) else []
 
 
 def lanes(stations: Sequence[FloorStation]) -> list[list[str]]:
@@ -126,8 +134,10 @@ def build_floor(
     groups: Mapping[str, str] | None = None,
 ) -> Floor:
     """The run as a factory floor, from its story and audit records. A station whose latest
-    `station.started` has no `station.finished` or `station.failed` after it is at work now: with
-    parallel stations (ADR 0016) several are, and each is lit."""
+    `station.started` has no `station.finished`, `station.failed` or `station.cancelled` after it
+    is at work now: with parallel stations (ADR 0016) several are, and each is lit. A member of
+    a group that has not started yet is queued. Model calls are attributed by their `station`
+    field, never by their position in the chain (branches interleave)."""
     run = story.run
     group_of: dict[str, str] = dict(groups or {})
     started = next((r for r in records if r.type == "run.started"), None)
@@ -138,16 +148,50 @@ def build_floor(
     received: dict[str, list[str]] = {}
     calls: dict[str, list[Mapping[str, Any]]] = {}
     last_end: dict[str, int] = {}
+    end_type: dict[str, str] = {}
+    cancelled: dict[str, str] = {}  # station -> reason, for its latest attempt
+    group_info: dict[str, FloorGroup] = {}
+    group_started_at: dict[str, int] = {}  # station -> seq of its group's latest start
+    queued_after_join: set[str] = set()
     for r in records:
         d = _data(r)
         sid = _str(d.get("station"))
-        if r.type in ("station.finished", "station.failed") and sid:
+        if r.type == "parallel.started":
+            group = _str(d.get("group"))
+            if group:
+                members = _ids(d.get("stations"))
+                max_parallel = d.get("max_parallel")
+                group_info[group] = FloorGroup(
+                    group=group,
+                    stations=members,
+                    max_parallel=max_parallel if isinstance(max_parallel, int) else None,
+                )
+                for member in members:
+                    group_of.setdefault(member, group)
+                    group_started_at[member] = r.seq
+                    queued_after_join.discard(member)
+            continue
+        if r.type == "parallel.joined":
+            group = _str(d.get("group"))
+            if group and group in group_info:
+                group_info[group] = group_info[group].model_copy(
+                    update={"outcome": _str(d.get("outcome")), "failed": _str(d.get("failed"))}
+                )
+            # Not started (behind max_parallel when the Andon was pulled): they run when the
+            # Andon is released, so they stay queued.
+            queued_after_join.update(_ids(d.get("not_started")))
+            continue
+        if r.type in ENDED and sid:
             last_end[sid] = r.seq
+            end_type[sid] = r.type
+            if r.type == "station.cancelled":
+                cancelled[sid] = _str(d.get("reason")) or "cancelled"
         if r.type == "station.started" and sid:
-            for key in GROUP_KEYS:
-                if _str(d.get(key)):
-                    group_of.setdefault(sid, str(d.get(key)))
-                    break
+            group = _str(d.get("parallel"))
+            if group:
+                group_of.setdefault(sid, group)
+            cancelled.pop(sid, None)
+            queued_after_join.discard(sid)
             last_start[sid] = r.seq
             consumed = d.get("consumed")
             received[sid] = (
@@ -192,9 +236,22 @@ def build_floor(
         last = rounds.get(st.id) if st.kind == "gate" else None
         floor_state = FLOOR_STATE.get(st.state, "idle")
         current = st.current
+        live = run.status not in RUN_OVER
         in_flight = st.id in last_start and last_start[st.id] > last_end.get(st.id, -1)
+        # A member whose group started after its own latest start (or that never started).
+        waiting_in_group = (
+            st.id in group_started_at and last_start.get(st.id, -1) < (group_started_at[st.id])
+        )
         if st.kind != "gate" and in_flight and run.status == "running":
             floor_state, current = "working", True
+        elif st.id in last_end and not in_flight and floor_state == "working":
+            # The records say this attempt ended: with parallel branches the story's single
+            # "running" station can be one that has already finished, failed or been cancelled.
+            floor_state, current = ENDED[end_type[st.id]], False
+        elif st.id in cancelled and not in_flight:
+            floor_state, current = "cancelled", False
+        elif live and (st.id in queued_after_join or (waiting_in_group and not in_flight)):
+            floor_state, current = "queued", False
         stations.append(
             FloorStation(
                 id=st.id,
@@ -205,6 +262,7 @@ def build_floor(
                 floor_state=floor_state,
                 current=current,
                 group=group_of.get(st.id),
+                cancelled=cancelled.get(st.id) if floor_state == "cancelled" else None,
                 attempts=st.attempts,
                 model=model,
                 inputs=list(st.inputs if st.kind != "gate" else st.reviews),
@@ -238,6 +296,7 @@ def build_floor(
         stations=stations,
         handoffs=handoffs,
         lanes=lanes(stations),
+        groups=list(group_info.values()),
         agents_working=sum(
             1 for s in stations if s.floor_state == "working" and s.kind in AI_KINDS
         ),

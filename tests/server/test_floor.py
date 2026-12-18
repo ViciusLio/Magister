@@ -221,37 +221,52 @@ def _parallel_story() -> RunStory:
     )
 
 
-def _parallel_records(*, group_in_records: bool) -> list[AuditRecord]:
-    group = {"parallel": "reviewers"} if group_in_records else {}
-    records = [
-        _rec(0, "run.started", "marco", model_routing={}),
-        _rec(1, "station.started", "tool:ingest", station="ingest", consumed=[]),
-        _rec(2, "station.finished", "tool:ingest", station="ingest"),
+def _parallel_records(*, records_name_the_group: bool = True) -> list[AuditRecord]:
+    """ADR 0016, section 4: `parallel.started`, then branches that interleave (`llm.call` names
+    its station), members' `station.started` / `station.finished` carry `parallel: <group>`."""
+    member = {"parallel": "reviewers"} if records_name_the_group else {}
+    seq = iter(range(100))
+
+    def rec(type_: str, actor: str, **data: Any) -> AuditRecord:
+        return _rec(next(seq), type_, actor, **data)
+
+    return [
+        rec("run.started", "marco", model_routing={}),
+        rec("station.started", "tool:ingest", station="ingest", consumed=[]),
+        rec("station.finished", "tool:ingest", station="ingest"),
+        rec(
+            "parallel.started",
+            "magister",
+            group="reviewers",
+            stations=list(REVIEWERS),
+            max_parallel=3,
+        ),
+        rec("station.started", "agent:legal", station="legal", **member),
+        rec("station.started", "agent:finance", station="finance", **member),
+        rec("llm.call", "agent:legal", station="legal", tokens_in=10, tokens_out=20),
+        rec("station.started", "agent:tech", station="tech", **member),
+        rec("llm.call", "agent:finance", station="finance", tokens_in=7, tokens_out=9),
+        rec("llm.call", "agent:tech", station="tech", tokens_in=3, tokens_out=4),
+        rec("station.finished", "agent:finance", station="finance", **member),
+        rec("llm.call", "agent:legal", station="legal", tokens_in=1, tokens_out=2),
     ]
-    seq = 3
-    for sid in REVIEWERS:
-        records.append(_rec(seq, "station.started", f"agent:{sid}", station=sid, **group))
-        seq += 1
-    records.append(_rec(seq, "station.finished", "agent:finance", station="finance"))
-    return records
+
+
+def _floor_of(records: list[AuditRecord], *, status: str = "running", **kw: Any) -> Floor:
+    story = _parallel_story()
+    story = story.model_copy(update={"run": story.run.model_copy(update={"status": status})})
+    return build_floor(story, records, use_case=None, lang="en", detail=True, **kw)
 
 
 def test_a_parallel_group_sits_side_by_side_and_lights_every_working_station() -> None:
     line = SimpleNamespace(
-        stations=[SimpleNamespace(id="ingest")]
+        stations=[SimpleNamespace(id="ingest", parallel=None)]
         + [SimpleNamespace(id=sid, parallel="reviewers") for sid in REVIEWERS]
-        + [SimpleNamespace(id="gate_dd")]
+        + [SimpleNamespace(id="gate_dd", parallel=None)]
     )
     groups = line_groups(line)
     assert groups == dict.fromkeys(REVIEWERS, "reviewers")
-    floor = build_floor(
-        _parallel_story(),
-        _parallel_records(group_in_records=False),
-        use_case=None,
-        lang="en",
-        detail=True,
-        groups=groups,
-    )
+    floor = _floor_of(_parallel_records(records_name_the_group=False), groups=groups)
     assert floor.lanes == [["ingest"], list(REVIEWERS), ["gate_dd"]]
     state = {s.id: (s.floor_state, s.current) for s in floor.stations}
     # Started without a finish: at work, lit, whatever the sequential story said.
@@ -260,26 +275,102 @@ def test_a_parallel_group_sits_side_by_side_and_lights_every_working_station() -
     assert floor.agents_working == 2
     assert {w.station for w in workers(floor)} == {"legal", "tech"}
     assert all(w.group == "reviewers" for w in workers(floor))
+    assert [g.model_dump() for g in floor.groups] == [
+        {
+            "group": "reviewers",
+            "stations": list(REVIEWERS),
+            "max_parallel": 3,
+            "outcome": None,
+            "failed": None,
+        }
+    ]
 
 
-def test_the_group_can_come_from_the_start_records() -> None:
-    floor = build_floor(
-        _parallel_story(),
-        _parallel_records(group_in_records=True),
-        use_case=None,
-        lang="en",
-        detail=True,
-    )
+def test_interleaved_calls_are_counted_by_their_station_field() -> None:
+    by_id = {s.id: s for s in _floor_of(_parallel_records()).stations}
+    assert (by_id["legal"].tokens_in, by_id["legal"].tokens_out) == (11, 22)
+    assert (by_id["finance"].tokens_in, by_id["finance"].tokens_out) == (7, 9)
+    assert (by_id["tech"].tokens_in, by_id["tech"].tokens_out) == (3, 4)
+
+
+def test_the_group_comes_from_the_records_without_the_line() -> None:
+    floor = _floor_of(_parallel_records())
     assert floor.lanes == [["ingest"], list(REVIEWERS), ["gate_dd"]]
     assert lanes(floor.stations) == floor.lanes
 
 
-def test_an_ended_run_lights_nothing_even_with_an_open_start() -> None:
-    story = _parallel_story()
-    stopped = story.model_copy(update={"run": story.run.model_copy(update={"status": "stopped"})})
-    floor = build_floor(
-        stopped, _parallel_records(group_in_records=True), use_case=None, lang="en", detail=True
+def test_a_failed_sibling_cancels_the_others_and_the_join_says_so() -> None:
+    records = _parallel_records()
+    n = len(records)
+    records += [
+        _rec(n, "station.failed", "agent:legal", station="legal", error_type="BadAnswer"),
+        _rec(
+            n + 1,
+            "station.cancelled",
+            "agent:tech",
+            station="tech",
+            reason="sibling_failed:legal",
+        ),
+        _rec(
+            n + 2,
+            "parallel.joined",
+            "magister",
+            group="reviewers",
+            outcome="failed",
+            finished=["finance"],
+            cancelled=["tech"],
+            not_started=[],
+            failed="legal",
+        ),
+    ]
+    floor = _floor_of(records)
+    tech = next(s for s in floor.stations if s.id == "tech")
+    assert (tech.floor_state, tech.current, tech.cancelled) == (
+        "cancelled",
+        False,
+        "sibling_failed:legal",
     )
+    assert floor.agents_working == 0 and workers(floor) == []
+    assert floor.groups[0].outcome == "failed" and floor.groups[0].failed == "legal"
+
+
+def test_members_not_started_are_queued_until_the_run_is_over() -> None:
+    records = _parallel_records()[:5]  # the group started; only legal began (max_parallel 1)
+    floor = _floor_of(records)
+    state = {s.id: s.floor_state for s in floor.stations}
+    assert state["legal"] == "working"
+    assert state["finance"] == "queued" and state["tech"] == "queued"
+    # Andon: the queued members never started; the join lists them; they stay queued.
+    n = len(records)
+    stopped = [
+        *records,
+        _rec(n, "station.cancelled", "agent:legal", station="legal", reason="andon"),
+        _rec(
+            n + 1,
+            "parallel.joined",
+            "magister",
+            group="reviewers",
+            outcome="stopped",
+            finished=[],
+            cancelled=["legal"],
+            not_started=["finance", "tech"],
+        ),
+    ]
+    floor = _floor_of(stopped, status="stopped")
+    state = {s.id: s.floor_state for s in floor.stations}
+    assert state == {
+        "ingest": "done",
+        "legal": "cancelled",
+        "finance": "queued",
+        "tech": "queued",
+        "gate_dd": "idle",
+    }
+    over = _floor_of(stopped, status="failed")
+    assert {s.id: s.floor_state for s in over.stations}["finance"] != "queued"
+
+
+def test_an_ended_run_lights_nothing_even_with_an_open_start() -> None:
+    floor = _floor_of(_parallel_records(), status="stopped")
     assert state_of(floor, "tech") == "idle" and floor.agents_working == 1  # the story's own
 
 

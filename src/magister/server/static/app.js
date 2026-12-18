@@ -1062,7 +1062,13 @@
   // by the server from the audit chain and the line definition (GET /visual/runs/{id}/floor).
   // Stations of one run work one after another: the page never suggests otherwise.
   const FLOOR_ICON = { agent: "🤖", inspector: "🔍", tool: "⚙️", gate: "👤" };
-  const FLOOR_CHIP = { working: "info", deciding: "wait", done: "ok", refused: "bad", stopped: "bad", idle: "" };
+  const FLOOR_CHIP = { working: "info", deciding: "wait", done: "ok", refused: "bad", stopped: "bad", cancelled: "bad", queued: "", idle: "" };
+  /** Why the engine stopped a parallel branch (`station.cancelled`, ADR 0016), in plain words. */
+  function cancelText(reason) {
+    if (reason === "andon") return t("fl_cancel_andon");
+    if (reason && reason.startsWith("sibling_failed:")) return tf("fl_cancel_sibling", { id: reason.slice("sibling_failed:".length) });
+    return visibleText(reason || "");
+  }
   async function floorFor(runId) {
     try {
       return await api("GET", "/visual/runs/" + enc(runId) + "/floor?lang=" + enc(state.lang));
@@ -1090,6 +1096,7 @@
       if (st.decision) row("fl_decided", (st.decided_by ? st.decided_by + ": " : "") + t("fl_dec_" + st.decision));
     }
     if (st.calls) row("fl_work", tf("fl_calls", { n: st.calls, tin: st.tokens_in, tout: st.tokens_out }), " · ", money(st.cost_usd));
+    if (st.cancelled) row("fl_cancelled_why", cancelText(st.cancelled));
     const stateKey = "fl_st_" + st.floor_state;
     return h("li", { class: "floor-st fk-" + st.kind + " fs-" + st.floor_state + (st.current ? " is-current" : ""), id: "floor-" + st.id },
       h("div", { class: "row spread" },
@@ -1113,8 +1120,11 @@
         items.push(h("li", { class: "floor-arrow" }, h("span", { "aria-hidden": "true" }, row.length > 1 ? "⇊" : "↓"), from.length ? " " + tf("fl_handoff", { from: from.join(", ") }) : ""));
       }
       if (row.length === 1) items.push(floorStation(row[0]));
-      else items.push(h("li", { class: "floor-group" },
-        h("p", { class: "small muted floor-group-label" }, h("span", { "aria-hidden": "true" }, "⇉ "), tf("fl_parallel", { n: row.length, group: row[0].group || "" })),
+      const info = (floor.groups || []).find((g) => g.group === row[0].group);
+      if (row.length > 1) items.push(h("li", { class: "floor-group" },
+        h("p", { class: "small muted floor-group-label" }, h("span", { "aria-hidden": "true" }, "⇉ "), tf("fl_parallel", { n: row.length, group: row[0].group || "" }),
+          info && info.max_parallel && info.max_parallel < row.length ? [" · ", tf("fl_parallel_max", { n: info.max_parallel })] : null,
+          info && info.outcome ? [" · ", t("fl_group_" + info.outcome)] : null),
         h("ol", { class: "floor-parallel", "aria-label": tf("fl_parallel", { n: row.length, group: row[0].group || "" }) }, row.map(floorStation))));
     });
     const working = floor.agents_working || 0;
