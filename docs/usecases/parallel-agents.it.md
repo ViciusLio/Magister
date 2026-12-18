@@ -147,13 +147,18 @@ accanto all'esito del controllo.
 
 Il proprietario ammette una demo live fino a $3 per run (e fino a $7 se serve a farla funzionare
 bene). Il margine si usa per ciò che rende la demo significativa: i revisori legale e finanziario
-sul livello `large`, e un dossier ricco e realistico entro i limiti dell'intake qui sopra. Sta in
-$3, quindi qui i $7 non servono.
+sul livello `large`, e un dossier ricco e realistico entro i limiti dell'intake qui sopra. Su
+Anthropic il caso peggiore è $5,33 (tabella sotto), quindi lì una run live usa il margine fino a
+$7: `--budget-usd 5.34` per `magister demo dd`, oppure nessun `budget_usd` nei `live_lines` della
+Control Room (il budget è allora il caso peggiore). Una run vera costa centesimi
+([primo test con un provider reale](../real-provider-test.md), in inglese).
 
 Prezzi come registrati in [Modelli](../models.it.md) (USD per 1M di token, livello standard, letti
 il 2026-12-17; cambiano): `large` = `claude-sonnet-5-5` **2 in ingresso / 10 in uscita**, `small` =
 `claude-haiku-5-5` **0,10 / 0,50**. Come conta l'ADR 0024: un token
-per byte della richiesta più grande, ogni risposta lunga quanto `max_tokens`, ogni stazione AI
+per byte della richiesta più grande, ingresso contato due volte su Anthropic (una scrittura in
+cache costa fino al doppio del prezzo d'ingresso, `AnthropicAdapter.input_multiplier`), ogni
+risposta lunga quanto `max_tokens`, ogni stazione AI
 eseguita due volte (una, più un nuovo tentativo dal suo gate), ogni esecuzione con due chiamate
 (una richiesta, una riparazione del JSON). La richiesta più grande è il limite dell'intake più il
 messaggio di sistema (istruzioni e JSON Schema della risposta) e 4 KB per le note dei revisori
@@ -161,22 +166,27 @@ messaggio di sistema (istruzioni e JSON Schema della risposta) e 4 KB per le not
 
 | Stazione | Richiesta più grande | `max_tokens` | Per chiamata | Chiamate | Caso peggiore |
 |---|---|---|---|---|---|
-| `legal_review` (`large`) | 156 KB | 3000 | $0,3417 | 4 | $1,3669 |
-| `financial_review` (`large`) | 156 KB | 3000 | $0,3419 | 4 | $1,3674 |
-| `technical_review` (`small`) | 66 KB | 1500 | $0,0073 | 4 | $0,0293 |
-| `cross_check` (`small`) | 46 KB | 800 | $0,0050 | 4 | $0,0200 |
-| **Linea** | | | | 16 | **$2,78** |
+| `legal_review` (`large`) | 156 KB | 3000 | $0,6538 | 4 | $2,6153 |
+| `financial_review` (`large`) | 156 KB | 3000 | $0,6541 | 4 | $2,6164 |
+| `technical_review` (`small`) | 66 KB | 4096 | $0,0152 | 4 | $0,0609 |
+| `cross_check` (`small`) | 46 KB | 2048 | $0,0102 | 4 | $0,0409 |
+| **Linea** | | | | 16 | **$5,33** |
 
-- **Budget della run live: $3,00.** È sopra il caso peggiore, quindi non serve
-  `allow_low_budget` e la run non può fermarsi all'Andon per budget, salvo un provider che addebiti
-  più della propria stima.
+- **Budget della run live: il caso peggiore, $5,33 su Anthropic.** Il valore predefinito della
+  demo resta i $3 del proprietario (`magister_dd.budget.LIVE_BUDGET_USD`), che è più basso: la
+  demo non parte finché non passi `--budget-usd` (al massimo $7). Con il budget al caso peggiore
+  non serve `allow_low_budget` e la run non può fermarsi all'Andon per budget, salvo un provider
+  che addebiti più della propria stima.
+- **Limiti di uscita.** `technical_review` aveva 1500 token e `cross_check` 800, finché una run
+  vera su claude-haiku-5-5 ha usato tutti i 1500 due volte ed è fallita su un JSON tagliato (primo
+  test con un provider reale, run 6); ora sono 4096 e 2048.
 - **Ammissione del passo** (ADR 0016, sezione 3): prima che partano i tre revisori si prenota una
-  quota per membro: $0,68 + $0,68 + $0,01 = **$1,38**. Se non ci sta, nessuno dei tre parte
+  quota per membro: $1,31 + $1,31 + $0,03 = **$2,65**. Se non ci sta, nessuno dei tre parte
   (Andon `budget_exceeded`).
 - **Ogni chiamata** è controllata contro la quota residua del proprio membro; in volo ci sono al
-  massimo $0,34 + $0,34 + $0,01 = **$0,69**, e ogni chiamata è prenotata anche in modo atomico nel
+  massimo $0,65 + $0,65 + $0,02 = **$1,32**, e ogni chiamata è prenotata anche in modo atomico nel
   registro di spesa del provider.
-- Il totale della linea ($2,78) è lo stesso che se i revisori girassero uno dopo l'altro: il
+- Il totale della linea ($5,33) è lo stesso che se i revisori girassero uno dopo l'altro: il
   parallelismo cambia quanto si prenota insieme, non quanto si può spendere. Una run normale costa
   molto meno (le richieste reali sono una frazione di token per byte, le risposte più corte di
   `max_tokens`).

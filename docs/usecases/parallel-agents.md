@@ -97,7 +97,7 @@ stations:
     inputs: [intake]
     parallel: reviews
     model: small                  # checklist-shaped: certifications, questionnaire answers
-    max_tokens: 1500
+    max_tokens: 4096
   # ---- join: nothing below runs until all three have finished ----
 
   - id: gate_reviews
@@ -115,7 +115,7 @@ stations:
     handler: dd.cross_check       # contradictions and gaps between the three reviews
     inputs: [legal_review, financial_review, technical_review, check_citations]
     model: small
-    max_tokens: 800
+    max_tokens: 2048
   - id: gate_findings
     kind: gate
     reviews: [cross_check]
@@ -194,13 +194,17 @@ says so next to the check's result.
 
 The owner allows a live demo up to $3 a run (and up to $7 if that makes it work well). The room is
 used for what makes the demo meaningful: the legal and financial reviewers on the `large` tier,
-and a rich, realistic dossier within the intake limits above. It fits in $3, so the $7 allowance
-is not needed here.
+and a rich, realistic dossier within the intake limits above. On Anthropic the worst case is
+$5.33 (the table below), so a live run there needs the $7 allowance: `--budget-usd 5.34` for
+`magister demo dd`, or no `budget_usd` in the Control Room's `live_lines` (the worst case is
+then the budget). A real run costs cents ([first real-provider test](../real-provider-test.md)).
 
 Prices as recorded in [Models](../models.md) (USD per 1M tokens, standard tier, read on
 2026-12-17; they change): `large` = `claude-sonnet-5-5` **2 in / 10 out**, `small` =
 `claude-haiku-5-5` **0.10 / 0.50**. As ADR 0024 counts, one token per byte
-of the largest request, every answer as long as `max_tokens`, each AI station run twice (once,
+of the largest request, input counted twice on Anthropic (a cache write costs up to twice the
+input price, `AnthropicAdapter.input_multiplier`), every answer as long as `max_tokens`, each AI
+station run twice (once,
 plus one retry from its gate), each run making two calls (one ask, one JSON repair). The largest
 request is the intake limit plus the system message (instructions and the answer's JSON Schema)
 and 4 KB for the reviewers' notes (`magister_dd.budget.station_prompt_bytes`, checked by
@@ -208,21 +212,27 @@ and 4 KB for the reviewers' notes (`magister_dd.budget.station_prompt_bytes`, ch
 
 | Station | Largest request | `max_tokens` | Per call | Calls | Worst case |
 |---|---|---|---|---|---|
-| `legal_review` (`large`) | 156 KB | 3000 | $0.3417 | 4 | $1.3669 |
-| `financial_review` (`large`) | 156 KB | 3000 | $0.3419 | 4 | $1.3674 |
-| `technical_review` (`small`) | 66 KB | 1500 | $0.0073 | 4 | $0.0293 |
-| `cross_check` (`small`) | 46 KB | 800 | $0.0050 | 4 | $0.0200 |
-| **Line** | | | | 16 | **$2.78** |
+| `legal_review` (`large`) | 156 KB | 3000 | $0.6538 | 4 | $2.6153 |
+| `financial_review` (`large`) | 156 KB | 3000 | $0.6541 | 4 | $2.6164 |
+| `technical_review` (`small`) | 66 KB | 4096 | $0.0152 | 4 | $0.0609 |
+| `cross_check` (`small`) | 46 KB | 2048 | $0.0102 | 4 | $0.0409 |
+| **Line** | | | | 16 | **$5.33** |
 
-- **Live run budget: $3.00.** It is above the worst case, so no `allow_low_budget` is needed and
-  the run cannot stop at the Andon for budget unless a provider charges more than its own estimate.
+- **Live run budget: the worst case, $5.33 on Anthropic.** The demo's default stays the owner's
+  $3 (`magister_dd.budget.LIVE_BUDGET_USD`), which is below it: the demo refuses to start until
+  you pass `--budget-usd` (at most $7). With the budget at the worst case no `allow_low_budget` is
+  needed, and the run cannot stop at the Andon for budget unless a provider charges more than its
+  own estimate.
+- **Output limits.** `technical_review` had 1500 and `cross_check` 800 output tokens until a real
+  run on claude-haiku-5-5 used all 1500 twice and failed on a cut JSON answer (first
+  real-provider test, run 6); they are now 4096 and 2048.
 - **Step admission** (ADR 0016, section 3): before the three reviewers start, one share per
-  member is reserved: $0.68 + $0.68 + $0.01 = **$1.38**. If it does not fit, none of the three
+  member is reserved: $1.31 + $1.31 + $0.03 = **$2.65**. If it does not fit, none of the three
   starts (Andon `budget_exceeded`).
-- **Each call** is checked against its own member's remaining share; at most $0.34 + $0.34 +
-  $0.01 = **$0.69** is in flight at once, each call also reserved atomically in the provider
+- **Each call** is checked against its own member's remaining share; at most $0.65 + $0.65 +
+  $0.02 = **$1.32** is in flight at once, each call also reserved atomically in the provider
   ledger.
-- The line's total ($2.78) is the same as if the reviewers ran one after another: parallelism
+- The line's total ($5.33) is the same as if the reviewers ran one after another: parallelism
   changes how much is reserved at once, not how much can be spent. A normal run costs far less
   (real requests are a fraction of a token per byte, answers shorter than `max_tokens`).
 - The simulator budget in the YAML ($0.05) stays for rehearsals (ADR 0024, item 4).

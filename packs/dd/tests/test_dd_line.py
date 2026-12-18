@@ -49,8 +49,8 @@ def test_the_three_reviewers_form_one_parallel_group() -> None:
         "technical_review",
     ]
     assert line.station_model("legal_review") == ("large", 3000)
-    assert line.station_model("technical_review") == ("small", 1500)
-    assert line.station_model("cross_check") == ("small", 800)
+    assert line.station_model("technical_review") == ("small", 4096)
+    assert line.station_model("cross_check") == ("small", 2048)
 
 
 def test_the_worst_case_counts_every_station_twice() -> None:
