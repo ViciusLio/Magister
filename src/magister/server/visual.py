@@ -497,6 +497,11 @@ def coach_for(
                 if failed is not None and isinstance(failed.data, dict)
                 else None
             ),
+            failed_type=(
+                str(failed.data.get("error_type") or "")
+                if failed is not None and isinstance(failed.data, dict)
+                else None
+            ),
         ),
         lang,
     )

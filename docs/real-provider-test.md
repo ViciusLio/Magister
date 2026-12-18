@@ -155,10 +155,76 @@ simulated validator.
   `model live, people simulated`. The key appears neither in `audit.db` nor in `report.html`.
   The chain is still unsigned and stamped with simulated times (findings 4 and 5).
 
+## Run 4: the Control Room, a real person at the gates
+
+Same day, main at `d3f3446` (PR #54 merged), same venv, key and TLS workaround.
+`magister serve --config server.yaml --db cr.db --port 8010` (config outside the repository):
+two token principals, a manager who starts the run and a validator who decides the gates, both
+played by the owner in two browser windows; `audit_key_file`; `live_lines: retail_sales_live`
+with provider `anthropic` and model `claude-haiku-5-5`, no `budget_usd` (the worst case applies);
+the priced models file of run 1. Not `--demo`.
+
+**Failed** at `propose_rules`, cleanly, after the owner approved `gate_profile`.
+
+- **Why.** The answer validated neither the first time nor after the repair: `source headers
+  must be unique and non-empty (case-insensitive)`
+  (`packs/data/src/magister_data/schemas.py:59`). Milan's export uses `date`, `sku`, ... and
+  Naples' `Date`, `SKU`, ... (`packs/data/src/magister_data/generator.py:37` and `:46`); a
+  mapping that lists both spellings is refused, because one header matches every case. The live
+  prompt (`RULES_LIVE_SYSTEM`, `packs/data/src/magister_data/handlers.py:278`) names the target
+  columns since PR #54 but does not say that source headers match case-insensitively and must be
+  listed once. Run 3 passed this station only after a repair whose reason was not recorded;
+  this may be the same error. *Finding 7, not fixed here (pack prompt).*
+- **The UI does not say why.** The run page shows `end_reason: station 'propose_rules'
+  failed`; the coach says only that an AI station failed (`src/magister/server/guide.py:629`)
+  and returns `reason_raw: null`, because it fills `reason_raw` only when it set its own
+  reason (`guide.py:685`). The validator's error text is visible only in the narration of
+  **Live story** under `/visual` (`src/magister/server/story.py:281`). The owner, looking at the
+  run page, could not see the reason. *Finding 8: show the `station.failed` error (to readers
+  allowed to see payloads) on the run page and in the coach.*
+- **What worked.** Login with the two tokens, the live confirmation (provider, model, budget),
+  the gate decided by a real person (`gate.decided` by `vera`, note recorded), real wall-clock
+  timestamps (unlike the CLI demo, finding 4), a signed chain (64-character `mac` on every
+  record; `magister audit verify --db cr.db --key-file audit.key`: OK, 15 records, head
+  `72460d56c358ad50`, `model live, people real`), and costs per station on the run page.
+- **Cost.** Reserved (run budget, the worst case): $0.0607. Actual: $0.0030 over 3 calls
+  (`profile` 926 output tokens; `propose_rules` 2002, then 1699 for the repair).
+- **Startup log.** `docs/control-room.md:187` says the worst case is logged at startup, but
+  `magister serve` printed only `line retail_sales_live is hosted with a real model ...`: the
+  line with the worst case is a `log.info` (`src/magister/server/app.py:740`) that the CLI does
+  not show. *Finding 9 (doc or logging).*
+- **Port clash.** Another Magister server was already listening on 127.0.0.1:8000, so the first
+  login attempts reached that server, which answered "invalid token" (ours had not started
+  yet). `--port 8010` solved it. Worth a troubleshooting line: "invalid token" can mean that
+  another server is answering on that port.
+
+## Run 5: the Control Room again, with the header fix
+
+Same server, config and people as run 4, restarted on the PR #56 branch (`5ab60e3`: the live
+`propose_rules` prompt says source headers match case-insensitively).
+
+**Completed**: every station done and the dataset published, with all three gates
+(`gate_profile`, `gate_rules`, `gate_publish`) approved by a real person (`vera`).
+
+| Station | Output tokens | Calls |
+|---|---|---|
+| `profile` | 895 | 1 |
+| `propose_rules` | 2086 | 1 (no repair) |
+| `generate_tests` | 804 | 1 |
+| `inspect` | 350 | 1 |
+
+- **Finding 7 fixed in practice.** `propose_rules` validated on the first answer, with no
+  repair call (run 3 needed one, run 4 failed after one).
+- **Cost.** Reserved (run budget, the worst case): $0.0608. Actual: $0.0025 over 4 calls,
+  about 1/24 of the reserve.
+- **Audit.** `magister audit verify --db cr.db --key-file audit.key`: OK, 36 records, head
+  `ed7cf95922d5f9d6`, `model live, people real`; signed, wall-clock timestamps.
+- **Still open.** Findings 8 and 9 (the run page and the coach do not explain a failure; the
+  worst case is not shown at startup) and the plain-language guidance a first-time user needs
+  to follow a run are being worked on separately.
+
 ## Not done
 
-- The optional Control Room step (`magister serve` with a live line) was not run. It was
-  blocked by finding 3 in runs 1 and 2; after run 3 nothing blocks it any more.
 - Only Anthropic was tested; every other preset is still unverified.
 
 ## Reproducing
