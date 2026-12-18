@@ -2,15 +2,13 @@
 
 *English: [making-of.md](making-of.md)*
 
-> **Situazione al 17 dicembre 2026, ore 18:20 (CET).** Lo sprint della beta è ancora in corso e
-> dovrebbe chiudersi verso le 05:00 del 18 dicembre. Tutto quello che segue viene da ciò che a
-> quell'ora era unito in `main` o aperto come pull request. Numeri ed esiti saranno aggiornati a
-> fine sprint; fino ad allora, il lavoro aperto va letto come aperto.
+> **Situazione al 18 dicembre 2026, ore 04:15 CET, alla fine dello sprint della beta.** `main` è
+> a `09ed206`. Una prima versione di questa pagina è stata scritta a metà sprint (17 dicembre,
+> 18:20) e aggiornata con i numeri finali e l'esito.
 
-Questa pagina racconta come è stato costruito Magister: il processo, non ogni dettaglio. Fa anche
-da retrospettiva del progetto, quindi registra che cosa è andato storto accanto a che cosa è
-andato bene. Ogni fatto si può controllare nella storia git, negli ADR in [`docs/adr/`](adr/) e
-nelle pull request su GitHub.
+Come è stato costruito Magister: il processo, non ogni dettaglio. È anche la retrospettiva del
+progetto, quindi registra che cosa è andato storto accanto a che cosa è andato bene. Ogni fatto
+si può controllare nella storia git, negli [ADR](adr/) e nelle pull request.
 
 ## 1. L'idea
 
@@ -37,28 +35,35 @@ I primi due giorni di lavoro (3 e 4 dicembre) hanno prodotto il motore, il pacch
 Control Room, gli adattatori per i modelli veri e il pacchetto di riferimento SDLC: le pull
 request da #1 a #12. La sera del 4 dicembre il progetto aveva 742 test raccolti e la CI verde.
 
-Il piano per la beta non è partito da quell'immagine. Il 16 dicembre, prima di scrivere codice
-nuovo, la pianificazione è cominciata con una **matrice dei requisiti verificata sul codice**: per
-ogni requisito uno stato (presente, parziale, assente) e una prova sotto forma di file e numero di
-riga. Il risultato era scomodo. La maggior parte delle righe risultava parziale o assente. Lo stato
-delle esecuzioni viveva solo in memoria, le identità erano token statici, la catena di audit non
-era firmata, e nulla era mai stato eseguito con un fornitore di AI vero.
+Il piano per la beta non è partito da quell'immagine. Il 16 e il 17 dicembre, prima di scrivere
+codice nuovo, è stato scritto prima un piano per la produzione, e poi lo si è verificato in una
+**matrice dei requisiti sul codice** di 70 righe. Ciascuna delle 29 righe segnate come coperte o
+parziali è stata verificata con un file e un numero di riga come prova: 26 hanno retto, e 3 sono
+state corrette (due declassate da coperte a parziali, una nota cambiata in modo sostanziale). Le
+righe segnate come assenti sono state confermate con controlli a campione nel codice. Il
+risultato era scomodo: **3 coperte, 26 parziali, 41 assenti**. Lo stato delle esecuzioni viveva
+solo in memoria, le identità erano token statici, la catena di audit non era firmata, e nulla era
+mai stato eseguito con un fornitore di AI vero. La verifica ha trovato anche una cosa che nessuno
+aveva previsto: Windows era supportato solo in parte (corretto nella
+[#15](https://github.com/ViciusLio/Magister/pull/15)).
 
-Quel risultato ha fissato l'obiettivo. Invece di dichiarare il progetto "pronto per la
-produzione", il traguardo è diventato una **beta, 0.1.0b1**, con una demo guidata che mostra il
-motore vero con modelli e persone simulati. La produzione viene dopo, collegando servizi veri
-(identità, segreti, archiviazione, firma) dietro interfacce che la beta già definisce. L'ADR 0019,
-proposto nella [#26](https://github.com/ViciusLio/Magister/pull/26), lo mette per iscritto in sei
-regole di compatibilità; la lista di controllo per la produzione nella stessa PR conta 6 lacune
-grandi, 8 medie e 1 piccola, e dice chiaramente che la 0.1.0b1 non è pronta per la produzione.
+Quel risultato ha cambiato il piano, e il 17 dicembre ha fissato l'obiettivo. Invece di
+dichiarare il progetto "pronto per la produzione", il traguardo è diventato una **beta,
+0.1.0b1**, con una demo guidata che mostra il motore vero con modelli e persone simulati. La
+produzione viene dopo, collegando servizi veri (identità, segreti, archiviazione, firma) dietro
+interfacce che la beta già definisce. L'ADR 0019, accettato con la
+[#26](https://github.com/ViciusLio/Magister/pull/26), lo mette per iscritto in sei regole di
+compatibilità; la [lista di controllo per la produzione](production-readiness.it.md) nella stessa
+PR conta 6 lacune grandi, 8 medie e 1 piccola, e dice chiaramente che la 0.1.0b1 non è pronta per
+la produzione.
 
 ## 3. L'approccio
 
 Tre abitudini hanno retto il progetto.
 
-**Le decisioni si scrivono prima di codificarle.** Ogni scelta importante è un ADR. Al momento in
-cui scriviamo, gli ADR da 0001 a 0011 e lo 0018 sono in `main`, mentre 0012-0015, 0017, 0019 e
-0020 sono proposti in pull request aperte. Un ADR resta *Proposed* finché l'Architetto (il
+**Le decisioni si scrivono prima di codificarle.** Ogni scelta importante è un ADR. A fine sprint
+`main` contiene 22 ADR (da 0001 a 0023; lo 0016 non è mai stato usato): 18 accettati, 3 ancora
+proposti (0010, 0011, 0018) e 1 rinviato. Un ADR resta *Proposed* finché l'Architetto (il
 titolare del progetto) non decide. Non tutte le proposte sopravvivono: l'ADR 0005, che avrebbe
 allentato un controllo, è stato **rinviato** dopo che una valutazione indipendente ha indicato la
 strada più sicura ([EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md)).
@@ -86,23 +91,25 @@ persona che decide.
 - **Molte sessioni esecutrici lavoravano in parallelo**, ciascuna nel proprio worktree git e nel
   proprio branch. Ognuna consegnava una **pull request in bozza** con la CI. Le sessioni parallele
   non condividevano mai una copia di lavoro, quindi non potevano sovrascriversi.
-- **La CI giudicava ogni pull request.** In `main`, al momento in cui scriviamo, esegue 23
-  controlli: test su Linux e Windows con Python dalla 3.10 alla 3.13, le suite del server e dei
-  modelli veri, i test della Control Room nel browser, le demo su Windows e in un Codespace, lo
-  stack della demo, il devcontainer, la build e il sito della presentazione.
+- **La CI giudicava ogni pull request.** Sul `main` finale sono passati 42 controlli: test su
+  Linux e Windows con Python dalla 3.10 alla 3.13, le suite del server e dei modelli veri, le
+  suite di contratto, i test della Control Room nel browser, le demo su Windows e in un Codespace,
+  lo stack della demo, il devcontainer, la build, i link e il sito della presentazione. A metà
+  strada la [#40](https://github.com/ViciusLio/Magister/pull/40) ha fatto eseguire a ogni pull
+  request solo i job che le sue modifiche possono toccare.
 - **Revisori indipendenti** leggevano gli ADR e le modifiche rilevanti per la sicurezza, separati
   dalle sessioni che li avevano scritti.
-- **Il titolare, come Architetto, decideva.** Le unioni avvenivano solo su sua parola. Con Remote
-  Control poteva leggere una pull request e approvare dal telefono.
+- **Il titolare, come Architetto, decideva.** Le unioni avvenivano solo su sua parola. Le domande
+  aperte sugli ADR sono state raccolte in un'unica nota strutturata, e il titolare ne ha decise 16
+  in un solo messaggio. Con Remote Control poteva leggere una pull request e approvare dal
+  telefono.
 
-Le sessioni esecutrici coprivano i pacchetti (dati, specifiche, SDLC con un modello vero in una
-sandbox, SDD con fasi ispirate a Kiro, gestione progetti, HR, FinOps) e il lavoro di piattaforma
-(pacchettizzazione, piattaforme supportate, persistenza, la demo, la Control Room visuale e la
-demo guidata, la presentazione, la documentazione, la prontezza per la produzione). Più tardi
-nella giornata sono partite altre sessioni su identità e segreti, firma dell'audit, un'immagine
-di produzione con un chart Helm, e osservabilità. Intorno c'erano un controller (tecnico e
-FinOps), un revisore indipendente della sicurezza degli ADR, un supervisore del progetto, una
-prova generale della demo, e questa retrospettiva.
+Le sessioni esecutrici hanno costruito i pacchetti (specifiche, SDLC con un modello vero dietro un
+confine di isolamento, SDD con fasi ispirate a Kiro, gestione progetti, HR, FinOps) e la
+piattaforma: pacchettizzazione, persistenza, la demo guidata, identità e segreti, firma
+dell'audit, un'immagine di produzione con un chart Helm, osservabilità, documentazione. Intorno
+c'erano un controller, un revisore indipendente della sicurezza degli ADR, un supervisore del
+progetto, una prova generale della demo, e questa retrospettiva.
 
 ## 5. Un modello per ruolo, e perché
 
@@ -112,13 +119,20 @@ AGENTS.md: il modello più forte dove gli errori costano, il più veloce dove il
 | Ruolo | Modello | Perché |
 |---|---|---|
 | Orchestrazione, quasi tutte le esecutrici | Claude Opus 5.5 | Progettazione e codice dove una svolta sbagliata costa ore |
-| Revisione indipendente degli ADR, lavoro meccanico (correzioni della CI, prova generale, compiti tipo pacchettizzazione) | Claude Sonnet 5.5 | Un secondo modello con uno sguardo diverso per le revisioni; più economico e veloce per compiti ben definiti |
-| Supervisore del progetto, controller | Claude Fable 5.2 | Il modello più capace per giudicare l'insieme e i suoi costi |
+| Revisione indipendente della sicurezza degli ADR (con un secondo passaggio sull'archivio Postgres); lavoro ben definito: la correzione della CI della PR #13, la prova generale, l'immagine di produzione e il chart Helm, l'osservabilità | Claude Sonnet 5.5 | Un secondo modello con uno sguardo diverso per le revisioni; più economico e veloce per compiti ben definiti |
+| Controller tecnico e FinOps; supervisore del progetto che verifica la coerenza tra le PR a gruppi | Claude Fable 5.2 | Il modello più capace per giudicare l'insieme: quello che nessuna PR da sola mostra |
 
-La regola della revisione funziona solo se il revisore non è l'autore. Il 4 dicembre la
-valutazione degli ADR da 0004 a 0007 è stata fatta da un secondo modello indipendente dagli
-autori; nello sprint, le revisioni degli ADR sono andate a un modello diverso da quello che li
-aveva scritti.
+La regola della revisione funziona solo se il revisore non è l'autore: le revisioni degli ADR sono
+andate a un modello diverso da quello che li aveva scritti.
+
+I ruoli sopra le esecutrici hanno trovato cose che nessuna esecutrice poteva vedere. Il
+controller ha scoperto che la metrica FinOps premiava chi approva tutto: un validatore che approva
+sempre faceva sembrare migliori i numeri. La [#38](https://github.com/ViciusLio/Magister/pull/38)
+ha cambiato il rapporto perché conti ciò che è stato consegnato, non ciò che è stato approvato. Il
+supervisore, leggendo le PR aperte a gruppi, ha trovato un buco in una garanzia che compare solo
+quando due PR si combinano, e che in ciascuna da sola è invisibile. E due modelli indipendenti,
+Sonnet e Fable, hanno trovato separatamente gli stessi due problemi di garanzia: l'accordo tra
+revisori che non si sono parlati è ciò che rende una scoperta degna di essere presa sul serio.
 
 ## 6. La cronologia dello sprint
 
@@ -129,7 +143,7 @@ Orari CET. Le pull request sono su
 |---|---|
 | 3 dic, 20:56 | Primo commit: governo del progetto, roadmap, [ADR 0001](adr/0001-foundations.md) |
 | 3-4 dic | Motore, pacchetto dati, Control Room, adattatori per modelli veri, pacchetto SDLC ([#1](https://github.com/ViciusLio/Magister/pull/1)-[#12](https://github.com/ViciusLio/Magister/pull/12)) |
-| 16 dic | Pianificazione: matrice dei requisiti sul codice; scelta della beta 0.1.0b1 come obiettivo |
+| 16-17 dic | Pianificazione: un piano per la produzione, poi una matrice di 70 requisiti sul codice (3 coperti, 26 parziali, 41 assenti); il 17 dic, beta 0.1.0b1 fissata come obiettivo |
 | 17 dic, 15:04 | Prima PR di un'esecutrice: test onesti per piattaforma ([#15](https://github.com/ViciusLio/Magister/pull/15)) |
 | 15:04-15:43 | Aperte pacchettizzazione [#17](https://github.com/ViciusLio/Magister/pull/17), demo [#16](https://github.com/ViciusLio/Magister/pull/16), persistenza [#18](https://github.com/ViciusLio/Magister/pull/18), SDLC con modello vero [#19](https://github.com/ViciusLio/Magister/pull/19), SDD [#21](https://github.com/ViciusLio/Magister/pull/21), specifiche [#22](https://github.com/ViciusLio/Magister/pull/22), FinOps [#23](https://github.com/ViciusLio/Magister/pull/23), PM [#24](https://github.com/ViciusLio/Magister/pull/24), HR [#25](https://github.com/ViciusLio/Magister/pull/25) |
 | 15:37 | Prima si ripara `main` rosso: unita la [#20](https://github.com/ViciusLio/Magister/pull/20) |
@@ -137,30 +151,29 @@ Orari CET. Le pull request sono su
 | 16:28-16:42 | Il titolare unisce [#15](https://github.com/ViciusLio/Magister/pull/15), [#17](https://github.com/ViciusLio/Magister/pull/17), [#22](https://github.com/ViciusLio/Magister/pull/22), [#23](https://github.com/ViciusLio/Magister/pull/23), [#27](https://github.com/ViciusLio/Magister/pull/27), [#16](https://github.com/ViciusLio/Magister/pull/16), [#24](https://github.com/ViciusLio/Magister/pull/24) |
 | 17:17 | Unito il sito con presentazione e dimostrazione ([#29](https://github.com/ViciusLio/Magister/pull/29)) |
 | 18:03 | Aperto l'aggiornamento della documentazione ([#30](https://github.com/ViciusLio/Magister/pull/30)) |
-| sera | Al lavoro le sessioni su identità e segreti, firma dell'audit, immagine di produzione e Helm, osservabilità, controller, supervisore e prova generale |
-| ~05:00, 18 dic | Fine prevista dello sprint *(da aggiornare)* |
+| 18:31-19:02 | Unite immagine di produzione e Helm [#31](https://github.com/ViciusLio/Magister/pull/31), questa retrospettiva [#33](https://github.com/ViciusLio/Magister/pull/33), osservabilità [#32](https://github.com/ViciusLio/Magister/pull/32) |
+| 19:17-20:14 | FinOps conta le consegne [#38](https://github.com/ViciusLio/Magister/pull/38); identità e segreti [#35](https://github.com/ViciusLio/Magister/pull/35) e checkpoint firmati [#37](https://github.com/ViciusLio/Magister/pull/37), con gli ADR 0021 e 0022 accettati; modelli per stazione [#44](https://github.com/ViciusLio/Magister/pull/44) |
+| 19:44 | I budget dei modelli veri partono dal caso peggiore calcolato: aperta la [#45](https://github.com/ViciusLio/Magister/pull/45), alla fine ancora in attesa dell'Architetto |
+| 23:18-23:55 | Ultimo gruppo: presentazione [#46](https://github.com/ViciusLio/Magister/pull/46), suite di contratto [#43](https://github.com/ViciusLio/Magister/pull/43), persona simulata imposta dal motore [#49](https://github.com/ViciusLio/Magister/pull/49), revisione finale della documentazione con la guida per chi valuta [#48](https://github.com/ViciusLio/Magister/pull/48), ultima correzione [#51](https://github.com/ViciusLio/Magister/pull/51) |
+| 18 dic, 04:15 | Stato finale: `main` a `09ed206`, verde su ogni workflow |
 
 ## 7. Che cosa è andato storto, e come l'abbiamo corretto
 
-- **Un "cliente" che non esisteva.** All'inizio gli agenti hanno dato per scontato che il lavoro
-  fosse per un cliente e hanno cominciato a ragionare sui suoi requisiti. Il titolare li ha
-  corretti: non c'è nessun cliente. Magister è un progetto open source, e il piano è stato
-  riscritto su questa base.
-- **Docker su un PC che non ce l'ha.** Il primo piano della demo contava su Docker in locale. Il
-  PC Windows del titolare non ha Docker. I container si sono spostati su GitHub Codespaces e nella
-  CI, e la demo ha avuto un percorso senza Docker per Windows
-  ([#16](https://github.com/ViciusLio/Magister/pull/16)). Ora la CI esegue entrambi i percorsi,
-  così il copione della demo non può allontanarsi dalla realtà.
+- **Un "cliente" che non esisteva.** All'inizio l'orchestratore ha dato per scontato che il
+  lavoro fosse per un cliente e ha cominciato a pianificare intorno alle sue esigenze. Il titolare
+  l'ha corretto: non c'è nessun cliente, e l'unico criterio è ciò che serve alla libreria. Il
+  piano è stato riscritto su questa base.
+- **Docker su un PC che non ce l'ha.** L'orchestratore ha dato per scontato Docker in locale; il
+  titolare ha detto che non c'è. I container si sono spostati su Codespaces e nella CI, la demo ha
+  avuto un percorso Windows senza Docker ([#16](https://github.com/ViciusLio/Magister/pull/16)), e
+  la CI esegue entrambi i percorsi.
 - **Un `main` rosso.** Una nuova versione di mypy ha rotto il controllo dei tipi del pacchetto
-  dati, e ogni pull request partiva rossa. Invece di accumulare correzioni nei branch delle
-  funzionalità, una PR piccola ([#20](https://github.com/ViciusLio/Magister/pull/20)) l'ha
-  sistemato per prima, senza cambiare comportamento, e gli altri branch si sono riallineati su un
-  `main` verde. Era già successo il 4 dicembre con una versione di OpenTelemetry; quel vincolo
-  ([#14](https://github.com/ViciusLio/Magister/pull/14)) è stato chiuso quando non serviva più.
-- **Test che mentivano sulle piattaforme.** Su Windows alcuni test fallivano per motivi estranei a
-  Magister (privilegi per i link simbolici, niente `fcntl`, niente sandbox POSIX). Ora vengono
-  saltati con un motivo dichiarato, e nuovi test dimostrano il rifiuto sugli host non supportati
-  ([#15](https://github.com/ViciusLio/Magister/pull/15)).
+  dati, e ogni pull request partiva rossa. Una PR piccola
+  ([#20](https://github.com/ViciusLio/Magister/pull/20)) l'ha sistemato per prima, senza cambiare
+  comportamento, e gli altri branch si sono riallineati su un `main` verde.
+- **Test che mentivano sulle piattaforme.** I fallimenti solo su Windows (privilegi per i link
+  simbolici, niente `fcntl`, niente sandbox POSIX) ora si saltano con un motivo dichiarato, e
+  nuovi test dimostrano il rifiuto ([#15](https://github.com/ViciusLio/Magister/pull/15)).
 - **Numeri di ADR in collisione.** Sessioni parallele prendevano lo stesso numero libero nello
   stesso momento. Era già successo il 4 dicembre (l'ADR dell'SDLC è stato rinumerato 0011). Nello
   sprint i numeri li ha assegnati l'orchestratore; lo 0016 è rimasto libero perché una sessione
@@ -174,63 +187,88 @@ Orari CET. Le pull request sono su
   output JSON senza identificativo di formato e una dipendenza senza limite superiore. I pacchetti
   specifiche, PM e FinOps hanno ricevuto identificativi di formato versionati, e il pacchetto PM
   un vincolo limitato (`magister>=0.1.0b1,<0.2`), prima di essere uniti.
+- **Buchi trovati tardi, chiusi prima della fine.** Nella notte le revisioni hanno chiuso un
+  puntatore non autenticato all'Andon globale, un contrassegno demo perso quando un'esecuzione
+  veniva ripristinata, un fornitore di segreti duplicato, il pacchetto SDD che importava parti
+  interne del pacchetto SDLC, e una persona demo simulata che solo l'interfaccia, non il motore,
+  teneva dentro le esecuzioni demo ([#49](https://github.com/ViciusLio/Magister/pull/49)).
+- **Anche questa retrospettiva ha rotto la CI.** Il suo primo invio ha aggiunto una presentazione
+  al controllo delle presentazioni e ha fatto diventare rossi otto job di test, perché un test
+  costruiva un sito senza le pagine nuove. La correzione
+  ([#33](https://github.com/ViciusLio/Magister/pull/33)) è entrata prima dell'unione.
+- **Anche chi controllava ha sbagliato.** I primi due rapporti a gruppi del supervisore avevano
+  orari sbagliati, e uno successivo diceva che il pacchetto HR non aveva la scheda nella Guida,
+  mentre l'aveva (ora la [#47](https://github.com/ViciusLio/Magister/pull/47) lo verifica con un
+  test). I rapporti sul lavoro si controllano come il lavoro.
 
 ## 8. Che cosa abbiamo misurato
 
-Calcolato con `gh` e `pytest --collect-only` all'ora indicata sopra. Qui non c'è nulla di
-stimato.
+Calcolato con `gh` e `pytest --collect-only` su `main` a `09ed206`, confrontato con la fine del 4
+dicembre (`1fd688e`) e con la fotografia a metà sprint (`1234e8f`, 17 dicembre 18:20). Qui non
+c'è nulla di stimato.
 
-| Misura | Valore |
-|---|---|
-| Pull request in totale | 30: 19 unite, 8 aperte, 3 chiuse senza unirle |
-| Pull request aperte nello sprint (17 dic) | 16 (dalla #15 alla #30): 9 unite, 7 aperte in bozza |
-| Commit datati 17 dic nella storia di `main` | 52 |
-| Controlli CI su `main` (commit `1234e8f`) | 23, tutti superati; 9 il 4 dicembre |
-| CI sulle PR aperte dello sprint | tutti i controlli superati tranne un fallimento sulla [#28](https://github.com/ViciusLio/Magister/pull/28), ancora da correggere |
-| Test raccolti su `main` | 894 (nucleo 564, dati 116, SDLC 93, specifiche 67, PM 54) |
-| Test raccolti il 4 dicembre (`1fd688e`) | 742 (nucleo 536, dati 115, SDLC 91) |
-| ADR | 12 in `main`, altri 7 proposti in PR aperte |
+| Misura | 4 dic | 17 dic, 18:20 | Fine dello sprint |
+|---|---|---|---|
+| Pull request in totale | 14 | 30 | 51: 46 unite, 4 chiuse senza unirle, 1 aperta |
+| Aperte nello sprint (dalla #15) | - | 16 | 37: 35 unite, 1 chiusa (una sonda sul costo della CI), 1 aperta ([#45](https://github.com/ViciusLio/Magister/pull/45)) |
+| Commit datati 17 dic nella storia di `main` | - | 52 | 212 |
+| Controlli CI su `main` | 9 | 23 | 42 superati, 1 saltato |
+| Test raccolti | 742 | 894 | 1.840 |
+| Pacchetti | 2 | 4 | 6 (dati, SDLC, specifiche, PM, SDD, HR) |
+| ADR in `main` | 11 | 12 | 22 (18 accettati, 3 proposti, 1 rinviato) |
 
-I test aggiunti dalle pull request aperte non sono contati finché non vengono unite.
+Test a fine sprint, per suite: nucleo 1.285, dati 125, SDLC 129, HR 103, SDD 74, specifiche 69,
+PM 55.
 
 ## 9. Lezioni, e che cosa faremmo diversamente
 
-- **Verificare prima è servito.** La matrice dei requisiti ha richiesto tempo, e ha cambiato
-  l'obiettivo. Senza, lo sprint avrebbe inseguito un'etichetta "pronto per la produzione" che il
-  codice non poteva sostenere.
-- **Le affermazioni sono ipotesi, anche le nostre.** Le descrizioni altrui degli strumenti, e le
-  nostre prime supposizioni (un cliente, Docker), sono state trattate come cose da verificare. Il
+- **Verificare prima è servito.** La matrice ha richiesto tempo e ha cambiato l'obiettivo; senza,
+  lo sprint avrebbe inseguito un'etichetta "pronto per la produzione" che il codice non poteva
+  sostenere.
+- **Le affermazioni sono ipotesi, anche le nostre.** Le descrizioni altrui degli strumenti e le
+  nostre prime supposizioni (un cliente, Docker) sono state trattate come cose da verificare; il
   confronto con Orca ([#27](https://github.com/ViciusLio/Magister/pull/27)) cita una prova per
-  ogni affermazione per lo stesso motivo.
+  ogni affermazione.
 - **"Sostituibile" vuol dire due implementazioni.** Un'interfaccia conta come sostituibile solo
   quando i test di contratto passano su due implementazioni. Una sola implementazione dietro un
-  Protocol è una speranza.
-- **Scrivere le previsioni prima dei risultati.** La regola di lavoro era annotare il numero
-  atteso (test, un costo, un rifiuto) prima di eseguire, così il risultato poteva smentirlo. La
-  prossima volta va scritta nell'incarico di ogni sessione esecutrice, così non dipende
-  dall'abitudine.
-- **Assegnare i numeri condivisi centralmente fin dall'inizio.** Numeri di ADR, porte e nomi di
-  file che più sessioni toccano vanno distribuiti dall'orchestratore prima che il lavoro cominci,
-  non sistemati dopo una collisione.
+  Protocol è una speranza. L'archivio di audit
+  ([#26](https://github.com/ViciusLio/Magister/pull/26)), lo stato delle esecuzioni e il registro
+  delle spese ([#43](https://github.com/ViciusLio/Magister/pull/43)) ora hanno suite di questo
+  tipo.
+- **Scrivere le previsioni prima dei risultati**, così il risultato può smentirle. La prossima
+  volta va nell'incarico di ogni sessione esecutrice, invece di dipendere dall'abitudine.
+- **Distribuire i numeri condivisi prima che il lavoro cominci**, non dopo una collisione: numeri
+  di ADR, porte, nomi di file che più sessioni toccano.
 - **Riparare `main` prima di aprire il ventaglio.** Un `main` rosso moltiplica il suo costo per il
-  numero di branch paralleli. La prossima volta la CI di `main` si controlla, e si ripara, prima
-  che parta la prima sessione esecutrice.
+  numero di branch paralleli.
 - **Provare la demo su qualcuno che non l'ha mai vista.** La modalità guidata è nata da una sola
-  prova con una persona nuova. Quella prova deve arrivare prima.
-- **Le PR in bozza e l'elenco unico del titolare scalano; l'attenzione no.** Tante PR insieme
-  costano poco agli agenti e molto a chi rivede. Raggruppare le unioni per rischio ha aiutato;
-  in alcune aree, unità più grandi ma comunque rivedibili avrebbero aiutato di più.
+  prova con una persona nuova. Quella prova deve arrivare prima. La prova generale finale ha
+  eseguito la demo guidata da capo a fondo su `main`: un manager avvia l'esecuzione,
+  un'approvazione alla cieca simulata viene rifiutata alla pubblicazione, la catena di audit si
+  verifica, le viste dei costi e d'insieme leggono le stesse registrazioni.
+- **Controllare chi controlla.** Anche i rapporti del supervisore e del controller contenevano
+  errori. Una revisione è un'affermazione in più da verificare, non un verdetto.
+- **Le PR in bozza scalano; l'attenzione no.** Tante PR insieme costano poco agli agenti e molto a
+  chi rivede. Raggruppare le unioni per rischio ha aiutato; unità più grandi ma comunque
+  rivedibili avrebbero aiutato di più.
 
-## 10. Che cosa viene dopo
+## 10. Esito, e che cosa viene dopo
 
-La beta è una dimostrazione su un motore vero, con modelli e persone simulati per impostazione
-predefinita. La strada verso la produzione è nella
-[#26](https://github.com/ViciusLio/Magister/pull/26): tenere le interfacce, sostituire quello che
-c'è dietro. L'ordine segue la dimensione delle lacune: stato persistente
-([#18](https://github.com/ViciusLio/Magister/pull/18)), fornitori veri di identità e segreti,
-teste della catena di audit firmate, un'immagine di produzione e un chart Helm separati dalle
-immagini della demo, osservabilità con livelli di servizio, e gli adattatori per i modelli
-provati con fornitori veri. Ogni passo segue lo stesso ciclo della beta: un ADR, una PR in bozza,
-la CI, una revisione indipendente, e la decisione del titolare.
+**Esito.** La beta 0.1.0b1 è completa nelle funzioni su `main`: sei pacchetti, la Control Room con
+la demo guidata, una [guida per chi valuta](evaluate.it.md) e un modello di issue per i riscontri
+della valutazione. La pacchettizzazione è pronta, ma **la pubblicazione su PyPI è sospesa** per
+decisione del titolare, finché non ne avrà parlato con i colleghi: Magister si installa dal
+repository, e non c'è un tag di rilascio. Una pull request è ancora aperta: la
+[#45](https://github.com/ViciusLio/Magister/pull/45), che fa partire il budget di ogni ingresso con
+un modello vero dal caso peggiore calcolato per la linea. È verde e aspetta la decisione
+dell'Architetto.
 
-*Da aggiornare a fine sprint con i numeri finali e l'esito.*
+**Dopo.** La beta è una dimostrazione su un motore vero, con modelli e persone simulati per
+impostazione predefinita. La strada verso la produzione è nella
+[lista di controllo](production-readiness.it.md): tenere le interfacce, sostituire quello che c'è
+dietro, partendo dalle lacune più grandi. Diversi pezzi ora esistono dietro quelle interfacce
+(stato delle esecuzioni persistente, fornitori di identità e segreti, checkpoint firmati e ancore
+esterne, un'immagine di produzione e un chart Helm provati nella CI, osservabilità come codice);
+nessuno ha girato in produzione, e nessuna linea con un modello vero è ancora stata eseguita con un
+fornitore reale in questo progetto. Ogni passo segue lo stesso ciclo della beta: un ADR, una PR in
+bozza, la CI, una revisione indipendente, e la decisione del titolare.
