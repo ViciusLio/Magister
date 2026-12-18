@@ -74,6 +74,30 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   state format 2, with a migration from format 1. New settings `max_parallel` (engine, or per
   line), `deterministic_parallel`, `turn_timeout_s`; span `magister.parallel <group>`; metrics
   `magister.parallel.steps`, `.branches`, `.step.duration`.
+- **Orchestrated lines, tool master** (ADR 0025 phase 2, Accepted 2026-12-18): a station with an
+  `orchestrates:` block is a master that plans rounds and dispatches tasks to declared worker
+  kinds, which run in parallel as one wave per round (ADR 0016's executor, one budget share per
+  task, fail fast or `report_to_master`). Mandatory bounds with engine limits (8 workers, 6
+  rounds, 24 tasks, 3 plan attempts, byte bounds for tasks, attachments and results, an optional
+  per-run `max_input_bytes`); a plan beyond any bound is refused (`orchestration.refused`) and
+  fails the run, never trimmed; an edited plan is checked against every bound. Plan gates and an
+  opt-in results gate are gates of the run (`<master>:plan:<round>:<attempt>`), with the usual
+  separation of duties and their own attempts; the end gate is required at load and its request
+  holds the bundle's whole `derived_from` closure, approved or rejected together, with `unopened`
+  recorded; `distinct_approvers` keeps plan approvers off it; a send-back restarts the
+  orchestration with reset counters. An advisory supervisor runs after every wave and is never
+  dispatched by the master. `different_model_from` / `different_provider_from` refuse a run at
+  start when the kinds resolve to the same model or provider (kind-aware routing). Workers see
+  only their task and attachments by id; their results are structured and bounded (a larger
+  message is a failure). The bundle references worker artifacts by id and hash, and stations
+  after the end gate read exactly those bytes (`ctx.attachments`). The master counts as AI for
+  the side-effect check. Budget: `magister.budget.orchestration_table` and the line's worst case
+  count the master, every kind up to its cap and the supervisor per wave, times the end gate's
+  retries. New records `message.sent`, `orchestration.round_started`, `.round_ended`,
+  `.refused`; `worker: {kind, task, round}` on worker records. Saved run state format 3, with a
+  migration from format 2; restore never re-runs a master or worker that was running. Metrics
+  `magister.orchestration.rounds`, `.tasks`. An AI master is phase 2b. See
+  [Orchestrated lines](docs/orchestration.md).
 - **DD pack** (`magister-dd`, `magister demo dd`): vendor due diligence on a synthetic dossier;
   legal (`large`), financial (`large`) and technical (`small`) reviewer agents in one parallel
   group, a human gate, a citation check (cited pages exist and quoted passages are on them), an

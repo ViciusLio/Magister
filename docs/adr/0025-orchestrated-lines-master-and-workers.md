@@ -1,8 +1,9 @@
 # ADR 0025 — Orchestrated lines: a master agent dispatching to worker agents
 
 - Status: **Accepted** (2026-12-18) by the Architect ("ok"), all 15 recommendations, with the
-  second-model review's fixes applied; see "Architect decisions". Proposed 2026-12-18. Not
-  implemented yet.
+  second-model review's fixes applied; see "Architect decisions". Proposed 2026-12-18. Phase 2
+  (the tool master) implemented in a pull request in review; see "Implementation notes". The
+  AI master (phase 2b) is not implemented.
 - Date: 2026-12-18
 - Depends on: **ADR 0016** (Accepted 2026-12-18: parallel steps, per-member budget shares,
   all-or-nothing reservation, one total order in the audit, fail fast, deterministic scheduler,
@@ -429,6 +430,46 @@ Further points decided on 2026-12-18, not as separate questions:
 - **The $7 per-line live limit** for `orchestrated_change` (with `change_request_to_pr` at $1 and
   provider caps at least their share of the worst case): the owner's budget decision, under
   ADR 0024 item 5 (see Consequences).
+
+## Implementation notes
+
+Phase 2, the tool master (engine `src/magister/orchestrator.py` and `orchestration.py`, line
+`line.py`, budget `budget.py`, restore `restore.py`; reference: [Orchestrated lines](../orchestration.md)).
+What the code settled that the text above left open. The decisions are unchanged.
+
+- **An AI master is refused at load** until phase 2b: `orchestrates` requires `kind: tool`.
+- **The end gate is required at load** for every master (section 5), not only when a
+  `write`/`external` station follows; rule 2 is also enforced (the side-effect check runs first).
+- **Messages** are artifacts under the station id `<master>:orch` (names `r1.plan`, `t3.task`,
+  `t3.result`, `t3.question`, `r1.verdict`), so readers of the master see only its bundle. A
+  bundle references a worker artifact as `{"artifact": id, "sha256": hex}`
+  (`magister.orchestration.ref`); stations after the end gate get the referenced artifacts in
+  `ctx.attachments`, approved and hash-checked, and their ids in `consumed`.
+- **The master's input limit** is `max_input_bytes`, optional for a tool master, checked on the
+  master's inputs plus the run's initial data (canonical JSON) before the first plan; the worst
+  case uses it for the master's request. Run inputs from uploaded documents plug in here.
+- **Worker results**: the engine checks the envelope (`status` done or question, `summary` up to
+  1,000 characters, the whole up to `max_result_bytes`); the kind's own schema is checked by its
+  handler. A worker gets no initial data and no inputs, only its task and its attachments.
+- **Model separation in a rehearsal**: every simulated kind answers as provider `simulated`, so
+  the line's model references are compared instead of the resolved names.
+- **The bounds table** keys AI worker kinds as `<master>.<kind>`, the same key the simulator's
+  script uses; a tool master needs no entry.
+- **`unopened`**: `decide(opened=[...])`; when a page does not say, every artifact of the request
+  is recorded as unopened.
+- **Closure statuses**: on the end gate's decision, closure artifacts that are `released` become
+  `approved` (approve, edit) and those `released` or `approved` become `rejected` (reject); what
+  an internal gate rejected or an edit replaced keeps its status. Edits at the end gate apply to
+  the bundle only; results under review at a results gate are not edited.
+- **Waves** record `parallel.started`/`parallel.joined` with group `<master>:r<round>` next to
+  `orchestration.round_started`/`round_ended`. The supervisor's principal is
+  `agent:<master>/<kind>/r<round>`.
+- **A question for the Architect (not decided here): the supervisor's calls with a results
+  gate.** Section 4 counts the supervisor `max_rounds` times. With `results_gate: true`, a
+  rejected wave is planned again in the same round, and the supervisor runs after that wave too,
+  so one round can have up to `max_plan_attempts` waves. The code counts
+  `max_rounds` x `max_plan_attempts` waves in that case (never more than `max_tasks`), so the
+  worst case stays a bound. It changes nothing without a results gate, and the flagship has none.
 
 ## Review
 

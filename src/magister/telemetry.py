@@ -31,3 +31,11 @@ parallel_step_seconds = _meter.create_histogram(
     unit="s",
     description="Wall time of a parallel step, from admission to join, by line and outcome",
 )
+orchestration_rounds = _meter.create_counter(
+    "magister.orchestration.rounds",
+    description="Rounds of orchestrations ended, by line (ADR 0025)",
+)
+orchestration_tasks = _meter.create_counter(
+    "magister.orchestration.tasks",
+    description="Worker tasks of orchestrations run, by line, kind and outcome (ADR 0025)",
+)

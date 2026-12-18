@@ -41,12 +41,19 @@ from .engine import (
     RunStatus,
     _station_bounds,
     _usd,
+    concurrent_handlers,
     declares_simulated,
     is_parallel_safe,
+    line_handlers,
     model_routing_table,
 )
 from .errors import AuditIntegrityError, MagisterError
 from .line import LineDef
+from .orchestration import (
+    ORCHESTRATION_STATE_LIMIT,
+    OrchestrationState,
+    master_of,
+)
 from .principals import Principal, PrincipalKind, Role
 from .state import state_mac
 
@@ -116,6 +123,8 @@ def run_document(run: Run, executing: str | None) -> dict[str, Any]:
         "station_bounds": None
         if run.station_bounds is None
         else {k: dict(v) for k, v in run.station_bounds.items()},
+        # ADR 0025 (format 3): per master, its orchestration; message contents are artifacts.
+        "orchestrations": {k: v.to_json() for k, v in run.orchestrations.items()},
         "format": _state_module.STATE_FORMAT,
         "run_id": run.id,
         "chain": {"seq": run.audit.length, "head": run.audit.head},
@@ -141,6 +150,7 @@ def run_document(run: Run, executing: str | None) -> dict[str, Any]:
             "gate_id": gate.gate_id,
             "artifact_ids": list(gate.artifact_ids),
             "content_sha256": dict(gate.content_sha256),
+            "closure": list(gate.closure),
         },
         "feedback": run.feedback,
         "attempts": run.attempts,
@@ -443,6 +453,8 @@ def _rebuild_from(
                     "attempt": int(doc["executions"].get(executing, 0)) + 1,
                 },
             )
+    orchestrations = _orchestrations(doc, line)
+    after = _orchestration_after(doc, line, orchestrations, after)
     parallel = _parallel(doc, line, after)
     if parallel is not None and parallel.executing:
         # The crash came after the step was saved and before any branch started: at most its
@@ -476,7 +488,9 @@ def _rebuild_from(
             note=item["note"],
             _json=item["json"],
         )
-        line.station(artifact.station_id)  # raises on an unknown station
+        owner = master_of(artifact.station_id) or artifact.station_id
+        if line.station(owner).orchestrates is None and owner != artifact.station_id:
+            raise _Refused(f"the saved artifact {artifact.id} names no master of the line")
         if not artifact.intact():
             raise _Refused(f"the saved artifact {artifact.id} does not match its hash")
         artifacts.insert(artifact)
@@ -497,17 +511,10 @@ def _rebuild_from(
         raise _Refused("the saved host data is invalid")
     binding = _bind(rebind, RestoredRun(run_id, line, dict(host_data), model_simulated))
     handlers = dict(binding.handlers)
-    missing = sorted({s.handler for s in line.stations if s.handler and s.handler not in handlers})
+    missing = sorted(h for h in line_handlers(line) if h not in handlers)
     if missing:
         raise _Refused(f"the host gave no handler for: {', '.join(missing)}"[:200])
-    unsafe = sorted(
-        {
-            s.handler
-            for _, first, last in line.parallel_groups()
-            for s in line.stations[first : last + 1]
-            if s.handler and not is_parallel_safe(handlers[s.handler])
-        }
-    )
+    unsafe = sorted(h for h in concurrent_handlers(line) if not is_parallel_safe(handlers[h]))
     if unsafe:  # ADR 0016, rule 6: as at start
         raise _Refused(f"handlers not marked parallel-safe: {', '.join(unsafe)}"[:200])
     adapter = engine.effective_llm(binding.llm)
@@ -524,7 +531,7 @@ def _rebuild_from(
             "the model routing differs from the one the run started with (ADR 0023): "
             "restore the models config's tiers, or start a new run"
         )
-    calls = Counter(str(r.data.get("station")) for r in records if r.type == "llm.call")
+    calls = Counter(_call_key(r) for r in records if r.type == "llm.call")
     forward = getattr(adapter, "fast_forward", None)
     if callable(forward) and declares_simulated(adapter):
         forward(dict(calls))  # a stateful simulator continues where it was
@@ -532,7 +539,9 @@ def _rebuild_from(
     andon = doc["andon"]
     resume = doc["resume_status"]
     bounds = _bounds(doc, line)
-    if line.parallel_groups() and (bounds or None) != (started.get("station_bounds") or None):
+    if (line.parallel_groups() or line.orchestrating()) and (bounds or None) != (
+        started.get("station_bounds") or None
+    ):
         raise _Refused("the saved station bounds are not the ones the run started with")
     if parallel is not None:
         group = line.parallel_group(int(doc["cursor"]))
@@ -572,6 +581,7 @@ def _rebuild_from(
         host_data=dict(host_data),
         parallel=parallel,
         station_bounds=bounds,
+        orchestrations=orchestrations,
         # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
         demo=started.get("demo") is True,
         simulated_decisions=sum(
@@ -643,6 +653,134 @@ def _parallel(
     )
 
 
+def _call_key(record: AuditRecord) -> str:
+    """The simulator's script key of a recorded call: the station, or `<master>.<kind>` for a
+    worker or the supervisor (ADR 0025, section 6)."""
+    worker = record.data.get("worker")
+    station = str(record.data.get("station"))
+    if isinstance(worker, dict) and "kind" in worker:
+        return f"{station}.{worker['kind']}"
+    return station
+
+
+_PHASES = frozenset(
+    {
+        "plan",
+        "plan_gate",
+        "wave",
+        "supervise",
+        "round_end",
+        "results_gate",
+        "next_round",
+        "bundled",
+        "done",
+    }
+)
+_TASK_STATUSES = frozenset(
+    {"planned", "finished", "question", "failed", "cancelled", "not_started"}
+)
+
+
+def _orchestrations(doc: Mapping[str, Any], line: LineDef) -> dict[str, OrchestrationState]:
+    """The saved orchestrations (ADR 0025, format 3), checked against the line."""
+    raw = doc.get("orchestrations") or {}
+    if not isinstance(raw, dict):
+        raise _Refused("the saved orchestrations are invalid")
+    if len(canonical_json(raw)) > ORCHESTRATION_STATE_LIMIT * max(len(raw), 1):
+        raise _Refused("the saved orchestrations are over their size limit")
+    out: dict[str, OrchestrationState] = {}
+    for sid, item in raw.items():
+        st = line.station(str(sid))
+        if st.orchestrates is None or not isinstance(item, dict):
+            raise _Refused("the saved orchestration names no master of the line")
+        state = OrchestrationState.from_json(item)
+        if (
+            state.station != st.id
+            or state.phase not in _PHASES
+            or any(t.status not in _TASK_STATUSES for t in state.tasks)
+            or any(st.orchestrates.kind(t.kind) is None for t in state.tasks)
+            or not set(state.executing) <= {t.id for t in state.tasks}
+            or len(state.tasks) > st.orchestrates.max_tasks
+        ):
+            raise _Refused("the saved orchestration is invalid")
+        out[st.id] = state
+    return out
+
+
+def _orchestration_after(
+    doc: Mapping[str, Any],
+    line: LineDef,
+    orchestrations: Mapping[str, OrchestrationState],
+    after: list[AuditRecord],
+) -> list[AuditRecord]:
+    """ADR 0025, section 6. A master, a supervisor or a worker with a record after the saved
+    position was interrupted: never run again, one `station.interrupted` each, the run ends. A
+    wave whose `orchestration.round_started` (and `parallel.started`) are the only records after
+    the saved position is safe to run again: those records are explained here."""
+    cursor = doc.get("cursor")
+    masters = {s.id for s in line.orchestrating()}
+    if not masters or not isinstance(cursor, int) or not 0 <= cursor < len(line.stations):
+        return after
+    st = line.stations[cursor]
+    if st.id not in masters:
+        return after
+    state = orchestrations.get(st.id)
+    interrupted: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for r in after:
+        if r.type in NEUTRAL_TYPES or r.data.get("station") != st.id:
+            continue
+        if r.type in ("orchestration.round_started",) and state is not None and state.executing:
+            continue
+        worker = r.data.get("worker")
+        if isinstance(worker, dict):
+            key = f"{worker.get('kind')}/{worker.get('task')}"
+            if key in seen:
+                continue
+            seen.add(key)
+            kind = st.orchestrates.kind(str(worker.get("kind")))  # type: ignore[union-attr]
+            interrupted.append(
+                {
+                    "station": st.id,
+                    "kind": kind.station_kind.value if kind is not None else "agent",
+                    "side_effect": "read",
+                    "attempt": int(r.data.get("attempt", 1)) if r.type == "station.started" else 1,
+                    "worker": {
+                        "kind": str(worker.get("kind")),
+                        "task": str(worker.get("task")),
+                        "round": worker.get("round"),
+                    },
+                }
+            )
+        elif st.id not in seen:
+            seen.add(st.id)
+            interrupted.append(
+                {
+                    "station": st.id,
+                    "kind": st.kind.value,
+                    "side_effect": st.side_effect.value,
+                    "attempt": int(doc["executions"].get(st.id, 0)) or 1,
+                }
+            )
+    if interrupted:
+        raise _Refused(
+            f"the orchestration of '{st.id}' was running when the engine stopped; "
+            "its master and workers are not re-run",
+            interrupted=interrupted,
+        )
+    if state is not None and state.executing:
+        group = f"{st.id}:r{state.round}"
+        return [
+            r
+            for r in after
+            if not (
+                (r.type == "orchestration.round_started" and r.data.get("station") == st.id)
+                or (r.type == "parallel.started" and r.data.get("group") == group)
+            )
+        ]
+    return after
+
+
 def _bounds(doc: Mapping[str, Any], line: LineDef) -> dict[str, dict[str, Any]] | None:
     """The saved per-station worst-case table, checked against the line and the chain's own
     record in `run.started` where the line has a parallel group."""
@@ -694,6 +832,7 @@ def _gate(item: Any) -> GateRequest | None:
         gate_id=str(item["gate_id"]),
         artifact_ids=[str(a) for a in item["artifact_ids"]],
         content_sha256={str(k): str(v) for k, v in item["content_sha256"].items()},
+        closure=[str(a) for a in item.get("closure", [])],
     )
 
 
@@ -718,6 +857,7 @@ def _check_gate(
         or last.data.get("gate") != gate.gate_id
         or last.data.get("artifacts") != gate.artifact_ids
         or last.data.get("content_sha256") != gate.content_sha256
+        or (last.data.get("closure") or []) != gate.closure
         or any(r.type == "gate.decided" and r.data.get("request") == gate.id for r in known)
     ):
         raise _Refused("the saved pending gate is not the one the audit chain requested")
@@ -764,6 +904,31 @@ def _resume_restored(engine: Engine, run: Run, records: Sequence[AuditRecord]) -
                     not_started=list(par.executing),
                 )
             par.not_started, par.executing, par.shares_usd = list(par.executing), [], {}
+        for sid, orch in run.orchestrations.items():
+            if not orch.executing:
+                continue
+            group = f"{sid}:r{orch.round}"
+            mine = [
+                r.type
+                for r in records
+                if (r.type == "parallel.started" and r.data.get("group") == group)
+                or (r.type == "parallel.joined" and r.data.get("group") == group)
+            ]
+            if mine and mine[-1] == "parallel.started":  # started, never joined
+                run.audit.append(
+                    "parallel.joined",
+                    "magister",
+                    group=group,
+                    outcome="interrupted_before_start",
+                    finished=[],
+                    cancelled=[],
+                    not_started=list(orch.executing),
+                )
+            for tid in orch.executing:
+                task = orch.task(tid)
+                if task.status == "planned":
+                    task.status = "not_started"
+            orch.executing, orch.shares_usd = [], {}
         engine._runs.append(run)
         idle_stop = run.status is RunStatus.STOPPED and run.andon is None
         if run.status is RunStatus.RUNNING or (idle_stop and engine.global_andon is None):

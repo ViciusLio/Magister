@@ -624,14 +624,43 @@ def test_a_document_written_by_the_previous_release_format_1_is_restored(
     ((rid, blob),) = state.items()
     outer = json.loads(blob)
     doc = outer["state"]
-    assert doc["format"] == 2 and doc["parallel"] is None and doc["station_bounds"] is None
-    old = {k: v for k, v in doc.items() if k not in ("parallel", "station_bounds")}
+    assert doc["format"] == 3 and doc["parallel"] is None and doc["station_bounds"] is None
+    assert doc["orchestrations"] == {}
+    old = {
+        k: v for k, v in doc.items() if k not in ("parallel", "station_bounds", "orchestrations")
+    }
     old["format"] = 1
     state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
     second, store, state2 = site.engine()
     assert second.restore(world.rebind).restored == [run.id]
     ((_, again),) = state2.items()
-    assert json.loads(again)["state"]["format"] == 2
+    assert json.loads(again)["state"]["format"] == 3
+    assert _approve(second, _only(second)).status is RunStatus.COMPLETED
+    verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
+def test_a_document_written_by_the_previous_release_format_2_is_restored(
+    site: Site, line: LineDef
+) -> None:
+    """ADR 0025, section 6: format 3 adds `orchestrations`; a format-2 document (as the release
+    before it wrote it) is migrated and restored."""
+    from magister.audit import canonical_json
+    from magister.state import state_mac
+
+    world = World()
+    first, _, state = site.engine()
+    run = _start(first, line, world)
+    ((rid, blob),) = state.items()
+    doc = json.loads(blob)["state"]
+    old = {k: v for k, v in doc.items() if k != "orchestrations"}
+    old["format"] = 2
+    assert old["pending_gate"] is not None  # a format-2 gate request had no closure
+    old["pending_gate"] = {k: v for k, v in old["pending_gate"].items() if k != "closure"}
+    state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
+    second, store, state2 = site.engine()
+    assert second.restore(world.rebind).restored == [run.id]
+    ((_, again),) = state2.items()
+    assert json.loads(again)["state"]["format"] == 3
     assert _approve(second, _only(second)).status is RunStatus.COMPLETED
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
 

@@ -40,6 +40,7 @@ Pick the row that describes you. Each page stands on its own.
 | Copy from a working pack | [data](../packs/data/README.md) · [spec](../packs/spec/README.md) · [pm](../packs/pm/README.md) · [sdlc](../packs/sdlc/README.md) · [sdd](../packs/sdd/README.md) ([comparison with Kiro and Spec Kit](sdd.md)) · [hr](../packs/hr/README.md) |
 | Pick a model per station, with tiers | [Real models](models.md) · [Modelli per stazione](models.it.md) |
 | Know which rules the engine enforces on my line | [Guarantees](guarantees.md) |
+| Have a master agent plan rounds and dispatch work to worker agents | [Orchestrated lines](orchestration.md) ([Italiano](orchestration.it.md)) |
 | Contribute back | [AGENTS.md](../AGENTS.md) · [CONTRIBUTING.md](../CONTRIBUTING.md) · [Architecture decisions](adr/) |
 
 ## I am operating it
@@ -78,5 +79,6 @@ Pick the row that describes you. Each page stands on its own.
 ADRs live in [adr/](adr/). On `main` today: 0001 to 0015 and 0017 to 0023. Their status is in
 each file and summarised in the [roadmap](ROADMAP.md#decisions): 0012 to 0015, 0017 and 0019 to
 0023 were accepted on 2026-12-17; 0010, 0011 and 0018 are Proposed; 0005 is Deferred. Number
-0016 (parallel stations inside one run) and 0025 (orchestrated lines) were accepted on 2026-12-18
-and are not implemented yet.
+0016 (parallel stations inside one run) and 0025 (orchestrated lines) were accepted on 2026-12-18;
+0016 is implemented, and 0025's tool master is in review
+([Orchestrated lines](orchestration.md), [Italiano](orchestration.it.md)).
