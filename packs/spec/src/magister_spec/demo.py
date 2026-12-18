@@ -10,7 +10,13 @@ standing in for a tracker or a wiki. No model-written code is ever executed. Per
   it anyway, and `publish` refuses. Nothing is published and the command exits 1.
 
 `--live` runs the same line with a real model from your models config and your own key
-(docs/models.md), under a small run budget. The people are still personas.
+(docs/models.md). The default run budget is the line's worst case with that model (see
+`budget.py`), printed at start. The people are still personas.
+
+Exit codes: 0 the spec was published; 1 the run failed or was rejected, or the audit chain
+failed verification; 2 the live model could not be set up; 3 the Andon stopped the run (a
+budget or provider cap, or a person): nothing was published and the run waits for a
+manager.
 """
 
 from __future__ import annotations
@@ -45,12 +51,13 @@ from magister.engine import TERMINAL
 from magister.llm import LLMAdapter
 from opentelemetry import trace
 
+from .budget import worst_case
 from .handlers import Workspace, make_handlers, read_request_file
 from .personas import EVERYONE, PERSONAS, STARTER, make_persona, seen, shown_context
 from .stories import DEFAULT_SAMPLE, SAMPLES, STORIES
 
 tracer = trace.get_tracer("magister_spec")
-LIVE_BUDGET_USD = 0.10
+EXIT_STOPPED = 3  # the Andon stopped the run (budget, provider cap or a person)
 LIVE_JSON_REPAIRS = 1
 
 
@@ -313,12 +320,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     live.add_argument(
         "--budget-usd",
         type=_budget,
-        default=LIVE_BUDGET_USD,
-        help=f"run budget for --live (default {LIVE_BUDGET_USD})",
+        help="run budget for --live (default: the line's worst case with that model, "
+        "printed at start)",
     )
     args = ap.parse_args(list(argv) if argv is not None else None)
     if not args.live and (args.provider or args.model or args.models or args.ledger):
         ap.error("--provider, --model, --models and --ledger need --live")
+    if args.budget_usd is not None and not args.live:
+        ap.error("--budget-usd needs --live")
     if args.live and not args.provider:
         ap.error("--live needs --provider NAME (see: magister models list)")
     if args.request_file is not None and not args.live:
@@ -333,7 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             from magister.live import ModelRegistry
 
             registry = ModelRegistry.from_file(args.models, ledger=args.ledger)
-            adapter = registry.adapter(args.provider, model=args.model)
+            adapter = registry.router(args.provider, model=args.model)  # ADR 0023
         except MagisterError as exc:
             if registry is not None:
                 registry.close()
@@ -342,10 +351,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         except sqlite3.Error as exc:
             print(f"error: cannot open the spend ledger: {type(exc).__name__}", file=sys.stderr)
             return 2
-        print(
-            f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls "
-            f"(run budget ${args.budget_usd:.2f})."
-        )
+        worst = worst_case(line_definition(), adapter, LIVE_JSON_REPAIRS)
+        if args.budget_usd is None:
+            # a hair above the worst case, so float sums never stop the last call
+            args.budget_usd = round(worst.total_usd + 0.0001, 4)
+        print(f"Live model: {adapter.provider} / {adapter.model}. This makes real, billed calls.")
+        print(f"  {worst.describe()}; run budget ${args.budget_usd:.4f}")
+        if args.budget_usd < worst.total_usd:
+            print(
+                "  the budget is below the worst case: the run may stop at the Andon "
+                f"(exit {EXIT_STOPPED}) before the spec is published"
+            )
 
     root: Path = args.workdir or Path(tempfile.mkdtemp(prefix="magister-spec-demo-"))
     root.mkdir(parents=True, exist_ok=True)
@@ -397,8 +413,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not res.audit_ok:
         return 1
     if run.status is RunStatus.STOPPED:
-        print("  The Andon stopped the run (for example the budget): it waits for a manager.")
-        return 0
+        reason = run.andon.reason if run.andon is not None else "unknown"
+        print(
+            f"  The Andon stopped the run ({reason}): nothing was published and it waits "
+            f"for a manager. Exit {EXIT_STOPPED}."
+        )
+        return EXIT_STOPPED
     return 0 if run.status is RunStatus.COMPLETED else 1
 
 

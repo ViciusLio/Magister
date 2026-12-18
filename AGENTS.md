@@ -5,10 +5,12 @@ This file is the single source of truth; `CLAUDE.md` simply points here.
 
 ## Mission
 
-Magister is a production-ready framework (`pip install magister`) for running
-**factories of AI agents under human control**. Agents produce; humans are the
-architect, the validator and the manager. Domain packs (data, commercial, HR,
-SDLC) run on the same domain-agnostic engine.
+Magister is a framework for running **factories of AI agents under human
+control**, built to become production-ready. Today it is a beta (0.1.0b1), not
+production-ready and not yet on PyPI (install from the repository); what is missing
+is in `docs/production-readiness.md`. Agents produce; humans are the architect,
+the validator and the manager. Domain packs (data, spec, PM and SDLC today; HR and
+SDD in review; commercial planned) run on the same domain-agnostic engine.
 
 Tagline: *Agents run the line. Humans hold the cord.*
 

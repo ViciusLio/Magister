@@ -1,0 +1,141 @@
+name: Observability
+
+# Separate from ci.yml on purpose. Checks the observability code in deploy/observability:
+#   rules      promtool check + unit tests of the alert and recording rules, amtool config check
+#   collector  `otelcol-contrib validate`, then a real collector run that must expose the metric
+#              names the rules and the dashboard rely on (and must not leak a free-text label)
+#   probe      the audit-verification probe on a real demo database, clean and tampered
+# Tool binaries are downloaded from the projects' GitHub releases and checked against the
+# release's own checksum file.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/observability/**"
+      - "src/magister/telemetry.py"
+      - "src/magister/server/app.py"
+      - ".github/workflows/observability.yml"
+  pull_request:
+    paths:
+      - "deploy/observability/**"
+      - "src/magister/telemetry.py"
+      - "src/magister/server/app.py"
+      - ".github/workflows/observability.yml"
+
+permissions:
+  contents: read
+
+# Cost control (docs/ci-cost.md): a new push cancels the pull request's earlier run.
+concurrency:
+  group: observability-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PROMETHEUS_VERSION: "3.5.0"
+  ALERTMANAGER_VERSION: "0.28.1"
+  OTELCOL_VERSION: "0.167.0" # keep equal to deploy/compose.yaml
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install promtool and amtool
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          P="prometheus-${PROMETHEUS_VERSION}.linux-amd64"
+          curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${P}.tar.gz"
+          curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/sha256sums.txt"
+          grep " ${P}.tar.gz\$" sha256sums.txt | sha256sum -c -
+          tar -xzf "${P}.tar.gz" "${P}/promtool"
+          cp "${P}/promtool" "$RUNNER_TEMP/bin/"
+          rm sha256sums.txt
+          A="alertmanager-${ALERTMANAGER_VERSION}.linux-amd64"
+          curl -fsSLO "https://github.com/prometheus/alertmanager/releases/download/v${ALERTMANAGER_VERSION}/${A}.tar.gz"
+          curl -fsSLO "https://github.com/prometheus/alertmanager/releases/download/v${ALERTMANAGER_VERSION}/sha256sums.txt"
+          grep " ${A}.tar.gz\$" sha256sums.txt | sha256sum -c -
+          tar -xzf "${A}.tar.gz" "${A}/amtool"
+          cp "${A}/amtool" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: promtool check rules
+        run: promtool check rules deploy/observability/rules/*.yaml
+      - name: promtool test rules
+        working-directory: deploy/observability
+        run: promtool test rules tests/rules_test.yaml
+      - name: amtool check-config (routing example)
+        run: amtool check-config deploy/observability/alertmanager-routes.example.yaml
+      - name: Lint (metric names, dashboard, exactly two paging alerts, runbooks)
+        run: python -m pip install pyyaml && python deploy/observability/tools/lint_observability.py
+
+  collector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the contrib collector
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          F="otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz"
+          B="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_VERSION}"
+          curl -fsSLO "${B}/${F}"
+          curl -fsSLO "${B}/${F}.sha256"
+          echo "$(cut -d' ' -f1 "${F}.sha256")  ${F}" | sha256sum -c -
+          tar -xzf "${F}" otelcol-contrib
+          cp otelcol-contrib "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: otelcol-contrib validate
+        env:
+          MAGISTER_TRACES_ENDPOINT: 127.0.0.1:14317
+        run: otelcol-contrib validate --config=deploy/observability/otel-collector.yaml
+      - name: Install Magister with the OpenTelemetry SDK
+        run: python -m pip install -e . -e packs/pm opentelemetry-distro opentelemetry-exporter-otlp-proto-http
+      - name: Start the collector
+        env:
+          MAGISTER_TRACES_ENDPOINT: 127.0.0.1:14317 # nothing listens: traces are dropped, metrics unaffected
+          MAGISTER_TRACES_INSECURE: "true"
+        run: |
+          nohup otelcol-contrib --config=deploy/observability/otel-collector.yaml > "$RUNNER_TEMP/collector.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:13133/ >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/collector.log"; exit 1
+      - name: A real demo run and a synthetic Control Room, through the collector
+        env:
+          OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4318
+          OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+          OTEL_TRACES_EXPORTER: otlp
+          OTEL_METRICS_EXPORTER: otlp
+          OTEL_LOGS_EXPORTER: none
+          OTEL_METRIC_EXPORT_INTERVAL: "1000"
+          OTEL_SERVICE_NAME: magister-cli
+        run: |
+          opentelemetry-instrument magister demo pm --persona careful --out "$RUNNER_TEMP/demo"
+          python deploy/observability/tools/emit_synthetic.py
+          sleep 20 # spanmetrics flush interval is 15 s
+      - name: The exposed metrics are the ones the rules and the dashboard use
+        run: |
+          curl -fs http://127.0.0.1:8889/metrics > "$RUNNER_TEMP/scrape.txt" || true
+          python deploy/observability/tools/check_scrape.py http://127.0.0.1:8889/metrics
+      - name: Collector log (on failure)
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/collector.log"
+
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Probe tests (clean demo database, tampered database, missing database)
+        run: |
+          python -m pip install -e . -e packs/pm pytest
+          python -m pytest deploy/observability/tools/test_probe.py -q -o addopts=""

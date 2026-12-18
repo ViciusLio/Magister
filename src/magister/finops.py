@@ -1,4 +1,4 @@
-"""FinOps: efficiency (what was spent) and effectiveness (what people accepted), read from
+"""FinOps: efficiency (what was spent) and effectiveness (what the line delivered), read from
 audit chains. Offline and read-only: it never changes a run, a budget or a model choice.
 
 Every number comes from verified audit records (`llm.call`, `llm.call_failed`,
@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -34,8 +35,12 @@ from .errors import AuditIntegrityError
 DIMENSIONS = ("run", "line", "station", "provider", "model")
 # Versions of the JSON outputs. Bump the number on any change that removes or renames a key
 # or changes a meaning; adding a key keeps it (docs/finops.md, "JSON output").
-REPORT_FORMAT = "magister.finops.report/1"
-RECOMMENDATIONS_FORMAT = "magister.finops.recommendations/1"
+# /2: delivered outputs replace accepted artifacts; spend split into useful, rework,
+# prevented and no-output; cheaper-model advice gated on quality (docs/finops.md).
+REPORT_FORMAT = "magister.finops.report/2"
+RECOMMENDATIONS_FORMAT = "magister.finops.recommendations/2"
+CHECK_KIND = "inspector"  # StationKind.INSPECTOR: its spend is assurance, never rework
+BUCKETS = ("useful", "rework", "prevented", "no_output")
 FORMATS = ("table", "json", "csv")
 _EPS = 1e-6  # tolerance (USD) when the per-call sum is reconciled with the closing record
 
@@ -121,6 +126,7 @@ def _strs(value: object) -> list[str]:
 class _Attempt:
     station: str
     number: int
+    kind: str = ""  # station kind from `station.started`
     spend: Spend = field(default_factory=Spend)
     models: dict[tuple[str, str], Spend] = field(default_factory=dict)
     rejections_at_start: int = 0  # gate rejections in the run when this attempt started
@@ -129,13 +135,18 @@ class _Attempt:
     redone_after_rejection: bool = False
     produced: bool = False
 
-    @property
-    def rework(self) -> bool:
-        return self.rejected or self.redone_after_rejection
-
-    @property
-    def no_output(self) -> bool:
-        return not self.produced and not self.rework
+    def bucket(self, delivered: bool) -> str:
+        """Exactly one of BUCKETS. A check whose finding was rejected stopped bad work: that
+        is value (prevented), not waste. Otherwise a rejection is rework, and spend that did
+        not lead to a delivered output is no-output."""
+        sent_back = self.rejected or self.redone_after_rejection
+        if self.kind == CHECK_KIND and sent_back:
+            return "prevented"
+        if sent_back:
+            return "rework"
+        if not delivered or not self.produced:
+            return "no_output"
+        return "useful"
 
 
 @dataclass
@@ -157,10 +168,14 @@ class Outcome:
     approvals: int = 0
     rejections: int = 0
     edits: int = 0
-    accepted_artifacts: int = 0  # all accepted artifacts, tool output included
-    accepted_ai_artifacts: int = 0
+    delivered_runs: int = 0  # runs (in scope) that completed and delivered an output
+    delivered_outputs: int = 0  # outputs that left the line (see analyse_run)
+    failed_stations: int = 0  # `station.failed` records (a check refused, or an error)
+    useful_usd: float = 0.0
     rework_usd: float = 0.0
+    prevented_usd: float = 0.0
     no_output_usd: float = 0.0
+    stopped_usd: float = 0.0  # part of no_output: attempts that produced no artifact at all
 
     def merge(self, other: Outcome) -> None:
         for name in self.__dataclass_fields__:
@@ -178,8 +193,7 @@ class StationStats:
     spend: Spend = field(default_factory=Spend)
     outcome: Outcome = field(default_factory=Outcome)
     models: dict[tuple[str, str], Spend] = field(default_factory=dict)  # (provider, model)
-    model_rework_usd: dict[tuple[str, str], float] = field(default_factory=dict)
-    model_no_output_usd: dict[tuple[str, str], float] = field(default_factory=dict)
+    model_buckets: dict[tuple[str, str], dict[str, float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -202,6 +216,11 @@ class RunStats:
     spend: Spend = field(default_factory=Spend)
     outcome: Outcome = field(default_factory=Outcome)
     stations: dict[str, StationStats] = field(default_factory=dict)
+    failed_at: list[str] = field(default_factory=list)  # stations with `station.failed`
+
+    @property
+    def delivered(self) -> bool:
+        return self.outcome.delivered_runs > 0
 
     @property
     def budget_utilisation(self) -> float | None:
@@ -276,7 +295,10 @@ def _analyse_verified(
             if station in current and rejections > current[station].rejections_at_start:
                 current[station].redone_after_rejection = True
             attempt = _Attempt(
-                station, _int(data.get("attempt")) or 1, rejections_at_start=rejections
+                station,
+                _int(data.get("attempt")) or 1,
+                kind=str(data.get("kind", "")),
+                rejections_at_start=rejections,
             )
             attempts.append(attempt)
             current[station] = attempt
@@ -294,9 +316,10 @@ def _analyse_verified(
             key_ = (str(data.get("provider", "?")), "(failed call)")
             attempt.spend.add_failed(usd)
             attempt.models.setdefault(key_, Spend()).add_failed(usd)
-        elif kind == "station.failed" and isinstance(station, str) and "charged_usd" in data:
+        elif kind == "station.failed" and isinstance(station, str):
+            stats.failed_at.append(station)
             usd = _num(data.get("charged_usd"))
-            if not _same_charge(previous, station, usd):
+            if "charged_usd" in data and not _same_charge(previous, station, usd):
                 # the billed call has no record of its own (its audit write failed)
                 attempt = _attempt_for(current, attempts, station)
                 attempt.spend.add_failed(usd)
@@ -337,6 +360,7 @@ def _analyse_verified(
         previous = rec
 
     completed = stats.status == "completed"
+    kinds = {a.station: a.kind for a in attempts}
     for attempt in attempts:
         st = stats.stations.setdefault(attempt.station, StationStats(stats.line, attempt.station))
         st.spend.merge(attempt.spend)
@@ -345,27 +369,40 @@ def _analyse_verified(
             st.outcome.reviewed_attempts += 1
             if attempt.first_decision == "approve":
                 st.outcome.first_pass_attempts += 1
-        if attempt.rework:
-            st.outcome.rework_usd += attempt.spend.usd
-        elif attempt.no_output:
-            st.outcome.no_output_usd += attempt.spend.usd
+        bucket = attempt.bucket(completed)
+        _add_bucket(st.outcome, bucket, attempt.spend.usd)
+        if not attempt.produced and bucket == "no_output":
+            st.outcome.stopped_usd += attempt.spend.usd
         for model, spend in attempt.models.items():
             st.models.setdefault(model, Spend()).merge(spend)
-            if attempt.rework:
-                st.model_rework_usd[model] = st.model_rework_usd.get(model, 0.0) + spend.usd
-            elif attempt.no_output:
-                st.model_no_output_usd[model] = st.model_no_output_usd.get(model, 0.0) + spend.usd
-    for art in artifacts.values():
-        if art.status in ("approved", "released") and (art.consumed or completed):
-            st = stats.stations.setdefault(art.station, StationStats(stats.line, art.station))
-            st.outcome.accepted_artifacts += 1
-            if art.ai_generated:
-                st.outcome.accepted_ai_artifacts += 1
+            split = st.model_buckets.setdefault(model, dict.fromkeys(BUCKETS, 0.0))
+            split[bucket] += spend.usd
+    if completed:
+        # A delivered output left the line: accepted (approved, or released without a gate),
+        # consumed by no later station of the run, and not a check's finding.
+        for art in artifacts.values():
+            if (
+                art.status in ("approved", "released")
+                and not art.consumed
+                and kinds.get(art.station) != CHECK_KIND
+            ):
+                st = stats.stations.setdefault(art.station, StationStats(stats.line, art.station))
+                st.outcome.delivered_outputs += 1
+        for st in stats.stations.values():
+            st.outcome.delivered_runs = 1 if st.outcome.attempts else 0
+    for name in stats.failed_at:
+        stats.stations.setdefault(name, StationStats(stats.line, name)).outcome.failed_stations += 1
     _station_decisions(stats, records, artifacts)
     for st in stats.stations.values():
         stats.spend.merge(st.spend)
         stats.outcome.merge(st.outcome)
+    stats.outcome.delivered_runs = 1 if completed and stats.outcome.delivered_outputs else 0
     return stats
+
+
+def _add_bucket(outcome: Outcome, bucket: str, usd: float) -> None:
+    name = f"{bucket}_usd"
+    setattr(outcome, name, getattr(outcome, name) + usd)
 
 
 def _budget(value: object) -> float | None:
@@ -445,10 +482,21 @@ class Row:
     budget_usd: float | None = None
     simulated: str = "simulated"  # simulated | live | mixed
 
+    @property
+    def cost_per_output(self) -> float | None:
+        """Spend per delivered output; None when nothing was delivered (or not attributable)."""
+        o = self.outcome
+        if o is None or self.dimension not in RUN_SCOPES or not o.delivered_outputs:
+            return None
+        return self.spend.usd / o.delivered_outputs
+
     def as_dict(self) -> dict[str, Any]:
         s, o = self.spend, self.outcome
         decided = o if self.dimension not in ("provider", "model") else None
-        accepted = decided.accepted_ai_artifacts if decided is not None else None
+
+        def share(usd: float) -> float | None:
+            return _r(usd / s.usd, 4) if s.usd > 0 else None
+
         out: dict[str, Any] = {
             self.dimension: self.key,
             "runs": self.runs,
@@ -466,15 +514,27 @@ class Row:
             "rejections": decided.rejections if decided else None,
             "edits": decided.edits if decided else None,
             "first_pass_rate": _r(decided.first_pass_rate, 4) if decided else None,
-            "accepted_ai_artifacts": accepted,
-            "cost_per_accepted_usd": _r(s.usd / accepted, 8) if accepted else None,
+            "failed_stations": decided.failed_stations if decided else None,
+            "delivered_runs": decided.delivered_runs if decided else None,
+            "delivery_rate": _r(decided.delivered_runs / self.runs, 4)
+            if decided and self.runs
+            else None,
+            "delivered_outputs": decided.delivered_outputs if decided else None,
+            "cost_per_output_usd": _r(self.cost_per_output, 8),
+            "useful_usd": round(o.useful_usd, 8) if o else None,
             "rework_usd": round(o.rework_usd, 8) if o else None,
-            "rework_share": _r(o.rework_usd / s.usd, 4) if o and s.usd > 0 else None,
+            "prevented_usd": round(o.prevented_usd, 8) if o else None,
             "no_output_usd": round(o.no_output_usd, 8) if o else None,
+            "stopped_usd": round(o.stopped_usd, 8) if o else None,
+            "rework_share": share(o.rework_usd) if o else None,
+            "waste_share": share(o.rework_usd + o.no_output_usd) if o else None,
             "budget_usd": _r(self.budget_usd, 8),
             "budget_utilisation": _r(s.usd / self.budget_usd, 4) if self.budget_usd else None,
         }
         return out
+
+
+RUN_SCOPES = ("run", "line", "scope")
 
 
 def _r(value: float | None, digits: int) -> float | None:
@@ -537,14 +597,27 @@ class Report:
                         r = row(key, run, True, provider == SIMULATED_PROVIDER)
                         r.spend.merge(spend)
                         assert r.outcome is not None  # noqa: S101
-                        r.outcome.rework_usd += st.model_rework_usd.get((provider, model), 0.0)
-                        r.outcome.no_output_usd += st.model_no_output_usd.get(
-                            (provider, model), 0.0
-                        )
+                        for bucket, usd in st.model_buckets.get((provider, model), {}).items():
+                            _add_bucket(r.outcome, bucket, usd)
         for key, r in groups.items():
             flags = sims[key]
             r.simulated = "mixed" if len(flags) > 1 else ("simulated" if True in flags else "live")
         return sorted(groups.values(), key=lambda x: (-x.spend.usd, x.key))
+
+    def ranking(self, dimension: str = "run") -> list[Row]:
+        """Most efficient first: rows that delivered, by cost per delivered output; then rows
+        that delivered nothing, by spend (all of it was waste or prevention)."""
+        if dimension not in RUN_SCOPES:
+            raise ValueError("ranking is by run or line: only they deliver outputs")
+        rows = self.rows(dimension)
+        return sorted(
+            rows,
+            key=lambda r: (
+                r.cost_per_output is None,
+                r.cost_per_output if r.cost_per_output is not None else r.spend.usd,
+                r.key,
+            ),
+        )
 
     def totals(self) -> Row:
         total = Row("scope", "all trusted runs", 0, Spend(), Outcome())
@@ -680,9 +753,10 @@ class Recommendation:
     evidence: dict[str, Any]
     sufficient: bool  # enough evidence by the thresholds; otherwise a signal to watch
     simulated: bool  # based on simulated spend: rehearse the reasoning, do not act on it
+    patch: dict[str, Any] | None = None  # a line-file change to try, never applied (ADR 0023)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "rule": self.rule,
             "subject": self.subject,
             "advice": self.advice,
@@ -691,6 +765,41 @@ class Recommendation:
             "simulated_spend": self.simulated,
             "decided_by": "a human (Magister applies nothing)",
         }
+        if self.patch is not None:  # only on rules that have one: other items keep their shape
+            out["patch"] = self.patch
+        return out
+
+
+_STATION_ID = re.compile(r"[a-z][a-z0-9_-]{0,63}")  # always used with fullmatch
+CHEAPER_TIER = "small"  # the tier `cheaper_model_candidate` proposes (docs/models.md)
+
+
+def model_patch(subject: str, tier: str = CHEAPER_TIER) -> dict[str, Any] | None:
+    """The line-file change behind `cheaper_model_candidate`: a hypothesis to verify with a
+    shadow run on past inputs, written for a human to apply by hand (ADR 0023). None when the
+    recorded names cannot be written into a line file as they are."""
+    raw_line, _, station = subject.rpartition("/")
+    if not _STATION_ID.fullmatch(station) or not _STATION_ID.fullmatch(tier):
+        return None
+    line = "".join(ch if ch.isprintable() else "?" for ch in raw_line)[:80]
+    yaml_text = (
+        "# Hypothesis from `magister costs recommend` (cheaper_model_candidate): NOT applied.\n"
+        f"# Verify first: shadow-run '{station}' on the '{tier}' tier with past inputs and\n"
+        "# compare its approval with the current model (docs/finops.md). If it holds, edit\n"
+        f"# line '{line}' by hand. If the station already uses '{tier}', try a smaller tier.\n"
+        "stations:\n"
+        f"  - id: {station}\n"
+        f"    model: {tier}\n"
+    )
+    return {
+        "status": "hypothesis",
+        "verify_with": "a shadow run on past inputs, comparing first-pass approval",
+        "applied": False,
+        "line": line,
+        "station": station,
+        "set": {"model": tier},
+        "yaml": yaml_text,
+    }
 
 
 def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Recommendation]:
@@ -703,7 +812,37 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
         sim = row.simulated != "live"
         price = s.usd_per_mtok
         rate = o.first_pass_rate
+        quality = _quality(report, row.key)
         if (
+            s.calls
+            and rate is not None
+            and rate >= t.first_pass_rate
+            and price is not None
+            and price >= t.expensive_usd_per_mtok
+            and quality["runs_with_problems"]
+        ):
+            # Cheap looks good only when the line works: fix the process first.
+            out.append(
+                Recommendation(
+                    rule="fix_process_first",
+                    subject=row.key,
+                    advice=(
+                        "This station's output passes its gate on an expensive model, but the "
+                        "runs it is part of have quality problems (nothing delivered, "
+                        "rejections, failed stations or checks that had to stop the work). Fix "
+                        "the process first; a cheaper model is not a decision to take on runs "
+                        "that do not deliver."
+                    ),
+                    evidence={
+                        "first_pass_rate": round(rate, 4),
+                        "usd_per_mtok": round(price, 4),
+                        **quality,
+                    },
+                    sufficient=True,  # facts about runs that already happened
+                    simulated=sim,
+                )
+            )
+        elif (
             s.calls
             and rate is not None
             and rate >= t.first_pass_rate
@@ -726,9 +865,11 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
                         "threshold_usd_per_mtok": t.expensive_usd_per_mtok,
                         "spend_usd": round(s.usd, 8),
                         "min_reviews": t.min_reviews,
+                        **quality,
                     },
                     sufficient=o.reviewed_attempts >= t.min_reviews,
                     simulated=sim,
+                    patch=model_patch(row.key),
                 )
             )
         if s.usd > 0 and o.rework_usd / s.usd >= t.rework_share:
@@ -756,7 +897,7 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
                     simulated=sim,
                 )
             )
-        if s.usd > 0 and o.no_output_usd / s.usd >= t.rework_share:
+        if s.usd > 0 and o.stopped_usd / s.usd >= t.rework_share:
             out.append(
                 Recommendation(
                     rule="spend_without_output",
@@ -767,9 +908,9 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
                         "reasons and failures of these runs before changing models or budgets."
                     ),
                     evidence={
-                        "no_output_usd": round(o.no_output_usd, 8),
+                        "stopped_usd": round(o.stopped_usd, 8),
                         "spend_usd": round(s.usd, 8),
-                        "no_output_share": round(o.no_output_usd / s.usd, 4),
+                        "stopped_share": round(o.stopped_usd / s.usd, 4),
                         "threshold": t.rework_share,
                         "attempts": o.attempts,
                     },
@@ -777,6 +918,7 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
                     simulated=sim,
                 )
             )
+    out.extend(_delivery_advice(report))
     out.extend(_budget_advice(report, t))
     for row in report.rows("provider"):
         s = row.spend
@@ -821,6 +963,60 @@ def recommend(report: Report, thresholds: Thresholds | None = None) -> list[Reco
                     simulated=sim,
                 )
             )
+    return out
+
+
+def _quality(report: Report, station_key: str) -> dict[str, Any]:
+    """Quality signals of the runs a station took part in (`line/station`)."""
+    line, _, station = station_key.partition("/")
+    runs = [r for r in report.trusted if r.line == line and station in r.stations]
+    problems = [
+        r
+        for r in runs
+        if not r.delivered or r.outcome.rejections or r.failed_at or r.outcome.prevented_usd > 0
+    ]
+    return {
+        "runs": len(runs),
+        "runs_delivered": sum(1 for r in runs if r.delivered),
+        "runs_with_problems": len(problems),
+        "rejections_in_runs": sum(r.outcome.rejections for r in runs),
+        "failed_stations_in_runs": sum(len(r.failed_at) for r in runs),
+        "no_output_usd_in_runs": round(sum(r.outcome.no_output_usd for r in runs), 8),
+    }
+
+
+def _delivery_advice(report: Report) -> list[Recommendation]:
+    out: list[Recommendation] = []
+    for row in report.rows("line"):
+        o = row.outcome
+        assert o is not None  # noqa: S101
+        if o.delivered_runs >= row.runs:
+            continue
+        runs = [r for r in report.trusted if r.line == row.key]
+        failed = sorted({f"{name}" for r in runs if not r.delivered for name in r.failed_at})
+        out.append(
+            Recommendation(
+                rule="low_delivery",
+                subject=row.key,
+                advice=(
+                    "Runs of this line delivered nothing: all their spend bought no output. Read "
+                    "why they ended (failed stations and checks, rejections, a validator who "
+                    "approves everything only for a check to refuse later) and fix the process "
+                    "before any change of model or budget."
+                ),
+                evidence={
+                    "runs": row.runs,
+                    "runs_delivered": o.delivered_runs,
+                    "no_output_usd": round(o.no_output_usd, 8),
+                    "prevented_usd": round(o.prevented_usd, 8),
+                    "spend_usd": round(row.spend.usd, 8),
+                    "failed_stations": ", ".join(failed) or "-",
+                    "rejections": o.rejections,
+                },
+                sufficient=True,  # facts about money already spent
+                simulated=row.simulated != "live",
+            )
+        )
     return out
 
 
@@ -899,14 +1095,23 @@ TABLE_COLUMNS = (
     "rejections",
     "edits",
     "first_pass_rate",
-    "accepted_ai_artifacts",
-    "cost_per_accepted_usd",
+    "failed_stations",
+    "delivered_runs",
+    "delivered_outputs",
+    "cost_per_output_usd",
+    "useful_usd",
     "rework_usd",
-    "rework_share",
+    "prevented_usd",
     "no_output_usd",
+    "waste_share",
     "budget_utilisation",
     "unknown_price_share",
 )
+
+
+def _ordered(report: Report, dimension: str) -> list[Row]:
+    """Runs and lines by efficiency (Report.ranking); other dimensions by spend."""
+    return report.ranking(dimension) if dimension in RUN_SCOPES else report.rows(dimension)
 
 
 def integrity_lines(report: Report) -> list[str]:
@@ -928,7 +1133,7 @@ def integrity_lines(report: Report) -> list[str]:
 
 
 def render_table(report: Report, dimension: str) -> str:
-    rows = [r.as_dict() for r in report.rows(dimension)]
+    rows = [r.as_dict() for r in _ordered(report, dimension)]
     out = io.StringIO()
     trusted = report.trusted
     out.write(f"Magister costs by {dimension}: {len(trusted)} verified run(s)")
@@ -968,7 +1173,7 @@ def render_json(report: Report, dimension: str) -> str:
         "unreconciled_runs": [r.run_id for r in report.unreconciled],
         "open_runs": [r.run_id for r in report.trusted if not r.sealed],
         "simulated_spend": any(r.model_simulated for r in report.trusted),
-        "rows": [r.as_dict() for r in report.rows(dimension)],
+        "rows": [r.as_dict() for r in _ordered(report, dimension)],
         "totals": report.totals().as_dict(),
     }
     return json.dumps(payload, indent=2, sort_keys=False) + "\n"
@@ -976,7 +1181,7 @@ def render_json(report: Report, dimension: str) -> str:
 
 def render_csv(report: Report, dimension: str) -> str:
     """Rows of verified runs only; untrusted runs appear as rows with only their error."""
-    rows = [r.as_dict() for r in report.rows(dimension)]
+    rows = [r.as_dict() for r in _ordered(report, dimension)]
     columns = [dimension, *Row(dimension, "", 0, Spend(), Outcome()).as_dict().keys()]
     columns = list(dict.fromkeys(columns))
     columns.append("integrity_error")
@@ -1032,6 +1237,10 @@ def render_recommendations(
             out.write(f"* {i.rule}: {i.subject}{tag}\n  {i.advice}\n")
             numbers = ", ".join(f"{k}={_fmt(v)}" for k, v in i.evidence.items())
             out.write(f"  evidence: {numbers}\n")
+            if i.patch is not None:
+                out.write("  line patch to try (a hypothesis, not applied):\n")
+                for text in str(i.patch["yaml"]).splitlines():
+                    out.write(f"    {text}\n")
     return out.getvalue()
 
 

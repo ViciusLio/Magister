@@ -27,12 +27,22 @@ from ..audit import (
     run_provenance,
     verify_records,
 )
-from ..engine import TERMINAL, AndonState, Decision, Engine, Run, declares_simulated
+from ..engine import (
+    TERMINAL,
+    AndonState,
+    Decision,
+    Engine,
+    RestoredRun,
+    Run,
+    RunBinding,
+    declares_simulated,
+)
 from ..errors import AuditIntegrityError, MagisterError, PermissionDenied
 from ..hosting import LineSpec, RunBundle
 from ..line import AI_KINDS, LineDef, SideEffect, StationKind
 from ..llm import LLMAdapter
 from ..principals import Permission, Principal
+from ..state import RunStateStore
 from .models import (
     AndonOut,
     ArtifactOut,
@@ -140,10 +150,18 @@ class ControlRoom:
         max_active_runs_per_principal: int = 10,
         live: Mapping[str, LiveBinding] | None = None,
         providers: Sequence[ProviderOut] = (),
+        state_store: RunStateStore | None = None,
     ) -> None:
         # Every configured principal, as ADR 0006 says (the engine checks humans against it).
         directory = {p.id: p for p in principals}
-        self.engine = Engine({}, audit_store=store, directory=directory, audit_key=audit_key)
+        self.engine = Engine(
+            {},
+            audit_store=store,
+            directory=directory,
+            audit_key=audit_key,
+            state_store=state_store,  # ADR 0013: live runs survive a restart
+        )
+        self.persistent = state_store is not None
         self.max_active_runs = max_active_runs
         self.max_active_runs_per_principal = max_active_runs_per_principal
         self._starting: dict[str, int] = {}
@@ -173,6 +191,7 @@ class ControlRoom:
         self._key = audit_key
         self.workspace_dir = workspace_dir
         self._runs: dict[str, Run] = {}
+        self.demo = False  # set by magister serve --demo (demo.enable_demo): runs are marked
         self._run_line: dict[str, str] = {}
         self._run_model: dict[str, tuple[str, str]] = {}  # live runs: provider, model
         self._refusal_log: dict[tuple[str, str, str], list[float]] = {}
@@ -303,6 +322,8 @@ class ControlRoom:
                 handlers=bundle.handlers,
                 llm=adapter,
                 people_simulated=False,  # real people decide here (ADR 0008)
+                demo=self.demo,
+                host_data=_host_data(line_key, live),
             )
         except Exception:
             if not self.store.records(run_id):  # refused before anything was recorded
@@ -339,6 +360,8 @@ class ControlRoom:
                 handlers=bundle.handlers,
                 llm=bundle.llm,
                 people_simulated=False,  # real people decide here (ADR 0008)
+                demo=self.demo,
+                host_data=_host_data(line_key, None),
             )
         except Exception:
             if not self.store.records(run_id):  # refused before anything was recorded
@@ -346,6 +369,62 @@ class ControlRoom:
             raise
         self._register(run, line_key)
         return run
+
+    # ----------------------------------------------------------------- restore
+    def restore(self) -> None:
+        """Bring back the runs an earlier process saved (ADR 0013). Runs that cannot be resumed
+        are ended by the engine, with the reason in their chain, and show as history."""
+        report = self.engine.restore(self._rebind)
+        for run in self.engine.runs():
+            host = run.host_data
+            self._register(run, str(host.get("line", "")))
+            if host.get("live") is True:
+                with self._lock:
+                    self._run_model[run.id] = (str(host["provider"]), str(host["model"]))
+        log.warning(
+            "restored %d run(s), ended %d at restart; global Andon %s",
+            len(report.restored),
+            len(report.ended),
+            "PULLED" if report.global_andon else "not pulled",
+        )
+        for run_id, reason in report.ended.items():
+            log.warning("run %s ended at restart: %s", run_id, reason)
+
+    def _rebind(self, restored: RestoredRun) -> RunBinding:
+        """Handlers and model for a restored run, from the line as installed now. Refuses
+        (and the engine ends the run) if anything the run depended on has changed."""
+        host = restored.host_data
+        key = host.get("line")
+        if not isinstance(key, str) or key not in self.lines:
+            raise MagisterError("its line is not hosted by this server any more")
+        spec = self.lines[key]
+        installed = {**spec.line.model_dump(mode="json"), "budget_usd": None}
+        saved = {**restored.line.model_dump(mode="json"), "budget_usd": None}
+        if installed != saved:  # the budget may differ (live_lines budget_usd), nothing else
+            raise MagisterError(f"line '{key}' changed since the run started")
+        if spec.resume is None:
+            raise MagisterError(f"line '{key}' cannot resume runs after a restart")
+        workspace = self.workspace_dir / restored.run_id  # the run's own folder, by its id
+        if not workspace.is_dir():
+            raise MagisterError("the run's workspace folder is gone")
+        if host.get("live") is True:
+            live = self.live.get(key)
+            if live is None or (live.provider, live.model) != (
+                host.get("provider"),
+                host.get("model"),
+            ):
+                raise MagisterError(f"line '{key}' is no longer hosted with the same real model")
+            adapter = live.adapter()
+            resume = spec.resume
+            bundle = _build(key, lambda: resume(workspace, adapter))
+            if bundle.llm is not adapter or declares_simulated(adapter):
+                raise MagisterError(f"line '{key}': resume must use the host's model adapter")
+        else:
+            if spec.simulated is not True:
+                raise MagisterError(f"line '{key}' is not hosted with a simulated model")
+            resume = spec.resume
+            bundle = _build(key, lambda: resume(workspace, None))
+        return RunBinding(handlers=bundle.handlers, llm=bundle.llm)
 
     def decide(
         self,
@@ -359,6 +438,7 @@ class ControlRoom:
         replacements: Mapping[str, str] | None,
         seen_context_sha256: Mapping[str, str] | None = None,
         unseen_context: list[str] | None = None,
+        simulated_person: Mapping[str, str] | None = None,
     ) -> Run:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
@@ -374,6 +454,7 @@ class ControlRoom:
             seen_sha256=dict(seen_sha256),
             seen_context_sha256=dict(seen_context_sha256) if seen_context_sha256 else None,
             unseen_context=list(unseen_context) if unseen_context else None,
+            simulated_person=simulated_person,
         )
 
     def pull_andon(self, run_id: str, principal: Principal, reason: str) -> Run:
@@ -450,6 +531,8 @@ class ControlRoom:
             simulated=run.model_simulated and run.people_simulated,
             model_simulated=run.model_simulated,
             people_simulated=run.people_simulated,
+            demo=run.demo,
+            simulated_decisions=run.simulated_decisions,
             provenance_declared=True,
             model_provider=model[0] if model else None,
             model_name=model[1] if model else None,
@@ -510,8 +593,7 @@ class ControlRoom:
         self._history_cache[run_id] = (*key, summary)
         return summary
 
-    @staticmethod
-    def _history_fields(run_id: str, records: list[AuditRecord]) -> RunSummary:
+    def _history_fields(self, run_id: str, records: list[AuditRecord]) -> RunSummary:
         first, last = records[0], records[-1]
         sealed = last.type in SEALING_TYPES
         provenance = run_provenance(records)
@@ -545,6 +627,12 @@ class ControlRoom:
             model_simulated=provenance.model_simulated,
             people_simulated=provenance.people_simulated and provenance.declared,
             provenance_declared=provenance.declared,
+            demo=first.data.get("demo") is True,
+            simulated_decisions=sum(
+                1
+                for r in records
+                if r.type == "gate.decided" and r.data.get("simulated_person") is True
+            ),
             model_provider=_str(real_call.data.get("provider")) or None if real_call else None,
             model_name=_str(real_call.data.get("model")) or None if real_call else None,
             triggered_by=first.actor,
@@ -555,7 +643,11 @@ class ControlRoom:
             pending_gate=None,
             end_reason=(_str(last.data.get("reason")) or None)
             if sealed
-            else "the server restarted: run state was in memory and is lost",
+            else (
+                "the server restarted and no saved state could resume this run"
+                if self.persistent
+                else "the server restarted: run state was in memory and is lost"
+            ),
         )
 
     def _records(self, run_id: str) -> list[AuditRecord] | None:
@@ -782,6 +874,7 @@ class ControlRoom:
                     simulated=summary.simulated,
                     model_simulated=summary.model_simulated,
                     people_simulated=summary.people_simulated,
+                    demo=summary.demo,
                 )
             )
         return items
@@ -841,6 +934,15 @@ class ControlRoom:
             total=len(run_ids),
             next_offset=following if following < len(run_ids) else None,
         )
+
+
+def _host_data(line_key: str, live: LiveBinding | None) -> dict[str, Any]:
+    """What the room needs to re-bind a run after a restart (ADR 0013). No secrets: the
+    provider is a name from the models config, the workspace is the run id's folder."""
+    data: dict[str, Any] = {"line": line_key, "live": live is not None}
+    if live is not None:
+        data.update(provider=live.provider, model=live.model)
+    return data
 
 
 def _build(line_key: str, build: Callable[[], Any]) -> Any:

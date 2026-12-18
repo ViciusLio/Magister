@@ -2,16 +2,20 @@
 
 The engine knows nothing about any business domain. A **pack** is a separate Python package that
 brings one: a line, its handlers, a demo and tests. Packs are found through entry points, so
-installing one is `pip install` and nothing else.
+installing one is `pip install -e packs/<name>` from a clone of this repository and nothing else
+(Magister is not published on PyPI).
 
 ## Available and planned
 
 | Pack | Status | What it does |
 |---|---|---|
 | `magister-data` | available | Retail sales consolidation: ingest, profile, propose rules, transform, reconcile, test, inspect, catalogue, with human gates |
-| `magister-sdlc` | proposed (ADR 0011) | Change request to pull request: spec, patch, checks run in a separate process on a throw-away copy and judged by the engine, exact PR reviewed at release, PR refused unless checks pass and the allowed files and the check file are unchanged (other files are not bound). Simulated model only: the check is not an isolation boundary. Next: out-of-process sandbox first; only then MCP tools with real credentials, live models and a hosted line |
+| `magister-spec` | available | Change request to approved specification: clarifying questions, numbered requirements, Given/When/Then criteria, a deterministic consistency check that refuses to publish an incomplete spec, with human gates at each step |
+| `magister-pm` | available (ADR 0018) | Weekly project status grounded in a Jira-like export: a report and a RAID log, a grounding check against the export, a person approves before anything is sent |
+| `magister-sdd` | available, Linux and macOS ([ADR 0015](adr/0015-governed-sdd-pack.md)) | Governed spec-driven development: requirements, design, tasks and code, each approved by a person; published only when every acceptance criterion has a passing check. Builds on the SDLC pack. Real models refused today. See [SDD](sdd.md) and [packs/sdd](../packs/sdd/README.md) |
+| `magister-hr` | available as a demo only ([ADR 0017](adr/0017-hr-pack-hiring-round.md)) | Hiring round, propose-only: job brief, screening notes, shortlist proposal, interview kit; the line cannot score, rank or reject, a person decides. Synthetic candidates only; high risk under the AI Act, mapping in [packs/hr](../packs/hr/README.md#ai-act-and-gdpr-mapping) |
+| `magister-sdlc` | available, Linux and macOS (ADR 0011, Proposed) | Change request to pull request: spec, patch, checks run in a separate process on a throw-away copy and judged by the engine, exact PR reviewed at release, PR refused unless checks pass and the allowed files and the check file are unchanged. Real models only on Linux, opt-in, with checks run as a separate user with no network ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md)) |
 | Commercial | planned | Request, quote, margin check, contract draft; a person approves discounts and terms before anything is sent |
-| HR | planned | Job brief, screening, shortlist, interview kit; propose-only, a person decides. High risk under the AI Act, so its mapping ships with it |
 
 ## The data pack in one picture
 
@@ -50,6 +54,37 @@ retail_sales = "magister_data.hosted:retail_sales"   # appears in the Control Ro
    a run whose adapter does not declare `simulated = True`, until it is decided who may start a
    paid run. Set `LineSpec.simulated` to match; it is what the lines page shows. A demo with personas starts its runs with
    `people_simulated=True`, so its records say so ([ADR 0008](adr/0008-run-provenance-model-and-people.md)).
+
+## Use-case card for the guided demo
+
+A pack may ship `magister_usecase.yaml` in its top-level package (next to its line files). The
+Control Room's guided demo (`/visual#/guide`, [Control Room](control-room.md#guided-demo)) shows
+it as a card, in plain language for people who are not developers, and adds the hints to its
+coach when a run reaches that station. The file is optional, read without importing the pack,
+validated (EN and IT required, at most 600 characters per text, no control characters) and
+skipped with a log line if it is wrong.
+
+```yaml
+version: 1
+pack: data
+lines: [retail_sales, retail_sales_live]   # line keys it describes ([] for a CLI-only demo)
+demo: magister demo data                  # optional: how to run it on the command line
+docs: docs/use-cases.md                   # optional: a page of this repository
+en:
+  title: Daily sales consolidation
+  problem: ...      # the business problem, one or two sentences
+  agents: ...       # what the agents and tools do
+  humans: ...       # where people decide
+  simulated: ...    # what is simulated and what is real
+  watch: ...        # what to watch for in the demo
+  hints:            # optional, per station or gate id
+    gate_rules: Find rule R5 ...
+it:
+  title: ...        # the same fields in Italian
+```
+
+The data, spec, PM and SDLC packs ship one. Packs still on their branches (SDD, HR) add theirs
+when they merge.
 
 ## Gates that release a side effect
 

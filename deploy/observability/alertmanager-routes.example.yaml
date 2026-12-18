@@ -1,0 +1,23 @@
+# Example Alertmanager routing for the two severities. Replace the receivers with yours:
+# `pager` must wake a person (PagerDuty, Opsgenie, a phone); `notify` is a chat channel or a
+# ticket queue. Checked in CI with `amtool check-config`; the URLs below are placeholders.
+route:
+  receiver: notify
+  group_by: [alertname, slo]
+  routes:
+    - matchers: ['severity="page"']
+      receiver: pager
+      group_wait: 0s
+      repeat_interval: 1h
+    - matchers: ['severity="notify"']
+      receiver: notify
+      repeat_interval: 12h
+receivers:
+  - name: pager
+    webhook_configs:
+      - url: http://pager.example.invalid/hook
+        send_resolved: true
+  - name: notify
+    webhook_configs:
+      - url: http://chat.example.invalid/hook
+        send_resolved: true

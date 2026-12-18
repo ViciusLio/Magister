@@ -219,7 +219,7 @@ table.cmp td:first-child { white-space: normal; }
     </div>
     <p class="muted small" style="margin-top:1.2rem">Eseguita il 17 dicembre 2026 su un portatile Windows 11, offline, con Magister 0.1.0b1 (main al commit 982e101) e Python 3.15. Ogni riga nei riquadri grigi è copiata dall'output del programma, che è in inglese; non è stato aggiunto nulla.</p>
 <pre class="log" lang="en">magister demo data --seed 42</pre>
-    <p class="hint">Vai avanti con <kbd>&rarr;</kbd>, indietro con <kbd>&larr;</kbd>, scorri col dito sul telefono, o usa i pulsanti ai lati.</p>
+    <p class="hint">Vai avanti con <kbd>&rarr;</kbd>, indietro con <kbd>&larr;</kbd>, scorri col dito sul telefono, o usa i pulsanti ai lati. Per cliccare tu stesso un'esecuzione, prova la demo guidata nella Control Room (<a href="https://github.com/ViciusLio/Magister/blob/main/docs/demo.it.md">copione</a>).</p>
   </div>
 </section>
 
@@ -522,16 +522,16 @@ FAIL  retail-careful-seed42  record 15 (gate.decided) was altered</pre>
   <div class="wrap">
     <div class="kicker">Quanto è costato</div>
     <h2>Il rapporto sui costi legge le stesse registrazioni</h2>
-    <p class="lead"><code>magister costs report</code> ha verificato le tre esecuzioni della linea vendite, poi ha contato. Ha trovato il picco inserito apposta e il lavoro buttato ai cancelli.</p>
+    <p class="lead"><code>magister costs report</code> ha verificato le tre esecuzioni della linea vendite, poi ha contato. Dalla PR #38 conta ciò che è stato consegnato, non ciò che è stato approvato a un cancello. I numeri qui sotto sono del rapporto attuale sulle stesse tre esecuzioni.</p>
     <div class="grid g4" style="margin-top:1rem">
       <div class="card stat"><div class="big">$0.077</div><div class="lab">spesi in 3 esecuzioni, 15 chiamate al modello</div></div>
-      <div class="card stat"><div class="big">82%</div><div class="lab">dei tentativi dell'AI esaminati a un cancello approvati alla prima decisione</div></div>
-      <div class="card stat"><div class="big">$0.0063</div><div class="lab">spesi in regole respinte e rifatte</div></div>
-      <div class="card stat"><div class="big">$0.0476</div><div class="lab">spesi nel tentativo fermato dall'Andon: il picco di prezzo</div></div>
+      <div class="card stat"><div class="big">2 su 3</div><div class="lab">esecuzioni hanno consegnato: quella approvata alla cieca da Rita non ha pubblicato nulla</div></div>
+      <div class="card stat"><div class="big">$0.0158</div><div class="lab">sono andati in ciò che è stato consegnato; $0.0063 in regole respinte e rifatte</div></div>
+      <div class="card stat"><div class="big">$0.0549</div><div class="lab">non hanno comprato nulla di consegnato: il tentativo fermato dall'Andon ($0.0476) e l'esecuzione di Rita ($0.0073)</div></div>
     </div>
 <pre class="log" lang="en" style="margin-top:1rem">Magister costs by station: 3 verified run(s)
 Note: simulated runs have simulated costs; they show the method, not prices.</pre>
-    <p class="muted small">Arrotondati dalla riga TOTAL del rapporto: spesa 0.07698, tasso al primo passaggio 0.8182, rilavorazione 0.00628, senza risultato 0.0476 (su generate_tests). Anche le approvazioni alla cieca di Rita contano come passaggi: un tasso alto non prova la qualità. Il rapporto dà solo consigli; non cambia nulla.</p>
+    <p class="muted small">Arrotondati dalla riga TOTAL di <code>magister costs report --by station</code> su main a fe3405c (le esecuzioni rifatte lì hanno speso esattamente lo stesso): spesa 0.07698, utile 0.0158, rilavorazione 0.00628, prevenuto 0, senza risultato 0.0549, quota di spreco 0.7948, esecuzioni consegnate 2 su 3, tasso al primo passaggio 0.8182. Il rapporto precedente contava le approvazioni ai cancelli, così l'esecuzione di Rita sembrava economica; ora conta come spesa che non ha consegnato nulla. Il rapporto dà solo consigli; non cambia nulla.</p>
   </div>
 </section>
 
@@ -542,7 +542,7 @@ Note: simulated runs have simulated costs; they show the method, not prices.</pr
     <div class="grid g2" style="margin-top:1rem">
       <div class="card"><h3><span class="pill ok">Mostrato</span> Il motore rispetta le sue regole</h3><p class="muted">Il risultato dell'AI ha aspettato le persone; un rifiuto è tornato indietro con la sua nota; controlli in codice semplice hanno fermato ciò che le approvazioni distratte lasciavano passare; il budget ha fermato la linea; una registrazione modificata è stata scoperta.</p></div>
       <div class="card"><h3><span class="pill no">Non mostrato</span> Nulla su un vero modello AI</h3><p class="muted">Il modello seguiva un copione. Un modello vero può fare altri errori, e nessuna esecuzione finora ha chiamato un vero fornitore di AI.</p></div>
-      <div class="card"><h3><span class="pill warn">Non eseguito qui</span> Le linee software e di sviluppo guidato dalla specifica</h3><p class="muted">I loro controlli si rifiutano di girare su Windows. I pack per la gestione progetti e per le assunzioni sono ancora in pull request aperte.</p></div>
+      <div class="card"><h3><span class="pill warn">Non eseguito qui</span> Le linee software e di sviluppo guidato dalla specifica</h3><p class="muted">I loro controlli si rifiutano di girare su Windows.</p></div>
       <div class="card"><h3><span class="pill warn">Beta</span> Non pronto per la produzione</h3><p class="muted">Versione 0.1.0b1. La lista di controllo per la produzione elenca ciò che manca.</p></div>
     </div>
     <h3 style="margin-top:1.4rem">Provalo tu</h3>
@@ -552,8 +552,10 @@ pip install -e . -e packs/data -e packs/spec
 magister demo data --seed 42
 magister demo data --persona rubberstamp --seed 42
 magister demo data --chaos --seed 42
-magister demo spec</pre>
-    <p class="muted small">Lo stesso seme e lo stesso personaggio danno la stessa impronta della catena su qualsiasi macchina. <a href="magister.it.html">Torna alla presentazione</a>.</p>
+magister demo spec
+# the guided demo in the Control Room, after the runbook's 5-minute setup:
+magister serve --demo --config demo-data\config\server.yaml --db demo-data\magister.db</pre>
+    <p class="muted small">Con la stessa versione, lo stesso seme e lo stesso personaggio danno la stessa impronta della catena su qualsiasi macchina. La demo guidata, passo per passo: <a href="https://github.com/ViciusLio/Magister/blob/main/docs/demo.it.md">il copione della demo</a>. <a href="magister.it.html">Torna alla presentazione</a>.</p>
     <p class="foot">Magister · <a href="https://github.com/ViciusLio/Magister">github.com/ViciusLio/Magister</a> · Apache 2.0 · Dimostrazione dall'esecuzione del 17 dicembre 2026.</p>
   </div>
 </section>

@@ -73,6 +73,7 @@ magister audit verify --db audit.db                       # every run
 magister audit verify --db audit.db --run <id>            # one run
 magister audit verify --db audit.db --key-file key.txt    # also check HMAC signatures
 magister audit verify --db audit.db --run <id> --expect-head <hash> --require-sealed
+magister audit verify --db audit.db --anchors anchors --public-key audit-signing.pub  # ADR 0022
 ```
 
 Each `OK` line ends with the run's provenance, for example `rehearsal (simulated model and
@@ -85,7 +86,9 @@ The Control Room runs the same check server-side and shows the result on each ru
 
 Someone with full write access to the database and no key can rebuild a consistent chain, and
 truncating the end of a chain is invisible unless you stored the head somewhere else. For
-evidence that must stand up later, use an HMAC key and keep run heads in a separate system
-(for example write-once storage). External anchoring is on the [roadmap](ROADMAP.md).
+evidence that must stand up later, publish signed checkpoints of the run heads to storage the
+writer cannot rewrite: see [Signed checkpoints and external anchors](audit-anchoring.md)
+([ADR 0022](adr/0022-signed-checkpoints-and-external-anchors.md), Accepted; nothing is anchored by default in the beta). Records after the
+last checkpoint stay unanchored.
 
 Next: [Observability](observability.md) · [Threat model](security/threat-model.md)

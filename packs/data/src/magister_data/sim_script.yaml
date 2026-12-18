@@ -6,6 +6,8 @@
 # magister.compose_prompt) contains every fragment, otherwise the call fails. The revised rules
 # therefore appear only when the validator's note about refunds reached the agent; text in the
 # CSV data cannot satisfy the condition, because data never lands in the feedback section.
+# {when_prompt_contains_any: [fragments], ...} gives the answer if any one fragment is there
+# (for example the same note written in English or Italian).
 # generate_tests and inspect carry a spare answer, used when an Andon stops the station
 # mid-way and it runs again after the release.
 profile:
@@ -39,7 +41,10 @@ propose_rules:
        {"id": "R5", "op": "drop_negative_amounts", "why": "Negative amounts look like data entry errors; dropping them keeps revenue clean."}],
      "rationale": "Normalise formats, remove glitches and invalid rows."}
     ```
-  - when_prompt_contains: ["are refunds"]
+  # The reviewer's note may be in English or Italian: any one of these fragments in the
+  # feedback section is enough (case matters, so both cases are listed).
+  - when_prompt_contains_any: ["refund", "Refund", "sono resi", "sono dei resi", "i resi",
+                               "Resi", "rimbors", "Rimbors", "storni", "Storni"]
     section: feedback
     answer: |
       Revised after the validator's note: negative amounts are refunds and stay.
