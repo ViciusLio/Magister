@@ -34,7 +34,8 @@ def _floor(server: Server, run_id: str, who: str = "vera", lang: str = "en") -> 
 
 
 def _station(floor: dict[str, Any], sid: str) -> dict[str, Any]:
-    return next(s for s in floor["stations"] if s["id"] == sid)
+    station: dict[str, Any] = next(s for s in floor["stations"] if s["id"] == sid)
+    return station
 
 
 def test_the_floor_needs_authentication_and_is_read_only(server: Server) -> None:
