@@ -265,6 +265,22 @@ only copy of a fact (what a tip says is also on the page or in these docs).
   and what "done" looks like. It shows under the line picker when you start a run, on the run
   page (the current gate marked), at the top of the gate page ("At this gate you decide: ...")
   and in the panel.
+- **Factory floor** (🏭 on the run page, **See the factory floor ↓**). The run drawn as a line of work
+  places, one card per station in the line's order: AI agents (🤖), the AI inspector (🔍), plain
+  code (⚙️, marked when it writes) and the people at the gates (👤) each look different. A card
+  says what the station does (from the pack's `roles` and `gates`), which provider, model and
+  tier it ran on (from `model_routing` in `run.started`: `sim-1` is the line's default,
+  `sim-1:small` the `small` tier of ADR 0023), what it received and handed over (artifact ids
+  with their hash), its calls, tokens and cost, its state (waiting its turn, working, a person
+  decides, done, refused, stopped) and the attempt number after a rework. Arrows between cards
+  name the hand-offs. The station working now is lit, and the floor refreshes with the page.
+  Who decided at a gate is shown to people with a role only. Everything comes from the audit
+  chain and the line definition (`GET /api/v1/visual/runs/{id}/floor`); the floor adds no
+  engine data and decides nothing.
+- **At work now** (🏭 on the Runs page). Across the active runs: how many runs are active, AI
+  agents and code steps working, and gates waiting for a person, with one line per run naming
+  the station it is at (`GET /api/v1/visual/floor`). Several runs can be at work at the same
+  time; inside one run the stations work one after another, and the card says so.
 - **First visit.** A three-step introduction appears once (remembered in this browser's
   local storage only) and opens again from the **?** button in the header.
 
@@ -278,6 +294,8 @@ only copy of a fact (what a tip says is also on the page or in these docs).
 | ![The live confirmation explained before anything is billed](images/control-room/27-panel-live-confirm.jpg) | ![The manager who started the run is told the validator decides](images/control-room/28-panel-manager-at-gate.jpg) |
 | ![The line's story under the line picker](images/control-room/32-story-start-form.jpg) | ![The story on the run page, and what the validator decides at this gate](images/control-room/33-story-run-page-and-panel.jpg) |
 | ![The validator is told it is their move and what each button does](images/control-room/29-panel-validator-at-gate.jpg) | ![A failed AI station: the reason in plain words and the engine's error](images/control-room/30-panel-failed-station-error.jpg) |
+| ![The factory floor: stations in order, the gate waiting for a person](images/control-room/35-floor-deciding.it.jpg) | ![A rework: attempt 2 after the validator's note](images/control-room/36-floor-rework.it.jpg) |
+| ![Two model tiers on one line: sim-1:small for tests and the inspector](images/control-room/37-floor-small-tier-inspector.it.jpg) | ![At work now, across runs](images/control-room/38-at-work-now.it.png) |
 
 ## Visual views (`/visual`, read only)
 

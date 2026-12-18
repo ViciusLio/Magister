@@ -19,6 +19,19 @@ cui ti chiediamo di rispondere.
 
 Le parole che non conosci sono nel [glossario](glossary.it.md).
 
+### Che cos'è un agente qui, e che cosa non è
+
+In Magister un **agente** è una stazione della linea con un compito suo: un ruolo detto in una
+frase, un contratto fisso su che cosa legge e che cosa deve consegnare (controllato con uno
+schema), un modello scelto per stazione (un livello come `small`, o quello predefinito della
+linea) e un tetto alla lunghezza della risposta; quello che spende conta sull'unico budget
+dell'esecuzione. Lavora sotto i gate e ogni sua chiamata finisce
+nella catena di audit. **Non** è un ciclo autonomo che sceglie da sé gli strumenti, esegue codice
+o agisce nel mondo per conto suo: un agente scrive una bozza, il codice semplice controlla e
+scrive, e le persone decidono. Dentro un'esecuzione le stazioni lavorano una dopo l'altra; più
+esecuzioni possono lavorare nello stesso momento. Nel Control Room il **Reparto** (in ogni pagina
+di esecuzione) e **Al lavoro adesso** (nella pagina Esecuzioni) mostrano proprio questo.
+
 ## Il modo più rapido per provarlo
 
 Magister non è pubblicato su PyPI: lo installi da questo repository. Servono Python 3.10 o

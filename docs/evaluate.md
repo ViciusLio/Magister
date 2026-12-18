@@ -17,6 +17,17 @@ questions we would like you to answer.
 
 Words you do not know are in the [glossary](glossary.md).
 
+### What an agent is here, and what it is not
+
+In Magister an **agent** is one station of a line with its own job: a role in one sentence, a
+fixed contract for what it reads and what it must hand over (checked against a schema), a model
+chosen per station (a tier such as `small`, or the line's default) and a cap on the length of
+its answer; what it spends counts against the run's one budget. It works under the gates and every call it makes goes into the audit chain. It is
+**not** an autonomous loop that picks its own tools, runs code or acts in the world on its own:
+an agent writes a draft, plain code checks and writes, and people decide. Inside one run the
+stations work one after another; several runs can work at the same time. The Control Room's
+**Factory floor** (on each run page) and **At work now** (on the Runs page) show exactly this.
+
 ## The fastest way to try it
 
 Magister is not published on PyPI: you install it from this repository. You need Python 3.10 or
