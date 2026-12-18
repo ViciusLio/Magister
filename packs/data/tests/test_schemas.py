@@ -83,7 +83,7 @@ def test_the_live_rules_system_message_names_every_canonical_column() -> None:
         assert f'"{column}"' in live, column
 
 
-def test_live_rules_prompt_says_headers_match_case_insensitively():
+def test_live_rules_prompt_says_headers_match_case_insensitively() -> None:
     """Real-provider test, run 4: claude-haiku-5-5 mapped both `sku` and `SKU`, which the
     validator refuses; a real model is told that one entry covers every spelling."""
     from magister_data.handlers import RULES_LIVE_SYSTEM
