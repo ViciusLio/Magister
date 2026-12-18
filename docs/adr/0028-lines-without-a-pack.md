@@ -1,9 +1,9 @@
 # ADR 0028 — Lines without a pack: YAML files, `magister run`, built-in handlers
 
-- Status: **Proposed** (2026-12-18). The Architect approved the goal ("Magister usable without
-  writing a Python pack") after the Fable architecture review of 2026-12-18; the decisions
-  below are open until the Architect decides them. Second revision: the second-model review of
-  2026-12-18 (request changes, B1-B5, N1-N10) is applied; see "Review".
+- Status: **Accepted** (2026-12-18) by the Architect: all recommendations accepted, including
+  the eight open items as recommended. Proposed 2026-12-18; second revision with the
+  second-model review of 2026-12-18 (request changes, B1-B5, N1-N10) applied; see "Review".
+  Not implemented yet.
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0010 (live lines), ADR 0013 (restore), ADR 0016
   (fingerprint rule for optional fields), ADR 0023 (per-station model and `max_tokens`),
@@ -357,7 +357,7 @@ version, and the SHA-256 of the answers file (or `generic`) and of the handlers 
 - The CLI's self-asserted identities make `magister run` unsuitable as evidence of separation
   of duties; the Control Room remains the place for that.
 
-## Open items for the Architect
+## Open items for the Architect (all decided 2026-12-18 as recommended)
 
 1. Decision 1: `line_files` only (recommended) or also `lines_dir`.
 2. Decision 2: `run` with interactive gates and a `--decisions` file, plus `check` and
