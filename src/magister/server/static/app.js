@@ -1101,17 +1101,27 @@
   }
   function floorSection(floor) {
     if (!floor) return null;
+    // Rows in line order: one station each, or a parallel group (ADR 0016) side by side.
+    const byId = new Map(floor.stations.map((st) => [st.id, st]));
+    const rows = floor.lanes && floor.lanes.length ? floor.lanes : floor.stations.map((st) => [st.id]);
     const items = [];
-    floor.stations.forEach((st, i) => {
+    rows.forEach((ids, i) => {
+      const row = ids.map((id) => byId.get(id)).filter(Boolean);
+      if (!row.length) return;
       if (i) {
-        const into = floor.handoffs.filter((x) => x.target === st.id && x.artifacts.length);
-        items.push(h("li", { class: "floor-arrow" }, h("span", { "aria-hidden": "true" }, "↓"), into.length ? " " + tf("fl_handoff", { from: into.map((x) => x.source).join(", ") }) : ""));
+        const from = [...new Set(floor.handoffs.filter((x) => ids.includes(x.target) && !ids.includes(x.source) && x.artifacts.length).map((x) => x.source))];
+        items.push(h("li", { class: "floor-arrow" }, h("span", { "aria-hidden": "true" }, row.length > 1 ? "⇊" : "↓"), from.length ? " " + tf("fl_handoff", { from: from.join(", ") }) : ""));
       }
-      items.push(floorStation(st));
+      if (row.length === 1) items.push(floorStation(row[0]));
+      else items.push(h("li", { class: "floor-group" },
+        h("p", { class: "small muted floor-group-label" }, h("span", { "aria-hidden": "true" }, "⇉ "), tf("fl_parallel", { n: row.length, group: row[0].group || "" })),
+        h("ol", { class: "floor-parallel", "aria-label": tf("fl_parallel", { n: row.length, group: row[0].group || "" }) }, row.map(floorStation))));
     });
+    const working = floor.agents_working || 0;
     return h("section", { class: "card floor", id: "floor" },
       h("h2", null, "🏭 ", t("fl_title")),
       h("p", { class: "muted small" }, t("fl_intro")),
+      h("p", { class: "floor-count", "aria-live": "polite" }, h("span", { "aria-hidden": "true" }, "🤖 "), h("strong", null, String(working)), " ", t(working === 1 ? "fl_agents_now_one" : "fl_agents_now")),
       h("p", { class: "chips floor-legend" }, ["agent", "inspector", "tool", "gate"].map((k) => chip((FLOOR_ICON[k]) + " " + t("fl_kind_" + k), ""))),
       h("ol", { class: "floor-line", "aria-label": t("fl_title") }, items));
   }

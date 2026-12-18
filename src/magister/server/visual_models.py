@@ -347,6 +347,7 @@ class FloorStation(BaseModel):
     cost_usd: float
     decided_by: str | None = None  # gates: who decided the latest round (people only)
     decision: str | None = None
+    group: str | None = None  # its parallel group (ADR 0016); None: it works on its own
 
 
 class FloorHandoff(BaseModel):
@@ -364,6 +365,10 @@ class Floor(BaseModel):
     version: str
     stations: list[FloorStation]
     handoffs: list[FloorHandoff]
+    # Rows of the floor in line order: one station each, or the stations of one parallel group
+    # side by side (they work at the same time).
+    lanes: list[list[str]] = []
+    agents_working: int = 0  # AI agents and inspectors at work now in this run
 
 
 class FloorWorker(BaseModel):
@@ -374,6 +379,7 @@ class FloorWorker(BaseModel):
     kind: str
     floor_state: str  # working (an AI or a tool at work) or deciding (a gate waiting for a person)
     model: FloorModel | None
+    group: str | None = None
 
 
 class FloorNow(BaseModel):

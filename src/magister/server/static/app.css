@@ -964,6 +964,21 @@ details.story > summary {
 .floor-role { margin: 0.3rem 0; }
 .floor-kv { margin: 0.2rem 0 0; }
 .floor-art { margin: 0; padding-left: 1rem; }
+.floor-group {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 0.4rem;
+}
+.floor-group-label { margin: 0 0 0.4rem; }
+.floor-parallel {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.5rem;
+}
+.floor-count { margin: 0.3rem 0; }
 .floor-arrow {
   text-align: center;
   color: var(--muted);

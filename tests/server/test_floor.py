@@ -5,16 +5,19 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
 from magister import LineDef, SimulatedLLM, StationContext
+from magister.audit import AuditRecord
 from magister.hosting import LineSpec, RunBundle
-from magister.server.floor import FLOOR_STATE, ROLE, worker
+from magister.server.floor import FLOOR_STATE, ROLE, build_floor, lanes, line_groups, workers
 from magister.server.guide import USECASE_FILE, load_use_case_file
-from magister.server.visual_models import Floor
+from magister.server.models import RunSummary
+from magister.server.visual_models import Floor, RunStory, StationState
 
 from .conftest import TOY, MakeServer, Server, bearer, toy_lines
 from .test_tips import STATIC, _keys
@@ -72,6 +75,9 @@ def test_each_station_is_a_work_place_built_from_the_audit(server: Server) -> No
     into_review = next(h for h in floor["handoffs"] if h["target"] == "review")
     assert into_review["artifacts"] == [d["artifact"] for d in proposed]
     assert _floor(server, run["id"], lang="it")["stations"][0]["role"] == ROLE["it"]["agent"]
+    # A sequential line: one station per row, nobody in a parallel group.
+    assert floor["lanes"] == [["draft"], ["review"], ["publish"]]
+    assert all(s["group"] is None for s in floor["stations"]) and floor["agents_working"] == 0
 
 
 def test_after_the_gate_the_floor_says_who_decided_to_people_only(server: Server) -> None:
@@ -127,11 +133,158 @@ def test_a_running_station_is_the_one_at_work(server: Server) -> None:
         else s.model_copy(update={"current": False})
         for s in floor.stations
     ]
-    at_work = worker(floor.model_copy(update={"stations": stations}))
-    assert at_work is not None and at_work.station == "draft" and at_work.kind == "agent"
-    assert at_work.floor_state == "working"
+    at_work = workers(floor.model_copy(update={"stations": stations}))
+    assert [(w.station, w.kind, w.floor_state) for w in at_work] == [("draft", "agent", "working")]
     idle = [s.model_copy(update={"current": False}) for s in floor.stations]
-    assert worker(floor.model_copy(update={"stations": idle})) is None
+    assert workers(floor.model_copy(update={"stations": idle})) == []
+
+
+# ----------------------------------------------------------- parallel stations (ADR 0016)
+# The engine's parallel groups land on another branch; until then this fixture stands in for a
+# due-diligence line where three reviewer agents work at the same time.
+REVIEWERS = ("legal", "finance", "tech")
+
+
+def _rec(seq: int, type_: str, actor: str, **data: Any) -> AuditRecord:
+    return AuditRecord(
+        seq=seq,
+        ts="2026-12-18T10:00:00+00:00",
+        run_id="dd-1",
+        type=type_,
+        actor=actor,
+        data=data,
+        simulated=True,
+        prev_hash="0" * 64,
+        hash="0" * 64,
+    )
+
+
+def _station_state(sid: str, kind: str, state: str, current: bool = False) -> StationState:
+    return StationState(
+        id=sid,
+        kind=kind,
+        side_effect="read",
+        inputs=["ingest"] if sid in REVIEWERS else (list(REVIEWERS) if kind == "gate" else []),
+        reviews=list(REVIEWERS) if kind == "gate" else [],
+        on_reject=None,
+        max_retries=None,
+        state=state,
+        attempts=1 if state != "pending" else 0,
+        calls=0,
+        tokens=0,
+        cost_usd=0.0,
+        current=current,
+    )
+
+
+def _parallel_story() -> RunStory:
+    run = RunSummary(
+        id="dd-1",
+        line="due_diligence",
+        line_title="Due diligence",
+        live=True,
+        status="running",
+        simulated=False,
+        model_simulated=True,
+        people_simulated=False,
+        provenance_declared=True,
+        model_provider=None,
+        model_name=None,
+        triggered_by="marco",
+        started_at="2026-12-18T10:00:00+00:00",
+        cost_usd=0.0,
+        budget_usd=0.1,
+        andon=None,
+        pending_gate=None,
+        end_reason=None,
+    )
+    # A story built for sequential lines marks one station current; the records say more.
+    stations = [
+        _station_state("ingest", "tool", "done"),
+        _station_state("legal", "agent", "running", current=True),
+        _station_state("finance", "agent", "done"),
+        _station_state("tech", "agent", "pending"),
+        _station_state("gate_dd", "gate", "pending"),
+    ]
+    return RunStory(
+        run=run,
+        version="v1",
+        stations=stations,
+        stations_from="line",
+        gates=[],
+        narration=[],
+        current="legal",
+        waiting_since=None,
+        burn=[],
+        payloads_visible=True,
+        lang="en",
+    )
+
+
+def _parallel_records(*, group_in_records: bool) -> list[AuditRecord]:
+    group = {"parallel": "reviewers"} if group_in_records else {}
+    records = [
+        _rec(0, "run.started", "marco", model_routing={}),
+        _rec(1, "station.started", "tool:ingest", station="ingest", consumed=[]),
+        _rec(2, "station.finished", "tool:ingest", station="ingest"),
+    ]
+    seq = 3
+    for sid in REVIEWERS:
+        records.append(_rec(seq, "station.started", f"agent:{sid}", station=sid, **group))
+        seq += 1
+    records.append(_rec(seq, "station.finished", "agent:finance", station="finance"))
+    return records
+
+
+def test_a_parallel_group_sits_side_by_side_and_lights_every_working_station() -> None:
+    line = SimpleNamespace(
+        stations=[SimpleNamespace(id="ingest")]
+        + [SimpleNamespace(id=sid, parallel="reviewers") for sid in REVIEWERS]
+        + [SimpleNamespace(id="gate_dd")]
+    )
+    groups = line_groups(line)
+    assert groups == dict.fromkeys(REVIEWERS, "reviewers")
+    floor = build_floor(
+        _parallel_story(),
+        _parallel_records(group_in_records=False),
+        use_case=None,
+        lang="en",
+        detail=True,
+        groups=groups,
+    )
+    assert floor.lanes == [["ingest"], list(REVIEWERS), ["gate_dd"]]
+    state = {s.id: (s.floor_state, s.current) for s in floor.stations}
+    # Started without a finish: at work, lit, whatever the sequential story said.
+    assert state["legal"] == ("working", True) and state["tech"] == ("working", True)
+    assert state["finance"] == ("done", False) and state["ingest"] == ("done", False)
+    assert floor.agents_working == 2
+    assert {w.station for w in workers(floor)} == {"legal", "tech"}
+    assert all(w.group == "reviewers" for w in workers(floor))
+
+
+def test_the_group_can_come_from_the_start_records() -> None:
+    floor = build_floor(
+        _parallel_story(),
+        _parallel_records(group_in_records=True),
+        use_case=None,
+        lang="en",
+        detail=True,
+    )
+    assert floor.lanes == [["ingest"], list(REVIEWERS), ["gate_dd"]]
+    assert lanes(floor.stations) == floor.lanes
+
+
+def test_an_ended_run_lights_nothing_even_with_an_open_start() -> None:
+    story = _parallel_story()
+    stopped = story.model_copy(update={"run": story.run.model_copy(update={"status": "stopped"})})
+    floor = build_floor(
+        stopped, _parallel_records(group_in_records=True), use_case=None, lang="en", detail=True
+    )
+    assert state_of(floor, "tech") == "idle" and floor.agents_working == 1  # the story's own
+
+
+def state_of(floor: Floor, sid: str) -> str:
+    return next(s.floor_state for s in floor.stations if s.id == sid)
 
 
 def test_a_station_on_a_model_tier_shows_that_model(make_server: MakeServer) -> None:
@@ -193,6 +346,11 @@ def test_floor_strings_exist_in_both_languages_and_the_page_shows_it() -> None:
     dynamic |= {f"fl_dec_{d}" for d in ("approve", "reject", "edit")}
     assert used <= floor and dynamic <= floor, sorted((used | dynamic) - floor)
     assert 'id: "floor"' in code and 'id: "at-work"' in code and 'id: "to-floor"' in code
-    # Honest about sequence: the page never claims stations of one run work in parallel.
-    assert "one after another" in en["fl_intro"] and "una dopo l'altra" in it["fl_intro"]
-    assert "several runs" in en["fl_now_note"]
+    # Honest about sequence: stations of one run work one after another unless the line puts
+    # them in a parallel group (ADR 0016), and the page says so.
+    for text in (en["fl_intro"], en["fl_now_note"]):
+        assert "one after another" in text and "parallel group" in text
+    for text in (it["fl_intro"], it["fl_now_note"]):
+        assert "una dopo l'altra" in text and "gruppo parallelo" in text
+    assert "Several runs" in en["fl_now_note"] and 'id: "floor"' in code
+    assert "floor.lanes" in code and "floor-parallel" in code and "fl_agents_now" in code

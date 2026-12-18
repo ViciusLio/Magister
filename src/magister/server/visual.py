@@ -33,7 +33,7 @@ from ..line import LineDef
 from ..principals import Permission, Principal, PrincipalKind
 from .app import STATIC, ApiError, Auth, RunId, _state
 from .demo import demo_mode, loopback_client
-from .floor import build_floor, worker
+from .floor import build_floor, line_groups, workers
 from .guide import (
     CoachInput,
     UseCase,
@@ -541,42 +541,42 @@ def floor_for(
     detail = may_read_payloads(viewer)
     story = story_for(room, run_id, lang=lang, detail=detail)
     records = [] if story.run.status == "unreadable" else _records(room, run_id)
+    line = _line_for(room, run_id, records)
     return build_floor(
         story,
         records,
         use_case=use_case_for(cases, story.run.line),
         lang=lang,
         detail=detail,
+        groups=line_groups(line) if line is not None else None,
     )
 
 
 def floor_now(
     room: ControlRoom, viewer: Principal, cases: Sequence[UseCase], *, lang: str
 ) -> FloorNow:
-    """Everyone at work right now across the active runs: the AI or tool working in each run,
-    and each gate waiting for a person. One station per run: a run works in sequence."""
+    """Everyone at work right now across the active runs: the AI or tool working in each run
+    (several when a parallel group runs, ADR 0016), and each gate waiting for a person."""
     active = [
         s
         for s in room.summaries()
         if s.live and s.status in ("running", "awaiting_gate") and not room.is_control(s.id)
     ]
     active.sort(key=lambda s: s.started_at or "", reverse=True)
-    workers = []
+    at_work = []
     for summary in active[:MAX_FLOOR_RUNS]:
         try:
-            found = worker(floor_for(room, summary.id, viewer, cases, lang=lang))
+            at_work.extend(workers(floor_for(room, summary.id, viewer, cases, lang=lang)))
         except (MagisterError, NotFound):
             continue  # a run that ended or became unreadable meanwhile
-        if found is not None:
-            workers.append(found)
     return FloorNow(
         active_runs=len(active),
         agents_working=sum(
-            1 for w in workers if w.floor_state == "working" and w.kind in ("agent", "inspector")
+            1 for w in at_work if w.floor_state == "working" and w.kind in ("agent", "inspector")
         ),
-        tools_working=sum(1 for w in workers if w.floor_state == "working" and w.kind == "tool"),
-        gates_waiting=sum(1 for w in workers if w.floor_state == "deciding"),
-        workers=workers,
+        tools_working=sum(1 for w in at_work if w.floor_state == "working" and w.kind == "tool"),
+        gates_waiting=sum(1 for w in at_work if w.floor_state == "deciding"),
+        workers=at_work,
     )
 
 
