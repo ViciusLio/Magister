@@ -50,7 +50,10 @@ class LineSpec:
 
     The live budget (`magister.budget`): a host that gets no run budget for a live variant
     uses the line's worst case, computed with `live_prompt_bytes` (the largest request the
-    pack can send), `live_asks_per_run` and `live_json_repairs`."""
+    pack can send), `live_asks_per_run` and `live_json_repairs`; `live_station_prompt_bytes`
+    gives a station its own largest request where it differs. The same terms make the
+    per-station table a line with parallel groups needs (`magister.budget.station_bounds`,
+    ADR 0016)."""
 
     name: str
     title: str
@@ -63,6 +66,7 @@ class LineSpec:
     live_prompt_bytes: int = 200_000
     live_asks_per_run: int = 1
     live_json_repairs: int = 1
+    live_station_prompt_bytes: Mapping[str, int] | None = None
 
     @property
     def live_variant(self) -> bool:

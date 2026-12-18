@@ -560,21 +560,48 @@ def test_without_a_state_store_nothing_is_saved_or_recorded(line: LineDef) -> No
 def test_a_document_of_the_previous_format_is_migrated_not_ended(
     site: Site, line: LineDef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    world = World()
-    first, _, _ = site.engine()
-    run = _start(first, line, world)  # saved with format 1
-
-    def one_to_two(doc: dict[str, Any]) -> dict[str, Any]:
-        return {**doc, "format": 2}
-
     import magister.state as state_module
 
-    monkeypatch.setattr(state_module, "STATE_FORMAT", 2)  # the next release
-    monkeypatch.setattr(state_module, "STATE_MIGRATIONS", {1: one_to_two})
+    world = World()
+    first, _, _ = site.engine()
+    run = _start(first, line, world)  # saved with the current format
+    now = state_module.STATE_FORMAT
+
+    def to_next(doc: dict[str, Any]) -> dict[str, Any]:
+        return {**doc, "format": now + 1}
+
+    monkeypatch.setattr(state_module, "STATE_FORMAT", now + 1)  # the next release
+    monkeypatch.setattr(state_module, "STATE_MIGRATIONS", {now: to_next})
     second, store, state = site.engine()
     assert second.restore(world.rebind).restored == [run.id]
     ((_, blob),) = state.items()
-    assert json.loads(blob)["state"]["format"] == 2  # saved again in the current format
+    assert json.loads(blob)["state"]["format"] == now + 1  # saved again in the current format
+    assert _approve(second, _only(second)).status is RunStatus.COMPLETED
+    verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
+def test_a_document_written_by_the_previous_release_format_1_is_restored(
+    site: Site, line: LineDef
+) -> None:
+    """ADR 0016, question 12: format 2 adds `parallel` and `station_bounds`; a format-1
+    document (as the release before it wrote it, without them) is migrated and restored."""
+    from magister.audit import canonical_json
+    from magister.state import state_mac
+
+    world = World()
+    first, _, state = site.engine()
+    run = _start(first, line, world)
+    ((rid, blob),) = state.items()
+    outer = json.loads(blob)
+    doc = outer["state"]
+    assert doc["format"] == 2 and doc["parallel"] is None and doc["station_bounds"] is None
+    old = {k: v for k, v in doc.items() if k not in ("parallel", "station_bounds")}
+    old["format"] = 1
+    state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
+    second, store, state2 = site.engine()
+    assert second.restore(world.rebind).restored == [run.id]
+    ((_, again),) = state2.items()
+    assert json.loads(again)["state"]["format"] == 2
     assert _approve(second, _only(second)).status is RunStatus.COMPLETED
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
 
@@ -582,18 +609,19 @@ def test_a_document_of_the_previous_format_is_migrated_not_ended(
 def test_a_format_without_a_migration_or_newer_is_refused(
     site: Site, line: LineDef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import magister.state as state_module
+
     world = World()
     first, _, _ = site.engine()
     run = _start(first, line, world)
-    import magister.state as state_module
-
-    monkeypatch.setattr(state_module, "STATE_FORMAT", 2)
+    now = state_module.STATE_FORMAT
+    monkeypatch.setattr(state_module, "STATE_FORMAT", now + 1)
     monkeypatch.setattr(state_module, "STATE_MIGRATIONS", {})
     assert "no migration" in _ended_reason(site, world, run.id)
 
     second, _, _ = site.engine()
-    run2 = _start(second, line, world)  # saved with format 2
-    monkeypatch.setattr(state_module, "STATE_FORMAT", 1)  # an older Magister reads it
+    run2 = _start(second, line, world)  # saved with format now + 1
+    monkeypatch.setattr(state_module, "STATE_FORMAT", now)  # an older Magister reads it
     assert "newer than this Magister" in _ended_reason(site, world, run2.id)
 
 

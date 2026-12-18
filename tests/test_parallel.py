@@ -26,8 +26,11 @@ from magister import (
     SimulatedLLM,
     SqliteAuditStore,
     StationContext,
+    UnboundedSpendError,
+    parallel_safe,
     verify_records,
 )
+from magister.budget import runs_per_station
 from magister.engine import Run, RunBinding, RunStatus
 from magister.llm import LLMResponse
 from magister.state import MemoryRunStateStore, SqliteRunStateStore
@@ -60,6 +63,7 @@ def intake(ctx: StationContext) -> dict[str, Any]:
     return {"dossier": {"pages": 3, "topic": ctx.initial.get("topic", "x")}}
 
 
+@parallel_safe
 def review(ctx: StationContext) -> dict[str, Any]:
     first = ctx.llm.complete(system="You review.", prompt=f"{ctx.station.id} {ctx.inputs}")
     second = ctx.llm.complete(system="Fix JSON.", prompt=first.text, purpose="json_repair")
@@ -75,6 +79,11 @@ HANDLERS: dict[str, Any] = {"intake": intake, "review": review, "report": report
 
 def par_line(text: str = PAR_LINE) -> LineDef:
     return LineDef.from_yaml(text)
+
+
+def bounds(per_call: float, calls: int = 2, members: str = "abc") -> dict[str, dict[str, Any]]:
+    """The per-station worst-case table a host passes for a real model (question 9)."""
+    return {s: {"per_call_usd": per_call, "calls": calls} for s in members}
 
 
 def sim_engine(**extra: Any) -> Engine:
@@ -173,7 +182,7 @@ def test_a_line_without_groups_keeps_its_fingerprint_and_a_group_changes_it() ->
     for st in data["stations"]:
         for key in ("model", "max_tokens", "parallel"):
             st.pop(key)
-    data.pop("model"), data.pop("max_tokens")
+    data.pop("model"), data.pop("max_tokens"), data.pop("max_parallel")
     from magister.audit import sha256_hex
 
     assert plain.fingerprint() == sha256_hex(data)  # the bytes of a line written before 0016
@@ -287,6 +296,7 @@ def test_a_rehearsal_interleaves_the_branches_in_a_fixed_order() -> None:
         "outcome": "completed",
         "finished": ["a", "b", "c"],
         "cancelled": [],
+        "not_started": [],
     }
     for r in run.audit.records():
         if r.type in ("station.started", "station.finished") and r.data["station"] in "abc":
@@ -301,7 +311,7 @@ def test_a_rehearsal_interleaves_the_branches_in_a_fixed_order() -> None:
 
 
 # The rehearsal's chain (27 records), pinned: the deterministic turns of ADR 0016, section 5.
-GOLDEN_PARALLEL = (27, "46f378ccdefd7559339a67f9b40c30c25436dc6439c021e473218bd9f43252c6")
+GOLDEN_PARALLEL = (27, "f7858fedff5166e4acd5bde60ccd817e30fe412ae3fb435d987bdb965b9d0fa4")
 
 
 def test_a_rehearsal_chain_is_reproducible() -> None:
@@ -337,12 +347,13 @@ def test_a_rejection_at_the_gate_runs_the_whole_group_again_with_the_note() -> N
     assert attempts[-3:] == [("a", 2), ("b", 2), ("c", 2)]
     a2 = run.artifacts.current("a")[0].payload
     assert a2 == {"text": "a-2 fixed", "feedback": ["cite pages"]}
-    # every member runs again, so every member gets the note
+    # every member whose artifact the gate reviewed gets the note (question 10)
     assert run.artifacts.current("b")[0].payload["feedback"] == ["cite pages"]
     assert [r.type for r in run.audit.records()].count("parallel.started") == 2
 
 
 def test_branches_get_their_own_copy_of_their_inputs() -> None:
+    @parallel_safe
     def mutating(ctx: StationContext) -> dict[str, Any]:
         ctx.inputs["intake"]["dossier"]["pages"] = 99  # must not reach a sibling
         ctx.initial["topic"] = "changed"
@@ -350,6 +361,7 @@ def test_branches_get_their_own_copy_of_their_inputs() -> None:
 
     seen: list[Any] = []
 
+    @parallel_safe
     def reading(ctx: StationContext) -> dict[str, Any]:
         seen.append((ctx.inputs["intake"]["dossier"]["pages"], ctx.initial["topic"]))
         return review(ctx)
@@ -437,13 +449,15 @@ class SlowAdapter:
 def test_live_branches_really_run_at_the_same_time() -> None:
     adapter = SlowAdapter(together=3)
     engine = Engine(dict(HANDLERS))
-    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, branch_calls=2)
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.02))
     assert status(run) is RunStatus.AWAITING_GATE
     assert adapter.peak == 3  # three calls of one run were in flight at once
+    first = run.audit.records()[0]
+    assert first.data["station_bounds"] == bounds(0.02)  # recorded for a line with a group
     started = next(r for r in run.audit.records() if r.type == "parallel.started")
-    assert started.data["step_max_usd"] == pytest.approx(3 * 2 * 0.02)
+    assert started.data["shares_usd"] == {"a": 0.04, "b": 0.04, "c": 0.04}
     assert run.cost_usd == pytest.approx(6 * 0.01)
-    assert run.in_flight_usd == 0
+    assert run.reserved_usd == 0  # every share went back at the join
     verify_records(run.audit.records())
     for sid in "abc":  # each branch's records keep their order
         mine = [
@@ -454,55 +468,85 @@ def test_live_branches_really_run_at_the_same_time() -> None:
         assert mine == ["station.started", "llm.call", "llm.call", "station.finished"]
 
 
-def test_the_step_does_not_start_when_its_worst_case_does_not_fit() -> None:
+def test_a_live_run_of_a_line_with_a_group_needs_the_table() -> None:
+    engine = Engine(dict(HANDLERS))
+    with pytest.raises(UnboundedSpendError, match="station_bounds"):
+        engine.start(par_line(), triggered_by=BOB, llm=SlowAdapter(together=1))
+    with pytest.raises(UnboundedSpendError, match="missing for: c"):
+        engine.start(
+            par_line(), triggered_by=BOB, llm=SlowAdapter(together=1),
+            station_bounds=bounds(0.02, members="ab"),
+        )  # fmt: skip
+    with pytest.raises(ValueError, match="not an AI station"):
+        engine.start(
+            par_line(), triggered_by=BOB, llm=SlowAdapter(together=1),
+            station_bounds={**bounds(0.02), "intake": {"per_call_usd": 0.1, "calls": 1}},
+        )  # fmt: skip
+    assert engine.runs() == []  # refused before any record
+
+
+def test_the_step_does_not_start_when_its_shares_do_not_fit() -> None:
     adapter = SlowAdapter(together=1, worst=0.2)
     engine = Engine(dict(HANDLERS))
-    # 3 branches x 2 calls x 0.2 = 1.2 > the line's 1.0: all or nothing, nothing starts
-    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, branch_calls=2)
+    # 3 members x 2 calls x 0.2 = 1.2 > the line's 1.0: all or nothing, nothing starts
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.2))
     assert status(run) is RunStatus.STOPPED and adapter.calls == 0
     pulled = next(r for r in run.audit.records() if r.type == "andon.pulled")
     assert pulled.data["reason"] == "budget_exceeded"
     assert pulled.data["step_max_usd"] == pytest.approx(1.2)
-    assert "parallel.started" not in types(run)
+    assert "parallel.started" not in types(run) and run.reserved_usd == 0
     engine.release_andon(run, BOB, "more budget", extra_budget_usd=1.0)
     assert status(run) is RunStatus.AWAITING_GATE and adapter.calls == 6
 
 
-def test_concurrent_calls_reserve_their_worst_case_and_never_overspend() -> None:
-    """The race of ADR 0016's context: three branches pass admission (its bound is low), each
-    call's worst case is 0.10 and the run has 0.25: only two calls may be in flight."""
-    hold = threading.Event()
-    adapter = SlowAdapter(together=1, worst=0.10, admission_worst=0.01, cost=0.10, hold=hold)
+class RecordingAdapter(SlowAdapter):
+    """Also records the `max_cost_usd` each call was given."""
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.limits: list[float | None] = []
+
+    def complete_bounded(
+        self, *, system: str, prompt: str, station_id: str, max_cost_usd: float | None
+    ) -> LLMResponse:
+        with self.lock:
+            self.limits.append(max_cost_usd)
+        return super().complete_bounded(
+            system=system, prompt=prompt, station_id=station_id, max_cost_usd=max_cost_usd
+        )
+
+
+def test_each_call_is_checked_against_its_own_member_share_only() -> None:
+    """Shares of 0.10 (one call each) in a run of 1.0: each branch's first call fits its
+    share and is told so (`max_cost_usd`); each second call does not, whatever the others do,
+    and the three refusals give one Andon record."""
+    adapter = RecordingAdapter(together=3, worst=0.10, cost=0.10)
     engine = Engine(dict(HANDLERS))
-    line = par_line(PAR_LINE.replace("budget_usd: 1.0", "budget_usd: 0.25"))
-    result: list[Run] = []
-
-    def go() -> None:
-        result.append(engine.start(line, triggered_by=BOB, llm=adapter, branch_calls=1))
-
-    runner = threading.Thread(target=go)
-    runner.start()
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:  # wait for the third call to be refused
-        runs = engine.runs()
-        if runs and runs[0].andon is not None:
-            break
-        time.sleep(0.01)
-    hold.set()
-    runner.join(timeout=20)
-    (run,) = result
+    run = engine.start(
+        par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10, calls=1)
+    )
     records = run.audit.records()
     pulls = [r for r in records if r.type == "andon.pulled"]
     assert len(pulls) == 1  # one automatic Andon, not one per branch
     assert pulls[0].data["reason"] == "budget_exceeded"
-    assert pulls[0].data["in_flight_usd"] == pytest.approx(0.2)
-    assert adapter.calls == 2  # the third call was never sent
-    assert run.cost_usd <= 0.25 + 1e-9  # whatever the interleaving
-    assert run.in_flight_usd == 0
+    assert pulls[0].data["share_left_usd"] == 0
+    assert adapter.calls == 3 and adapter.limits == [pytest.approx(0.10)] * 3
+    assert run.cost_usd == pytest.approx(0.30) and run.reserved_usd == 0
     assert status(run) is RunStatus.STOPPED
     joined = next(r for r in records if r.type == "parallel.joined")
     assert joined.data["outcome"] == "stopped"
     verify_records(records)
+
+
+def test_a_call_dearer_than_its_estimate_uses_up_the_share_and_the_next_is_refused() -> None:
+    adapter = SlowAdapter(together=1, worst=0.10, cost=0.25)  # the provider overran
+    engine = Engine(dict(HANDLERS), max_parallel=1)
+    run = engine.start(par_line(), triggered_by=BOB, llm=adapter, station_bounds=bounds(0.10))
+    assert status(run) is RunStatus.STOPPED
+    assert adapter.calls == 1  # the share (0.20) went negative: no second call
+    pulled = next(r for r in run.audit.records() if r.type == "andon.pulled")
+    assert pulled.data["share_left_usd"] == pytest.approx(-0.05)
+    assert run.reserved_usd == 0
 
 
 def test_sequential_calls_are_still_bounded_by_what_is_left() -> None:
@@ -511,7 +555,68 @@ def test_sequential_calls_are_still_bounded_by_what_is_left() -> None:
     line = par_line(PAR_LINE.replace(", parallel: reviews", ""))
     run = engine.start(line, triggered_by=BOB, llm=adapter)
     assert status(run) is RunStatus.AWAITING_GATE
-    assert "parallel.started" not in types(run) and run.in_flight_usd == 0
+    assert "parallel.started" not in types(run) and run.reserved_usd == 0
+    assert "station_bounds" not in run.audit.records()[0].data
+
+
+def test_a_member_handler_must_be_registered_parallel_safe() -> None:
+    def plain(ctx: StationContext) -> dict[str, Any]:
+        return review(ctx)
+
+    engine = sim_engine()
+    text = PAR_LINE.replace(
+        "{id: b, kind: agent, handler: review", "{id: b, kind: agent, handler: plain"
+    )
+    with pytest.raises(LineDefinitionError, match=r"parallel-safe.*plain"):
+        engine.start(
+            par_line(text), triggered_by=BOB, handlers=dict(HANDLERS, plain=plain),
+            llm=SimulatedLLM(SCRIPT),
+        )  # fmt: skip
+    assert engine.runs() == []
+
+
+def test_the_line_sets_its_own_max_parallel_outside_the_fingerprint_when_unset() -> None:
+    narrow = par_line(PAR_LINE.replace("budget_usd: 1.0", "budget_usd: 1.0\nmax_parallel: 2"))
+    assert narrow.fingerprint() != par_line().fingerprint()
+    assert "max_parallel" not in par_line().model_dump(exclude_none=True)
+    engine = sim_engine()  # the engine would allow 4
+    run = engine.start(narrow, triggered_by=BOB, llm=SimulatedLLM(SCRIPT))
+    started = next(r for r in run.audit.records() if r.type == "parallel.started")
+    assert started.data["max_parallel"] == 2
+    assert status(run) is RunStatus.AWAITING_GATE
+
+
+def test_the_worst_case_counts_every_member_of_a_group_a_gate_sends_back_to() -> None:
+    assert runs_per_station(par_line()) == {"a": 2, "b": 2, "c": 2}  # rule 5, review N1
+
+
+def test_a_branch_that_keeps_the_turn_too_long_fails_the_step() -> None:
+    @parallel_safe
+    def slow(ctx: StationContext) -> dict[str, Any]:
+        time.sleep(1.0)  # holds the turn: no checkpoint
+        return review(ctx)
+
+    engine = sim_engine(turn_timeout_s=0.2)
+    text = PAR_LINE.replace(
+        "{id: a, kind: agent, handler: review", "{id: a, kind: agent, handler: slow"
+    )
+    run = engine.start(
+        par_line(text), triggered_by=BOB, handlers=dict(HANDLERS, slow=slow),
+        llm=SimulatedLLM(SCRIPT),
+    )  # fmt: skip
+    assert status(run) is RunStatus.FAILED
+    failed = [r for r in run.audit.records() if r.type == "station.failed"]
+    assert failed and "for its turn" in failed[0].data["error"]
+
+
+def test_a_manual_pull_on_a_pulled_run_is_recorded_and_keeps_the_first_reason() -> None:
+    engine = sim_engine()
+    run = engine.start(par_line(), triggered_by=BOB, llm=SimulatedLLM(SCRIPT))
+    engine.pull_andon(run, BOB, "first")
+    engine.pull_andon(run, BOB, "second")
+    pulls = [r for r in run.audit.records() if r.type == "andon.pulled"]
+    assert [p.data["reason"] for p in pulls] == ["first", "second"]
+    assert run.andon is not None and run.andon.reason == "first"
 
 
 # ---------------------------------------------------------------------- the Andon in a step
@@ -519,9 +624,11 @@ def test_an_andon_during_the_step_stops_every_branch_and_reruns_only_the_unfinis
     engine = sim_engine()
     pulled = threading.Event()
 
+    @parallel_safe
     def quick(ctx: StationContext) -> dict[str, Any]:  # a tool member: no model call
         return {"review": {"text": "a by code", "feedback": []}}
 
+    @parallel_safe
     def puller(ctx: StationContext) -> dict[str, Any]:
         out = review(ctx)
         if not pulled.is_set():
@@ -549,6 +656,7 @@ def test_an_andon_during_the_step_stops_every_branch_and_reruns_only_the_unfinis
         "outcome": "stopped",
         "finished": ["a"],
         "cancelled": ["b", "c"],
+        "not_started": [],
     }
     assert records[-1].type == "run.halted"
     assert run.artifacts.current("b") == []  # a stopped branch commits nothing
@@ -575,6 +683,7 @@ def test_a_global_andon_also_stops_the_branches() -> None:
 
     pulled = threading.Event()
 
+    @parallel_safe
     def puller(ctx: StationContext) -> dict[str, Any]:
         if not pulled.is_set():
             pulled.set()
@@ -596,6 +705,7 @@ def test_a_global_andon_also_stops_the_branches() -> None:
 
 # ------------------------------------------------------------------- a branch fails (fail fast)
 def test_a_failing_branch_cancels_its_siblings_and_fails_the_run() -> None:
+    @parallel_safe
     def broken(ctx: StationContext) -> dict[str, Any]:
         ctx.llm.complete(system="You review.", prompt="b")
         raise ValueError("the dossier has no page 7")
@@ -618,7 +728,7 @@ def test_a_failing_branch_cancels_its_siblings_and_fails_the_run() -> None:
     }
     assert cancelled == {"a": "sibling_failed:b", "c": "sibling_failed:b"}
     joined = next(r for r in records if r.type == "parallel.joined")
-    assert joined.data["outcome"] == "failed"
+    assert joined.data["outcome"] == "failed" and joined.data["failed"] == "b"
     assert records[-1].type == "run.ended"
     assert all(run.artifacts.current(s) == [] for s in "abc")
     verify_records(records, require_sealed=True)
@@ -630,10 +740,12 @@ def test_a_failing_live_branch_stops_the_others_at_their_next_check() -> None:
     calls: list[str] = []
     together = threading.Barrier(3)
 
+    @parallel_safe
     def broken(ctx: StationContext) -> dict[str, Any]:
         together.wait(timeout=5)
         raise RuntimeError("boom")
 
+    @parallel_safe
     def careful(ctx: StationContext) -> dict[str, Any]:
         together.wait(timeout=5)
         time.sleep(0.3)  # the failure lands while this branch works
@@ -648,7 +760,7 @@ def test_a_failing_live_branch_stops_the_others_at_their_next_check() -> None:
     text = text.replace("handler: review", "handler: careful")
     run = engine.start(
         par_line(text), triggered_by=BOB, llm=adapter,
-        handlers=dict(HANDLERS, broken=broken, careful=careful),
+        handlers=dict(HANDLERS, broken=broken, careful=careful), station_bounds=bounds(0.02),
     )  # fmt: skip
     assert status(run) is RunStatus.FAILED and run.end_reason == "station 'a' failed"
     assert adapter.calls == 0 and "after" not in calls
@@ -657,6 +769,7 @@ def test_a_failing_live_branch_stops_the_others_at_their_next_check() -> None:
 
 
 def test_branches_that_never_started_are_listed_as_not_started() -> None:
+    @parallel_safe
     def broken(ctx: StationContext) -> dict[str, Any]:
         raise RuntimeError("boom")
 
@@ -666,7 +779,7 @@ def test_branches_that_never_started_are_listed_as_not_started() -> None:
     )
     run = engine.start(
         par_line(text), triggered_by=BOB, llm=SlowAdapter(together=1),
-        handlers=dict(HANDLERS, broken=broken),
+        handlers=dict(HANDLERS, broken=broken), station_bounds=bounds(0.02),
     )  # fmt: skip
     joined = next(r for r in run.audit.records() if r.type == "parallel.joined")
     assert joined.data == {
@@ -675,6 +788,7 @@ def test_branches_that_never_started_are_listed_as_not_started() -> None:
         "finished": [],
         "cancelled": [],
         "not_started": ["b", "c"],
+        "failed": "a",
     }
     assert [r.data["station"] for r in run.audit.records() if r.type == "station.started"] == [
         "intake",
@@ -709,6 +823,7 @@ def _rebind(handlers: dict[str, Any]) -> Any:
 def test_a_crash_in_the_middle_of_a_step_ends_the_run_and_reruns_no_branch(db: Path) -> None:
     sent: list[str] = []
 
+    @parallel_safe
     def dying(ctx: StationContext) -> dict[str, Any]:
         ctx.llm.complete(system="You review.", prompt="b")
         sent.append("b")
@@ -771,13 +886,55 @@ def test_a_crash_before_any_branch_started_restores_the_run_stopped(db: Path) ->
     verify_records(store.records(run.id), key=KEY, require_sealed=True)
 
 
+def test_a_crash_after_the_step_started_and_before_any_branch_runs_it_again(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only `parallel.started` follows the saved position: nothing was spent, the step is safe
+    to run again (ADR 0016, section 7); restore closes it as `interrupted_before_start`."""
+    from magister import telemetry
+
+    real = telemetry.tracer.start_as_current_span
+
+    def dying(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name.startswith("magister.parallel "):
+            raise Crash  # right after parallel.started, before any branch thread
+        return real(name, *args, **kwargs)
+
+    first, _, _ = _site(db)
+    monkeypatch.setattr(telemetry.tracer, "start_as_current_span", dying)
+    with pytest.raises(Crash):
+        first.start(par_line(), triggered_by=BOB, handlers=dict(HANDLERS), llm=SimulatedLLM(SCRIPT))
+    monkeypatch.setattr(telemetry.tracer, "start_as_current_span", real)
+    second, store, _ = _site(db)
+    report = second.restore(_rebind(dict(HANDLERS)))
+    (run,) = second.runs()
+    assert report.restored == [run.id]
+    shown = [(r.type, r.data.get("outcome")) for r in store.records(run.id)][-5:]
+    assert shown == [
+        ("parallel.started", None),
+        ("run.restored", None),
+        ("parallel.joined", "interrupted_before_start"),
+        ("andon.pulled", None),
+        ("run.halted", None),
+    ]
+    joined = next(r for r in store.records(run.id) if r.type == "parallel.joined")
+    assert joined.data["not_started"] == ["a", "b", "c"]
+    second.release_andon(run, BOB, "checked")
+    assert status(run) is RunStatus.AWAITING_GATE
+    approve(second, run)
+    assert status(run) is RunStatus.COMPLETED
+    verify_records(store.records(run.id), key=KEY, require_sealed=True)
+
+
 def test_a_step_stopped_by_the_andon_survives_a_restart(db: Path) -> None:
     first, _, _ = _site(db)
     pulled = threading.Event()
 
+    @parallel_safe
     def quick(ctx: StationContext) -> dict[str, Any]:
         return {"review": {"text": "a by code", "feedback": []}}
 
+    @parallel_safe
     def puller(ctx: StationContext) -> dict[str, Any]:
         out = review(ctx)
         if not pulled.is_set():
@@ -789,7 +946,7 @@ def test_a_step_stopped_by_the_andon_survives_a_restart(db: Path) -> None:
         "{id: a, kind: agent, handler: review",
         "{id: a, kind: tool, side_effect: read, handler: quick",
     ).replace("{id: b, kind: agent, handler: review", "{id: b, kind: agent, handler: puller")
-    handlers = dict(HANDLERS, quick=quick, puller=lambda ctx: review(ctx))
+    handlers = dict(HANDLERS, quick=quick, puller=parallel_safe(lambda ctx: review(ctx)))
     run = first.start(
         par_line(text), triggered_by=BOB, handlers=dict(HANDLERS, quick=quick, puller=puller),
         llm=SimulatedLLM(SCRIPT),
@@ -822,7 +979,9 @@ def test_a_saved_step_that_names_another_group_is_refused(db: Path) -> None:
     )
     ((rid, blob),) = state.items()
     outer = json.loads(blob)
-    outer["state"]["parallel"] = {"group": "nope", "finished": [], "executing": [], "attempts": {}}
+    outer["state"]["parallel"] = {
+        "group": "nope", "finished": [], "executing": [], "not_started": [], "shares_usd": {},
+    }  # fmt: skip
     from magister.audit import canonical_json
 
     outer["mac"] = state_mac(KEY, canonical_json(outer["state"]))
@@ -830,3 +989,14 @@ def test_a_saved_step_that_names_another_group_is_refused(db: Path) -> None:
     second, _, _ = _site(db, state)
     report = second.restore(_rebind(dict(HANDLERS)))
     assert "names no group" in report.ended[run.id]
+
+
+def test_a_restore_with_handlers_not_marked_parallel_safe_is_refused(db: Path) -> None:
+    first, _, _ = _site(db)
+    run = first.start(
+        par_line(), triggered_by=BOB, handlers=dict(HANDLERS), llm=SimulatedLLM(SCRIPT)
+    )
+    second, _, _ = _site(db)
+    unmarked = dict(HANDLERS, review=lambda ctx: review(ctx))
+    report = second.restore(_rebind(unmarked))
+    assert "not marked parallel-safe" in report.ended[run.id]

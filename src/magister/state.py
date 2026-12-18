@@ -22,9 +22,17 @@ _MAC_PREFIX = b"magister.run-state.v1\x00"
 # Version of the saved run document. Every bump ships a migration from the previous version
 # in STATE_MIGRATIONS (ADR 0013, decision 9), so live runs saved by the previous release are
 # restored, not ended.
-STATE_FORMAT = 1
+STATE_FORMAT = 2
+
+
+def _one_to_two(document: dict[str, Any]) -> dict[str, Any]:
+    """Format 2 (ADR 0016, question 12) adds `parallel` (the parallel step the run is in) and
+    `station_bounds` (the per-station worst-case table); a format-1 run had neither."""
+    return {**document, "format": 2, "parallel": None, "station_bounds": None}
+
+
 # from_version -> function turning a document of that version into one of from_version + 1.
-STATE_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+STATE_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _one_to_two}
 # Version of the run-state tables. A database written by a newer schema is refused (never
 # guessed at); an older one is migrated in `SqliteRunStateStore.__init__`.
 SCHEMA_VERSION = 1

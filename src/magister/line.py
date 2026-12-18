@@ -38,7 +38,7 @@ MAX_TOKENS_LIMIT = 200_000  # same bound as `max_tokens` in the models config
 _MODEL_FIELDS = ("model", "max_tokens")
 # Fields left out of the fingerprint when unset, so lines written before them keep their
 # `line_sha256` and every recorded chain keeps verifying (ADR 0023, ADR 0016).
-_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel")
+_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel")
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
 
 
@@ -108,6 +108,9 @@ class LineDef(BaseModel):
     # Defaults for the AI stations that do not choose (ADR 0023).
     model: str | None = Field(default=None, pattern=MODEL_REF_PATTERN)
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
+    # ADR 0016, rule 7: how many members of a parallel group run at once (unset: the
+    # engine's setting, 4 by default). Left out of the fingerprint when unset.
+    max_parallel: int | None = Field(default=None, ge=1, le=64)
     stations: tuple[StationDef, ...] = Field(min_length=1)
 
     # ------------------------------------------------------------------ lookup

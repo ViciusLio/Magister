@@ -39,7 +39,10 @@ from .engine import (
     RestoreReport,
     Run,
     RunStatus,
+    _station_bounds,
+    _usd,
     declares_simulated,
+    is_parallel_safe,
     model_routing_table,
 )
 from .errors import AuditIntegrityError, MagisterError
@@ -94,25 +97,25 @@ def _artifact(a: Artifact) -> dict[str, Any]:
 
 def run_document(run: Run, executing: str | None) -> dict[str, Any]:
     """The JSON document saved for a live run. `executing`: the station about to run. Inside
-    a parallel step (ADR 0016) `parallel` says which members finished and which are executing,
-    with the attempt each records; it is present only then."""
+    a parallel step (ADR 0016) `parallel` says which members finished, which are executing,
+    which the last execution never started and each executing member's share; it is null
+    otherwise (and the plain `executing` is null inside a step). `station_bounds`: the run's
+    per-station worst-case table, or null (format 2, question 12)."""
     gate = run.pending_gate
     par = run.parallel
-    extra: dict[str, Any] = {}
-    if par is not None:
-        extra["parallel"] = {
+    return {
+        "parallel": None
+        if par is None
+        else {
             "group": par.group,
             "finished": list(par.finished),
             "executing": list(par.executing),
-            "attempts": dict(par.attempts),
-        }
-    if (run.branch_calls, run.branch_prompt_bytes) != (2, 0):
-        extra["branch_bounds"] = {
-            "calls": run.branch_calls,
-            "prompt_bytes": run.branch_prompt_bytes,
-        }
-    return {
-        **extra,
+            "not_started": list(par.not_started),
+            "shares_usd": dict(par.shares_usd),
+        },
+        "station_bounds": None
+        if run.station_bounds is None
+        else {k: dict(v) for k, v in run.station_bounds.items()},
         "format": _state_module.STATE_FORMAT,
         "run_id": run.id,
         "chain": {"seq": run.audit.length, "head": run.audit.head},
@@ -440,7 +443,16 @@ def _rebuild_from(
                     "attempt": int(doc["executions"].get(executing, 0)) + 1,
                 },
             )
-    parallel = _parallel(doc, line, records)
+    parallel = _parallel(doc, line, after)
+    if parallel is not None and parallel.executing:
+        # The crash came after the step was saved and before any branch started: at most its
+        # `parallel.started` is in the chain, nothing was spent, the step is safe to run again
+        # (ADR 0016, section 7). `_resume_restored` writes its `parallel.joined`.
+        after = [
+            r
+            for r in after
+            if not (r.type == "parallel.started" and r.data.get("group") == parallel.group)
+        ]
     unexplained = sorted({r.type for r in after if r.type not in NEUTRAL_TYPES})
     if unexplained:
         raise _Refused(
@@ -488,6 +500,16 @@ def _rebuild_from(
     missing = sorted({s.handler for s in line.stations if s.handler and s.handler not in handlers})
     if missing:
         raise _Refused(f"the host gave no handler for: {', '.join(missing)}"[:200])
+    unsafe = sorted(
+        {
+            s.handler
+            for _, first, last in line.parallel_groups()
+            for s in line.stations[first : last + 1]
+            if s.handler and not is_parallel_safe(handlers[s.handler])
+        }
+    )
+    if unsafe:  # ADR 0016, rule 6: as at start
+        raise _Refused(f"handlers not marked parallel-safe: {', '.join(unsafe)}"[:200])
     adapter = engine.effective_llm(binding.llm)
     if model_simulated != (adapter is None or declares_simulated(adapter)):
         raise _Refused("the host's model adapter does not match the run's model (ADR 0008)")
@@ -509,7 +531,9 @@ def _rebuild_from(
 
     andon = doc["andon"]
     resume = doc["resume_status"]
-    bounds = _branch_bounds(doc)
+    bounds = _bounds(doc, line)
+    if line.parallel_groups() and (bounds or None) != (started.get("station_bounds") or None):
+        raise _Refused("the saved station bounds are not the ones the run started with")
     if parallel is not None:
         group = line.parallel_group(int(doc["cursor"]))
         if group is None or group[0] != parallel.group or group[1] != int(doc["cursor"]):
@@ -547,8 +571,7 @@ def _rebuild_from(
         people_simulated=people_simulated,
         host_data=dict(host_data),
         parallel=parallel,
-        branch_calls=bounds[0],
-        branch_prompt_bytes=bounds[1],
+        station_bounds=bounds,
         # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
         demo=started.get("demo") is True,
         simulated_decisions=sum(
@@ -558,12 +581,13 @@ def _rebuild_from(
 
 
 def _parallel(
-    doc: Mapping[str, Any], line: LineDef, records: Sequence[AuditRecord]
+    doc: Mapping[str, Any], line: LineDef, after: Sequence[AuditRecord]
 ) -> ParallelState | None:
-    """The saved parallel step (ADR 0016, section 7). A member that was executing and whose
-    `station.started` (with the attempt saved for it) is in the chain was interrupted: it is
-    never run again and the run ends, failed, with one `station.interrupted` per such branch.
-    Members that had not started yet may run after a manager releases the restart Andon."""
+    """The saved parallel step (ADR 0016, section 7). Any member with a record after the saved
+    position (a `station.started`, an `llm.call`, even a `station.finished` the saved state
+    does not list) was interrupted: it is never run again, because the saved state does not
+    hold its artifacts and its calls may have been billed, and the run ends, failed, with one
+    `station.interrupted` per such member."""
     item = doc.get("parallel")
     if item is None:
         return None
@@ -577,31 +601,29 @@ def _parallel(
     members = [s.id for s in line.stations[start : end + 1]]
     finished = [str(x) for x in item["finished"]]
     executing = [str(x) for x in item["executing"]]
-    attempts = {str(k): int(v) for k, v in item["attempts"].items()}
+    not_started = [str(x) for x in item["not_started"]]
+    shares = {str(k): _usd(v) for k, v in item["shares_usd"].items()}
     if (
         not set(finished) <= set(members)
         or not set(executing) <= set(members)
+        or not set(not_started) <= set(members)
         or set(finished) & set(executing)
-        or set(attempts) != set(executing)
+        or not set(shares) <= set(executing)
+        or any(v is None for v in shares.values())
     ):
         raise _Refused("the saved parallel step is invalid")
+    actors = {m: {f"agent:{m}", f"tool:{m}"} for m in members}
     interrupted: list[dict[str, Any]] = []
     for sid in members:
-        if sid not in executing:
-            continue
-        if any(
-            r.type == "station.started"
-            and r.data.get("station") == sid
-            and r.data.get("attempt") == attempts[sid]
-            for r in records
-        ):
+        if any(r.data.get("station") == sid or r.actor in actors[sid] for r in after):
             station = line.station(sid)
+            executions = doc["executions"].get(sid, 0)
             interrupted.append(
                 {
                     "station": sid,
                     "kind": station.kind.value,
                     "side_effect": station.side_effect.value,
-                    "attempt": attempts[sid],
+                    "attempt": int(executions) + (1 if sid in executing else 0),
                     "parallel": group,
                 }
             )
@@ -612,19 +634,25 @@ def _parallel(
             "they are not re-run",
             interrupted=interrupted,
         )
-    return ParallelState(group=group, finished=finished, executing=executing, attempts=attempts)
+    return ParallelState(
+        group=group,
+        finished=finished,
+        executing=executing,
+        not_started=not_started,
+        shares_usd={k: v for k, v in shares.items() if v is not None},
+    )
 
 
-def _branch_bounds(doc: Mapping[str, Any]) -> tuple[int, int]:
-    item = doc.get("branch_bounds")
+def _bounds(doc: Mapping[str, Any], line: LineDef) -> dict[str, dict[str, Any]] | None:
+    """The saved per-station worst-case table, checked against the line and the chain's own
+    record in `run.started` where the line has a parallel group."""
+    item = doc.get("station_bounds")
     if item is None:
-        return 2, 0
-    calls, prompt = item["calls"], item["prompt_bytes"]
-    if any(isinstance(v, bool) or not isinstance(v, int) for v in (calls, prompt)):
-        raise _Refused("the saved branch bounds are invalid")
-    if calls < 1 or prompt < 0:
-        raise _Refused("the saved branch bounds are invalid")
-    return calls, prompt
+        return None
+    try:
+        return _station_bounds(line, item)
+    except ValueError as exc:
+        raise _Refused("the saved station bounds are invalid") from exc
 
 
 def _check_money_and_andon(doc: Mapping[str, Any], known: Sequence[AuditRecord]) -> None:
@@ -715,6 +743,27 @@ def _resume_restored(engine: Engine, run: Run, records: Sequence[AuditRecord]) -
             from_head=records[-1].hash,
             status=run.status.value,
         )
+        par = run.parallel
+        if par is not None and par.executing:
+            # Saved before the step started and no branch record followed (`_rebuild_from`
+            # checked): nothing was spent, the step runs again (ADR 0016, section 7).
+            mine = [
+                r.type
+                for r in records
+                if r.type in ("parallel.started", "parallel.joined")
+                and r.data.get("group") == par.group
+            ]
+            if mine and mine[-1] == "parallel.started":  # started, never joined
+                run.audit.append(
+                    "parallel.joined",
+                    "magister",
+                    group=par.group,
+                    outcome="interrupted_before_start",
+                    finished=[],
+                    cancelled=[],
+                    not_started=list(par.executing),
+                )
+            par.not_started, par.executing, par.shares_usd = list(par.executing), [], {}
         engine._runs.append(run)
         idle_stop = run.status is RunStatus.STOPPED and run.andon is None
         if run.status is RunStatus.RUNNING or (idle_stop and engine.global_andon is None):

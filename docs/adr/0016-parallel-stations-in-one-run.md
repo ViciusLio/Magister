@@ -2,7 +2,8 @@
 
 - Status: **Accepted** (2026-12-18) by the Architect ("ok alle raccomandazioni"), questions 1 to 8
   and, after the second-model review, questions 9 to 13; see "Architect decisions". Proposed
-  2026-12-18. Not implemented yet.
+  2026-12-18. Implemented in [#60](https://github.com/ViciusLio/Magister/pull/60) (in review);
+  see "Implementation notes".
 - Date: 2026-12-18
 - Depends on: ADR 0002 (engine, gates, audit, budget Andon), ADR 0005 (ancestor check, deferred,
   and the evaluation's S6 fan-out bypass), ADR 0007 (live adapters, worst-case checks, provider
@@ -438,6 +439,55 @@ each question.
     Recommendation: `max_parallel` defaults to 4 and can be set per line; larger groups run in
     batches inside the same step reservation.
     **Decision: accepted.**
+
+## Implementation notes
+
+What the code settled that the text above left open (engine `src/magister/engine.py`, line
+`src/magister/line.py`, restore `src/magister/restore.py`, bounds `src/magister/budget.py`):
+
+- **The table** (question 9) is `Engine.start(station_bounds={station: {"per_call_usd",
+  "calls"}})`, computed by `magister.budget.station_bounds` from the same terms as the run budget
+  (ADR 0024), with an optional per-station request size (`LineSpec.live_station_prompt_bytes`).
+  Only AI stations of the line may appear; for a real model every AI member of a group must. A
+  simulated run without the table reserves nothing (the simulator is not `BudgetAware`, it has
+  no bounds of its own) and its calls keep the sequential check; with a table, its shares work
+  as in a live run.
+- **Shares.** `Run.reserved_usd` holds the unused shares of the step; each branch keeps its
+  share and what it has been charged. Every charge (`llm.call`, a billed `llm.call_failed`)
+  is added to the run's cost and taken from the share in one critical section; the branch
+  runner gives the unused share back in its `finally`, and the join sets `reserved_usd` to 0.
+  Outside a step `reserved_usd` is 0, so sequential checks and chains are unchanged.
+- **The refusal of a call** that does not fit its share is an automatic Andon `budget_exceeded`
+  with `share_left_usd` and `station`; a sequential refusal keeps its fields.
+- **Rejection note** (question 10): to every member the gate's `reviews` lists; when a gate that
+  reviewed none of them sends work back to the group (it reviewed a later station), every
+  member gets the note, so no member re-runs without knowing why.
+- **Parallel-safe** (question 11): `magister.parallel_safe(handler)` marks a handler (an
+  attribute on the function); `Engine.start` refuses a member whose handler is not marked.
+- **State format 2** (question 12): the document always has `parallel` (null outside a step)
+  and `station_bounds` (null without a table); the migration from format 1 adds both as null.
+  The saved bounds must equal those recorded in `run.started`.
+- **Restore** treats any record after the saved position whose `station` is a member, or whose
+  actor is the member, as that member's: such a member was interrupted. When the only record
+  after the saved position is the group's `parallel.started`, restore writes `parallel.joined`
+  (`interrupted_before_start`, all members `not_started`) after `run.restored`, and the restart
+  Andon a manager releases runs the step again.
+- **Threads.** One daemon thread per branch; at most `max_parallel` run at once (the line's own,
+  else the engine's, default 4). The coordinating thread keeps `run.lock`; branches write under
+  `run.commit`, and each save takes the document under `run.commit`.
+- **Deterministic turns** pass at three points: after `station.started`, before each model call,
+  and before the branch commits its artifacts. Waiting for a turn times out after
+  `turn_timeout_s` (engine setting, default 300 s): the waiting branch fails with a clear error
+  and the step fails. The rehearsal chain of `tests/test_parallel.py` and the DD pack's three
+  demo chains are pinned.
+- **Record fields added** beyond section 4: `parallel.started.already_finished` (a step resumed
+  after an Andon) and `station.cancelled.attempt` and `parallel`; `parallel` on
+  `station.failed`, `gate.violation` and `station.interrupted` written for a member. All are
+  written only for group members.
+- **A crash in a branch** (a BaseException) stops the other branches at their next check without
+  writing anything, and the engine re-raises it without saving, like a crash in a station.
+- **Second-model review of the implementation:** requested; its findings are applied before
+  merge.
 
 ## Review
 

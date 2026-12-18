@@ -37,7 +37,7 @@ def old_fingerprint(line: LineDef) -> str:
     """How the fingerprint was computed before ADR 0023 (no model fields existed, and no
     parallel groups, ADR 0016)."""
     data = line.model_dump(mode="json")
-    data.pop("model"), data.pop("max_tokens")
+    data.pop("model"), data.pop("max_tokens"), data.pop("max_parallel")
     for st in data["stations"]:
         st.pop("model"), st.pop("max_tokens"), st.pop("parallel")
     return sha256_hex(data)

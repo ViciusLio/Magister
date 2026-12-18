@@ -15,7 +15,7 @@ from magister.hosting import LineSpec, RunBundle
 from magister.llm import LLMAdapter
 
 from . import dossier
-from .budget import ASKS_PER_RUN, prompt_bytes
+from .budget import ASKS_PER_RUN, prompt_bytes, station_prompt_bytes
 from .demo import load_dd_line
 from .handlers import Workspace, make_handlers
 from .script import simulated_model
@@ -92,6 +92,7 @@ def vendor_due_diligence_live() -> LineSpec:
         build=_needs_a_model,
         build_live=build_live,
         live_prompt_bytes=prompt_bytes(),
+        live_station_prompt_bytes=station_prompt_bytes(),
         live_asks_per_run=ASKS_PER_RUN,
         live_json_repairs=LIVE_JSON_REPAIRS,
     )

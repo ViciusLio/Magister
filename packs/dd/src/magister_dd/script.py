@@ -28,8 +28,8 @@ AR25, AR24, CONTRACT, SQ = (
 )
 
 
-def _cite(document: str, page: int) -> dict[str, Any]:
-    return {"document": document, "page": page}
+def _cite(document: str, page: int, quote: str) -> dict[str, Any]:
+    return {"document": document, "page": page, "quote": quote}
 
 
 def _review(summary: str, findings: list[dict[str, Any]]) -> str:
@@ -40,58 +40,76 @@ def _f(fid: str, area: str, severity: str, claim: str, *cites: dict[str, Any]) -
     return {"id": fid, "area": area, "severity": severity, "claim": claim, "citations": list(cites)}
 
 
+# The passages each finding quotes, verbatim from the dossier (check_citations looks for them).
+Q_CAP = "The cap also applies to breaches of the data protection clauses."
+Q_TERM = "There is no termination for convenience."
+Q_CLAIM = "a former customer filed a claim of 6.5 million EUR"
+Q_SUBPROC = "the Vendor may add sub-processors with 7 days' notice"
+Q_MARGIN_25, Q_MARGIN_24 = "an operating margin of 6.1%", "an operating margin of 8.0%"
+Q_LIABILITIES = "current liabilities 12.6 million EUR"
+Q_LEVERAGE = "borrowings 18.0 million EUR, equity 11.0 million EUR"
+Q_REVENUE = "Revenue grew to 41.2 million EUR"
+Q_NO_PROVISION = "No provision has been recognised."
+Q_EQUITY = "equity 11.0 million EUR"
+Q_ISO = "ISO/IEC 27001 certificate issued on 2022-11-04, valid for three years."
+Q_NOTICE = "affected customers were notified after 9 days"
+Q_DESK = "one support desk outside the EU"
+
 LEGAL = _review(
     "Two clauses need negotiation and a pending claim needs follow-up.",
     [
         _f("L1", "legal", "high", "The liability cap (3 months of fees) also covers data "
-           "protection breaches.", _cite(CONTRACT, 2)),
+           "protection breaches.", _cite(CONTRACT, 2, Q_CAP)),
         _f("L2", "legal", "medium", "No termination for convenience; 180 days' notice for "
-           "breach.", _cite(CONTRACT, 3)),
+           "breach.", _cite(CONTRACT, 3, Q_TERM)),
         _f("L3", "legal", "high", "A former customer's claim of 6.5 million EUR is pending.",
-           _cite(AR25, 3)),
+           _cite(AR25, 3, Q_CLAIM)),
         _f("L4", "legal", "medium", "Sub-processors can be added with only 7 days' notice.",
-           _cite(CONTRACT, 4)),
+           _cite(CONTRACT, 4, Q_SUBPROC)),
     ],
 )  # fmt: skip
 
 _FIN_COMMON = [
     _f("F1", "financial", "medium", "Operating margin fell from 8.0% to 6.1%.",
-       _cite(AR25, 2), _cite(AR24, 2)),
+       _cite(AR25, 2, Q_MARGIN_25), _cite(AR24, 2, Q_MARGIN_24)),
     _f("F2", "financial", "low", "Current ratio 1.11: liquidity is adequate but thin.",
-       _cite(AR25, 4)),
-    _f("F3", "financial", "medium", "Debt to equity rose to 1.64.", _cite(AR25, 4)),
+       _cite(AR25, 4, Q_LIABILITIES)),
+    _f("F3", "financial", "medium", "Debt to equity rose to 1.64.",
+       _cite(AR25, 4, Q_LEVERAGE)),
 ]  # fmt: skip
+# The quote is on the page, the claim is still wrong: what check_citations does not prove.
 FINANCIAL_FIRST = _review(
     "Revenue grows; margins and leverage worsen.",
     [
         *_FIN_COMMON,
-        _f("F4", "financial", "low", "No material litigation exposure noted.", _cite(AR25, 1)),
+        _f("F4", "financial", "low", "No material litigation exposure noted.",
+           _cite(AR25, 1, Q_REVENUE)),
     ],
-)
+)  # fmt: skip
 FINANCIAL_FIXED = _review(
     "Revenue grows; margins and leverage worsen; an unprovisioned claim is material.",
     [
         *_FIN_COMMON,
         _f("F4", "financial", "high", "A 6.5 million EUR claim is pending with no provision: "
-           "59% of equity.", _cite(AR25, 3), _cite(AR25, 4)),
+           "59% of equity.", _cite(AR25, 3, Q_NO_PROVISION), _cite(AR25, 4, Q_EQUITY)),
     ],
 )  # fmt: skip
 
 _TECH_COMMON = [
     _f("T1", "technical", "high", "The ISO/IEC 27001 certificate expired on 2025-11-03.",
-       _cite(SQ, 1)),
+       _cite(SQ, 1, Q_ISO)),
     _f("T2", "technical", "medium", "Customers were notified 9 days after a breach of 212 "
-       "accounts.", _cite(SQ, 2)),
+       "accounts.", _cite(SQ, 2, Q_NOTICE)),
 ]  # fmt: skip
 TECHNICAL_FIRST = _review(
     "Certification lapsed; incident handling was slow.",
     [*_TECH_COMMON, _f("T3", "technical", "medium", "A support desk outside the EU is a "
-                       "sub-processor.", _cite(SQ, 5))],
+                       "sub-processor.", _cite(SQ, 5, Q_DESK))],
 )  # fmt: skip
 TECHNICAL_FIXED = _review(
     "Certification lapsed; incident handling was slow.",
     [*_TECH_COMMON, _f("T3", "technical", "medium", "A support desk outside the EU is a "
-                       "sub-processor.", _cite(SQ, 3))],
+                       "sub-processor.", _cite(SQ, 3, Q_DESK))],
 )  # fmt: skip
 
 CROSS_CONSISTENT = json.dumps(
@@ -109,7 +127,7 @@ CROSS_CONTRADICTION = json.dumps(
                 "between": ["legal_review", "financial_review"],
                 "claim": "Legal cites a pending 6.5 million EUR claim; financial says there is "
                 "no material litigation exposure.",
-                "citations": [_cite(AR25, 3)],
+                "citations": [_cite(AR25, 3, Q_NO_PROVISION)],
             }
         ],
         "gaps": [],

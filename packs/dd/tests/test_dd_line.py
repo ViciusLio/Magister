@@ -12,7 +12,6 @@ from magister.llm import LLMAdapter, LLMResponse
 
 from magister_dd import budget
 from magister_dd.demo import load_dd_line
-from magister_dd.handlers import AGENT_SYSTEMS
 
 LARGE, SMALL = 0.10, 0.005
 
@@ -54,7 +53,7 @@ def test_the_three_reviewers_form_one_parallel_group() -> None:
     assert line.station_model("cross_check") == ("small", 800)
 
 
-def test_the_worst_case_matches_the_use_case_document() -> None:
+def test_the_worst_case_counts_every_station_twice() -> None:
     line = load_dd_line()
     assert runs_per_station(line) == {
         "legal_review": 2,
@@ -64,15 +63,45 @@ def test_the_worst_case_matches_the_use_case_document() -> None:
     }
     assert budget.max_model_calls(line, json_repairs=1) == 16
     worst = budget.worst_case(line, Priced(None), json_repairs=1)
-    # docs/usecases/parallel-agents.md, "Budget worst case": $0.84 with these bounds
-    assert worst.total_usd == pytest.approx(0.84)
+    assert worst.total_usd == pytest.approx(2 * 2 * (0.10 + 0.10 + 0.005 + 0.005))
     assert worst.calls == 16
-    assert budget.branch_calls(1) == 2  # one execution of the step: 2x0.10+2x0.10+2x0.005=0.41
+    table = budget.station_bounds(line, Priced(None), json_repairs=1)
+    assert table["legal_review"] == {"per_call_usd": 0.10, "calls": 2}
+    assert table["technical_review"] == {"per_call_usd": 0.005, "calls": 2}
 
 
-def test_the_live_prompt_bound_covers_the_largest_request() -> None:
-    longest = max(len(s.encode()) for s, _ in AGENT_SYSTEMS.values())
-    assert budget.prompt_bytes() > longest + 60_000
+# docs/models.md prices (USD per 1M tokens): large 2 in / 10 out, small 0.10 / 0.50.
+PRICES = {"large": (2.0, 10.0), "small": (0.10, 0.50)}
+
+
+class Tokens(Priced):
+    """Prices a call as ADR 0024 does: one token per byte, the answer as long as max_tokens."""
+
+    def __init__(self, tier: str | None, max_tokens: int | None = None) -> None:
+        super().__init__(tier)
+        self.max_tokens = max_tokens
+
+    def estimate_max_cost_usd(self, *, system: str, prompt: str) -> float:
+        p_in, p_out = PRICES[self.tier or "small"]
+        tokens_in = len(system.encode()) + len(prompt.encode())
+        return (tokens_in * p_in + (self.max_tokens or 0) * p_out) / 1e6
+
+    def routed(self, *, model: str | None, max_tokens: int | None) -> LLMAdapter:
+        return Tokens(model, max_tokens)
+
+
+def test_the_worst_case_with_the_documented_prices_fits_the_three_dollar_budget() -> None:
+    """docs/usecases/parallel-agents.md, "Budget worst case": the intake limits, the tiers and
+    max_tokens of the line give a worst case under the owner's $3; the step's shares fit."""
+    line = load_dd_line()
+    worst = budget.worst_case(line, Tokens(None), json_repairs=1)
+    assert 2.6 < worst.total_usd < budget.LIVE_BUDGET_USD
+    table = budget.station_bounds(line, Tokens(None), json_repairs=1)
+    shares = {s: table[s]["per_call_usd"] * table[s]["calls"] for s in table}
+    step = shares["legal_review"] + shares["financial_review"] + shares["technical_review"]
+    assert step < budget.LIVE_BUDGET_USD / 2
+    sizes = budget.station_prompt_bytes()
+    assert sizes["legal_review"] > 150_000 and sizes["technical_review"] > 60_000
 
 
 def _variant(**change: Any) -> dict[str, Any]:

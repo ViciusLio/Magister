@@ -55,24 +55,34 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 - **Parallel stations inside one run** (ADR 0016, Accepted 2026-12-18): consecutive stations
   that name the same `parallel` group run at the same time, as branches of one run. Opt-in and
   checked at load (contiguous, at least two, side-effect `read`, no gate, no member reads
-  another, a gate's rejection goes to the first member and the note to every member); lines
-  without groups keep their fingerprint and their chains byte for byte. Before a step starts its
-  worst case must fit the run budget, all or nothing (`Engine.start(branch_calls=,
-  branch_prompt_bytes=)`; the Control Room passes the live line's terms); every model call now
-  reserves its own worst case (`Run.in_flight_usd`), so concurrent calls never overspend. An
-  Andon stops every branch at its next check and a released stop runs only the unfinished
-  members; a failing branch cancels the others and fails the run (fail fast). One audit chain in
-  one total order, with new records `parallel.started`, `parallel.joined`,
-  `station.cancelled`; rehearsals (simulated model) take deterministic round-robin turns, so
-  their chains are reproducible. A restart never re-runs an interrupted branch. New engine
-  settings `max_parallel` and `deterministic_parallel`; span `magister.parallel <group>`;
-  metrics `magister.parallel.steps`, `.branches`, `.step.duration`.
+  another, a gate's rejection goes to the first member and its note to every member the gate
+  reviewed; members' handlers registered with `magister.parallel_safe`); lines without groups
+  keep their fingerprint and their chains byte for byte. **Budget: one share per member.** The
+  host passes a per-station worst-case table (`Engine.start(station_bounds=)`, computed by
+  `magister.budget.station_bounds`; the Control Room and `magister demo dd --live` pass it, and a
+  real-model run of a line with a group is refused without it). Before a step starts the sum of
+  its members' shares must fit the run budget, all or nothing, and is reserved; each call of a
+  branch is checked only against its own member's remaining share (its `max_cost_usd`), so
+  branches never compete for the same money; unused shares go back when a branch ends. An Andon
+  stops every branch at its next check (one record for simultaneous automatic pulls; a manual
+  pull on a pulled run is recorded and keeps the first reason) and a released stop runs only the
+  unfinished members; a failing branch cancels the others and fails the run (fail fast). One
+  audit chain in one total order, with new records `parallel.started`, `parallel.joined`,
+  `station.cancelled`; rehearsals (simulated model) take deterministic round-robin turns, with a
+  timeout, so their chains are reproducible. A restart never re-runs an interrupted branch, and
+  re-runs a step that crashed before any branch started (`interrupted_before_start`). Saved run
+  state format 2, with a migration from format 1. New settings `max_parallel` (engine, or per
+  line), `deterministic_parallel`, `turn_timeout_s`; span `magister.parallel <group>`; metrics
+  `magister.parallel.steps`, `.branches`, `.step.duration`.
 - **DD pack** (`magister-dd`, `magister demo dd`): vendor due diligence on a synthetic dossier;
   legal (`large`), financial (`large`) and technical (`small`) reviewer agents in one parallel
-  group, a human gate, a citation check, an inspector, a second gate and a filed report. Three
-  stories: careful (reviews sent back once, all three rerun together), rubberstamp (stopped by
-  the citation check), `--chaos` (a cost spike stops the three at the budget Andon mid-step).
-  Live variant with the ADR 0024 worst case, Control Room lines and use-case card, CI workflow.
+  group, a human gate, a citation check (cited pages exist and quoted passages are on them), an
+  inspector, a second gate and a filed report. Intake limits per reviewer (legal and financial
+  150 KB, technical 60 KB, inspector 40 KB; 300 pages, 3 MB) stop the run rather than cut
+  silently. Three stories: careful (reviews sent back once, all three rerun together),
+  rubberstamp (stopped by the citation check), `--chaos` (a cost spike stops the three at the
+  budget Andon mid-step). Live variant at the owner's $3 budget (worst case about $2.8 with the
+  documented prices), Control Room lines and use-case card, CI workflow.
 
 - **Guided demo and visual views in the Control Room** (ADR 0020, Accepted): read-only views at
   `/visual` (overview, live story, audit, costs, compare, report and more) built only from what

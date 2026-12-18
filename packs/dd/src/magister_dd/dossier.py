@@ -14,7 +14,18 @@ from typing import Any
 DOSSIER_ID = "DD-2026-031"
 VENDOR = "Halvard Cloudworks Ltd (synthetic)"
 FILE_NAME = "dossier.json"
-MAX_DOSSIER_CHARS = 60_000  # the intake refuses a larger dossier; the live budget relies on it
+# Intake limits (docs/usecases/parallel-agents.md, "Intake limits"): the live budget's worst
+# case is computed from them. A dossier above the page or size limit, or a reviewer's section
+# above its byte limit, stops the run at intake with a message naming it: nothing is cut
+# silently, because a reviewer that did not see a clause would not say so.
+MAX_DOSSIER_PAGES = 300
+MAX_DOSSIER_BYTES = 3_000_000  # extracted text
+SECTION_LIMITS = {  # bytes of each reviewer's request text
+    "legal_review": 150_000,  # the contract and the reports' litigation notes
+    "financial_review": 150_000,  # statements and notes of two annual reports
+    "technical_review": 60_000,  # questionnaire and certificates
+}
+CROSS_CHECK_LIMIT = 40_000  # bytes of structured findings the inspector reads
 
 
 def build() -> dict[str, Any]:

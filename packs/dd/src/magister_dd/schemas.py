@@ -16,6 +16,9 @@ class Citation(BaseModel):
 
     document: str = Field(pattern=DOCUMENT_PATTERN)
     page: int = Field(ge=1, le=500)
+    # The passage relied on, verbatim: check_citations proves it is on that page (and nothing
+    # more: not that it supports the claim).
+    quote: str = Field(min_length=8, max_length=300)
 
 
 class Finding(BaseModel):

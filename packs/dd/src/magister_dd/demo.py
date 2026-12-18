@@ -42,7 +42,7 @@ from magister.llm import LLMAdapter
 from opentelemetry import trace
 
 from . import dossier
-from .budget import branch_calls, prompt_bytes, worst_case
+from .budget import LIVE_BUDGET_USD, station_bounds, worst_case
 from .handlers import Workspace, make_handlers
 from .personas import PERSONAS, PROCUREMENT, Persona
 from .script import simulated_model
@@ -152,8 +152,8 @@ def run_demo(
                 triggered_by=PROCUREMENT,
                 initial={"dossier_id": dossier.DOSSIER_ID},
                 run_id=f"dd-{persona}{'-chaos' if chaos else ''}{'' if simulated else '-live'}",
-                branch_calls=branch_calls(json_repairs),
-                branch_prompt_bytes=prompt_bytes(),
+                # ADR 0016, question 9: a real model needs the per-station table
+                station_bounds=None if simulated else station_bounds(line, model, json_repairs),
             )
             result = Result(run=run, workspace=ws, root=root, store=store)
             drive(engine, run, reviewer, result.log, release=chaos)
@@ -266,7 +266,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     live.add_argument(
         "--budget-usd",
         type=_budget,
-        help="run budget for --live (default: the line's worst case with those models)",
+        help="run budget for --live (default: $3, or the line's worst case if higher)",
     )
     live.add_argument(
         "--allow-low-budget",
@@ -302,8 +302,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         print(f"Live models: provider {args.provider}. This makes real, billed calls.")
         worst = worst_case(load_dd_line(), adapter, LIVE_JSON_REPAIRS)
-        if args.budget_usd is None:
-            args.budget_usd = round(worst.total_usd + 0.0001, 4)
+        if args.budget_usd is None:  # the owner's $3, or the worst case if that is higher
+            args.budget_usd = max(LIVE_BUDGET_USD, round(worst.total_usd + 0.0001, 4))
         print(f"  {worst.describe()}; run budget ${args.budget_usd:.4f}")
         if args.budget_usd < worst.total_usd and not args.allow_low_budget:
             print(

@@ -35,8 +35,12 @@ magister demo dd --live --provider NAME
 
 Legal and financial run on the `large` tier, technical and the inspector on `small`
 ([ADR 0023](../../docs/adr/0023-per-station-model-selection.md)). The run budget defaults to the
-line's worst case with those models ([ADR 0024](../../docs/adr/0024-live-run-budget-from-the-lines-worst-case.md),
-`magister_dd.budget`).
+owner's $3, or the line's worst case with those models if higher
+([ADR 0024](../../docs/adr/0024-live-run-budget-from-the-lines-worst-case.md),
+`magister_dd.budget`); with the prices in [docs/models.md](../../docs/models.md) the worst case
+is about $2.8. The intake refuses a dossier above 300 pages or 3 MB, and a reviewer's section
+above its limit (legal and financial 150 KB, technical 60 KB; the inspector reads at most
+40 KB): nothing is cut silently.
 
 ## The line
 
@@ -48,7 +52,7 @@ line's worst case with those models ([ADR 0024](../../docs/adr/0024-live-run-bud
 | `financial_review` | agent, `large`, **parallel: reviews** | trend, margins, liquidity, leverage, provisions |
 | `technical_review` | agent, `small`, **parallel: reviews** | certifications, incidents, sub-processors |
 | `gate_reviews` | gate | a person approves, edits or sends back the three reviews (the whole group runs again, every member gets the note) |
-| `check_citations` | tool | every citation must name a page the dossier has, or the line stops |
+| `check_citations` | tool | every citation must name a page the dossier has and quote a passage that is on it, verbatim, or the line stops (it does not prove the claim is right: the gates do) |
 | `cross_check` | inspector, `small` | contradictions and gaps between the approved reviews |
 | `gate_findings` | gate | a person approves the inspector's findings |
 | `compile_report` | tool, `write` | files the approved findings; never overwrites a report |
@@ -57,10 +61,12 @@ line's worst case with those models ([ADR 0024](../../docs/adr/0024-live-run-bud
 
 - **Opt-in.** Only stations that name the same `parallel` group run together; the members are
   contiguous, none reads another, none is a gate, all are side-effect `read`.
-- **Budget.** Before the three reviewers start, their worst case (one execution each) is
-  reserved against the run budget: if it does not fit, none starts (automatic Andon). Every
-  model call also reserves its own worst case, so concurrent calls never overspend the run; the
-  provider ledger still bounds every call.
+- **Budget.** Before the three reviewers start, one share each (its worst case for one
+  execution, from the per-station table `magister_dd.budget.station_bounds`) is reserved against
+  the run budget: if the shares do not fit, none starts (automatic Andon). Each call is checked
+  against its own reviewer's remaining share, so concurrent calls never overspend the run; the
+  provider ledger still bounds every call. The reviewers' handlers are registered
+  `parallel_safe`.
 - **Andon.** A stop (a person, or the budget) stops every branch at its next check; a call
   already sent is recorded and charged. A released stop runs only the members that had not
   finished.

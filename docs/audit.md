@@ -43,11 +43,12 @@ position. Records written only for parallel groups (other chains keep their byte
 
 | Record | Actor | Fields |
 |---|---|---|
-| `parallel.started` | `magister` | `group`, `stations` (in line order), `max_parallel`, `step_max_usd` (real model: the worst case reserved before any branch starts), `already_finished` (a step resumed after an Andon) |
-| `parallel.joined` | `magister` | `group`, `outcome` (`completed`, `failed`, `stopped`), `finished`, `cancelled`, `not_started` (when any) |
+| `run.started` | person | `station_bounds` (per AI station: `per_call_usd`, `calls`), only for a line with a parallel group when the host passed the table |
+| `parallel.started` | `magister` | `group`, `stations` (in line order), `max_parallel`, `shares_usd` (per member, when the run has a bounds table: the share of the run budget reserved before any branch starts), `already_finished` (a step resumed after an Andon) |
+| `parallel.joined` | `magister` | `group`, `outcome` (`completed`, `failed`, `stopped`, `interrupted_before_start`), `finished`, `cancelled`, `not_started`, `failed` (the branch that failed or was refused, when one did) |
 | `station.cancelled` | `agent:<id>` or `tool:<id>` | `station`, `reason` (`sibling_failed:<id>` or `andon`), `attempt`, `parallel` |
 | `station.started`, `station.finished`, `station.failed`, `gate.violation`, `station.interrupted` | as usual | gain `parallel: <group>` for group members |
-| `andon.pulled` (automatic) | `magister` | `step_max_usd` when a step did not fit the run budget; `step_first_calls_usd` when the provider cap could not cover its first calls; `in_flight_usd` when other calls of the run were in flight |
+| `andon.pulled` (automatic) | `magister` | `step_max_usd` when the members' shares did not fit the run budget; `step_first_calls_usd` when the provider cap could not cover their first calls; `share_left_usd` and `station` when a branch's call did not fit its member's share. Sequential lines get no new field |
 
 A view reads the stations between `parallel.started` and `parallel.joined` as lanes: each from its
 `station.started` to its `station.finished` (or `station.cancelled`), with `llm.call` ticks by

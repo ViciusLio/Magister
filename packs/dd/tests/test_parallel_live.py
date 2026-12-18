@@ -87,10 +87,18 @@ def test_a_live_run_has_three_reviewers_in_flight_at_once(tmp_path: Path) -> Non
         assert router.shared["peak"] == 3
         records = run.audit.records()
         verify_records(records, require_sealed=True)
+        assert records[0].data["station_bounds"]["legal_review"] == {
+            "per_call_usd": 0.10,
+            "calls": 2,
+        }
         started = next(r for r in records if r.type == "parallel.started")
-        # one execution of the step: 2 x 0.10 + 2 x 0.10 + 2 x 0.005 (use case document)
-        assert started.data["step_max_usd"] == 0.41
-        assert run.in_flight_usd == 0
+        # one share per member: 2 calls x its per-call bound (ADR 0016, section 3)
+        assert started.data["shares_usd"] == {
+            "legal_review": 0.2,
+            "financial_review": 0.2,
+            "technical_review": 0.01,
+        }
+        assert run.reserved_usd == 0
         routing = records[0].data["model_routing"]
         assert routing["legal_review"]["model_ref"] == "large"
         assert routing["technical_review"]["model_ref"] == "small"
