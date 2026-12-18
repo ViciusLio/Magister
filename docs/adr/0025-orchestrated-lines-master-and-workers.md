@@ -2,7 +2,8 @@
 
 - Status: **Proposed** (2026-12-18). Not implemented. No engine code until the Architect decides.
 - Date: 2026-12-18
-- Depends on: **ADR 0016** (parallel steps, all-or-nothing reservation, one total order in the
+- Depends on: **ADR 0016** (Accepted 2026-12-18, with its second-model review applied: parallel
+  steps, per-member budget shares, all-or-nothing reservation, one total order in the
   audit, fail fast, deterministic scheduler), ADR 0002, ADR 0005 and the evaluation's S6, ADR 0007,
   ADR 0009, ADR 0013, ADR 0019, ADR 0023, ADR 0024
 - Replaces: ADR 0016's "later" for dynamic fan-out (its alternative 5 and question 7).
@@ -40,7 +41,9 @@ run, and an Andon that stops everything.
 - **Workers**: invocations of **declared worker kinds**. A kind is like a station without a
   position: a handler, a station kind (`agent`, `inspector` or a read-only `tool`), and for AI
   kinds a model tier and `max_tokens` (ADR 0023). Workers of one round run in parallel as one
-  **wave**, with the semantics of an ADR 0016 parallel step.
+  **wave**, with the semantics of an ADR 0016 parallel step. Worker handlers (and a tool
+  master's) must be registered `parallel_safe=True` (ADR 0016, rule 6). A wave larger than the
+  line's `max_parallel` (ADR 0016, rule 7) runs in batches inside the same wave reservation.
 - **Supervisor** (optional): an inspector kind the **engine** runs after every wave, not the
   master, so a master cannot skip it. It reads the wave's tasks and results and writes a verdict
   that the master and the humans see. It is **advisory**: it cannot approve, reject or stop
@@ -149,17 +152,25 @@ be an influence no closure can find.
   times the retries of any gate that sends a rejection back to the master (as
   `budget.runs_per_station` counts stations today). The bounds are in the line, so the worst case
   is known before the run.
-- **Per wave**, the ADR 0016 rules apply unchanged: before a wave starts, the engine reserves the
-  wave's worst case (the planned tasks, each priced at its kind's bound) against the run budget,
-  all or nothing; each call reserves its own estimate; the provider ledger reserves atomically
-  per call.
+- **Bounds come from the host's table** (ADR 0016, question 9): the per-station worst-case
+  table given to `Engine.start` has one entry for the master and one per worker kind (per-call
+  bound, calls per task), recorded in `run.started`. A live run without it is refused.
+- **Per wave**, ADR 0016's per-member shares apply with **one share per task**: before a wave
+  starts, the engine reserves each planned task's worst case (its kind's entry in the table) in
+  `run.reserved_usd`, all or nothing; each call of a task is checked only against that task's
+  remaining share and passes it as `max_cost_usd`; the share is settled in a `finally` on every
+  exit, and the unused rest is released when the task ends. The master's own calls, between
+  waves, are checked as a sequential station's. The provider ledger still reserves atomically
+  per call. The guarantee is ADR 0016's: no call starts whose worst case does not fit; the
+  overrun bound for a provider that exceeds its estimate is unchanged.
 - **A plan beyond the bounds is refused, never trimmed.** More tasks than `max_workers` in a wave,
   than `max_tasks` overall or per kind, a round after `max_rounds`, or an unknown kind: record
   `orchestration.refused` with the reason, and the master's station fails (the run fails). A
   silently shortened plan would run work nobody planned.
 - **Andon:** one flag stops the master and every worker at their next check (ADR 0016,
-  section 3). A released Andon resumes the round where it stopped: workers that finished keep
-  their results, the others run again.
+  section 3), set idempotently under the commit lock. A released Andon resumes the round where
+  it stopped: workers that finished keep their results, the others (including tasks queued
+  behind `max_parallel` that never started) run again.
 
 ### 5. Gates and separation of duties
 
@@ -199,9 +210,13 @@ be an influence no closure can find.
   chain of a rehearsal is a pure function of the line, the script and the scripted gate
   decisions: golden chains stay reproducible.
 - **Restore (ADR 0013).** Waiting at a plan, results or end gate: restored like any gate (the
-  saved state gains the orchestration's round, plan, finished tasks and open questions). The
-  master or any worker executing at the crash: never re-run, the run ends failed with
-  `interrupted` listing them (ADR 0016, section 7).
+  saved state, in ADR 0016's new state format, gains the orchestration's round, plan, finished
+  tasks, shares and open questions; snapshots are taken under the commit lock). The master or any
+  worker with records after the saved position: never re-run; one `station.interrupted` per
+  task (with `worker: {kind, task, round}`), then the run ends failed. A wave whose
+  `orchestration.round_started` is the only record after the saved position is safe to run
+  again, as ADR 0016's `interrupted_before_start` (ADR 0016, section 7). The new record types
+  are explained by restore, not added to `NEUTRAL_TYPES`.
 
 ### 7. Failure
 
@@ -289,5 +304,7 @@ Each with the author's recommendation.
 
 Lean self-review by the authoring model (Opus 5.5), 2026-12-18, against ADR 0016 and the code
 it cites (`line.py` validation and fingerprint, `budget.runs_per_station`, the gate and
-`decide` checks in `engine.py`, `restore.py`). **Not yet reviewed by a second model**; the
-orchestrator will send it for review.
+`decide` checks in `engine.py`, `restore.py`). Aligned the same day with the fixes the
+second-model review asked for in ADR 0016 (per-member shares, bounds table, parallel-safe
+handlers, idempotent Andon, parallel-aware restore). **Not yet reviewed by a second model
+itself**; the orchestrator will send it for review.

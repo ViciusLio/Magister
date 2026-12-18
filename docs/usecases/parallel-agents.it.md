@@ -3,8 +3,8 @@
 *English: [parallel-agents.md](parallel-agents.md)*
 
 - Stato: **solo progetto**, per l'[ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Proposed). Niente di questo gira finché l'Architetto non accetta l'ADR e il motore non
-  supporta i gruppi `parallel:`.
+  (Accepted il 2026-12-18, non ancora implementato). Niente di questo gira finché il motore non
+  supporta i gruppi `parallel:`; è il caso d'uso da costruire per primo (ADR 0016, domanda 8).
 - Scopo: mostrare più agenti che lavorano **nello stesso momento sullo stesso caso**, con gli
   stessi gate, budget e audit di ogni altra linea Magister.
 
@@ -72,7 +72,7 @@ identificativi e i commenti restano in inglese, come in ogni linea del repositor
 | 4 | `financial_review` | agent, `parallel: reviews`, `large` | `intake`, `ratios` | revisore finanziario |
 | 5 | `technical_review` | agent, `parallel: reviews`, `small` | `intake` | revisore tecnico |
 | 6 | `gate_reviews` | gate | rivede 3, 4, 5 | `on_reject: legal_review` (il primo membro: tutto il gruppo riparte), `max_retries: 1` |
-| 7 | `check_citations` | tool (`read`) | `intake`, 3, 4, 5 | ogni rilievo deve citare una pagina esistente |
+| 7 | `check_citations` | tool (`read`) | `intake`, 3, 4, 5 | le pagine citate esistono e i passi citati vi compaiono (non: che i rilievi siano giusti) |
 | 8 | `cross_check` | inspector, `small` | 3, 4, 5, 7 | contraddizioni e lacune fra le revisioni |
 | 9 | `gate_findings` | gate | rivede 8 | `on_reject: cross_check`, `max_retries: 1` |
 | 10 | `compile_report` | tool (`write`) | `intake`, 3, 4, 5, 8 | archivia i rilievi approvati |
@@ -105,8 +105,23 @@ Perché è valida:
 | `compile_report` | tool (`write`) | archivia i rilievi approvati | nessuno | codice, dopo un gate umano |
 
 Ogni revisore risponde nella stessa forma strutturata (`findings: [{id, area, severity, claim,
-citations: [{document, page}]}]`), controllata dallo schema del pack, così l'ispettore e il
-controllo delle citazioni confrontano cose omogenee.
+citations: [{document, page, quote}]}]`), controllata dallo schema del pack, così l'ispettore e il
+controllo delle citazioni confrontano cose omogenee. I tre handler dei revisori sono registrati
+`parallel_safe=True` (ADR 0016, regola 6).
+
+**Limiti dell'intake.** `intake` rifiuta un dossier oltre 200 pagine o 2 MB di testo estratto, e
+costruisce la richiesta di ogni revisore dalle sue sezioni con un limite fisso in byte: legale
+80 KB (il contratto e le note sui contenziosi, circa un contratto di 40 pagine), finanziario 80 KB
+(prospetti e note di due bilanci), tecnico 40 KB (questionario e certificati), e `cross_check`
+legge al massimo 30 KB di rilievi strutturati. Una sezione oltre il suo limite ferma la run a
+`intake` con un messaggio che la nomina; niente viene tagliato in silenzio, perché un revisore che
+non ha visto una clausola non lo direbbe. Il caso peggiore qui sotto è calcolato da questi limiti.
+
+**Cosa dimostra `check_citations`, e cosa no.** Dimostra che ogni documento e pagina citati
+esistono nell'intake e che ogni passo citato compare alla lettera in quella pagina. **Non**
+dimostra che il passo sostenga il rilievo, che il rilievo sia giusto, né che la revisione abbia
+trovato tutto ciò che conta: per questo c'è il validatore ai gate, e la pagina del gate lo dice
+accanto all'esito del controllo.
 
 ## Gate e persone
 
@@ -122,29 +137,38 @@ controllo delle citazioni confrontano cose omogenee.
 
 ## Budget del caso peggiore
 
-Limiti per chiamata a titolo d'esempio (quelli veri vengono dalla configurazione dei modelli e
-da `estimate_max_cost_usd` di ogni adattatore all'avvio): **large $0,10**, **small $0,005** per
-chiamata. Ogni stazione AI può girare due volte (una, più un nuovo tentativo dal suo gate) e ogni
-esecuzione può fare due chiamate (una richiesta, una riparazione del JSON): la formula
-dell'ADR 0024.
+Il proprietario ha fissato il budget della demo live **fino a $3 per run**. Lo si usa per ciò che
+rende la demo significativa: i revisori legale e finanziario sul livello `large`, e un dossier
+realistico entro i limiti dell'intake qui sopra.
 
-| Stazione | Esecuzioni | Chiamate per esecuzione | Per chiamata | Caso peggiore |
-|---|---|---|---|---|
-| `legal_review` | 2 | 2 | $0,10 | $0,40 |
-| `financial_review` | 2 | 2 | $0,10 | $0,40 |
-| `technical_review` | 2 | 2 | $0,005 | $0,02 |
-| `cross_check` | 2 | 2 | $0,005 | $0,02 |
-| **Linea** | | 16 chiamate | | **$0,84** |
+Prezzi d'esempio per milione di token (quelli veri vengono dalla configurazione dei modelli):
+**large $3 in ingresso / $15 in uscita**, **small $0,25 / $1,25**. Come conta l'ADR 0024: un token
+per byte della richiesta più grande, ogni risposta lunga quanto `max_tokens`, ogni stazione AI
+eseguita due volte (una, più un nuovo tentativo dal suo gate), ogni esecuzione con due chiamate
+(una richiesta, una riparazione del JSON).
 
-Cosa aggiunge l'ADR 0016:
+| Stazione | Richiesta più grande | `max_tokens` | Per chiamata | Chiamate | Caso peggiore |
+|---|---|---|---|---|---|
+| `legal_review` (`large`) | 80 KB | 3000 | $0,2850 | 4 | $1,1400 |
+| `financial_review` (`large`) | 80 KB | 3000 | $0,2850 | 4 | $1,1400 |
+| `technical_review` (`small`) | 40 KB | 1500 | $0,0119 | 4 | $0,0475 |
+| `cross_check` (`small`) | 30 KB | 800 | $0,0085 | 4 | $0,0340 |
+| **Linea** | | | | 16 | **$2,36** |
 
-- **Ammissione del passo:** prima che partano i tre revisori, il motore prenota sul budget della
-  run un'esecuzione del gruppo: 2 x $0,10 + 2 x $0,10 + 2 x $0,005 = **$0,41**. Se non ci sta,
-  nessuno dei tre parte (Andon `budget_exceeded`).
-- **Prima ondata in volo:** al massimo $0,10 + $0,10 + $0,005 = **$0,205** insieme, ogni
-  chiamata prenotata in modo atomico nel registro di spesa del provider.
-- Il totale della linea ($0,84) è lo stesso che se i revisori girassero uno dopo l'altro: il
-  parallelismo cambia quanto è in volo, non quanto si può spendere.
+- **Budget della run live: $3,00.** È sopra il caso peggiore, quindi non serve
+  `allow_low_budget` e la run non può fermarsi all'Andon per budget, salvo un provider che addebiti
+  più della propria stima.
+- **Ammissione del passo** (ADR 0016, sezione 3): prima che partano i tre revisori si prenota una
+  quota per membro: $0,57 + $0,57 + $0,02 = **$1,16**. Se non ci sta, nessuno dei tre parte
+  (Andon `budget_exceeded`).
+- **Ogni chiamata** è controllata contro la quota residua del proprio membro; in volo ci sono al
+  massimo $0,29 + $0,29 + $0,01 = **$0,58**, e ogni chiamata è prenotata anche in modo atomico nel
+  registro di spesa del provider.
+- Il totale della linea ($2,36) è lo stesso che se i revisori girassero uno dopo l'altro: il
+  parallelismo cambia quanto si prenota insieme, non quanto si può spendere. Una run normale costa
+  molto meno (le richieste reali sono una frazione di token per byte, le risposte più corte di
+  `max_tokens`).
+- Il budget del simulatore nella YAML ($0,05) resta per le prove generali (ADR 0024, punto 4).
 
 ## Cosa mostra la Control Room
 
@@ -152,7 +176,7 @@ La vista "reparto" (in costruzione in un'altra sessione a partire dai dati esist
 delle corsie per un passo parallelo. Durante il passo:
 
 ```
- run dd-7f3a  vendor_due_diligence                      speso $0.031 / $0.84
+ run dd-7f3a  vendor_due_diligence                      speso $0.031 / $3.00
  ─────────────────────────────────────────────────────────────────────────────
  [intake ✓] [ratios ✓]
             ┌──────────────────────────────┐

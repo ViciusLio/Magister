@@ -1,14 +1,16 @@
 # ADR 0016 — Parallel stations inside one run
 
-- Status: **Proposed** (2026-12-18). Not implemented. No engine code until the Architect decides.
+- Status: **Accepted** (2026-12-18) by the Architect ("ok alle raccomandazioni"), questions 1 to 8
+  and, after the second-model review, questions 9 to 13; see "Architect decisions". Proposed
+  2026-12-18. Not implemented yet.
 - Date: 2026-12-18
 - Depends on: ADR 0002 (engine, gates, audit, budget Andon), ADR 0005 (ancestor check, deferred,
   and the evaluation's S6 fan-out bypass), ADR 0007 (live adapters, worst-case checks, provider
   ledger), ADR 0009 (gates bind what side effects act on), ADR 0010 (live lines, global cap),
   ADR 0013 (persistent run state), ADR 0019 (compatibility rules, store contracts), ADR 0020
   (visual views), ADR 0023 (per-station models), ADR 0024 (live budget from the worst case)
-- Needs: a second-model review before it is accepted (it touches gates, audit and budgets;
-  AGENTS.md). The author's own review is lean (see "Review" at the end).
+- Review: second-model review of 2026-12-18 (accept with changes: 1 blocking, 6 should-fix,
+  5 nits), all applied in this version; see "Review" at the end.
 - Use case: [Parallel agents: multi-reviewer due diligence](../usecases/parallel-agents.md)
 - Followed by: [ADR 0025](0025-orchestrated-lines-master-and-workers.md), orchestrated lines
   (dynamic fan-out under a master), which builds on this ADR
@@ -43,7 +45,7 @@ What the code does today (checked in `src/magister/engine.py`, 2026-12-18):
 A "factory floor" view in the Control Room (another session) will show parallelism *across*
 runs from existing data. This ADR is about true parallelism *inside* one run.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Opt-in parallel groups; the DAG decides what may run together
 
@@ -79,9 +81,21 @@ Load-time rules (in `LineDef`, refused with `LineDefinitionError`):
    `write` or `external` may not be in a group. A failed sibling then never leaves a half-done
    external effect, and ADR 0009 (a gate binds what side effects act on) needs no change.
 5. A gate whose `on_reject` points into a group must point to the **first member**: a rejection
-   re-runs the whole group. (The worst-case count of ADR 0024, `budget.runs_per_station`,
-   already counts every member then, because they all sit at or after the target.)
-6. **Fingerprint.** `parallel` is left out of `fingerprint()` when unset, exactly as the model
+   re-runs the whole group, and the rejection note goes to **every member whose artifact the gate
+   reviewed** (question 10). (The worst-case count of ADR 0024, `budget.runs_per_station`,
+   already counts every member then, because they all sit at or after the target; a test pins
+   `runs_per_station` for a group.)
+6. **Handlers must be registered as parallel-safe** (question 11). A member's handler is
+   registered with `parallel_safe=True`; `Engine.start` refuses a line whose group member has a
+   handler that is not. The contract: the handler uses only its `StationContext` (its own copies
+   of inputs and initial data, its own `ctx.llm`), keeps no mutable state shared with other
+   calls unless it locks it itself, and does not rely on the calling thread (thread-locals,
+   signal handlers, the working directory). Tested with a fake real adapter and the scheduler
+   off, so real interleavings are exercised.
+7. **`max_parallel`** (question 13): how many members run at once, default 4, settable per line
+   (`max_parallel:` on the line, left out of the fingerprint when unset). A larger group runs in
+   batches, in line order, inside the same step reservation (section 3).
+8. **Fingerprint.** `parallel` is left out of `fingerprint()` when unset, exactly as the model
    fields of ADR 0023, so every line written before this ADR keeps its `line_sha256` and every
    recorded chain keeps verifying against it.
 
@@ -93,7 +107,7 @@ longer say what runs together.
 
 - When the cursor reaches the first member, the engine runs the step: it writes
   `parallel.started`, starts one **branch** per member on a bounded thread pool
-  (`max_parallel`, an engine setting, default 4), waits for all of them, writes
+  (`max_parallel`, rule 7), waits for all of them, writes
   `parallel.joined`, and moves the cursor past the group.
 - The coordinating thread keeps `run.lock` for the whole step, as today. Branch threads never
   take it. `pull_andon` from the Control Room therefore finds the run busy and the branches stop
@@ -112,38 +126,68 @@ longer say what runs together.
   (gauge of branches running) and the step's wall time (histogram), documented in
   `docs/observability.md`.
 
-### 3. Budget: reserve before you start, stop all branches at the next check
+### 3. Budget: one reserved share per member, stop all branches at the next check
 
-Three layers, all of which must hold:
+**Where the bounds come from** (question 9). `Engine.start` takes a **per-station worst-case
+table**: for each AI station, its per-call bound and its calls per execution (asks x (1 + JSON
+repairs)), computed by the host from the pack's `LineSpec` with the adapter each station is
+routed to (ADR 0023, ADR 0024; the CLI, `magister serve` and `deploy/` all have it). The table is
+recorded in `run.started` (only for lines with a group, so other chains keep their bytes). A
+simulated run without a table uses the simulator's own bounds. **A live run of a line with a
+group and no table is refused** before any record.
 
-1. **Step admission (binding, run budget).** Before `parallel.started`, the engine computes the
-   step's worst case: for every AI member, asks per run x (1 + JSON repairs) x the per-call
-   bound of the adapter the member is routed to (ADR 0023, the same terms as `magister.budget`,
-   for one execution). It **reserves that amount against the run budget** (`run.reserved_usd`).
-   If `cost_usd + reserved_usd + step worst case > budget_usd`, no branch starts: automatic
-   Andon `budget_exceeded`, with `step_max_usd` in the record. All or nothing.
-2. **Per call (binding, run budget).** Each call reserves its own estimate under the commit
-   lock: refused if `cost_usd + in-flight estimates > budget_usd`. After the call the
-   reservation is replaced by the actual cost, in the same critical section that writes
-   `llm.call`. This closes the race described in the context; it also holds for any future
-   concurrency in a run.
-3. **Per call (binding, provider cap).** Unchanged: the adapter's ledger reserves each call's
+**Per-member shares** (the design for question 4):
+
+1. **Step admission (binding, all or nothing).** Before `parallel.started`, the engine computes
+   one **share** per AI member: that member's worst case for one execution, from the table. It
+   reserves the sum in `run.reserved_usd`, under the commit lock. If
+   `cost_usd + reserved_usd + sum of shares > budget_usd`, no branch starts: automatic Andon
+   `budget_exceeded`, with `step_max_usd` in the record. Tool members have a share of 0.
+2. **Per call (binding, against the member's own share only).** A call of branch *m* is checked
+   against *m*'s **remaining share** (its share minus what *m* has already been charged), never
+   against "budget minus everything in flight", so nothing is counted twice. It is refused
+   (automatic Andon `budget_exceeded`) if its estimate exceeds the remaining share. The engine
+   passes `max_cost_usd` = *m*'s remaining share to `complete_bounded` (today `engine.py:258`
+   passes the run's budget left). A branch is sequential code, so it has at most one call in
+   flight.
+3. **Release on every exit.** `_MeteredLLM.complete` (`engine.py:237-317`) charges the call and
+   updates the share in a `try/finally` that covers every exit: success; `ModelCallError` (its
+   `charged_usd` is charged); the disguised-answer error; a failed `_append_call` (the billed
+   cost is charged); `LineStopped`; and the provider-cap refusal. When the branch ends, however
+   it ends, its unused share is released from `run.reserved_usd` in the branch runner's own
+   `finally`.
+4. **Per call (binding, provider cap).** Unchanged: the adapter's ledger reserves each call's
    worst case atomically (ADR 0007), so branches are just more concurrent callers, the case
    already tested with 40 concurrent starts. At admission the engine also checks that the
    provider's remaining cap covers the first call of every branch (non-binding: other runs may
-   take it meanwhile, and then layer 3 stops the call before it is sent).
+   take it meanwhile, and then this layer stops the call before it is sent).
 
-Whatever the interleaving, a run never spends past its budget and a provider never past its cap.
+Sequential stations keep today's check unchanged (`run.reserved_usd` is 0 outside a step), so
+the chains of lines without groups do not change.
+
+What this guarantees: **the engine never starts a call whose worst case does not fit** in the
+member's share, hence in the run budget, nor in the provider cap. The overrun bound for a
+provider that charges more than its own estimate (`estimate_exceeded`, ADR 0007) is unchanged:
+that call is charged in full, the share goes negative, and the branch's next call is refused.
 The run's total worst case (ADR 0024) does not change: the same stations run the same number of
-times; what parallelism changes is how much is in flight at once.
+times; what parallelism changes is how much is reserved at once.
 
-**Andon.** Every branch checks the run Andon, the global Andon and a **step cancel flag** before
-each model call (where `_MeteredLLM` already checks) and when its handler returns. An automatic
-Andon raised by one branch (budget, provider cap) sets the run Andon, so all branches stop at
-their next check. A call already sent cannot be recalled: it finishes, is charged and recorded
-(`llm.call`), and was covered by its reservation. Then the branch commits nothing. Two branches
-that hit a budget limit at the same moment write one `andon.pulled`, not two: the automatic
-Andon is set under the commit lock, and the second branch finds it already pulled.
+**`allow_low_budget`** (ADR 0024). With a run budget below the line's worst case, step admission
+is where the run stops if the step's shares do not fit: the Andon is pulled before any member
+starts, the record says by how much (`step_max_usd`, `spent_usd`, `budget_usd`), and a Manager's
+release with `extra_budget_usd` lets the step start. A step is never started partly.
+
+**Andon, idempotent.** Every branch checks the run Andon, the global Andon and a **step cancel
+flag** before each model call (where `_MeteredLLM` already checks) and when its handler returns.
+Setting `run.andon` and writing its `andon.pulled` happen together under the commit lock, for
+automatic, manual and global pulls alike: if the run Andon is already pulled, an automatic pull
+writes nothing (two branches hitting a limit at once give one record), and a manual or global
+pull is recorded (who pulled, and why) but does not replace the first reason. `andon.pulled` gets
+no new fields on sequential lines. A call already sent cannot be recalled: it finishes, is charged
+and recorded (`llm.call`), and was covered by its share. Then the branch commits nothing.
+A member **queued** behind `max_parallel` that has not started when the Andon is pulled never
+starts: it has no `station.started`, `parallel.joined` lists it under `not_started`, and it runs
+when the Andon is released.
 
 ### 4. Audit: one chain, one total order
 
@@ -151,9 +195,10 @@ Andon is set under the commit lock, and the second branch finds it already pulle
   work does not get a second chain.
 - New record types (additive, ADR 0019; listed in `docs/audit.md` with a format version bump):
   - `parallel.started` (actor `magister`): `group`, `stations` (in line order), `max_parallel`,
-    `step_max_usd` when a model is real;
+    `shares_usd` (per member) when a model is real;
   - `parallel.joined` (actor `magister`): `group`, `outcome` (`completed`, `failed`,
-    `stopped`), `finished`, `cancelled` (station ids);
+    `stopped`, `interrupted_before_start`), `finished`, `cancelled`, `not_started` (station ids),
+    and `failed` (the id of the branch that failed or was refused, when there is one);
   - `station.cancelled` (actor `agent:<id>` or `tool:<id>`): `station`, `reason`
     (`sibling_failed:<id>`, `andon`).
 - A branch's start and end are its existing `station.started` and `station.finished`, which
@@ -186,6 +231,10 @@ per reading), and so the chain head. Golden chains need a defined order:
   reproducible and does not need to be: the chain records what happened.
 - Tests that need determinism with a fake real adapter can ask for the scheduler explicitly
   (engine option `deterministic_parallel=True`); the default follows `model_simulated`.
+- The turn is released in a `finally` (a branch that raises always passes it on), and waiting
+  for the turn has a timeout: a branch that keeps it too long fails the step with a clear error
+  instead of hanging the run. The order is defined **within one process**; that is all golden
+  chains need, since one engine runs a run.
 
 ### 6. Separation of duties and the ancestor checks still hold
 
@@ -216,26 +265,42 @@ per reading), and so the chain head. Golden chains need a defined order:
 
 ### 7. Persistence and restart during a parallel step (ADR 0013)
 
-- The saved state gains, only while a step is running or stopped inside a step,
-  `parallel: {group, executing: [...], finished: [...]}` (the plain `executing` field stays
-  `null` then). `finished` is what lets a released Andon re-run only the unfinished members
-  (section 8), also after a restart. It is saved before
-  `parallel.started` (all members marked executing, the "saved before the first record" rule),
-  after each branch finishes (by the coordinating thread) and at the join.
-- **Restart during a step:** today's rule applies per branch. A branch that has a
-  `station.started` after the saved position and was not finished was executing; it is **never
-  re-run**, and the run is ended, failed, with `interrupted` listing every such branch (kind,
-  side effect, attempt). Calls those branches made are in the chain (`llm.call`) and counted in
-  the closing record's cost.
-- Restore's list of record types it can explain gains the three new types.
+- **State format bump** (question 12). The saved document gets a format version; the new format
+  adds, only while a step is running or stopped inside a step,
+  `parallel: {group, executing: [...], finished: [...], not_started: [...], shares_usd: {...}}`
+  (the plain `executing` field stays `null` then). Restore reads both formats: a migration step
+  turns an old document (no version, `executing` a station id or `null`) into the new shape, and
+  a test opens a document written by the previous release (ADR 0019). `finished` is what lets a
+  released Andon re-run only the unfinished members (section 8), also after a restart.
+- **Consistent snapshots.** The state is saved before `parallel.started` (all members marked
+  executing: the "saved before the first record" rule), after each branch finishes, and at the
+  join. Each save is taken by the coordinating thread **under the commit lock**, so branches are
+  quiesced at a commit point: the document and the chain position it names describe the same
+  moment (no branch is half-way through charging a call or adding an artifact).
+- **Restore is parallel-aware.** The new record types are **not** added to `NEUTRAL_TYPES` (types
+  restore ignores): restore explains the records after the saved position step by step.
+  - Only `parallel.started` after the saved position (no `station.started`, no `llm.call`): the
+    crash happened before any branch started, nothing was spent, and the step is **safe to run
+    again**. Restore writes `parallel.joined` with outcome `interrupted_before_start` and the run
+    continues at the group.
+  - Any member with records after the saved position (a `station.started`, an `llm.call`, even a
+    `station.finished` the saved state does not list) is treated as **interrupted**: it is never
+    re-run, because the saved state does not hold its artifacts and its calls may have been
+    billed. Restore writes one `station.interrupted` per such member, with the shape restore
+    already uses (`station`, `kind`, `side_effect`, `attempt`) plus `parallel: <group>`, then ends
+    the run, failed. The calls those branches made are in the chain and counted in the closing
+    record's cost.
+  - Members listed as finished in the saved state keep their artifacts (only relevant when the
+    run was stopped by an Andon inside the step).
 
 ### 8. Failure of one branch
 
 - **A branch fails** (handler error, model error, no artifacts): its `station.failed` is
   written; the step cancel flag is set; siblings stop at their next check and write
-  `station.cancelled` (`sibling_failed:<id>`); siblings that already finished keep their
-  released artifacts. `parallel.joined` says `failed` and the run ends `failed`, as a failing
-  station ends it today. **Fail fast** is the proposed default because a gate after the step
+  `station.cancelled` (`sibling_failed:<id>`); queued members never start; siblings that already
+  finished keep their released artifacts. `parallel.joined` says `failed` and names the branch
+  (`failed: <id>`), and the run ends `failed`, as a failing
+  station ends it today. **Fail fast** is the default because a gate after the step
   would otherwise review an incomplete set without knowing it.
 - **A branch is refused** (`GateViolation`, an integrity error): `gate.violation`, then the same
   as a failure.
@@ -243,8 +308,9 @@ per reading), and so the chain head. Golden chains need a defined order:
   says `stopped`; the run is `STOPPED` and the cursor stays on the group. When the Andon is
   released, **only the members that did not finish run again** (their attempt counter grows),
   like a sequential line, where stations finished before an Andon are not run again.
-- A rejection at a later gate routed to the group re-runs all members (rule 5) with the
-  reviewer's note given to the target member, as `feedback` is today.
+- A rejection at a later gate routed to the group re-runs all members (rule 5), and the
+  reviewer's note goes to every member whose artifact the gate reviewed (question 10). Letting a
+  gate name specific members to re-run is left for later.
 
 ## Alternatives considered
 
@@ -302,46 +368,96 @@ per reading), and so the chain head. Golden chains need a defined order:
   chain, every call recorded, the human gate after the join. To be confirmed by legal review,
   like every mapping in `docs/ai-act.md`.
 
-## Questions for the Architect
+## Architect decisions
 
-Each with the author's recommendation.
+Questions 1 to 8 were decided on 2026-12-18 ("ok alle raccomandazioni"), subject to the
+second-model review; questions 9 to 13 came from that review and were decided the same day, with
+the recommendations as written. Every recommendation is accepted; the decision is recorded under
+each question.
 
 1. **Opt-in groups (`parallel: <name>`) rather than implicit parallelism?**
    Recommendation: yes, opt-in groups. Existing lines and chains do not change, and the line
    author says what runs together.
+   **Decision: accepted.**
 2. **Members limited to side-effect `read` in the first version?**
    Recommendation: yes. A `write`/`external` tool in a group could leave a half-done external
    effect when a sibling fails; lift it later with its own analysis if a line needs it.
+   **Decision: accepted.**
 3. **Fail fast when one branch fails (the run fails, siblings are cancelled)?**
    Recommendation: yes. The alternative (continue with the survivors and tell the gate) is a
    new kind of partial result for the human to judge; it can come later as an explicit
    per-group option.
+   **Decision: accepted.**
 4. **Binding all-or-nothing reservation against the run budget at step admission, and a
    non-binding check against the provider cap?**
    Recommendation: yes. A binding wave reservation in the provider ledger needs a new adapter
    API and would hold shared cap away from other runs; the per-call atomic reservation already
    guarantees the cap.
+   **Decision: accepted, with the per-member-share design of section 3** (the review's blocking
+   finding B1: one share per member, each call checked only against its member's remaining
+   share, `max_cost_usd` = that share, released in a `finally` on every exit).
 5. **Deterministic round-robin scheduler for simulated runs, real order for live runs?**
    Recommendation: yes. Golden chains stay reproducible and rehearsals still show interleaving.
+   **Decision: accepted.**
 6. **On restart, end the run if any branch was interrupted (ADR 0013 unchanged)?**
    Recommendation: yes for now. Re-running interrupted `read` AI branches would be safe but
    spends money twice without a person deciding it.
+   **Decision: accepted** (with the one safe exception of section 7: a crash after
+   `parallel.started` and before any branch started re-runs the step).
 7. **Static groups first, dynamic fan-out after them?**
-   Recommendation: yes. The "later" is now
+   Recommendation: yes.
+   **Decision: accepted. Dynamic fan-out is not deferred indefinitely:** it is designed now in
    [ADR 0025](0025-orchestrated-lines-master-and-workers.md) (orchestrated lines: a master
    dispatching to workers within declared `max_workers`, `max_rounds` and `max_tasks`), which
-   builds on this ADR and replaces the `max_branches` idea above.
+   builds on this ADR and replaces the `max_branches` idea above. This ADR's static groups are
+   **phase 1**.
 8. **Which use case to build first?**
    Recommendation: the multi-reviewer due diligence in
    [usecases/parallel-agents.md](../usecases/parallel-agents.md): three fixed reviewers fit
    static groups, mix model tiers, and end at a human gate.
+   **Decision: accepted.** The owner also set the live demo budget at up to $3 a run; the use
+   case uses it (large-tier legal and financial reviewers, a realistic dossier within the intake
+   limit).
+9. **Where do the per-member bounds come from?**
+   Recommendation: `Engine.start` takes a per-station worst-case table computed by the host from
+   the `LineSpec` (CLI, serve, deploy) and records it in `run.started`; simulated runs without
+   it use the simulator's bounds; a live run without the table is refused.
+   **Decision: accepted.**
+10. **Who gets the rejection note when a gate sends work back to a group?**
+    Recommendation: every member whose artifact the gate reviewed; letting the gate name
+    specific target members comes later.
+    **Decision: accepted.**
+11. **How is a handler known to be safe to run in a thread?**
+    Recommendation: it must be registered `parallel_safe=True` to be a group member, and the
+    engine refuses otherwise; tested with a fake real adapter.
+    **Decision: accepted.**
+12. **How does the saved state change?**
+    Recommendation: bump the state format, with a migration step for the old format.
+    **Decision: accepted.**
+13. **How many members run at once?**
+    Recommendation: `max_parallel` defaults to 4 and can be set per line; larger groups run in
+    batches inside the same step reservation.
+    **Decision: accepted.**
 
 ## Review
 
-Lean self-review by the authoring model (Opus 5.5), 2026-12-18, against the code on `main`
-(`engine.py`, `line.py`, `budget.py`, `restore.py`, `audit.py`, `simulation.py`,
-`live/ledger.py`). Checked: the sequential loop, the non-reserving run budget check, the
-per-call ledger reservation, the restore rule for an executing station, the per-station script
-cursor of the simulator, the fingerprint omission of unset fields. **Not yet reviewed by a
-second model**, as AGENTS.md requires for gate, audit and budget designs: that review is due
-before the Architect decides.
+- **Second-model review, 2026-12-18** (of head `d7029d8`): accept with changes; 1 blocking
+  finding, 6 should-fix, 5 nits. All applied in this version:
+  - B1 (blocking, budget): per-member shares, the source of the bounds (question 9), release on
+    every exit, and the guarantee reworded to "never starts a call whose worst case does not
+    fit; the overrun bound for providers that exceed their estimate is unchanged" (section 3).
+  - S1: who gets the rejection note (rule 5, question 10). S2: snapshots under the commit lock,
+    and what restore does with branch records after the saved position (section 7). S3: no new
+    `NEUTRAL_TYPES`, a parallel-aware restore, the safe re-run before any branch started, the
+    state-format bump (question 12), the shape of `station.interrupted` (section 7). S4: an
+    idempotent Andon under the commit lock for automatic, manual and global pulls, and queued
+    members that never started (section 3). S5: the handler thread-safety contract (rule 6,
+    question 11). S6: the dossier intake size limit and what `check_citations` does not prove
+    (in the use case).
+  - Nits: N1 a test pinning `runs_per_station` for a group (rule 5); N2 the scheduler's turn in a
+    `finally`, its timeout, and single-process order (section 5); N3 `parallel.joined` names the
+    failed branch (section 4); N4 no new fields in `andon.pulled` on sequential lines (section 3);
+    N5 how `allow_low_budget` and step admission interact (section 3).
+- **Author's self-review**, 2026-12-18, by the authoring model (Opus 5.5) against the code on
+  `main` (`engine.py`, `line.py`, `budget.py`, `restore.py`, `audit.py`, `simulation.py`,
+  `live/ledger.py`).

@@ -3,8 +3,8 @@
 *Italiano: [parallel-agents.it.md](parallel-agents.it.md)*
 
 - Status: **design only**, for [ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Proposed). Nothing here runs until the Architect accepts the ADR and the engine supports
-  `parallel:` groups.
+  (Accepted 2026-12-18, not implemented yet). Nothing here runs until the engine supports
+  `parallel:` groups; it is the use case to build first (ADR 0016, question 8).
 - Purpose: show several agents working **at the same time on one case**, under the same gates,
   budget and audit as every other Magister line.
 
@@ -106,7 +106,7 @@ stations:
     max_retries: 1
   - id: check_citations
     kind: tool
-    handler: dd.check_citations   # every finding must cite a page that exists in intake
+    handler: dd.check_citations   # cited pages exist, quotes appear on them (not: claims are right)
     inputs: [intake, legal_review, financial_review, technical_review]
     side_effect: read
   - id: cross_check
@@ -154,8 +154,23 @@ Why it is valid:
 | `compile_report` | tool (`write`) | files the approved findings | none | code, after a human gate |
 
 Every reviewer answers in the same structured shape (`findings: [{id, area, severity, claim,
-citations: [{document, page}]}]`), checked by the pack's schema, so the inspector and the citation
-check compare like with like.
+citations: [{document, page, quote}]}]`), checked by the pack's schema, so the inspector and the
+citation check compare like with like. The three reviewer handlers are registered
+`parallel_safe=True` (ADR 0016, rule 6).
+
+**Intake limits.** `intake` refuses a dossier above 200 pages or 2 MB of extracted text, and
+builds each reviewer's request from its own sections with a fixed byte limit: legal 80 KB (the
+contract and the reports' litigation notes, about a 40-page contract), financial 80 KB (statements
+and notes of two annual reports), technical 40 KB (questionnaire and certificates), and
+`cross_check` reads at most 30 KB of structured findings. A section above its limit stops the run
+at `intake` with a message naming it; nothing is cut silently, because a reviewer that did not see
+a clause would not say so. These limits are what the worst case below is computed from.
+
+**What `check_citations` proves, and what it does not.** It proves that every cited document and
+page exists in the intake and that each quoted passage appears verbatim on that page. It does
+**not** prove that the passage supports the claim, that the claim is right, or that the review
+found everything that matters: that is what the validator at the gates is for, and the gate page
+says so next to the check's result.
 
 ## Gates and people
 
@@ -169,28 +184,35 @@ check compare like with like.
 
 ## Budget worst case
 
-Illustrative per-call bounds (the real ones come from the models config and each adapter's
-`estimate_max_cost_usd` at start): **large $0.10**, **small $0.005** per call. Each AI station
-can run twice (once, plus one retry from its gate) and each run can make two calls (one ask,
-one JSON repair): ADR 0024's formula.
+The owner set the live demo budget at **up to $3 a run**. It is used for what makes the demo
+meaningful: the legal and financial reviewers on the `large` tier, and a realistic dossier within
+the intake limits above.
 
-| Station | Runs | Calls per run | Per call | Worst case |
-|---|---|---|---|---|
-| `legal_review` | 2 | 2 | $0.10 | $0.40 |
-| `financial_review` | 2 | 2 | $0.10 | $0.40 |
-| `technical_review` | 2 | 2 | $0.005 | $0.02 |
-| `cross_check` | 2 | 2 | $0.005 | $0.02 |
-| **Line** | | 16 calls | | **$0.84** |
+Illustrative prices per million tokens (the real ones come from the models config):
+**large $3 in / $15 out**, **small $0.25 in / $1.25 out**. As ADR 0024 counts, one token per byte
+of the largest request, every answer as long as `max_tokens`, each AI station run twice (once,
+plus one retry from its gate), each run making two calls (one ask, one JSON repair).
 
-What ADR 0016 adds:
+| Station | Largest request | `max_tokens` | Per call | Calls | Worst case |
+|---|---|---|---|---|---|
+| `legal_review` (`large`) | 80 KB | 3000 | $0.2850 | 4 | $1.1400 |
+| `financial_review` (`large`) | 80 KB | 3000 | $0.2850 | 4 | $1.1400 |
+| `technical_review` (`small`) | 40 KB | 1500 | $0.0119 | 4 | $0.0475 |
+| `cross_check` (`small`) | 30 KB | 800 | $0.0085 | 4 | $0.0340 |
+| **Line** | | | | 16 | **$2.36** |
 
-- **Step admission:** before the three reviewers start, the engine reserves one execution of the
-  group against the run budget: 2 x $0.10 + 2 x $0.10 + 2 x $0.005 = **$0.41**. If it does not
-  fit, none of the three starts (Andon `budget_exceeded`).
-- **First wave in flight:** at most $0.10 + $0.10 + $0.005 = **$0.205** at once, each call
-  reserved atomically in the provider ledger.
-- The line's total ($0.84) is the same as if the reviewers ran one after another: parallelism
-  changes how much is in flight, not how much can be spent.
+- **Live run budget: $3.00.** It is above the worst case, so no `allow_low_budget` is needed and
+  the run cannot stop at the Andon for budget unless a provider charges more than its own estimate.
+- **Step admission** (ADR 0016, section 3): before the three reviewers start, one share per
+  member is reserved: $0.57 + $0.57 + $0.02 = **$1.16**. If it does not fit, none of the three
+  starts (Andon `budget_exceeded`).
+- **Each call** is checked against its own member's remaining share; at most $0.29 + $0.29 +
+  $0.01 = **$0.58** is in flight at once, each call also reserved atomically in the provider
+  ledger.
+- The line's total ($2.36) is the same as if the reviewers ran one after another: parallelism
+  changes how much is reserved at once, not how much can be spent. A normal run costs far less
+  (real requests are a fraction of a token per byte, answers shorter than `max_tokens`).
+- The simulator budget in the YAML ($0.05) stays for rehearsals (ADR 0024, item 4).
 
 ## What the Control Room shows
 
@@ -198,7 +220,7 @@ The factory-floor view (being built in another session from existing data) gets 
 parallel step. During the step:
 
 ```
- run dd-7f3a  vendor_due_diligence                      spent $0.031 / $0.84
+ run dd-7f3a  vendor_due_diligence                      spent $0.031 / $3.00
  ─────────────────────────────────────────────────────────────────────────────
  [intake ✓] [ratios ✓]
             ┌──────────────────────────────┐

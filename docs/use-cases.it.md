@@ -26,7 +26,7 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Selezione del personale, solo proposte | `magister-hr` | su `main`, ADR 0017 Accepted; solo demo | sì, su abilitazione, con la tua chiave; solo candidati sintetici | Windows, macOS, Linux |
 | Costo per output consegnato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
-| Due diligence con più revisori (agenti in parallelo) | Commercial | solo progetto, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Proposed | | |
+| Due diligence con più revisori (agenti in parallelo) | Commercial | solo progetto, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Accepted, non implementato | | |
 | La fabbrica che ha costruito Magister (master e worker) | `magister-sdlc` | solo progetto, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Proposed | | |
 
 ## Consolidamento vendite retail (data pack)
@@ -178,20 +178,20 @@ con le loro evidenze e soglie; decide una persona, Magister non applica nulla. V
 ## Agenti in parallelo (solo progetto)
 
 Oggi le stazioni di una run vengono eseguite una dopo l'altra; solo run diverse girano nello
-stesso momento. Due ADR in stato Proposed permetterebbero ad agenti di lavorare in parallelo
+stesso momento. Due ADR permetterebbero ad agenti di lavorare in parallelo
 dentro una sola run, con gli stessi gate, budget e audit:
 
 - [Due diligence con più revisori](usecases/parallel-agents.it.md): `(intake)` → revisori legale,
   finanziario e tecnico **nello stesso momento** → `[gate]` → `(citazioni)` → ispettore → `[gate]`
-  → `(rapporto)`. Gruppi paralleli statici, [ADR 0016](adr/0016-parallel-stations-in-one-run.md).
+  → `(rapporto)`. Gruppi paralleli statici, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) (Accepted).
 - [La fabbrica che ha costruito Magister](usecases/factory-that-built-magister.it.md): un agente
   master pianifica una modifica software a round e assegna compiti in parallelo a worker di
   specifica, codice, test e revisione, un supervisore controlla ogni ondata, un Architetto decide,
   poi la sandbox e la pull request del pack sdlc. Linee orchestrate,
-  [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md).
+  [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Proposed).
 
-Niente di questo gira finché l'Architetto non decide; l'ordine raccomandato è prima la due
-diligence.
+Niente di questo gira ancora: l'ADR 0016 è accettato ma non implementato, l'ADR 0025 attende
+l'Architetto. Si parte dalla due diligence.
 
 ## Commerciale (pianificato)
 

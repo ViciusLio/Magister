@@ -4,7 +4,8 @@
 
 - Status: **design only**, for [ADR 0025](../adr/0025-orchestrated-lines-master-and-workers.md)
   (Proposed), which builds on [ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Proposed). Nothing here runs until the Architect accepts both and the engine supports them.
+  (Accepted 2026-12-18, not implemented). Nothing here runs until the Architect accepts ADR 0025
+  and the engine supports both.
 - Purpose: the flagship demo. A master agent plans a software change, dispatches spec, coder,
   test and review workers that run in parallel, a supervisor checks them, and a human Architect
   decides. It is the way Magister itself was built, as a governed line.
@@ -196,7 +197,7 @@ wave around it, every message as an arrow **through** the master.
 | Engine | ADR 0016 only (static group) | ADR 0016 + ADR 0025 (master, rounds, messages) |
 | Agents | 3 fixed reviewers, 1 inspector | 1 master, up to 4 workers per wave, 4 kinds, a supervisor |
 | Who decides the work | the line author | the master, under bounds and a plan gate |
-| Worst case (illustrative) | $0.84 | $5.32 |
+| Worst case (illustrative) | $2.36 (live demo budget $3) | $5.32 |
 | Human decisions | 2 gates | a plan gate per round, the end gate, the release gate |
 | Side effects | filing a report | running tests, opening a pull request (ADR 0014 boundary) |
 | Story for the audience | "three specialists at once" | "how this product was built, under governance" |

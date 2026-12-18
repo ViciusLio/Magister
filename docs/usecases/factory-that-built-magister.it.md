@@ -4,8 +4,8 @@
 
 - Stato: **solo progetto**, per l'[ADR 0025](../adr/0025-orchestrated-lines-master-and-workers.md)
   (Proposed), che si appoggia all'[ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Proposed). Niente di questo gira finché l'Architetto non li accetta entrambi e il motore non
-  li supporta.
+  (Accepted il 2026-12-18, non implementato). Niente di questo gira finché l'Architetto non
+  accetta l'ADR 0025 e il motore non li supporta entrambi.
 - Scopo: la demo di punta. Un agente master pianifica una modifica software, assegna compiti a
   worker di specifica, codice, test e revisione che lavorano in parallelo, un supervisore li
   controlla e un Architetto umano decide. È il modo in cui è stato costruito Magister stesso,
@@ -166,7 +166,7 @@ corso intorno, ogni messaggio come una freccia che passa **dal** master.
 | Motore | solo ADR 0016 (gruppo statico) | ADR 0016 + ADR 0025 (master, round, messaggi) |
 | Agenti | 3 revisori fissi, 1 ispettore | 1 master, fino a 4 worker per ondata, 4 tipi, un supervisore |
 | Chi decide il lavoro | l'autore della linea | il master, entro i limiti e con un gate sul piano |
-| Caso peggiore (esempio) | $0,84 | $5,32 |
+| Caso peggiore (esempio) | $2,36 (budget demo live $3) | $5,32 |
 | Decisioni umane | 2 gate | un gate sul piano per round, il gate finale, il gate di rilascio |
 | Effetti collaterali | archiviare un rapporto | eseguire test, aprire una pull request (confine ADR 0014) |
 | Storia per il pubblico | "tre specialisti insieme" | "come è stato costruito questo prodotto, sotto governo" |

@@ -27,7 +27,7 @@ agents or inspectors, which can only read.
 | Hiring round, propose-only | `magister-hr` | on `main`, ADR 0017 Accepted; demo only | yes, opt-in, your key; synthetic candidates only | Windows, macOS, Linux |
 | Cost per delivered output (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
-| Multi-reviewer due diligence (agents in parallel) | Commercial | design only, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Proposed | | |
+| Multi-reviewer due diligence (agents in parallel) | Commercial | design only, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) Accepted, not implemented | | |
 | The factory that built Magister (master and workers) | `magister-sdlc` | design only, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) Proposed | | |
 
 ## Retail sales consolidation (data pack)
@@ -171,19 +171,19 @@ decides, Magister applies nothing. See [FinOps](finops.md).
 ## Agents in parallel (design only)
 
 Today the stations of one run execute one after another; only separate runs execute at the same
-time. Two Proposed ADRs would let agents work in parallel inside one run, under the same gates,
+time. Two ADRs would let agents work in parallel inside one run, under the same gates,
 budget and audit:
 
 - [Multi-reviewer due diligence](usecases/parallel-agents.md): `(intake)` → legal, financial and
   technical reviewers **at the same time** → `[gate]` → `(citations)` → inspector → `[gate]` →
-  `(report)`. Static parallel groups, [ADR 0016](adr/0016-parallel-stations-in-one-run.md).
+  `(report)`. Static parallel groups, [ADR 0016](adr/0016-parallel-stations-in-one-run.md) (Accepted).
 - [The factory that built Magister](usecases/factory-that-built-magister.md): a master agent
   plans a software change in rounds and dispatches spec, coder, test and review workers in
   parallel, a supervisor checks each wave, an Architect decides, then the sdlc pack's sandbox and
-  pull request. Orchestrated lines, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md).
+  pull request. Orchestrated lines, [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Proposed).
 
-Nothing of this runs until the Architect decides; the recommended order is the due diligence
-first.
+Nothing of this runs yet: ADR 0016 is accepted but not implemented, ADR 0025 awaits the
+Architect. The due diligence comes first.
 
 ## Commercial (planned)
 
