@@ -39,6 +39,10 @@ stops before it ends. A controller found it on 2026-12-17: `magister demo spec -
 4. **The line YAML budgets stay as they are.** They are the simulator's demo budgets.
 5. `magister demo sdlc --live` keeps its own limit of 1 USD per run (it executes model-written
    code). A worst case above it is refused unless `--allow-low-budget` is set.
+   *Amended 2026-12-18 (owner decision, recorded in
+   [ADR 0025](0025-orchestrated-lines-master-and-workers.md)):* the limit is per line. It stays
+   1 USD for `change_request_to_pr`; the planned `orchestrated_change` line gets 7 USD per run,
+   and its demo's provider caps must each cover that provider's share of the worst case.
 
 ## Alternatives considered
 
