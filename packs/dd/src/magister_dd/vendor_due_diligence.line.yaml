@@ -56,7 +56,7 @@ stations:
     inputs: [intake]
     parallel: reviews
     model: small                # checklist-shaped: certifications, questionnaire answers
-    max_tokens: 1500
+    max_tokens: 4096
   # ---- join: nothing below runs until all three have finished ----
 
   - id: gate_reviews
@@ -74,7 +74,7 @@ stations:
     handler: dd.cross_check     # contradictions and gaps between the three reviews
     inputs: [legal_review, financial_review, technical_review, check_citations]
     model: small
-    max_tokens: 800
+    max_tokens: 2048
   - id: gate_findings
     kind: gate
     reviews: [cross_check]
