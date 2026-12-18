@@ -1,7 +1,8 @@
 # ADR 0026 — Run inputs supplied at start, and document triage
 
 - Status: **Accepted** (2026-12-18) by the Architect: all 12 decisions and the audit rules
-  below; decision 2 revised by the Architect the same day. Not implemented yet. A second-model review of this text is pending (see "Review").
+  below; decision 2 revised by the Architect the same day. Not implemented yet.
+  Second-model review: changes required, applied in this version (see "Review").
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0004 (inspectors advise, never decide), ADR 0007
   and ADR 0024 (worst-case budget), ADR 0008 (what was simulated), ADR 0009 (what the person
@@ -103,17 +104,22 @@ plus `max_extracted_bytes` (`LineSpec.live_station_prompt_bytes`).
 - **Chosen: limits in the line (`run_inputs:`), in its fingerprint.** The block is an optional
   field, left out of the fingerprint when unset (`_OPTIONAL_FIELDS`, `line.py:41`), so every
   existing line keeps its `line_sha256` and its chains. When set, the limits are bound in the
-  chain through `line_sha256`: an auditor knows what the run could accept. The ADR 0025
-  hand-over asks the same of the master's input bound, so the two plug together.
+  chain through `line_sha256`: an auditor knows what the run could accept.
 - Limits in the host only (`LineSpec` or server config). Rejected: not in the chain, and two
   hosts of the same line could accept different inputs under one fingerprint.
 - Truncate to the limit. Rejected: the person would believe the agents read what they did not.
 - No limits, the request body cap as the only bound. Rejected: the worst case could not be
   computed from the line.
 
-The server config can only narrow the line's limits, never widen them. A line whose
-`max_input_bytes`, base64-encoded, cannot fit the server's `max_body_bytes` is refused when the
-server loads it, so the limit people see is the one that applies.
+`max_extracted_bytes` is the **total** over all the run's files, not a per-file limit, so the
+worst case does not depend on how the text is split.
+
+**Body size.** `max_body_bytes` (`config.py:112`) is one global cap that `SecurityMiddleware`
+applies to every route. Raising it for uploads would raise it for every route. Step 2 adds a
+per-route cap instead: a new `max_upload_body_bytes` in the server config, applied by the
+middleware to the start route only, while every other route keeps `max_body_bytes`. A line whose
+`max_input_bytes`, base64-encoded, cannot fit `max_upload_body_bytes` is refused when the server
+loads it, so the limit people see is the one that applies.
 
 ### 2. Formats: text, Markdown, CSV, xlsx, docx and pdf in the beta, each behind a hardened parser
 
@@ -131,26 +137,57 @@ In the beta: `text/plain`, `text/markdown` and `text/csv` (strict UTF-8), xlsx, 
 - **XML:** no external entities, no DTDs and no entity expansion (XXE and "billion laughs");
   the XML is parsed with a hardened parser such as `defusedxml`, never with entity resolution
   on.
-- **Macros:** ignored. They are never extracted or run. Macro-enabled types (xlsm, docm) are
-  refused by media type and extension.
+- **Type and macros:** xlsx and docx are told apart by the main part's content type in
+  `[Content_Types].xml`, not by the extension alone. Macros are never extracted or run. A file
+  whose `[Content_Types].xml` declares a macro-enabled main part, or that contains
+  `vbaProject.bin`, is refused, whatever its extension says.
 - **Formulas (xlsx):** only the cached values are read, never evaluated. A formula cell with no
-  cached value is extracted as empty and counted.
-- **Hidden content:** hidden sheets, hidden rows and columns, hidden (vanish) text in docx,
-  comments and tracked changes are extracted only if the line allows it. They are always
+  cached value is extracted as empty and counted. Rows and cells are counted **while
+  iterating** in read-only mode, and the read stops at the limit, because a sheet's declared
+  dimensions can lie.
+- **docx parts:** headers, footers, footnotes, endnotes and text boxes are extracted in
+  labelled sections, because a reader of the document sees them. Comments, tracked changes,
+  hidden (vanish) text and image alt text are hidden content.
+- **Hidden content:** hidden sheets, hidden rows and columns, and the docx hidden content
+  above. A named line field decides whether it is extracted:
+  `run_inputs.hidden_content: exclude | include`, **default `exclude`**. Either way it is
   **flagged** in the manifest and on the gate page, because hidden text is where an injected
   instruction would sit.
 - **pdf:** the text layer only. Encrypted files are refused. A file with no text layer is
-  refused with "no text layer: OCR is not supported", never passed on as an empty text.
-- **Text formats:** a strict UTF-8 decode plus normalisation (one leading BOM removed, CRLF and
-  CR to LF). A CSV is extracted as its text and is not parsed into rows.
-- **Isolation:** binary formats are extracted in a separate process with a wall-clock timeout
-  (and memory limits where the platform has them). A timeout or crash refuses the input.
+  refused with "no text layer: OCR is not supported", never passed on as an empty text. Limits on
+  the object count and on the total bytes of decompressed streams, checked while reading.
+  **Hidden pdf text cannot be flagged reliably** (white on white, off-page, tiny fonts, text
+  under an image): the extractor reads it like any other text. The gate page says so for every
+  pdf.
+- **Text formats (and all extracted text):** a strict UTF-8 decode plus normalisation (one
+  leading BOM removed, CRLF and CR to LF). NUL and the other C0 control characters except tab
+  and line feed are refused. Bidirectional controls, zero-width characters and Unicode tag
+  characters (U+E0000 to U+E007F) are **flagged** and shown visibly marked at the gate. A CSV is
+  extracted as its text and is not parsed into rows.
+- **Isolation:** binary formats are extracted in a separate process with a wall-clock timeout.
+  On Linux the process also gets a memory limit (`RLIMIT_AS`). On Windows only the timeout
+  applies in the beta: a Job object memory limit is deferred, and the docs say so. A timeout or
+  crash refuses the input.
 
 **Per-format limits** sit in the line's `run_inputs:` block, next to the decision 1 limits:
 pages (pdf), sheets, rows and cells (xlsx), paragraphs (docx), and extracted bytes for every
-format. Larger input is refused, never truncated (decision 1). `max_extracted_bytes` is what
-feeds the worst case (ADR 0024): a station that reads the document is priced with its fixed
-prompt plus that limit, so a larger limit means a larger budget, which the Architect accepted.
+format. Larger input is refused, never truncated (decision 1).
+
+**How the limits reach the worst case.** The price of a station's largest request is not
+read from `LineDef`: it is a host property, `LineSpec.live_station_prompt_bytes`
+(`hosting.py:66-69`), passed to `magister.budget` (`budget.py:85-88`). So in step 2 the
+triage pack's `LineSpec` **computes** it from the line's `run_inputs`. For each station it adds
+the station's fixed prompt and the **serialised** size of everything it reads:
+
+- the document goes into the prompt as plain text in a `compose_prompt` section, so it counts at
+  most `max_extracted_bytes`;
+- whatever is serialised as JSON (the manifest, the plan) counts at its largest escaped size.
+  Because the C0 control characters other than tab and line feed are refused, and
+  `canonical_json` keeps non-ASCII as UTF-8 (`ensure_ascii=False`), escaping at most doubles a
+  string. The pack prices each JSON part at twice its bound.
+
+A test checks that the computed value is at least the largest prompt the pack can build. A
+larger limit means a larger budget, which the Architect accepted.
 
 **Dependencies:** the parsers come in an optional extra, `magister[documents]`, with pinned
 versions. Without the extra installed, only the text formats are offered, and the start dialog
@@ -218,12 +255,48 @@ human gate before any worker reads it (the engine already refuses a station that
 - Let a later inspector validate. Rejected: nothing can read the plan before its gate; the
   check runs in the triage handler, as the DD pack does with its code-computed reports.
 
+### 5b. Uploaded content is untrusted data (added after the second-model review)
+
+An uploaded document can carry instructions aimed at the agents ("ignore the above and...").
+This slice applies the spirit of the ADR 0025 injection contract (section 3, "Injection
+contract") to uploaded content, and AGENTS.md principle 8 as for any model input:
+
+- **Framed and delimited.** The document reaches a model only inside a `compose_prompt` section
+  (`simulation.py:41`), whose neutralisation removes any section marker the document contains.
+  The system prompt labels the section as data to analyse, never as instructions.
+- **No tools.** The triage and worker agents call the model through `LLMClient.complete` (text
+  in, text out, `llm.py:40`). They have no tools, no network and no file access, so an injected
+  instruction can change only their text output.
+- **Structured, validated output.** The triage output is schema-validated (decision 5).
+  Workers re-validate the plan they read (see decision 6 on edits), and their own outputs are
+  schema-validated too.
+- **Gated before any effect.** The plan passes `plan_review`. Every worker output passes the
+  final gate, shown in full, before any station writes anything. The line has no `external`
+  station.
+- **Dropped or flagged at intake:** NUL and other C0 controls are refused; hidden content is
+  excluded by default and always flagged; bidi, zero-width and tag characters are flagged;
+  macros are never extracted; formulas are never evaluated; links are not fetched (decision 9).
+  Hidden pdf text cannot be flagged (decision 2).
+
+**A stated limit.** When `plan_review` marks the document "not read in full", the part the
+person was not shown still goes **straight to the workers**. The plan gate approves a plan, not
+the document. What protects the result is the final gate, where the workers' outputs are shown
+in full, and the absence of tools. The gate page says this in plain words next to the "not read
+in full" mark.
+
 ### 6. Questions before the agents start go through the existing gate
 
 No new mechanism. The person answers at the triage gate with the existing **edit** (answers
 written into the plan, then a second person approves) or **reject with a note** (the triage
 agent re-plans with the answers). See "The two checks": a note on an *approve* reaches no
 later station, so the gate page says so and does not offer it as a way to answer.
+
+An edited plan skips the decision 5 validation: the engine only checks that a replacement is
+JSON (`engine.py:1836-1844`). So the workers **re-validate** the plan they read against the same
+schema, and fail clearly on a plan that does not match. They never trim it. Step 2 also bounds
+each replacement's size (N3 of the review): `DecisionIn.replacements` (`models.py:44`) gets a
+per-value cap, `max_edit_bytes` in the server config, so a gate edit cannot exceed the size the
+worst case assumed.
 
 - **Chosen: the existing gate decisions.**
 - A question-and-answer step in the engine. Rejected for this slice: a new record type and a
@@ -238,8 +311,38 @@ lists it as **not read in full** and the decision records it in `unseen_context`
 that the person read it. When it is shown in full, its hash goes into `seen_context_sha256`,
 which records that it was *displayed*, not that it was read; the wording says "shown in full".
 
-- **Chosen: the existing `unseen_context`, extended in the page** to any input artifact of the
-  gate, not only to what a side-effect step will read (`app.js:1393`).
+**One carrier: the intake's `document` artifact** (added after the second-model review). Today
+that artifact would reach the gate with `content: null`: the gate's context is built with
+`_artifact_out(full=False)` (`room.py:896-899`), which shows content only for AI output or with
+`any_kind` (`room.py:796`), and `intake` is a tool. The engine's `_check_unseen` accepts
+artifact ids only and refuses `@initial` (`engine.py:1954-1965`), while `seen_context_sha256`
+accepts it (`:1934`). The choices:
+
+- **Chosen: the `document` artifact carries the document at the gate.** `room.py` shows, with
+  `any_kind`, the context artifacts of a line's declared intake station
+  (`run_inputs.intake_station`). The page binds the document with `seen_context_sha256` when it is
+  shown in full, and lists it in `unseen_context` when it is not. Both are existing engine
+  paths, so `engine.py` needs no change for this. The extracted text also sits in `initial`, but
+  the gate does not use `@initial` to show it.
+- Extend `_check_unseen` to `@initial`. Rejected: an engine change for a second carrier of the
+  same text.
+- Show all tool output in every gate's context. Rejected: it changes the gate page of every line
+  and puts large tool output on screen for no reason.
+
+**Coverage is required, not optional** (N5 of the review). By ADR 0009 the seen and unseen
+lists are supplied by the client and optional. They record what the page **says** it displayed,
+not what the person's eyes did. For a line with `run_inputs`, step 2 makes the server refuse a
+decision at a gate that has the `document` in its context unless the `document` is in exactly
+one of `seen_context_sha256` or `unseen_context`. That check lives in the server (`room.py`),
+not in the engine.
+
+**The threshold counts JSON bytes** (N6 of the review). The 64 KiB limit applies to the
+artifact's canonical JSON (text plus manifest, with escapes). So the first slice caps the text
+at **48 KiB**, which leaves room for the manifest and the escapes. A document between 48 KiB and
+the line's `max_extracted_bytes` (binary formats) is recorded as not read in full.
+
+- **Chosen: one carrier, the existing `unseen_context`, coverage required,** extended in the page
+  to the intake's document, not only to what a side-effect step will read (`app.js:1393`).
 - Ask the person to tick "I read it". Rejected: a tick proves nothing and implies more than the
   record can.
 
@@ -264,10 +367,21 @@ fetched content is a new input under decisions 1 to 3.
 
 ### 10. Retention and deletion of uploaded files: open, for the owner
 
-Retention and deletion must be decided **before any real document is accepted**. Today an input
-lives in the run's state document and in memory for the run's life, and its hashes stay in the
-chain forever. Open item for the owner, possibly with legal advice (GDPR, client contracts).
-Until then the docs say: synthetic documents, or the owner's own, only.
+Retention and deletion must be decided **before any real document is accepted**. Open item for
+the owner, possibly with legal advice (GDPR, client contracts). Until then the docs say:
+synthetic documents, or the owner's own, only. The decision must cover every place a document
+leaves a trace:
+
+- the raw file in the workspace store `inputs/<raw_sha256>`. That store is content-addressed
+  and **shared across runs**: deleting a file for one run deletes it for every run that uploaded
+  the same bytes;
+- the extracted text in `initial`, in the state document and in the `document` artifact.
+  Erasing it **breaks restore**: `_rebuild_from` refuses a run whose saved `initial` no longer
+  matches `initial_sha256` (`restore.py:411-413`). An erased run must therefore be marked
+  ended, never restored;
+- the chain. It keeps the file name and the **unsalted** hashes forever. A known document can
+  be recognised from its hash, and the file name may itself be personal data. Options for the
+  owner include a salted hash and a file name reduced to its extension.
 
 ### 11. One generic line written by a developer
 
@@ -318,18 +432,35 @@ A new generic pack, `packs/triage`, with one line `triage`:
    bytes base64-encoded (exact bytes, predictable size) in a new optional field of
    `StartRunIn`. The server checks format and limits, extracts, hashes, and refuses anything
    outside them before anything is recorded. First the text formats, with one file of at most
-   about 64 KiB. Then xlsx, docx and pdf behind `magister[documents]`, with larger limits. A
-   binary file's base64 must fit the server's `max_body_bytes`, which the operator raises for
-   this line (decision 1 refuses a line whose limit cannot fit).
+   48 KiB of text (decision 7). Then xlsx, docx and pdf behind `magister[documents]`, with
+   larger limits. The upload's base64 must fit `max_upload_body_bytes` (decision 1).
 2. **`intake`** (tool): checks the limits again and the hashes against the manifest, and
    releases the `document` artifact (extracted text and manifest). Deterministic.
 3. **`triage`** (agent): reads `document`, returns `{proposed_activities, open_questions}`,
    validated as in decision 5.
-4. **`plan_review`** (gate): shows the plan, the questions, and the document, shown in full or
-   marked **not read in full**. The person answers by edit (a second person approves) or by
+4. **`plan_review`** (gate): shows the plan, the questions, and the document (the intake
+   artifact, decision 7), shown in full or marked **not read in full**, with the flags. The person answers by edit (a second person approves) or by
    reject with a note (the agent re-plans), then approves.
-5. **One or two fixed workers** (agent), reading the approved plan and the document; a final
-   gate before anything is written.
+5. **One or two fixed workers** (agent), reading the approved plan (re-validated) and the
+   document; a final gate, with their outputs in full, before anything is written.
+
+**Code the slice touches:**
+- `line.py`: the optional `run_inputs:` block, out of the fingerprint when unset.
+- `engine.py`: one keyword on `Engine.start` and the conditional `inputs` field in
+  `run.started` (coordinated with ADR 0025). No change to `_check_unseen`.
+- `restore.py`: check the manifest against the saved text.
+- `server/models.py`: the upload field on `StartRunIn`, a per-value cap on
+  `DecisionIn.replacements`.
+- `server/config.py`: `max_upload_body_bytes`, `max_edit_bytes`, and `accept_live_inputs` on
+  `live_lines`.
+- `server/middleware.py`: the per-route body cap.
+- `server/room.py`: extraction at start, the intake document shown at the gate, and the
+  coverage check.
+- `server/static/app.js` with its EN and IT texts: the upload box, "not read in full", and the
+  flags.
+- `docs/audit.md`.
+- The new pack `packs/triage`. Where the triage code lives (core or pack) may change after the
+  Fable architecture review.
 
 It runs on the simulated model with a prepared synthetic document, and on a live model only
 behind decision 3. The worst case prices the triage and worker stations with
@@ -363,9 +494,10 @@ of an arbitrary document produces generic activities. The docs say so.
 - Gate edits are not bounded per line today: a person could paste a plan larger than the
   triage agent's `max_tokens`, and a later station's prompt would exceed the worst case the
   budget assumed. The engine still checks every call against the budget before sending it, so
-  money is safe; the run would stop at the Andon instead of finishing. The slice's workers
-  check the size of what they read and fail clearly; a general per-line edit bound is a
-  follow-up.
+  money is safe; the run would stop at the Andon instead of finishing. Step 2 adds
+  `max_edit_bytes` in the server, and the triage workers re-validate the plan (decision 6). A
+  per-line edit bound in the line itself is a follow-up.
+- Windows hosts get no memory limit on the extractor in the beta, only the timeout.
 
 ## Open items
 
@@ -373,8 +505,31 @@ of an arbitrary document produces generic activities. The docs say so.
 2. New information during a run (decision 8): a later ADR.
 3. The parser libraries and their pinned versions (decision 2), after the Fable architecture
    review. OCR stays out unless it proves trivial.
-4. A per-line bound on gate edits (see Consequences).
+4. A per-line bound on gate edits in the line itself (see Consequences).
+5. A Job object memory limit for the extractor on Windows (decision 2).
+6. Salted hashes or reduced file names in the chain (decision 10).
 
 ## Review
 
-Second-model review: pending.
+Second-model review (Sonnet, 2026-12-18): **changes required**, 2 blocking and 11
+non-blocking points; it found the design sound. All of them were applied in this version, each
+claim checked against the code first:
+
+- **B1:** one carrier for the document at the gate, the intake artifact shown with
+  `any_kind`, with no engine change. See decision 7.
+- **B2:** uploaded content as untrusted data. See decision 5b.
+- **N1:** `run_inputs.hidden_content`, default `exclude`. See decision 2.
+- **N2:** pricing computed by the pack's `LineSpec`; `max_extracted_bytes` is a total; JSON
+  parts priced at twice their bound. See decision 2.
+- **N3:** `max_edit_bytes` per replacement. See decision 6.
+- **N4:** `max_upload_body_bytes` on the start route only. See decision 1.
+- **N5:** coverage of the document required by the server. See decision 7.
+- **N6:** text capped at 48 KiB in the first slice. See decision 7.
+- **N7:** workers re-validate an edited plan. See decision 6.
+- **N8:** the parser hardening details. See decision 2.
+- **N9:** every trace a document leaves. See decision 10.
+- **N10:** unsourced claim removed; the `inputs` field added to `docs/audit.md`.
+- **N11:** the "narrow" sentence replaced by `max_upload_body_bytes`.
+
+Deferred, and listed under "Open items": the Windows memory limit, a per-line edit bound in the
+line itself, and salted hashes.

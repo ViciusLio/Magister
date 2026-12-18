@@ -55,6 +55,20 @@ A view reads the stations between `parallel.started` and `parallel.joined` as la
 `station.started` to its `station.finished` (or `station.cancelled`), with `llm.call` ticks by
 station. Overlapping intervals show the work was parallel (`magister demo dd` prints them).
 
+## Run inputs (ADR 0026, not implemented yet)
+
+A run of a line with a `run_inputs:` block can carry files supplied by the person who starts it
+([ADR 0026](adr/0026-run-inputs-and-document-triage.md), Accepted). The files themselves are
+never in the chain. Written only when the run has inputs, so every other chain keeps its bytes:
+
+| Record | Actor | Fields |
+|---|---|---|
+| `run.started` | person | `inputs`: one entry per file with `name`, `size` (raw bytes), `media_type`, `raw_sha256` (over the uploaded bytes), `text_sha256` (over the extracted text), `extractor`, `extractor_version`, `supplied_by`; for binary formats also `pages`, `sheets`, `rows` and `flags` (for example `hidden_sheets`), each only when present |
+
+The extracted text reaches the run through its initial data (bound by `initial_sha256`) and is
+released by the intake station as an artifact. A gate records it in `seen_context_sha256` when
+the page showed it in full, or in `unseen_context` when it did not.
+
 ## Provenance: simulated model and people
 
 Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)
