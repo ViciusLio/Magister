@@ -23,8 +23,9 @@ _INVISIBLE = re.compile(
 )
 BOM = chr(0xFEFF)
 REPLACEMENT = chr(0xFFFD)
-# C0 controls except tab and line feed (carriage returns are normalised away first), and DEL.
-_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f]")
+# C0 controls except tab and line feed (carriage returns are normalised away first), DEL, and
+# lone surrogates (a pdf can yield them; they cannot be encoded as UTF-8 or counted).
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f" + chr(0xD800) + "-" + chr(0xDFFF) + "]")
 
 
 def _mark(match: re.Match[str]) -> str:

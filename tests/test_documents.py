@@ -317,7 +317,7 @@ def test_input_prompt_bytes_covers_the_largest_framed_inputs() -> None:
 def test_json_escaping_at_most_doubles_the_counted_utf8_bytes() -> None:
     # The pricing relies on this: C0 controls are refused in text files and replaced in
     # binary output before counting, so only tab, line feed, quote and backslash escape.
-    odd = "".join(map(chr, (0x2028, 0x1F600, 0x202E)))  # line separator, emoji, bidi
+    odd = "".join(map(chr, (0x2028, 0x1F600, 0x202E, 0xD800)))  # LS, emoji, bidi, surrogate
     worst = normalise('\t\n"\\\x01\x7f' + odd + " e", set(), strict_controls=False)
     assert not re.search("[\x00-\x08\x0b-\x1f]", worst)
     for text in (worst, '"' * 500, "\\" * 500, "\t\n" * 500, worst * 100):
