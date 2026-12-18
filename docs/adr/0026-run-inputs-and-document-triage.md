@@ -1,7 +1,7 @@
 # ADR 0026 — Run inputs supplied at start, and document triage
 
 - Status: **Accepted** (2026-12-18) by the Architect: all 12 decisions and the audit rules
-  below. Not implemented yet. A second-model review of this text is pending (see "Review").
+  below; decision 2 revised by the Architect the same day. Not implemented yet. A second-model review of this text is pending (see "Review").
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0004 (inspectors advise, never decide), ADR 0007
   and ADR 0024 (worst-case budget), ADR 0008 (what was simulated), ADR 0009 (what the person
@@ -18,7 +18,9 @@ activities or ask questions about it, then let the agents work.
 
 A Fable design review found this feasible without weakening the guarantees, as a bounded,
 text-only first slice, and made 12 recommendations. The Architect accepted all 12 on
-2026-12-18. This ADR records them, the options that were weighed, and what the code says today.
+2026-12-18, then revised decision 2 the same day: xlsx, docx and pdf are in the beta too, each
+behind a hardened parser. This ADR records the decisions, the options that were weighed, and
+what the code says today.
 
 What has to stay true: every model call bounded before it is sent (ADR 0024), every AI output
 that reaches a worker approved by a person at a gate, separation of duties, one tamper-evident
@@ -113,21 +115,68 @@ The server config can only narrow the line's limits, never widen them. A line wh
 `max_input_bytes`, base64-encoded, cannot fit the server's `max_body_bytes` is refused when the
 server loads it, so the limit people see is the one that applies.
 
-### 2. Formats: UTF-8 text, Markdown and CSV now
+### 2. Formats: text, Markdown, CSV, xlsx, docx and pdf in the beta, each behind a hardened parser
 
-`text/plain`, `text/markdown`, `text/csv`, all strict UTF-8. xlsx and docx come later as an
-optional extra with a hardened parser (size, entity and zip-bomb limits). pdf is not in the
-beta.
+*Revised by the Architect on 2026-12-18, the same day, after first accepting text formats
+only: uploading and analysing files must work in the beta, and a larger budget is acceptable.
+The first text of this decision is kept below under "Superseded".*
 
-- **Chosen: text formats only.** Extraction is a strict decode plus normalisation (one leading
-  BOM removed, CRLF and CR to LF), with no parser to attack.
-- Office formats now. Rejected: zip and XML parsers widen the attack surface; they need their
-  own review.
-- pdf now. Rejected: text extraction from pdf is lossy and hard to show honestly at a gate.
-- Sniff the format from the content. Rejected: the declared media type plus a strict UTF-8
-  decode is enough, and refusals are easier to explain.
+In the beta: `text/plain`, `text/markdown` and `text/csv` (strict UTF-8), xlsx, docx, and pdf
+(its text layer only; OCR is out unless trivial). Every format goes through a hardened parser:
 
-A CSV is extracted as its text; the slice does not parse it into rows.
+- **Zip containers (xlsx, docx):** entry count, each entry's size and the total uncompressed
+  size are checked against limits **before** anything is decompressed, from the central
+  directory. Reading then stops at the limit anyway, because the directory can lie. Nested
+  archives and entries with absolute or `..` paths are refused.
+- **XML:** no external entities, no DTDs and no entity expansion (XXE and "billion laughs");
+  the XML is parsed with a hardened parser such as `defusedxml`, never with entity resolution
+  on.
+- **Macros:** ignored. They are never extracted or run. Macro-enabled types (xlsm, docm) are
+  refused by media type and extension.
+- **Formulas (xlsx):** only the cached values are read, never evaluated. A formula cell with no
+  cached value is extracted as empty and counted.
+- **Hidden content:** hidden sheets, hidden rows and columns, hidden (vanish) text in docx,
+  comments and tracked changes are extracted only if the line allows it. They are always
+  **flagged** in the manifest and on the gate page, because hidden text is where an injected
+  instruction would sit.
+- **pdf:** the text layer only. Encrypted files are refused. A file with no text layer is
+  refused with "no text layer: OCR is not supported", never passed on as an empty text.
+- **Text formats:** a strict UTF-8 decode plus normalisation (one leading BOM removed, CRLF and
+  CR to LF). A CSV is extracted as its text and is not parsed into rows.
+- **Isolation:** binary formats are extracted in a separate process with a wall-clock timeout
+  (and memory limits where the platform has them). A timeout or crash refuses the input.
+
+**Per-format limits** sit in the line's `run_inputs:` block, next to the decision 1 limits:
+pages (pdf), sheets, rows and cells (xlsx), paragraphs (docx), and extracted bytes for every
+format. Larger input is refused, never truncated (decision 1). `max_extracted_bytes` is what
+feeds the worst case (ADR 0024): a station that reads the document is priced with its fixed
+prompt plus that limit, so a larger limit means a larger budget, which the Architect accepted.
+
+**Dependencies:** the parsers come in an optional extra, `magister[documents]`, with pinned
+versions. Without the extra installed, only the text formats are offered, and the start dialog
+says so. The libraries are chosen in step 2, after the Fable architecture review. Candidates:
+`defusedxml`, `openpyxl` in read-only mode with cached values, a docx reader working on
+`word/document.xml` through `defusedxml`, and `pypdf` with page limits.
+
+**Order:** step 2 implements the text formats first, then the binary ones.
+
+- **Chosen: all six formats, each behind the hardened parser and its limits.**
+- Text formats only in the beta (the first decision). Superseded: the Architect needs real files
+  in the beta.
+- Accept the binary formats with the parsers' defaults. Rejected: zip bombs, XXE and evaluated
+  formulas are known attacks on exactly these formats.
+- OCR for scanned pdfs. Rejected for the beta: heavy dependencies, and the result is hard to show
+  honestly at a gate.
+- Sniff the format from the content alone. Rejected: the declared media type and extension
+  must agree with the content's magic bytes, and a disagreement is refused. That makes refusals
+  easier to explain.
+
+**What the person sees at a gate is the extracted text, not the original layout.** The gate
+page says so for binary formats ("extracted text of report.docx"), with the manifest's flags.
+
+Superseded (accepted earlier on 2026-12-18): "`text/plain`, `text/markdown`, `text/csv`, all
+strict UTF-8. xlsx and docx come later as an optional extra with a hardened parser. pdf is not
+in the beta."
 
 ### 3. Real documents to external models are off by default
 
@@ -238,14 +287,23 @@ The first slice below needs no orchestration: its workers are fixed stations.
 
 - The manifest of each input records: `name` (the file name, cleaned and capped), `size` (raw
   bytes), `media_type`, `raw_sha256` (over the exact uploaded bytes), `text_sha256` (over the
-  extracted text, separately), `extractor` and `extractor_version`, and `supplied_by`.
+  extracted text, separately), `extractor` and `extractor_version`, and `supplied_by`. For
+  binary formats it also records the counts the limits apply to (`pages`, `sheets`, `rows`)
+  and the decision 2 `flags` (for example `hidden_sheets`, `formulas_without_cached_value`,
+  `comments`), each only when present.
 - It is written in `run.started` as an optional `inputs` field, **only when the run has
   inputs** (ADR 0019): every existing chain keeps its bytes.
-- Raw files are stored with the run's data, never in the chain; the chain holds their hashes.
-  In this slice the raw text reaches the run through `initial` (bound by `initial_sha256`), and
-  the extracted text is a released artifact of the intake station.
+- Raw files are never in the chain or in `initial`; the chain holds their hashes. A binary
+  file cannot travel as a JSON string without growing, so every raw file, text or binary, is
+  written once to the run's workspace (`inputs/<raw_sha256>`). That is the artifact store for
+  raw files in the beta: the workspace is already the folder `LineSpec.resume` binds again after
+  a restart (`hosting.py:45`). A production deployment keeps it on a persistent volume, and
+  deleting it is part of decision 10.
+- The manifest and the extracted text reach the run through `initial` (bound by
+  `initial_sha256`). The intake station releases them as the `document` artifact.
 - Restore reads the saved initial data and the extracted artifact (see "The two checks") and
-  never re-extracts. It also checks that the manifest's hashes match the saved data.
+  never re-extracts. It checks that the manifest's `text_sha256` matches the saved text. It does
+  not need the raw file, so a raw file deleted under a retention rule does not block a restore.
 
 The `inputs` field needs a small, additive change to `Engine.start` (one keyword, checked
 against the line's `run_inputs` limits, one conditional field) and a check in `restore.py`.
@@ -258,8 +316,11 @@ A new generic pack, `packs/triage`, with one line `triage`:
 
 1. **Start.** The Control Room start dialog gets an upload or paste box. The page sends the
    bytes base64-encoded (exact bytes, predictable size) in a new optional field of
-   `StartRunIn`. The server checks format and limits (one file, at most about 64 KiB), decodes,
-   extracts, hashes, and refuses anything outside them before anything is recorded.
+   `StartRunIn`. The server checks format and limits, extracts, hashes, and refuses anything
+   outside them before anything is recorded. First the text formats, with one file of at most
+   about 64 KiB. Then xlsx, docx and pdf behind `magister[documents]`, with larger limits. A
+   binary file's base64 must fit the server's `max_body_bytes`, which the operator raises for
+   this line (decision 1 refuses a line whose limit cannot fit).
 2. **`intake`** (tool): checks the limits again and the hashes against the manifest, and
    releases the `document` artifact (extracted text and manifest). Deterministic.
 3. **`triage`** (agent): reads `document`, returns `{proposed_activities, open_questions}`,
@@ -288,8 +349,13 @@ of an arbitrary document produces generic activities. The docs say so.
 
 ## Consequences
 
-- People can bring their own text into a run without weakening a gate, a budget bound or the
-  audit; existing lines and chains do not change.
+- People can bring their own text, spreadsheets, Word files and pdfs into a run without
+  weakening a gate, a budget bound or the audit; existing lines and chains do not change.
+- The binary parsers widen the attack surface of the server. That is why they sit behind an
+  optional extra with pinned versions, run in a separate process with a timeout, and
+  refuse rather than guess. Each parser upgrade is a reviewed change, and the extractor version
+  is in the manifest.
+- Larger extraction limits mean larger worst cases and run budgets. The Architect accepted that.
 - Under separation of duties a triage run needs at least two people (uploader and decider),
   three when the answers are given by edit.
 - Inputs make the state document larger (at most the line's limits per run) and raise the
@@ -305,7 +371,8 @@ of an arbitrary document produces generic activities. The docs say so.
 
 1. Retention and deletion of uploaded files (decision 10). Owner, possibly with legal advice.
 2. New information during a run (decision 8): a later ADR.
-3. xlsx and docx with a hardened parser (decision 2).
+3. The parser libraries and their pinned versions (decision 2), after the Fable architecture
+   review. OCR stays out unless it proves trivial.
 4. A per-line bound on gate edits (see Consequences).
 
 ## Review
