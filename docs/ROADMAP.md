@@ -100,7 +100,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0023](adr/0023-per-station-model-selection.md) | Per-station model selection | Accepted 2026-12-17 |
 | [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Accepted 2026-12-18 (not implemented, builds on 0016) |
 | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18 (not implemented; second-model review pending) |
-| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Proposed 2026-12-18 (design only, second-model review applied; Architect to decide) |
+| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations; not implemented, phase 1 next) |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 

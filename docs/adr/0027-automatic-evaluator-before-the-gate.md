@@ -1,7 +1,8 @@
 # ADR 0027 — An automatic evaluator before the gate (the adaptive evaluation loop)
 
-- Status: **Proposed** (2026-12-18). Not decided, not implemented. The Architect decides.
-  Second-model review done (accept with changes, all applied; see "Review").
+- Status: **Accepted** (2026-12-18) by the Architect: all 12 recommendations accepted, with the
+  second-model review's fixes applied (see "Review"). Proposed 2026-12-18. Not implemented yet:
+  phase 1 (the deterministic check) is next; the AI judge is phase 2.
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0004 (advisory AI outputs: the inspector), ADR 0013
   (persistent run state), ADR 0016 (parallel stations), ADR 0019 (compatibility rules), ADR 0023
@@ -464,9 +465,10 @@ with its station's.
   person sees what the automatic checks asked for; record-keeping (Art. 12) covers every
   attempt and evaluation.
 
-## Questions for the Architect
+## Architect decisions
 
-Each with the recommendation. Nothing is decided until the Architect says so.
+Decided on 2026-12-18: all 12 recommendations accepted, as written below. Phase 1 (the
+deterministic `check`, the new dd line) is built first; the AI judge is phase 2.
 
 1. **Evaluator kind:** deterministic check first, AI judge in phase 2, both allowed on one
    station (check first)? Recommendation: yes.
