@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -104,12 +104,21 @@ class SecurityMiddleware:
     - Host must be a loopback name or the configured public origin (DNS rebinding).
     - State-changing requests must not come from another origin (Origin, Sec-Fetch-Site).
     - Bodies are read up to `max_body` bytes, chunked or not, then replayed to the app.
+      `route_caps` gives a path its own cap instead (ADR 0026: the raw-bytes upload route);
+      those bodies are not JSON, so they skip the duplicate-key check.
     """
 
     def __init__(
-        self, app: ASGIApp, *, public_origin: str | None, max_body: int, hsts: bool
+        self,
+        app: ASGIApp,
+        *,
+        public_origin: str | None,
+        max_body: int,
+        hsts: bool,
+        route_caps: Mapping[str, int] | None = None,
     ) -> None:
         self.app = app
+        self.route_caps = dict(route_caps or {})
         self.public_origin = public_origin
         self.public_host = urlsplit(public_origin).hostname if public_origin else None
         self.max_body = max_body
@@ -145,10 +154,13 @@ class SecurityMiddleware:
                 await _send_error(send, 403, "cross_origin", "cross-site request refused")
                 return
 
+        path = scope.get("path", "")
+        raw_route = path in self.route_caps
+        max_body = self.route_caps[path] if raw_route else self.max_body
         declared = _header(scope, b"content-length")
         if declared is not None:
             try:
-                too_big = int(declared) > self.max_body
+                too_big = int(declared) > max_body
             except ValueError:
                 await _send_error(send, 400, "bad_request", "invalid Content-Length")
                 return
@@ -164,13 +176,13 @@ class SecurityMiddleware:
                 return
             chunk = message.get("body", b"")
             size += len(chunk)
-            if size > self.max_body:
+            if size > max_body:
                 await _send_error(send, 413, "too_large", "request body too large")
                 return
             chunks.append(chunk)
             more = bool(message.get("more_body", False))
         body = b"".join(chunks)
-        if body and method not in SAFE_METHODS and _has_duplicate_keys(body):
+        if body and method not in SAFE_METHODS and not raw_route and _has_duplicate_keys(body):
             # {"confirm_live": false, "confirm_live": true} must not mean what the last key says
             await _send_error(send, 400, "invalid_request", "duplicate keys in a JSON object")
             return

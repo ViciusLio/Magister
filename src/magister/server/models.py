@@ -11,6 +11,7 @@ Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, m
 
 _HEX64 = r"^[0-9a-f]{64}$"
 _ID = r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,199}$"
+UPLOAD_ID = r"^up-[A-Za-z0-9_-]{20,40}$"
 
 
 class _In(BaseModel):
@@ -27,6 +28,13 @@ class StartRunIn(_In):
     # Required for a line with a real model (ADR 0010): the run is billed. Strict: only the
     # JSON value true confirms (not 1, 1.0 or "true").
     confirm_live: StrictBool | None = None
+    # ADR 0026: files sent before to POST /uploads, by their single-use upload ids.
+    uploads: list[Annotated[str, StringConstraints(pattern=UPLOAD_ID)]] | None = Field(
+        default=None, max_length=3
+    )
+    # ADR 0026, decision 3: needed, besides confirm_live, to send uploaded files to a real
+    # model. Strict: only the JSON value true confirms.
+    confirm_live_inputs: StrictBool | None = None
 
 
 class DecisionIn(_In):
@@ -112,6 +120,42 @@ class LineOut(BaseModel):
     budget_usd: float | None
     separation_of_duties: bool
     stations: list[StationOut]
+    run_inputs: RunInputsOut | None = None  # ADR 0026: the line takes uploaded files
+
+
+class RunInputsOut(BaseModel):
+    """What a line accepts as run inputs (ADR 0026): its limits and the formats this server
+    can read (the binary ones need the documents extra)."""
+
+    min_files: int
+    max_files: int
+    max_input_bytes: int
+    max_extracted_bytes: int
+    max_pdf_pages: int
+    max_sheets: int
+    max_cells: int
+    formats: list[str]
+    hidden_content: str
+    # Live line: the server sends uploaded files to the real model (accept_live_inputs).
+    live_inputs_accepted: bool
+
+
+class UploadOut(BaseModel):
+    """An uploaded file, read and checked; start a run with its id (single use)."""
+
+    upload_id: str
+    name: str
+    size: int
+    format: str
+    media_type: str
+    raw_sha256: str
+    text_sha256: str
+    text_bytes: int
+    pages: int | None = None
+    sheets: int | None = None
+    cells: int | None = None
+    flags: list[str]
+    expires_in_s: int
 
 
 class AndonOut(BaseModel):
@@ -198,6 +242,9 @@ class ArtifactOut(BaseModel):
     bindable: bool
     # Canonical JSON text exactly as hashed; None for context artifacts not shown in full.
     content: str | None
+    # ADR 0026: the document a person supplied, as the intake station released it. A decision
+    # must list it as seen (shown in full) or unseen ("not read in full").
+    run_input: bool = False
 
 
 class SideEffectOut(BaseModel):

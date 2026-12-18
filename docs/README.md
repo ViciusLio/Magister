@@ -28,6 +28,7 @@ Pick the row that describes you. Each page stands on its own.
 | Present Magister live: the guided demo, the data line on Windows, the SDLC line and traces in a Codespace | [Demo runbook](demo.md) · [Italiano](demo.it.md) |
 | Follow the guided, visual demo inside the Control Room | [Control Room: guided demo](control-room.md#guided-demo) |
 | Give validators and managers a web page with real people at the gates | [Control Room](control-room.md) |
+| Let people supply files (text, CSV, xlsx, docx, pdf) when they start a run | [Run inputs](run-inputs.md) ([Italiano](run-inputs.it.md)) |
 | Show what a line costs per delivered output, and what was rework or thrown away | [FinOps](finops.md) · [Italiano](finops.it.md) |
 | Run a demo on a real model with my own API key | [Real models](models.md) · [Modelli per stazione](models.it.md) |
 

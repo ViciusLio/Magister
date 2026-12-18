@@ -67,6 +67,26 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   `vendor_due_diligence_evaluated`, with a citation check, in the Control Room. The AI judge is
   phase 2.
 
+- **Run inputs: files supplied when a run starts** (ADR 0026, Accepted 2026-12-18). A line's
+  optional `run_inputs:` block declares what it accepts and its limits: by default 3 files of
+  at most 5 MiB, 50 pdf pages, 10 sheets and 50,000 cells per xlsx, and 200 KiB of extracted
+  text in all. A line may lower these, never raise them. Larger input is refused, never cut.
+  Formats: text, Markdown and CSV (strict UTF-8); xlsx, docx and pdf with the new extra
+  `magister[documents]` (pinned `defusedxml`, `openpyxl`, `pypdf`), always read in a separate
+  process with a hard timeout. Before reading, our own zip pre-scan refuses zip bombs, macros
+  (also an xlsm renamed to xlsx) and XML with a DTD (XXE). Formulas are never evaluated.
+  Hidden sheets, rows, text and comments are flagged and left out by default. Invisible
+  characters become visible markers. `run.started` records an `inputs` manifest per file, with
+  separate hashes of the raw bytes and the extracted text. The file is never in the chain: raw
+  bytes go to the run's workspace, text to its initial data. Restore never extracts again.
+  Control Room: a dedicated raw-bytes route `POST /api/v1/uploads` with its own body cap, an
+  upload and paste box at start, and at the gate each document shown in full or plainly marked
+  "not read in full" (EN and IT). The server refuses a decision that does not say which. A live
+  line sends files only with `accept_live_inputs` and `confirm_live_inputs`. Gate edits are
+  capped by `max_edit_bytes`. `magister.documents.frame_documents` and `DOCUMENT_NOTICE` frame
+  documents in prompts as delimited data. [Run inputs](docs/run-inputs.md)
+  ([Italiano](docs/run-inputs.it.md)). Only synthetic documents, or the owner's own, until
+  retention is decided.
 - **Parallel stations inside one run** (ADR 0016, Accepted 2026-12-18): consecutive stations
   that name the same `parallel` group run at the same time, as branches of one run. Opt-in and
   checked at load (contiguous, at least two, side-effect `read`, no gate, no member reads

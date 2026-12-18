@@ -10,6 +10,7 @@ import difflib
 import hashlib
 import json
 import logging
+import secrets
 import shutil
 import threading
 import time
@@ -29,6 +30,7 @@ from ..audit import (
     verify_records,
 )
 from ..budget import station_bounds
+from ..documents import InputRefused, available_formats, extract
 from ..engine import (
     TERMINAL,
     AndonState,
@@ -62,9 +64,11 @@ from .models import (
     ProviderOut,
     RecordOut,
     RunDetail,
+    RunInputsOut,
     RunSummary,
     SideEffectOut,
     StationOut,
+    UploadOut,
     VerifyOut,
     VerifyPage,
 )
@@ -96,6 +100,26 @@ class ConfirmationRequired(MagisterError):
     """A run with a real model needs an explicit confirmation of its cost (400)."""
 
 
+class EditTooLarge(MagisterError):
+    """A gate edit larger than the server's max_edit_bytes (413, ADR 0026)."""
+
+
+UPLOAD_TTL_S = 15 * 60  # an upload not used to start a run is forgotten after this
+MAX_PENDING_UPLOAD_BYTES = 64 * 1024 * 1024  # raw bytes held for all people together
+MAX_CONCURRENT_EXTRACTIONS = 2
+
+
+@dataclass
+class _Upload:
+    """A file read and checked, waiting for the run it was sent for (ADR 0026)."""
+
+    principal_id: str
+    line_key: str
+    entry: dict[str, Any]  # manifest and text, from magister.documents.extract
+    raw: bytes
+    expires: float
+
+
 @dataclass(frozen=True)
 class LiveBinding:
     """A line the server config opts in to a real model (ADR 0010). `adapter()` builds a fresh
@@ -105,6 +129,8 @@ class LiveBinding:
     model: str
     budget_usd: float | None  # replaces the line's own run budget when set
     adapter: Callable[[], LLMAdapter]
+    # ADR 0026, decision 3: uploaded files may be sent to this real model (accept_live_inputs)
+    accept_inputs: bool = False
 
 
 _RECORD_TYPES: dict[str, type | tuple[type, ...]] = {
@@ -175,6 +201,8 @@ class ControlRoom:
         providers: Sequence[ProviderOut] = (),
         state_store: RunStateStore | None = None,
         demo_pace_ms: int = 0,
+        max_edit_bytes: int = 64 * 1024,
+        extraction_timeout_s: float = 20.0,
     ) -> None:
         # Every configured principal, as ADR 0006 says (the engine checks humans against it).
         directory = {p.id: p for p in principals}
@@ -221,6 +249,11 @@ class ControlRoom:
         self._run_line: dict[str, str] = {}
         self._run_model: dict[str, tuple[str, str]] = {}  # live runs: provider, model
         self._refusal_log: dict[tuple[str, str, str], list[float]] = {}
+        self.max_edit_bytes = max_edit_bytes
+        self.extraction_timeout_s = extraction_timeout_s
+        self._uploads: dict[str, _Upload] = {}
+        self._reserved: dict[str, tuple[str, int]] = {}  # upload id: (person, bytes)
+        self._extracting = threading.BoundedSemaphore(MAX_CONCURRENT_EXTRACTIONS)
         self._started_at: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -285,7 +318,141 @@ class ControlRoom:
             else:
                 self._starting.pop(principal.id, None)
 
-    def start_run(self, principal: Principal, line_key: str, *, confirm_live: bool = False) -> Run:
+    def max_upload_bytes(self) -> int:
+        """The upload route's body cap: the largest max_input_bytes of a hosted line (0: no
+        hosted line takes files)."""
+        return max(
+            (s.line.run_inputs.max_input_bytes for s in self.lines.values() if s.line.run_inputs),
+            default=0,
+        )
+
+    def _expire_uploads(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            for uid in [u for u, up in self._uploads.items() if up.expires <= now]:
+                del self._uploads[uid]
+
+    def upload(
+        self, principal: Principal, line_key: str, *, name: str, media_type: str, raw: bytes
+    ) -> UploadOut:
+        """ADR 0026: read and check one file for a run of `line_key` that `principal` will
+        start. Nothing is recorded: the run's chain records the file when the run starts."""
+        spec = self.lines.get(line_key)
+        if spec is None:
+            raise NotFound(f"no line '{line_key}'")
+        limits = spec.line.run_inputs
+        if limits is None:
+            raise InputRefused(f"line '{line_key}' takes no uploaded files")
+        live = self.live.get(line_key)
+        self.engine.check_can_start(principal, real_model=live is not None, line=line_key)
+        if live is not None and not live.accept_inputs:
+            raise InputRefused(
+                f"line '{line_key}' uses a real model and this server does not send uploaded "
+                "files to it (accept_live_inputs is off)"
+            )
+        if len(raw) > limits.max_input_bytes:
+            raise InputRefused(f"the file is larger than {limits.max_input_bytes} bytes")
+        self._expire_uploads()
+        upload_id = "up-" + secrets.token_urlsafe(24)
+        # The quota is reserved under the lock when checked, and held while the file waits
+        # for an extraction slot, so a burst of uploads cannot overshoot it (security review).
+        with self._lock:
+            held = [(u.principal_id, len(u.raw)) for u in self._uploads.values()]
+            held += list(self._reserved.values())
+            mine = sum(1 for pid, _ in held if pid == principal.id)
+            total = sum(size for _, size in held)
+            if mine >= 2 * limits.max_files or total + len(raw) > MAX_PENDING_UPLOAD_BYTES:
+                raise TooMany("too many uploaded files waiting; start a run or wait a while")
+            self._reserved[upload_id] = (principal.id, len(raw))
+        try:
+            if not self._extracting.acquire(timeout=self.extraction_timeout_s):
+                raise Busy("the server is reading other files; try again in a moment")
+            try:
+                entry = extract(
+                    raw,
+                    name=name,
+                    media_type=media_type,
+                    limits=limits,
+                    supplied_by=principal.id,
+                    timeout_s=self.extraction_timeout_s,
+                )
+            finally:
+                self._extracting.release()
+            with self._lock:
+                self._uploads[upload_id] = _Upload(
+                    principal.id, line_key, entry, raw, time.monotonic() + UPLOAD_TTL_S
+                )
+        finally:
+            with self._lock:
+                self._reserved.pop(upload_id, None)
+        return UploadOut(
+            upload_id=upload_id,
+            name=entry["name"],
+            size=entry["size"],
+            format=entry["format"],
+            media_type=entry["media_type"],
+            raw_sha256=entry["raw_sha256"],
+            text_sha256=entry["text_sha256"],
+            text_bytes=len(entry["text"].encode("utf-8")),
+            pages=entry.get("pages"),
+            sheets=entry.get("sheets"),
+            cells=entry.get("cells"),
+            flags=list(entry.get("flags", [])),
+            expires_in_s=UPLOAD_TTL_S,
+        )
+
+    def _take_uploads(
+        self, principal: Principal, line_key: str, spec: LineSpec, ids: Sequence[str] | None
+    ) -> list[_Upload] | None:
+        """The uploads named at start, each used once, checked against the line's limits
+        before anything is prepared. None: the line takes no files and none were given."""
+        limits = spec.line.run_inputs
+        if limits is None:
+            if ids:
+                raise InputRefused(f"line '{line_key}' takes no uploaded files")
+            return None
+        if ids and len(set(ids)) != len(ids):
+            raise InputRefused("the same upload is named twice")
+        self._expire_uploads()
+        taken: list[_Upload] = []
+        with self._lock:
+            for uid in ids or []:
+                up = self._uploads.get(uid)
+                if up is None or up.principal_id != principal.id or up.line_key != line_key:
+                    raise NotFound("no such upload (expired, used, or sent by someone else)")
+                taken.append(up)
+            for uid in ids or []:
+                del self._uploads[uid]  # single use, even if the start is refused below
+        limits.check_counts(len(taken))
+        total = sum(len(u.entry["text"].encode("utf-8")) for u in taken)
+        if total > limits.max_extracted_bytes:
+            raise InputRefused(
+                f"the files' text ({total} bytes) is larger than this line's "
+                f"max_extracted_bytes ({limits.max_extracted_bytes})"
+            )
+        return taken
+
+    @staticmethod
+    def _save_raw(workspace: Path, uploads: list[_Upload] | None) -> list[dict[str, Any]] | None:
+        """Raw files go to the run's workspace (`inputs/<raw_sha256>`), never to the chain or
+        the initial data; the extracted entries go to the engine."""
+        if uploads is None:
+            return None
+        folder = workspace / "inputs"
+        folder.mkdir(exist_ok=True)
+        for up in uploads:
+            (folder / up.entry["raw_sha256"]).write_bytes(up.raw)
+        return [dict(up.entry) for up in uploads]
+
+    def start_run(
+        self,
+        principal: Principal,
+        line_key: str,
+        *,
+        confirm_live: bool = False,
+        uploads: Sequence[str] | None = None,
+        confirm_live_inputs: bool = False,
+    ) -> Run:
         spec = self.lines.get(line_key)
         if spec is None:
             raise NotFound(f"no line '{line_key}'")
@@ -299,14 +466,26 @@ class ControlRoom:
                     f"line '{line_key}' uses a real model ({live.provider} / {live.model}) and "
                     "is billed: confirm with confirm_live: true"
                 )
+            if live is not None and uploads:
+                if not live.accept_inputs:
+                    raise InputRefused(
+                        f"line '{line_key}' uses a real model and this server does not send "
+                        "uploaded files to it (accept_live_inputs is off)"
+                    )
+                if confirm_live_inputs is not True:
+                    raise ConfirmationRequired(
+                        f"line '{line_key}' would send the uploaded files to a real model "
+                        f"({live.provider} / {live.model}): confirm with confirm_live_inputs: true"
+                    )
+            taken = self._take_uploads(principal, line_key, spec, uploads)
             self._reserve(principal)
         except MagisterError as exc:
             self._log_refusal(principal, line_key, exc)
             raise
         try:
             if live is not None:
-                return self._start_live(principal, line_key, spec, live)
-            return self._start(principal, line_key, spec)
+                return self._start_live(principal, line_key, spec, live, taken)
+            return self._start(principal, line_key, spec, taken)
         finally:
             self._unreserve(principal)
 
@@ -349,7 +528,12 @@ class ControlRoom:
             self._started_at[run.id] = first[0].ts if first else ""
 
     def _start_live(
-        self, principal: Principal, line_key: str, spec: LineSpec, live: LiveBinding
+        self,
+        principal: Principal,
+        line_key: str,
+        spec: LineSpec,
+        live: LiveBinding,
+        uploads: list[_Upload] | None = None,
     ) -> Run:
         """A run with the real model the server config chose for this line (ADR 0010)."""
         run_id, workspace = self._workspace(line_key)
@@ -364,6 +548,7 @@ class ControlRoom:
                     "Room built for it (provider, key and spend ledger are the server's choice)"
                 )
             line = spec.line
+            inputs = self._save_raw(workspace, uploads)
             if live.budget_usd is not None:
                 line = LineDef.from_dict({**line.model_dump(), "budget_usd": live.budget_usd})
             run = self.engine.start(  # checks the starter again, and the spend bound
@@ -376,6 +561,7 @@ class ControlRoom:
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
                 host_data=_host_data(line_key, live),
+                run_inputs=inputs,
                 # ADR 0016, question 9: the per-station table, in the run budget's terms
                 station_bounds=station_bounds(
                     line,
@@ -395,7 +581,13 @@ class ControlRoom:
         self._register(run, line_key)
         return run
 
-    def _start(self, principal: Principal, line_key: str, spec: LineSpec) -> Run:
+    def _start(
+        self,
+        principal: Principal,
+        line_key: str,
+        spec: LineSpec,
+        uploads: list[_Upload] | None = None,
+    ) -> Run:
         run_id, workspace = self._workspace(line_key)
         try:
             # ADR 0007 section 8 and ADR 0008: hosted lines stay simulated-only until who may
@@ -414,6 +606,7 @@ class ControlRoom:
                     "models only"
                 )
             self._pace(bundle.llm)
+            inputs = self._save_raw(workspace, uploads)
             with self._lock:
                 self._opening[run_id] = line_key
                 self._run_line[run_id] = line_key
@@ -427,6 +620,7 @@ class ControlRoom:
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
                 host_data=_host_data(line_key, None),
+                run_inputs=inputs,
             )
         except Exception:
             with self._lock:
@@ -520,7 +714,13 @@ class ControlRoom:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
         if replacements is not None:
+            for text in replacements.values():  # ADR 0026: bounded before it is parsed
+                if len(text.encode("utf-8")) > self.max_edit_bytes:
+                    raise EditTooLarge(
+                        f"an edited artifact is larger than {self.max_edit_bytes} bytes"
+                    )
             parsed = {aid: parse_json_text(text) for aid, text in replacements.items()}
+        self._check_input_coverage(run, request_id, seen_context_sha256, unseen_context)
         return self.engine.decide(
             run,
             request_id,
@@ -538,6 +738,52 @@ class ControlRoom:
             simulated_person=simulated_person,
             opened=list(opened) if opened is not None else None,
         )
+
+    def input_carriers(self, run: Run) -> list[str]:
+        """The supplied documents the pending gate of `run` shows (ADR 0026)."""
+        request = run.pending_gate
+        return [] if request is None else self._input_carriers(run, request)
+
+    @staticmethod
+    def _input_carriers(run: Run, request: Any) -> list[str]:
+        """ADR 0026, decision 7: the intake station's artifacts this gate shows as context
+        (parents of what it reviews, or read by the side effects after it)."""
+        limits = run.line.run_inputs
+        intake = limits.intake_station if limits else None
+        if intake is None:
+            return []
+        ids: list[str] = []
+        for aid in request.artifact_ids:
+            for parent in run.artifacts.get(aid).derived_from:
+                if parent not in ids and parent not in request.artifact_ids:
+                    ids.append(parent)
+        for effect in ControlRoom._side_effects(run, request.gate_id):
+            ids.extend(a for a in effect.reads if a not in ids and a not in request.artifact_ids)
+        # An orchestration's closure is part of the request, shown, never "unseen" (ADR 0025,
+        # section 5): a document inside it is under review, not context.
+        closure = set(request.closure)
+        return [a for a in ids if a not in closure and run.artifacts.get(a).station_id == intake]
+
+    def _check_input_coverage(
+        self,
+        run: Run,
+        request_id: str,
+        seen: Mapping[str, str] | None,
+        unseen: Sequence[str] | None,
+    ) -> None:
+        """A decision at a gate that shows a supplied document must say, for each, whether
+        the page showed it in full (seen_context_sha256) or not (unseen_context): never
+        neither, never both. The page's claim is recorded, not the person's reading."""
+        request = run.pending_gate
+        if request is None or request.id != request_id:
+            return  # the engine refuses it with its own message
+        seen_ids, unseen_ids = set(seen or {}), set(unseen or [])
+        for aid in self._input_carriers(run, request):
+            if (aid in seen_ids) == (aid in unseen_ids):
+                raise MagisterError(
+                    f"the supplied document {aid} must be listed either as shown in full "
+                    "(seen_context_sha256) or as not read in full (unseen_context)"
+                )
 
     def pull_andon(self, run_id: str, principal: Principal, reason: str) -> Run:
         return self.engine.pull_andon(self.run(run_id), principal, reason)
@@ -564,6 +810,25 @@ class ControlRoom:
         return [p.model_copy() for p in self.providers]
 
     # ---------------------------------------------------------------- read models
+    @staticmethod
+    def _run_inputs_out(line: LineDef, live: LiveBinding | None) -> RunInputsOut | None:
+        limits = line.run_inputs
+        if limits is None:
+            return None
+        readable = available_formats()
+        return RunInputsOut(
+            min_files=limits.min_files,
+            max_files=limits.max_files,
+            max_input_bytes=limits.max_input_bytes,
+            max_extracted_bytes=limits.max_extracted_bytes,
+            max_pdf_pages=limits.max_pdf_pages,
+            max_sheets=limits.max_sheets,
+            max_cells=limits.max_cells,
+            formats=[f for f in limits.formats if f in readable],
+            hidden_content=limits.hidden_content,
+            live_inputs_accepted=live is None or live.accept_inputs,
+        )
+
     def line_out(self, spec: LineSpec) -> LineOut:
         line = spec.line
         stations = [
@@ -595,6 +860,7 @@ class ControlRoom:
             version=str(line.version),
             fingerprint=line.fingerprint(),
             budget_usd=line.budget_usd,
+            run_inputs=self._run_inputs_out(line, live),
             separation_of_duties=line.separation_of_duties,
             stations=stations,
         )
@@ -820,6 +1086,9 @@ class ControlRoom:
         evaluated = evaluated_station(a.station_id)  # an evaluation's verdict (ADR 0027)
         kind = None if evaluated is not None else _artifact_kind(run, a)
         ai = kind in AI_KINDS and a.edited_by is None
+        limits = run.line.run_inputs
+        run_input = limits is not None and limits.intake_station == a.station_id
+        any_kind = any_kind or run_input  # ADR 0026: the supplied document is shown
         text = canonical_json(a.payload).decode("utf-8")
         raw = text.encode("utf-8")
         intact = hashlib.sha256(raw).hexdigest() == a.content_hash
@@ -845,6 +1114,7 @@ class ControlRoom:
             intact=intact,
             bindable=bindable,
             content=text if show else None,
+            run_input=run_input,
         )
 
     @staticmethod

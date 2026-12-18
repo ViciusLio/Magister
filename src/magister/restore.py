@@ -27,6 +27,7 @@ from .audit import (
     sha256_hex,
     verify_records,
 )
+from .documents.limits import check_restored_inputs
 from .engine import (
     CONTROL_CHAIN_KEY,
     CONTROL_LINE,
@@ -433,6 +434,10 @@ def _rebuild_from(
     initial = doc["initial"]
     if not isinstance(initial, dict) or sha256_hex(initial) != started.get("initial_sha256"):
         raise _Refused("the saved initial data is not the data the run started with")
+    try:  # ADR 0026: the saved inputs match run.started; never re-extracted
+        check_restored_inputs(started, initial)
+    except MagisterError as exc:
+        raise _Refused(str(exc)) from None
     who = doc["triggered_by"]
     principal = Principal(
         who["id"], PrincipalKind(who["kind"]), Role(who["role"]) if who["role"] else None
