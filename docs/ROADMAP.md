@@ -9,7 +9,7 @@ ordered, not scheduled. Last updated 2026-12-18.
 
 **Beta 0.1.0b1, not production-ready.** On `main`: the core, seven reference packs (data, spec,
 pm, sdlc, sdd, hr, dd), parallel stations in one run, orchestrated lines with a tool master and the
-flagship `orchestrated_change`, the Control Room with its guided demo, real-model adapters with per-station model
+flagship `orchestrated_change`, run inputs (uploaded files), lines written in YAML without a pack, the automatic code check before a gate, observer hooks (signed webhooks), the Control Room with its guided demo, real-model adapters with per-station model
 selection, FinOps reports, opt-in persistence of run state, opt-in signed audit checkpoints, and
 production artefacts (image, Helm chart, observability) tested in CI only. Version 0.1.0b1 is not
 tagged and not on PyPI: on 2026-12-17 the owner decided not to publish for now, so everyone
@@ -21,14 +21,7 @@ production is in the [production-readiness checklist](production-readiness.md).
 
 ## Still open
 
-Pull requests open on 2026-12-18; nothing in them is on `main` until it merges.
-
-| PR | ADR | What it would add |
-|---|---|---|
-| [#68](https://github.com/ViciusLio/Magister/pull/68) | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs and document triage, step 2: hardened document extraction and gate coverage |
-| [#70](https://github.com/ViciusLio/Magister/pull/70) | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: a prompt agent, `magister run`, `check` and `new`, `line_files`, a first-line page |
-| [#75](https://github.com/ViciusLio/Magister/pull/75) | [0026](adr/0026-run-inputs-and-document-triage.md), [0028](adr/0028-lines-without-a-pack.md) | The built-in document reader and the YAML-only document-triage line, hosted by the demo stack |
-| [#71](https://github.com/ViciusLio/Magister/pull/71) | [0016](adr/0016-parallel-stations-in-one-run.md), [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Refactor: the parallel scheduler moves into `parallel.py`, plus follow-ups to the flagship |
+No pull request is open for roadmap items on 2026-12-18. What comes next is under [Next](#next).
 
 ## Merged on 2026-12-18
 
@@ -46,7 +39,13 @@ Pull requests open on 2026-12-18; nothing in them is on `main` until it merges.
 | [#62](https://github.com/ViciusLio/Magister/pull/62) | Control Room: a run still starting shows as running, not as history |
 | [#64](https://github.com/ViciusLio/Magister/pull/64) | ADR 0026, run inputs at start and document triage (Accepted; design only) |
 | [#65](https://github.com/ViciusLio/Magister/pull/65) | ADR 0028, lines without a pack (design only) |
-| [#66](https://github.com/ViciusLio/Magister/pull/66) | ADR 0027, an automatic evaluator before the gate (Accepted; design only) |
+| [#66](https://github.com/ViciusLio/Magister/pull/66) | ADR 0027, an automatic evaluator before the gate (Accepted) |
+| [#68](https://github.com/ViciusLio/Magister/pull/68) | Run inputs (ADR 0026): files supplied at start, hardened extraction of txt, md, csv, xlsx, docx and pdf, gate coverage ([Run inputs](run-inputs.md)) |
+| [#70](https://github.com/ViciusLio/Magister/pull/70) | Lines without a pack (ADR 0028): `magister new line`, `check`, `run`, the prompt agent, `line_files`, [Your first line](first-line.md) |
+| [#71](https://github.com/ViciusLio/Magister/pull/71) | Refactor: the parallel scheduler moves into `parallel.py`, plus flagship follow-ups |
+| [#73](https://github.com/ViciusLio/Magister/pull/73) | Automatic evaluator, phase 1 (ADR 0027): a code check before the gate, the line `vendor_due_diligence_evaluated` ([The evaluator](evaluator.md)) |
+| [#74](https://github.com/ViciusLio/Magister/pull/74), [#76](https://github.com/ViciusLio/Magister/pull/76) | Observer hooks (ADR 0029): signed webhooks when a gate waits ([Notifications](hooks.md)) |
+| [#75](https://github.com/ViciusLio/Magister/pull/75) | The built-in document reader and the YAML-only [document-triage](../examples/document-triage/README.md) line |
 | [#67](https://github.com/ViciusLio/Magister/pull/67) | Orchestrated lines with a tool master (ADR 0025 phase 2): `orchestrates:` stations, bounds, plan and results gates, worst-case budget, state format 3 |
 | [#69](https://github.com/ViciusLio/Magister/pull/69) | The flagship line `orchestrated_change`, "the factory that built Magister" (sdlc pack, `magister demo factory`, golden chains). Its tests are written, not run |
 
@@ -121,10 +120,10 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0023](adr/0023-per-station-model-selection.md) | Per-station model selection | Accepted 2026-12-17 |
 | [0024](adr/0024-live-run-budget-from-the-lines-worst-case.md) | Live run budget from the line's worst case | Accepted 2026-12-18; implemented in #45 (merged) |
 | [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Accepted 2026-12-18; phase 2 (tool master) and the flagship line implemented in #67 and #69 (merged); the AI master (phase 2b) is not built |
-| [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18; implementation in review in #68 |
-| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations); phase 1 (deterministic check) in review in #73, the AI judge is phase 2 |
-| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; implementation in review in #70 and #75) |
-| [0029](adr/0029-observer-hooks.md) | Observer hooks: signed webhooks when a gate waits (host-configured, ids and links only) | Accepted 2026-12-18 (all recommendations; not implemented) |
+| [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18; implemented in #68 and #75 (merged); retention of uploaded files is not decided |
+| [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations); phase 1 (deterministic check) implemented in #73 (merged); the AI judge (phase 2) is not built |
+| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 implemented in #70 and #75 (merged) |
+| [0029](adr/0029-observer-hooks.md) | Observer hooks: signed webhooks when a gate waits (host-configured, ids and links only) | Accepted 2026-12-18; implemented in #76 (merged); chat adapters and approver identity are not built |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 
@@ -180,6 +179,17 @@ Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION
 - [x] The flagship line `orchestrated_change`, `magister demo factory`: it writes tests but does
   not run them, and ends in a pull-request proposal in a local outbox (PR #69)
 
+### Inputs, YAML lines, evaluator and notifications (2026-12-18)
+- [x] Run inputs: files supplied at start, with hardened extraction and gate coverage (ADR 0026,
+  PR #68). Retention of uploaded files is not decided
+- [x] Lines without a pack: `magister new line|check|run`, the built-in prompt agent and
+  document reader, `line_files` (ADR 0028, PR #70, #75); [first line](first-line.md)
+- [x] YAML-only document-triage line, hosted by the demo stack (PR #75)
+- [x] Automatic evaluator, phase 1: a deterministic check before the gate, retries with notes,
+  every attempt shown at the gate (ADR 0027, PR #73)
+- [x] Observer hooks: signed webhooks when a gate waits, an Andon is pulled or a run ends
+  (ADR 0029, PR #76)
+
 ### Control Room and production
 - [x] Control Room v0: approvals, run detail with audit verification, Andon, EN/IT, light and dark
 - [x] `/api/v1` with an OpenAPI description; token identities, sessions with CSRF protection
@@ -219,6 +229,15 @@ done.
   `live_lines`
 - [ ] Retail line v2: `gate_publish` reviews a tool-made summary of the dataset and `catalogue`
   checks its hash (new line version, new fingerprint)
+
+### Phase A2: what the 2026-12-18 work left open
+- [ ] The AI master for orchestrated lines (ADR 0025, phase 2b) and the AI judge for the
+  evaluator (ADR 0027, phase 2)
+- [ ] Sandboxed execution of the tests the factory writes, and a live-model variant of the
+  factory
+- [ ] Control Room navigation: tabs and a side index
+- [ ] Chat adapters for notifications (Slack, Teams) and the approver's identity in them (ADR 0029)
+- [ ] The open items of ADR 0026, among them retention and deletion of uploaded files
 
 ### Phase B: isolation and more packs
 - [~] Out-of-process handlers and process boundaries (ADR 0012, Accepted 2026-12-17: the engine

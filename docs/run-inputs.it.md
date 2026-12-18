@@ -104,6 +104,6 @@ Dettagli: [Audit trail](audit.md#run-inputs-adr-0026).
 
 La prima linea a usare gli input è la linea di triage dell'ADR 0026: una persona carica un
 documento, un agente propone attività e fa domande, una persona risponde al gate, poi lavorano
-gli agenti esecutori. Sarà solo YAML, sugli handler predefiniti dell'ADR 0028, e non è ancora
-qui. La revisione di progetto ha previsto che questa demo convince solo con un documento
+gli agenti esecutori. È solo YAML, sugli handler predefiniti dell'ADR 0028: vedi
+[examples/document-triage](../examples/document-triage/README.it.md). La revisione di progetto ha previsto che questa demo convince solo con un documento
 **preparato**: un triage generico di un file qualsiasi dà attività generiche.

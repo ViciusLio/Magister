@@ -20,7 +20,7 @@ browser, switch in the header).
 ## Run it
 
 ```bash
-pip install -e ".[server]" -e packs/data     # the data pack registers the retail_sales line
+pip install -e ".[server,documents]" -e packs/data     # the data pack registers the retail_sales line
 
 # 1. A key for the audit chain's HMAC (at least 32 bytes, readable only by you)
 python -c "import secrets; print(secrets.token_hex(32))" > audit.key && chmod 600 audit.key

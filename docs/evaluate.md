@@ -39,7 +39,7 @@ later and git. Pick one of the three paths below; all of them end with the guide
 git clone https://github.com/ViciusLio/Magister
 cd Magister
 python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/hr
+.venv\Scripts\python -m pip install -e ".[server,documents]" -e packs/data -e packs/spec -e packs/pm -e packs/hr
 $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 .venv\Scripts\python deploy\magister_demo.py config
 .venv\Scripts\python deploy\magister_demo.py tokens
@@ -51,7 +51,7 @@ $env:MAGISTER_DEMO_DATA = "$PWD\demo-data"
 ```bash
 git clone https://github.com/ViciusLio/Magister && cd Magister
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[server]" -e packs/data -e packs/spec -e packs/pm -e packs/hr -e packs/sdlc -e packs/sdd
+pip install -e ".[server,documents]" -e packs/data -e packs/spec -e packs/pm -e packs/hr -e packs/sdlc -e packs/sdd
 export MAGISTER_DEMO_DATA="$PWD/demo-data"
 python deploy/magister_demo.py config
 python deploy/magister_demo.py tokens
