@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -121,6 +121,36 @@ def reviewer_text(dossier: Mapping[str, Any], station: str, ratios: Any = None) 
     return text
 
 
+def citation_problems(
+    dossier: Mapping[str, Any], reviews: Sequence[Mapping[str, Any]]
+) -> list[dict[str, str]]:
+    """Every citation that does not check out, as check-report problems (`code`, `detail`):
+    a page the dossier does not have, or a quoted passage not on its page, verbatim. It proves
+    nothing about whether the passage supports the claim."""
+    documents = dossier["documents"]
+    problems: list[dict[str, str]] = []
+    for review in reviews:
+        for finding in review["findings"]:
+            for c in finding["citations"]:
+                pages = documents.get(c["document"], {}).get("pages", [])
+                where = f"{finding['id']} cites {c['document']} p.{c['page']}"
+                if not 1 <= c["page"] <= len(pages):
+                    problems.append(
+                        {
+                            "code": "citation_page_missing",
+                            "detail": f"{where}, a page the dossier does not have",
+                        }
+                    )
+                elif c["quote"] not in pages[c["page"] - 1]:
+                    problems.append(
+                        {
+                            "code": "quote_not_on_page",
+                            "detail": f"{where}, which does not contain the quoted passage",
+                        }
+                    )
+    return problems
+
+
 def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]:
     """Handlers bound to one workspace. `json_repairs`: how often an agent may ask again for a
     valid JSON answer (each repair is an extra, audited call)."""
@@ -182,7 +212,14 @@ def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]
             ratios = ctx.inputs["ratios"]["ratios"] if "ratios" in ctx.inputs else None
             text = reviewer_text(ctx.inputs["intake"]["dossier"], station, ratios)
             answer = _ask(ctx, system, text, Review, json_repairs)
-            return {"review": answer.model_dump(mode="json")}
+            review_out = answer.model_dump(mode="json")
+            # Checked in code, next to the review, so the person at gate_reviews sees it before
+            # deciding (check_citations repeats it after the gate and stops the line).
+            problems = citation_problems(ctx.inputs["intake"]["dossier"], [review_out])
+            return {
+                "review": review_out,
+                "report": {"check": "citations", "passed": not problems, "problems": problems},
+            }
 
         return review
 
@@ -190,18 +227,9 @@ def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]
         """Proves that every cited document and page exists and that each quoted passage is on
         that page, verbatim. It does not prove that the passage supports the claim, that the
         claim is right, or that a review found everything that matters: the gates do."""
-        documents = ctx.inputs["intake"]["dossier"]["documents"]
-        checked, wrong = 0, []
-        for station in REVIEWERS:
-            for finding in ctx.inputs[station]["review"]["findings"]:
-                for c in finding["citations"]:
-                    checked += 1
-                    pages = documents.get(c["document"], {}).get("pages", [])
-                    where = f"{finding['id']} cites {c['document']} p.{c['page']}"
-                    if not 1 <= c["page"] <= len(pages):
-                        wrong.append(f"{where}, a page the dossier does not have")
-                    elif c["quote"] not in pages[c["page"] - 1]:
-                        wrong.append(f"{where}, which does not contain the quoted passage")
+        reviews = [ctx.inputs[station]["review"] for station in REVIEWERS]
+        checked = sum(len(f["citations"]) for r in reviews for f in r["findings"])
+        wrong = [p["detail"] for p in citation_problems(ctx.inputs["intake"]["dossier"], reviews)]
         if wrong:
             raise MagisterError("citations that do not check out: " + "; ".join(wrong[:5]))
         return {

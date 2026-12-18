@@ -136,16 +136,28 @@ CROSS_CONTRADICTION = json.dumps(
 )
 NOT_JSON = "Here is my review: the vendor looks fine overall, see the reports."
 
-# What a reviewer's note must name for the script to answer with the fixed review.
+# What a reviewer's note must name for the script to answer with the fixed review: the
+# provision and T3 (the note a person writes, and the suggested note in the Control Room), or
+# the citation check the gate shows (the Control Room's simulated careful person writes "The
+# checks fail: 1 citation of a page the dossier does not have"). The simulated reviewers, sent
+# back over a citation, re-read every page they relied on: that is when the financial one
+# finds the claim on page 3 with no provision.
 FIX_FINANCIAL = "provision"
 FIX_TECHNICAL = "T3"
+FIX_CITATION = "citation"
 CHAOS_STATION = "financial_review"
 CHAOS_MULTIPLIER = 100.0
 
 
 def script(*, chaos: bool = False) -> dict[str, list[ScriptEntry]]:
-    fixed_fin = When(FINANCIAL_FIXED, FIX_FINANCIAL, section="feedback")
-    fixed_tech = When(TECHNICAL_FIXED, FIX_TECHNICAL, section="feedback")
+    fixed_fin = (
+        When(FINANCIAL_FIXED, FIX_FINANCIAL, section="feedback"),
+        When(FINANCIAL_FIXED, FIX_CITATION, section="feedback"),
+    )
+    fixed_tech = (
+        When(TECHNICAL_FIXED, FIX_TECHNICAL, section="feedback"),
+        When(TECHNICAL_FIXED, FIX_CITATION, section="feedback"),
+    )
     cross = (
         When(CROSS_CONSISTENT, "with no provision"),
         When(CROSS_CONTRADICTION, "No material litigation exposure"),

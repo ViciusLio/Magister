@@ -34,3 +34,14 @@ def test_card_describes_the_hosted_lines_in_both_languages() -> None:
 
 def test_the_control_room_accepts_the_card() -> None:
     parse_use_case(_card(), "magister_dd")
+
+
+def test_the_suggested_note_names_what_the_simulated_reviewers_wait_for() -> None:
+    from magister_dd.script import FIX_FINANCIAL, FIX_TECHNICAL
+
+    card = _card()
+    for lang in ("en", "it"):
+        note = card[lang]["notes"]["gate_reviews"]
+        assert FIX_FINANCIAL in note and FIX_TECHNICAL in note, lang
+    use_case = parse_use_case(card, "magister_dd")
+    assert use_case.card("it", [NAME]).notes["gate_reviews"].startswith("Revisione finanziaria")

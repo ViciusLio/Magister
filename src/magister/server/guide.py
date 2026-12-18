@@ -506,6 +506,14 @@ CHECK_WORDS: dict[str, dict[str, tuple[str, str]]] = {
             "criterion naming a missing requirement",
             "criteria naming a missing requirement",
         ),
+        "citation_page_missing": (
+            "citation of a page the dossier does not have",
+            "citations of pages the dossier does not have",
+        ),
+        "quote_not_on_page": (
+            "quoted passage not on its cited page",
+            "quoted passages not on their cited page",
+        ),
     },
     "it": {
         "open_question": ("domanda senza risposta", "domande senza risposta"),
@@ -519,6 +527,14 @@ CHECK_WORDS: dict[str, dict[str, tuple[str, str]]] = {
         "orphan_criterion": (
             "criterio che nomina un requisito inesistente",
             "criteri che nominano un requisito inesistente",
+        ),
+        "citation_page_missing": (
+            "citazione di una pagina che il dossier non ha",
+            "citazioni di pagine che il dossier non ha",
+        ),
+        "quote_not_on_page": (
+            "passaggio citato assente dalla pagina citata",
+            "passaggi citati assenti dalla pagina citata",
         ),
     },
 }

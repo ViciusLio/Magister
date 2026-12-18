@@ -72,6 +72,17 @@ def _budget(name: str, default: float | None) -> float | None:
     return value
 
 
+def pace_ms() -> int:
+    """MAGISTER_DEMO_PACE_MS: how long each simulated model call really waits in the demo, so
+    the audience sees stations work (the DD line's three reviewers at once). 0: no wait."""
+    raw = os.environ.get("MAGISTER_DEMO_PACE_MS", "").strip()
+    if not raw:
+        return 0
+    if not raw.isdigit() or int(raw) > 10_000:
+        raise SystemExit("error: MAGISTER_DEMO_PACE_MS must be a whole number from 0 to 10000")
+    return int(raw)
+
+
 def stored_tokens() -> dict[str, str]:
     """The generated tokens, created at the first start and kept in the volume."""
     _private_dir(IDENTITIES)
@@ -160,6 +171,8 @@ def prepare() -> Path:
         "audit_key_file": str(key),
         "workspace_dir": str(DATA / "workspaces"),
     }
+    if pace_ms():
+        server["demo_pace_ms"] = pace_ms()
     extra, models = live_config()
     server.update(extra)
     models_path = CONFIG / "magister.models.yaml"

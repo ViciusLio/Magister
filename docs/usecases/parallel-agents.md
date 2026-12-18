@@ -139,6 +139,13 @@ Why it is valid:
   (its artifacts stay `proposed`). `check_citations` and `cross_check` must read the reviews, so
   the reviews are approved first, at `gate_reviews`. The alternative (one gate at the end that
   vouches for the reviews through the inspector) would need ADR 0005, which is deferred.
+- **The citation check, before and after that gate.** No station can check the reviews before
+  `gate_reviews`, since nothing reads a proposed artifact. So each reviewer's handler also files
+  its own citation check next to its review (a `report` artifact computed in code from the
+  parsed answer, not by the model): the person at the gate sees a page that does not exist
+  before deciding, and the Control Room's simulated careful person sends the reviews back over
+  it. `check_citations` repeats the check after the gate and stops the line if a person
+  approved anyway.
 - **Side effects:** `compile_report` (`write`) has four AI ancestors (the three reviewers and
   `cross_check`). Each is reviewed by a gate placed before it, so the strict per-ancestor check
   holds whatever the fan-out (ADR 0016, section 6).

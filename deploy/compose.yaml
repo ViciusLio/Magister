@@ -54,6 +54,9 @@ services:
       MAGISTER_DEMO_LIVE_MODEL: ${MAGISTER_DEMO_LIVE_MODEL:-}
       MAGISTER_DEMO_LIVE_BUDGET_USD: ${MAGISTER_DEMO_LIVE_BUDGET_USD:-}
       MAGISTER_DEMO_PROVIDER_CAP_USD: ${MAGISTER_DEMO_PROVIDER_CAP_USD:-1.00}
+      # Demo pacing: each simulated call waits this many ms (e.g. 2000 to watch the DD line's
+      # three reviewers work at once). 0: no wait. Audit records do not change.
+      MAGISTER_DEMO_PACE_MS: ${MAGISTER_DEMO_PACE_MS:-0}
       # Provider keys pass through from your shell only when set there (docs/models.md).
       OPENAI_API_KEY:
       ANTHROPIC_API_KEY:

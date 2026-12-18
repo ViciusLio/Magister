@@ -166,3 +166,16 @@ def test_revision_only_follows_the_matching_note(note: str, status: RunStatus) -
 
 def test_unterminated_section_markers_are_ignored() -> None:
     assert prompt_sections("⟦section feedback⟧\nno end") == {}
+
+
+def test_demo_pacing_waits_the_wall_clock_and_changes_no_answer() -> None:
+    import time
+
+    plain, paced = SimulatedLLM({"s": ["one two"]}), SimulatedLLM({"s": ["one two"]})
+    assert plain.pace_ms == 0  # off unless a host sets it (the Control Room, in demo mode)
+    paced.pace_ms = 60
+    t0 = time.monotonic()
+    a = paced.complete(system="x", prompt="y", station_id="s")
+    assert time.monotonic() - t0 >= 0.05
+    b = plain.complete(system="x", prompt="y", station_id="s")
+    assert a == b

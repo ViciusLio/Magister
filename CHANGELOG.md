@@ -85,6 +85,14 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   documented prices; the live demo never raises the $3 silently, refuses more than $7 a run,
   and refuses a provider cap with less than the worst case left), Control
   Room lines and use-case card, CI workflow.
+  In the Control Room, each reviewer also files its own citation check next to its review
+  (computed in code), so the person at `gate_reviews` sees a page that does not exist before
+  deciding, and the simulated careful person sends the reviews back over it; `check_citations`
+  still stops the line after the gate. A suggested rejection note for `gate_reviews` (EN, IT).
+- **Demo pacing** (`demo_pace_ms` in the server config, `MAGISTER_DEMO_PACE_MS` in the container
+  demo): only with `magister serve --demo`, each simulated model call really waits, so the
+  audience sees stations work; off by default. A run is shown in the Control Room while it is
+  starting, not only once it reaches its first gate. Audit records do not change.
 
 - **Guided demo and visual views in the Control Room** (ADR 0020, Accepted): read-only views at
   `/visual` (overview, live story, audit, costs, compare, report and more) built only from what

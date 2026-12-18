@@ -115,6 +115,10 @@ class ServerConfig(BaseModel):
     lines: tuple[str, ...] | None = None  # allow-list of line names; default: every installed
     max_active_runs: int = Field(default=50, ge=1, le=10_000)
     max_active_runs_per_principal: int = Field(default=10, ge=1, le=10_000)
+    # Demo pacing, only with `magister serve --demo`: each simulated model call really waits
+    # this long, so people see stations (three reviewers at once) work. 0 (default): no wait.
+    # Audit records and chains do not change (SimClock); only the wall clock does.
+    demo_pace_ms: int = Field(default=0, ge=0, le=10_000)
     # Live lines (ADR 0010): off unless listed here. Line key -> provider (and model, budget).
     live_lines: dict[str, LiveLineConfig] | None = None
     # The models config those providers come from (default: $MAGISTER_MODELS or

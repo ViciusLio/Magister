@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -163,6 +164,10 @@ class SimulatedLLM:
         self._cost = cost_per_1k_tokens
         self._latency = latency_ms
         self.cost_multiplier = 1.0  # chaos knob: raise it to simulate a cost spike
+        # Demo pacing: wall-clock milliseconds each call really waits, so people watching a
+        # Control Room in demo mode can see stations work (0, the default, never waits). Only
+        # the wall clock changes: answers, costs and audit records (SimClock) stay the same.
+        self.pace_ms = 0
 
     def fast_forward(self, used: Mapping[str, int]) -> None:
         """Skip the answers a restored run already received (station -> calls recorded in
@@ -198,6 +203,8 @@ class SimulatedLLM:
                 f"more than the station's max_tokens ({max_tokens})"
             )
         self._used[station_id] = n + 1
+        if self.pace_ms > 0:
+            time.sleep(self.pace_ms / 1000)
         tokens_in = len((system + " " + prompt).split())
         cost = round((tokens_in + tokens_out) / 1000 * self._cost * self.cost_multiplier, 8)
         return LLMResponse(

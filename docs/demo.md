@@ -496,6 +496,13 @@ export) is on `main`: `magister demo pm`. So are two more, for a longer slot:
 > any OS): `magister demo hr`, or `magister demo hr --lang it` for the Italian story. **DD pack**
 > (three agents in parallel, any OS): `magister demo dd` prints the three reviewers as
 > overlapping lanes; `magister demo dd --chaos` stops all three at the budget Andon mid-step.
+> In the Control Room (`vendor_due_diligence`), the technical review's citation check fails
+> at `gate_reviews`: send the reviews back (the suggested note, or a simulated careful person)
+> and all three run again. To *see* three cards lit at once, pace the simulator: set
+> `demo_pace_ms: 2000` in the server config of `magister serve --demo`, or
+> `MAGISTER_DEMO_PACE_MS=2000` for the container demo, and open the Reparto in a second tab
+> before you start the run. Each simulated call then really waits 2 seconds; the audit records
+> do not change. It is off by default and has no effect outside demo mode.
 
 **Say** (from [Guarantees](guarantees.md)):
 

@@ -43,6 +43,7 @@ from ..hosting import LineSpec, RunBundle
 from ..line import AI_KINDS, LineDef, SideEffect, StationKind
 from ..llm import LLMAdapter
 from ..principals import Permission, Principal
+from ..simulation import SimulatedLLM
 from ..state import RunStateStore
 from .models import (
     AndonOut,
@@ -152,6 +153,7 @@ class ControlRoom:
         live: Mapping[str, LiveBinding] | None = None,
         providers: Sequence[ProviderOut] = (),
         state_store: RunStateStore | None = None,
+        demo_pace_ms: int = 0,
     ) -> None:
         # Every configured principal, as ADR 0006 says (the engine checks humans against it).
         directory = {p.id: p for p in principals}
@@ -192,6 +194,8 @@ class ControlRoom:
         self._key = audit_key
         self.workspace_dir = workspace_dir
         self._runs: dict[str, Run] = {}
+        self.demo_pace_ms = demo_pace_ms  # applied only in demo mode, to simulated models
+        self._opening: dict[str, str] = {}  # run id -> line key, while engine.start runs
         self.demo = False  # set by magister serve --demo (demo.enable_demo): runs are marked
         self._run_line: dict[str, str] = {}
         self._run_model: dict[str, tuple[str, str]] = {}  # live runs: provider, model
@@ -203,13 +207,26 @@ class ControlRoom:
     def run(self, run_id: str) -> Run:
         with self._lock:
             run = self._runs.get(run_id)
+            opening = run_id in self._opening
+        if run is None and opening:
+            run = next((r for r in self._opened() if r.id == run_id), None)
         if run is None:
             raise NotFound(f"no live run '{run_id}'")
         return run
 
     def live_runs(self) -> list[Run]:
         with self._lock:
-            return list(self._runs.values())
+            runs = list(self._runs.values())
+        return runs + [r for r in self._opened() if r not in runs]
+
+    def _opened(self) -> list[Run]:
+        """Runs whose `engine.start` has not returned yet (it runs the line until its first
+        gate or stop): shown while they work, so a paced demo is seen as it happens."""
+        with self._lock:
+            ids = set(self._opening)
+        if not ids:
+            return []
+        return [r for r in self.engine.runs() if r.id in ids]
 
     def _spec_for(self, run: Run) -> LineSpec | None:
         return self.lines.get(self._run_line.get(run.id, ""))
@@ -293,6 +310,7 @@ class ControlRoom:
     def _register(self, run: Run, line_key: str) -> None:
         first = self.store.records(run.id)[:1]
         with self._lock:
+            self._opening.pop(run.id, None)
             self._runs[run.id] = run
             self._run_line[run.id] = line_key
             self._started_at[run.id] = first[0].ts if first else ""
@@ -362,6 +380,10 @@ class ControlRoom:
                     "(it does not declare simulated = True); the Control Room hosts simulated "
                     "models only"
                 )
+            self._pace(bundle.llm)
+            with self._lock:
+                self._opening[run_id] = line_key
+                self._run_line[run_id] = line_key
             run = self.engine.start(  # the engine decides who may start
                 spec.line,
                 triggered_by=principal,
@@ -374,6 +396,9 @@ class ControlRoom:
                 host_data=_host_data(line_key, None),
             )
         except Exception:
+            with self._lock:
+                if self._opening.pop(run_id, None) is not None:
+                    self._run_line.pop(run_id, None)
             if not self.store.records(run_id):  # refused before anything was recorded
                 shutil.rmtree(workspace, ignore_errors=True)
             raise
@@ -434,7 +459,13 @@ class ControlRoom:
                 raise MagisterError(f"line '{key}' is not hosted with a simulated model")
             resume = spec.resume
             bundle = _build(key, lambda: resume(workspace, None))
+            self._pace(bundle.llm)
         return RunBinding(handlers=bundle.handlers, llm=bundle.llm)
+
+    def _pace(self, llm: object) -> None:
+        """Demo pacing (`demo_pace_ms`): only in demo mode, only for the simulator."""
+        if self.demo and self.demo_pace_ms > 0 and isinstance(llm, SimulatedLLM):
+            llm.pace_ms = self.demo_pace_ms
 
     def decide(
         self,

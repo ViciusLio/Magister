@@ -68,6 +68,7 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 # auth_failure_window_seconds: 300
 # max_active_runs: 50                # runs not yet ended, overall
 # max_active_runs_per_principal: 10
+# demo_pace_ms: 2000                # only with serve --demo: each simulated call really waits
 # persist_runs: true                 # keep live runs across restarts (needs workspace_dir)
 # identity:                          # default: provider: tokens (the digests above)
 #   provider: trusted_header         # SSO through a proxy: docs/security/identity-and-secrets.md
