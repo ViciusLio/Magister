@@ -10,6 +10,7 @@ import difflib
 import hashlib
 import json
 import logging
+import re
 import secrets
 import shutil
 import threading
@@ -44,6 +45,7 @@ from ..engine import (
 )
 from ..errors import AuditIntegrityError, MagisterError, PermissionDenied
 from ..evaluation import evaluated_station
+from ..hooks import HookDispatcher
 from ..hosting import LineSpec, RunBundle
 from ..line import AI_KINDS, LineDef, SideEffect, StationKind
 from ..llm import LLMAdapter
@@ -74,6 +76,7 @@ from .models import (
 )
 
 log = logging.getLogger("magister.server")
+_ROOM_RUN_ID = re.compile(r"([a-z][a-z0-9_]{0,40})-[0-9a-f]{12}")  # see _workspace
 MAX_TIMELINE_PAGE = 1000
 MAX_CONTEXT_CONTENT = 64 * 1024
 REFUSAL_LOG_WINDOW_S = 60.0
@@ -256,6 +259,18 @@ class ControlRoom:
         self._extracting = threading.BoundedSemaphore(MAX_CONCURRENT_EXTRACTIONS)
         self._started_at: dict[str, str] = {}
         self._lock = threading.Lock()
+        self.hooks: HookDispatcher | None = None  # ADR 0029, set by create_app
+
+    # ------------------------------------------------------------------- hooks
+    def hook_line(self, run_id: str) -> tuple[str | None, str | None]:
+        """The host's line key and title of a run, for a notification (ADR 0029, decision 4):
+        read from the run id the Room gave it (`<line key>-<12 hex>`), never from the line."""
+        m = _ROOM_RUN_ID.fullmatch(run_id)
+        spec = self.lines.get(m.group(1)) if m else None
+        return (m.group(1), spec.title) if m and spec is not None else (None, None)
+
+    def notification_failed(self, run_id: str) -> bool:
+        return self.hooks is not None and self.hooks.failure(run_id) is not None
 
     # ------------------------------------------------------------------- lookups
     def run(self, run_id: str) -> Run:
@@ -881,6 +896,7 @@ class ControlRoom:
             people_simulated=run.people_simulated,
             demo=run.demo,
             simulated_decisions=run.simulated_decisions,
+            notification_failed=self.notification_failed(run.id),
             provenance_declared=True,
             model_provider=model[0] if model else None,
             model_name=model[1] if model else None,
@@ -1278,6 +1294,7 @@ class ControlRoom:
                     model_simulated=summary.model_simulated,
                     people_simulated=summary.people_simulated,
                     demo=summary.demo,
+                    notification_failed=summary.notification_failed,
                 )
             )
         return items

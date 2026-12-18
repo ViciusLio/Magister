@@ -28,6 +28,11 @@ is exported and nothing breaks.
 | `magister.parallel.branches` | up-down counter | branches of parallel steps running now |
 | `magister.parallel.step.duration` | histogram (s) | wall time of a parallel step, from admission to join, by `line` and `outcome` |
 | `magister.audit.checkpoints` | counter | audit checkpoints published to an anchor, by `outcome` (`published`, `failed`); ADR 0022 |
+| `magister.hooks.deliveries` | counter | notifications, by `hook`, `event` and `outcome` (`delivered`, `failed`, `dropped`); ADR 0029 |
+| `magister.hooks.attempt_seconds` | histogram (s) | wall time of one delivery attempt, by `hook` |
+| `magister.hooks.queue_depth` | gauge | notifications waiting, by `hook` |
+| `magister.hooks.observer_errors` | counter | errors caught in the audit-store observer (the record was stored) |
+| `magister.hooks.record_errors` | counter | `hook.*` records that could not be written to the control chain |
 
 ## Minimal setup
 

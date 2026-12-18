@@ -152,6 +152,10 @@
   function simChip(o) {
     return o && o.simulated_decisions ? tip(chip("🎭 " + tf("sim_chip", { n: o.simulated_decisions }), "demo"), t("sim_chip_t")) : null;
   }
+  // ADR 0029: a notification about this run was not delivered; the person may not know.
+  function notifyChip(o) {
+    return o && o.notification_failed ? tip(chip("🔕 " + t("notify_failed"), "warn"), t("notify_failed_t")) : null;
+  }
   function modelChip(o) {
     return o.model_simulated ? tip(chip(t("model_sim"), "sim"), t("tip_model_sim")) : tip(chip(t("model_live"), "warn"), t("tip_model_live"));
   }
@@ -923,7 +927,7 @@
       { class: "card run" + (run.andon ? " has-andon" : "") },
       h("div", { class: "row spread" }, h("h3", { class: "mono" }, title), statusChip(run.status)),
       h("p", { class: "muted" }, run.line_title, " · ", t("started_by"), " ", run.triggered_by, " · ", when(run.started_at)),
-      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), notifyChip(run), run.live ? null : tip(chip(t("history"), "warn"), t("tip_history"))),
       costMeter(run)
     );
     if (run.andon) {
@@ -1326,7 +1330,7 @@
         h("dt", null, t("started_by")), h("dd", null, run.triggered_by),
         h("dt", null, t("started_at")), h("dd", null, when(run.started_at)),
         run.end_reason ? [h("dt", null, t("end_reason")), h("dd", null, endReason(run, coach))] : null),
-      h("div", { class: "chips" }, provenanceChips(run), simChip(run), run.live ? null : chip(t("history"), "warn")),
+      h("div", { class: "chips" }, provenanceChips(run), simChip(run), notifyChip(run), run.live ? null : chip(t("history"), "warn")),
       costMeter(run),
       run.andon ? h("p", { class: "andon-flag" }, "⛔ ", t("andon_on"), ": ", run.andon.reason, " (", run.andon.automatic ? t("automatic") : t("by") + " " + run.andon.by, ")") : null,
       run.pending_gate ? h("p", null, t("waiting_at"), " ", h("strong", { class: "mono" }, run.pending_gate.gate_id), " · ", link(["gates", run.id], t("review"))) : null,
@@ -1371,7 +1375,7 @@
       gates.length
         ? h("div", { class: "grid" }, gates.map((g) =>
           h("article", { class: "card" + (blockedReason(g, sod) ? " gate-blocked" : "") },
-            h("div", { class: "row spread" }, h("h3", null, gateName(g.line, g.gate_id)), h("span", { class: "chips" }, provenanceChips(g))),
+            h("div", { class: "row spread" }, h("h3", null, gateName(g.line, g.gate_id)), h("span", { class: "chips" }, provenanceChips(g), notifyChip(g))),
             h("p", { class: "muted" }, g.line_title, " · ", h("span", { class: "mono" }, g.run_id)),
             h("p", { class: "muted small" }, t("started_by"), " ", g.triggered_by, " · ", String(g.artifacts), " ", t("artifacts_n")),
             blockedReason(g, sod) ? h("p", { class: "chips" }, chip("👥 " + t("needs_other_person"), "wait")) : null,

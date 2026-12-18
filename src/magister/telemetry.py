@@ -8,6 +8,7 @@ from . import __version__
 
 tracer = trace.get_tracer("magister", __version__)
 _meter = metrics.get_meter("magister", __version__)
+meter = _meter  # for modules that register their own instruments (hooks: a queue gauge)
 
 runs_started = _meter.create_counter("magister.runs.started", description="Runs started")
 runs_ended = _meter.create_counter("magister.runs.ended", description="Runs ended, by status")
@@ -43,4 +44,19 @@ orchestration_rounds = _meter.create_counter(
 orchestration_tasks = _meter.create_counter(
     "magister.orchestration.tasks",
     description="Worker tasks of orchestrations run, by line, kind and outcome (ADR 0025)",
+)
+hook_deliveries = _meter.create_counter(
+    "magister.hooks.deliveries",
+    description="Hook deliveries by hook, event and outcome (delivered, failed, dropped)",
+)
+hook_attempt_seconds = _meter.create_histogram(
+    "magister.hooks.attempt_seconds", unit="s", description="Wall time of one delivery attempt"
+)
+hook_observer_errors = _meter.create_counter(
+    "magister.hooks.observer_errors",
+    description="Exceptions caught in the audit-store observer; the record was stored (ADR 0029)",
+)
+hook_record_errors = _meter.create_counter(
+    "magister.hooks.record_errors",
+    description="hook.* records that could not be written to the control chain (ADR 0029)",
 )
