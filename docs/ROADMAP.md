@@ -100,6 +100,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0023](adr/0023-per-station-model-selection.md) | Per-station model selection | Accepted 2026-12-17 |
 | [0025](adr/0025-orchestrated-lines-master-and-workers.md) | Orchestrated lines: a master agent dispatching to worker agents | Accepted 2026-12-18 (not implemented, builds on 0016) |
 | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18 (not implemented; second-model review pending) |
+| [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; not implemented) |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 
