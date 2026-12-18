@@ -95,6 +95,8 @@ Prossimi passi:
 - Prova gli altri validatori: `magister demo data --persona careful`, `hasty`, `absent`, oppure
   `--chaos` per un picco di costo che ferma la linea, e le altre demo (`magister demo spec`,
   `magister demo pm`). Vedi [Getting started](docs/getting-started.md) (in inglese).
+- Costruisci una tua linea, solo YAML, senza Python:
+  [La tua prima linea in 10 minuti](docs/first-line.it.md).
 - Usa un modello reale con la tua chiave API: [Modelli reali](docs/models.md) (in inglese) e
   [modelli per stazione](docs/models.it.md).
 

@@ -354,7 +354,7 @@ class ControlRoom:
                 llm=adapter,
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
-                host_data=_host_data(line_key, live),
+                host_data=_host_data(line_key, live, spec),
                 # ADR 0016, question 9: the per-station table, in the run budget's terms
                 station_bounds=station_bounds(
                     line,
@@ -363,6 +363,7 @@ class ControlRoom:
                     asks_per_run=spec.live_asks_per_run,
                     json_repairs=spec.live_json_repairs,
                     station_prompt_bytes=spec.live_station_prompt_bytes,
+                    station_json_repairs=spec.live_station_json_repairs,
                 ),
             )
         except Exception:
@@ -405,7 +406,7 @@ class ControlRoom:
                 llm=bundle.llm,
                 people_simulated=False,  # real people decide here (ADR 0008)
                 demo=self.demo,
-                host_data=_host_data(line_key, None),
+                host_data=_host_data(line_key, None, spec),
             )
         except Exception:
             with self._lock:
@@ -987,10 +988,13 @@ class ControlRoom:
         )
 
 
-def _host_data(line_key: str, live: LiveBinding | None) -> dict[str, Any]:
+def _host_data(line_key: str, live: LiveBinding | None, spec: LineSpec) -> dict[str, Any]:
     """What the room needs to re-bind a run after a restart (ADR 0013). No secrets: the
-    provider is a name from the models config, the workspace is the run id's folder."""
+    provider is a name from the models config, the workspace is the run id's folder. A YAML
+    line adds its own facts (ADR 0028: built-ins version, file hashes) under `line_files`."""
     data: dict[str, Any] = {"line": line_key, "live": live is not None}
+    if spec.host_data:
+        data["line_files"] = dict(spec.host_data)
     if live is not None:
         data.update(provider=live.provider, model=live.model)
     return data

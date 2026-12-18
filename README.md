@@ -94,6 +94,7 @@ Next steps:
   `--chaos` for a cost spike that stops the line, and the other demos (`magister demo spec`,
   `magister demo pm`). See [Getting started](docs/getting-started.md).
 - Use a real model with your own API key: [Real models](docs/models.md).
+- Build your own line, YAML only, no Python: [Your first line in 10 minutes](docs/first-line.md).
 
 ## How it works, in one picture
 

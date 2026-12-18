@@ -53,7 +53,7 @@ class LineSpec:
     pack can send), `live_asks_per_run` and `live_json_repairs`; `live_station_prompt_bytes`
     gives a station its own largest request where it differs. The same terms make the
     per-station table a line with parallel groups needs (`magister.budget.station_bounds`,
-    ADR 0016)."""
+    ADR 0016); `live_station_json_repairs` gives a station its own repairs (ADR 0028)."""
 
     name: str
     title: str
@@ -67,6 +67,12 @@ class LineSpec:
     live_asks_per_run: int = 1
     live_json_repairs: int = 1
     live_station_prompt_bytes: Mapping[str, int] | None = None
+    # ADR 0028: a station's own number of JSON repairs (a prompt agent's `repairs`), where it
+    # differs from `live_json_repairs`.
+    live_station_json_repairs: Mapping[str, int] | None = None
+    # ADR 0028: facts the host records in each run's host data (no secrets), such as the
+    # built-ins version and the hashes of the files a YAML line was bound with.
+    host_data: Mapping[str, Any] | None = None
 
     @property
     def live_variant(self) -> bool:

@@ -88,9 +88,25 @@ def orchestration_runs(line: LineDef) -> dict[str, int]:
     }
 
 
-def max_model_calls(line: LineDef, *, asks_per_run: int = 1, json_repairs: int = 1) -> int:
-    """The most model calls one run of `line` can make."""
-    calls = sum(runs_per_station(line).values()) * asks_per_run * (1 + json_repairs)
+def _repairs(
+    station_id: str, json_repairs: int, station_json_repairs: Mapping[str, int] | None
+) -> int:
+    return (station_json_repairs or {}).get(station_id, json_repairs)
+
+
+def max_model_calls(
+    line: LineDef,
+    *,
+    asks_per_run: int = 1,
+    json_repairs: int = 1,
+    station_json_repairs: Mapping[str, int] | None = None,
+) -> int:
+    """The most model calls one run of `line` can make. `station_json_repairs` gives a
+    station its own number of repairs (ADR 0028: a prompt agent's `repairs`)."""
+    calls = sum(
+        runs * asks_per_run * (1 + _repairs(sid, json_repairs, station_json_repairs))
+        for sid, runs in runs_per_station(line).items()
+    )
     for sid, runs in orchestration_runs(line).items():
         calls += runs * sum(
             r.calls for r in _orchestration_calls(line, sid, asks_per_run, json_repairs)
@@ -232,6 +248,7 @@ def station_bounds(
     json_repairs: int = 1,
     station_prompt_bytes: Mapping[str, int] | None = None,
     kind_system_bytes: Mapping[str, int] | None = None,
+    station_json_repairs: Mapping[str, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Per AI station of `line`: its per-call bound with the adapter it is routed to and its
     calls per execution, the table `Engine.start(station_bounds=...)` takes (ADR 0016). Per
@@ -243,7 +260,7 @@ def station_bounds(
             "per_call_usd": round(
                 _per_call(line, adapter, sid, prompt_bytes, station_prompt_bytes), 8
             ),
-            "calls": calls,
+            "calls": asks_per_run * (1 + _repairs(sid, json_repairs, station_json_repairs)),
         }
         for sid in runs_per_station(line)
     }
@@ -271,15 +288,16 @@ def worst_case(
     json_repairs: int = 1,
     station_prompt_bytes: Mapping[str, int] | None = None,
     kind_system_bytes: Mapping[str, int] | None = None,
+    station_json_repairs: Mapping[str, int] | None = None,
 ) -> WorstCase:
     """The worst case of one run of `line` with `adapter` (a model router, or one adapter),
     orchestrations included (ADR 0025)."""
-    calls_per_run = asks_per_run * (1 + json_repairs)
     total = 0.0
     dearest = 0.0
     for station_id, runs in runs_per_station(line).items():
         per_call = _per_call(line, adapter, station_id, prompt_bytes, station_prompt_bytes)
-        total += runs * calls_per_run * per_call
+        repairs = _repairs(station_id, json_repairs, station_json_repairs)
+        total += runs * asks_per_run * (1 + repairs) * per_call
         dearest = max(dearest, per_call)
     for station_id, runs in orchestration_runs(line).items():
         rows, one = orchestration_table(
@@ -293,7 +311,12 @@ def worst_case(
         total += runs * one
         dearest = max([dearest, *(r.per_call_usd for r in rows if r.calls)])
     return WorstCase(
-        calls=max_model_calls(line, asks_per_run=asks_per_run, json_repairs=json_repairs),
+        calls=max_model_calls(
+            line,
+            asks_per_run=asks_per_run,
+            json_repairs=json_repairs,
+            station_json_repairs=station_json_repairs,
+        ),
         total_usd=round(total, 6),
         max_call_usd=dearest,
     )

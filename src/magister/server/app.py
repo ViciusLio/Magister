@@ -614,6 +614,7 @@ def app_from_config(
     found, problems = discover_lines()
     for problem in problems:
         log.warning("%s", problem)
+    found = {**found, **yaml_lines(config, set(found))}
     if config.lines is not None:
         unknown = sorted(set(config.lines) - set(found))
         for name in unknown:
@@ -643,6 +644,31 @@ def app_from_config(
         state_store=state_store,
         identity=identity,
     )
+
+
+def yaml_lines(config: ServerConfig, taken: set[str]) -> dict[str, LineSpec]:
+    """The lines of `line_files` (ADR 0028): each a simulated key and, when its worst case can
+    be computed, a `<name>_live` key. A file that fails to load, or a key that a pack or another
+    file already uses, stops the server (never skipped, never guessed)."""
+    from ..yamlline import YamlLine, line_specs
+
+    out: dict[str, LineSpec] = {}
+    for entry in config.line_files:
+        shown = entry.file.name
+        try:
+            loaded = YamlLine.load(entry.file, handlers=entry.handlers, answers=entry.answers)
+            specs, no_live = line_specs(
+                loaded, title=entry.title, description=entry.description, initial=entry.initial
+            )
+        except MagisterError as exc:
+            raise ConfigError(f"line_files: {shown}: {exc}") from None
+        for key in specs:
+            if key in taken or key in out:
+                raise ConfigError(f"line_files: {shown}: line '{key}' is already defined")
+        if no_live:
+            log.info("line '%s' has no live variant: %s", loaded.line.name, no_live)
+        out.update(specs)
+    return out
 
 
 def live_setup(
@@ -727,6 +753,7 @@ def _bind_live_lines(
             asks_per_run=chosen_spec.live_asks_per_run,
             json_repairs=chosen_spec.live_json_repairs,
             station_prompt_bytes=chosen_spec.live_station_prompt_bytes,
+            station_json_repairs=chosen_spec.live_station_json_repairs,
         )
         if entry.budget_usd is None:
             budget = default_budget_usd(worst)

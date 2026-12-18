@@ -15,7 +15,7 @@ import re
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -98,6 +98,23 @@ class LiveLineConfig(BaseModel):
     allow_low_budget: StrictBool = False
 
 
+class LineFileConfig(BaseModel):
+    """A line from a YAML file, with no pack (ADR 0028). Paths are relative to the config."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    file: Path
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    # A Python file defining HANDLERS (side-effect tools and other code): the same trust as
+    # installing a pack. Never named by the line YAML itself.
+    handlers: Path | None = None
+    # Scripted answers for the simulated variant; without one, generic answers (ADR 0028, 6).
+    answers: Path | None = None
+    # The initial data every run of this line starts with.
+    initial: dict[str, Any] = Field(default_factory=dict)
+
+
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -113,6 +130,8 @@ class ServerConfig(BaseModel):
     auth_failure_limit: int = Field(default=10, ge=1, le=1000)
     auth_failure_window_seconds: int = Field(default=300, ge=10, le=24 * 3600)
     lines: tuple[str, ...] | None = None  # allow-list of line names; default: every installed
+    # ADR 0028: lines from YAML files, hosted next to the installed packs' lines.
+    line_files: tuple[LineFileConfig, ...] = ()
     max_active_runs: int = Field(default=50, ge=1, le=10_000)
     max_active_runs_per_principal: int = Field(default=10, ge=1, le=10_000)
     # Demo pacing, only with `magister serve --demo`: each simulated model call really waits
@@ -200,7 +219,20 @@ def load_config(path: str | Path) -> ServerConfig:
         config = config.model_copy(update={"audit_key_file": base / config.audit_key_file})
     if config.models_config is not None and not config.models_config.is_absolute():
         config = config.model_copy(update={"models_config": base / config.models_config})
+    if config.line_files:
+        config = config.model_copy(
+            update={"line_files": tuple(_relative_to(base, e) for e in config.line_files)}
+        )
     return config
+
+
+def _relative_to(base: Path, entry: LineFileConfig) -> LineFileConfig:
+    update: dict[str, Path] = {}
+    for key in ("file", "handlers", "answers"):
+        value = getattr(entry, key)
+        if value is not None and not value.is_absolute():
+            update[key] = base / value
+    return entry.model_copy(update=update)
 
 
 class TokenDirectory:
