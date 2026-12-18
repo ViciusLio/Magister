@@ -651,7 +651,7 @@ def receiver() -> Iterator[tuple[int, type[_Receiver]]]:
 
 def test_delivery_to_a_local_receiver_over_http(receiver: tuple[int, Any]) -> None:
     port, handler = receiver
-    allowed = {"127.0.0.1"}
+    allowed = {f"127.0.0.1:{port}"}  # a port other than 80 must be listed (review N-b)
     h = WebhookHook(
         name="local",
         url=f"http://127.0.0.1:{port}/hook",
@@ -702,3 +702,117 @@ def test_principal_ids_are_never_sent() -> None:
     eng.pull_andon(run, Principal.human("zz_person_zz", Role.MANAGER), reason="x")
     d.close(timeout=5)
     assert all("zz_person_zz" not in b.decode() for _, _, b in t.sent)
+
+
+# ----------------------------------------------------------------- review of PR 76
+@pytest.mark.parametrize(
+    "url",
+    ["https://hooks.example.org:80/x", "https://hooks.example.org:8443/x"],
+)
+def test_review_nb_https_allows_only_port_443_without_an_explicit_entry(url: str) -> None:
+    with pytest.raises(HookConfigError):
+        check_url(url, allowed_hosts=frozenset({"hooks.example.org"}))
+    assert check_url(
+        "https://hooks.example.org:443/x", allowed_hosts=frozenset({"hooks.example.org"})
+    )
+
+
+def test_review_nb_a_local_port_must_be_listed_even_with_private_addresses() -> None:
+    with pytest.raises(HookConfigError):
+        check_url(
+            "http://127.0.0.1:8787/h", allowed_hosts=frozenset({"127.0.0.1"}), allow_private=True
+        )
+    target = check_url(
+        "http://127.0.0.1:8787/h", allowed_hosts=frozenset({"127.0.0.1:8787"}), allow_private=True
+    )
+    assert target.port == 8787
+
+
+def test_review_nc_the_deadline_covers_a_stalled_tls_handshake() -> None:
+    """A server that accepts TCP and never answers the TLS ClientHello."""
+    import socket
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    held: list[socket.socket] = []
+    th = threading.Thread(target=lambda: held.append(listener.accept()[0]), daemon=True)
+    th.start()
+    t = Transport(frozenset({f"127.0.0.1:{port}"}), allow_private=True)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        t.post(f"https://127.0.0.1:{port}/x", {}, b"{}", 1)
+    assert time.monotonic() - started < 3
+    t.close()
+    listener.close()
+    for s in held:
+        s.close()
+
+
+def test_review_nd_a_url_that_cannot_be_parsed_is_a_refusal_not_a_crash() -> None:
+    t = Transport(frozenset({"hooks.example.org"}))
+    with pytest.raises(Exception) as exc:
+        t.post("https://[::1/x", {}, b"{}", 1)
+    assert getattr(exc.value, "outcome", "") == "refused_url"
+    with pytest.raises(HookConfigError):
+        check_url("https://[::1/x", allowed_hosts=frozenset({"hooks.example.org"}))
+    t.close()
+
+
+def test_review_nd_one_hooks_delivery_does_not_clear_anothers_mark() -> None:
+    class PerHook(FakeTransport):
+        def post(self, url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> int:
+            return 200 if "good" in url else 404
+
+    good = WebhookHook(
+        name="good",
+        url="https://hooks.example.org/good",
+        secret=Secret(KEY_TEXT),
+        events=frozenset({"gate.requested"}),
+    )
+    bad = WebhookHook(
+        name="bad",
+        url="https://hooks.example.org/bad",
+        secret=Secret(KEY_TEXT),
+        events=frozenset({"gate.requested"}),
+    )
+    d = dispatcher(bad, good, transport=PerHook())
+    eng, _ = engine_with(d)
+    run = run_to_gate(eng)
+    d.close(timeout=5)
+    assert d.failure(run.id) == "gate.requested"  # the bad hook's mark survives
+    # Rebuilt the same way from the control chain at start.
+    d2 = dispatcher(bad, good, transport=PerHook())
+    d2._engine = eng
+    d2._rebuild_index()
+    assert d2.failure(run.id) == "gate.requested"
+
+
+def _receiver_module() -> Any:
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "deploy" / "hooks" / "receiver.py"
+    spec = importlib.util.spec_from_file_location("hook_receiver", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_review_nd_demo_receiver_bounds_and_refuses_bad_lengths() -> None:
+    mod = _receiver_module()
+    assert mod.body_length(None) is None
+    assert mod.body_length("-1") is None
+    assert mod.body_length("abc") is None
+    assert mod.body_length(str(mod.MAX_BODY + 1)) is None
+    assert mod.body_length("12") == 12
+    assert mod.remember("a") is True and mod.remember("a") is False
+    for i in range(mod.MAX_SEEN + 5):
+        mod.remember(f"id-{i}")
+    assert len(mod._seen) == mod.MAX_SEEN
+    key = decode_key(KEY_TEXT)
+    body = b'{"event":"x"}'
+    ts = int(time.time())
+    assert mod.valid(key, "m1", str(ts), body, sign(key, "m1", ts, body))
+    assert not mod.valid(key, "m1", str(ts - 400), body, sign(key, "m1", ts - 400, body))

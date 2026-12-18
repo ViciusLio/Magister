@@ -54,7 +54,7 @@ def receiver() -> Iterator[tuple[int, Any]]:
 
 def hooks_block(port: int, **extra: Any) -> dict[str, Any]:
     return {
-        "allowed_hosts": ["127.0.0.1"],
+        "allowed_hosts": [f"127.0.0.1:{port}"],
         "allow_private_addresses": True,
         "link_base": "http://127.0.0.1:8000",
         "webhooks": [
@@ -284,5 +284,31 @@ def test_create_app_without_a_secrets_provider_reads_the_environment(
         with TestClient(app, base_url=BASE):
             pass  # the lifespan closes the dispatcher
         assert app.state.magister.room.hooks is not None
+    finally:
+        store.close()
+
+
+def test_review_na_unlinkable_line_keys_are_warned_at_start(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = ServerConfig.model_validate(config_data(hooks=hooks_block(9)))
+    store = SqliteAuditStore(tmp_path / "a.db")
+    lines = {
+        "toy": _toy_spec("toy", answers=["a"]),
+        "Toy-Line": _toy_spec("Toy-Line", answers=["a"]),
+    }
+    try:
+        with caplog.at_level("WARNING", logger="magister.server"):
+            app = create_app(
+                cfg,
+                audit_key=AUDIT_KEY,
+                store=store,
+                lines=lines,
+                workspace_dir=tmp_path,
+                hook_secrets=SECRETS,
+            )
+        warned = [r.getMessage() for r in caplog.records if "line key" in r.getMessage()]
+        assert len(warned) == 1 and "Toy-Line" in warned[0]
+        app.state.magister.room.hooks.close(timeout=1)
     finally:
         store.close()

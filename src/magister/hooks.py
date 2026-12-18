@@ -187,12 +187,18 @@ class Target:
 
     @property
     def allow_key(self) -> str:
-        return self.host if self.port in (443, 80) else f"{self.host}:{self.port}"
+        """The allow-list entry this target needs: the bare host only for the scheme's own
+        port (443 for https, 80 for http), `host:port` for anything else (review N-b)."""
+        default = 443 if self.scheme == "https" else 80
+        return self.host if self.port == default else f"{self.host}:{self.port}"
 
 
 def check_url(url: str, *, allowed_hosts: frozenset[str], allow_private: bool = False) -> Target:
     """Every static check of decision 10. Raises `HookConfigError` (never naming the URL)."""
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:  # e.g. an unclosed IPv6 bracket
+        raise HookConfigError("the URL cannot be parsed") from None
     scheme = parts.scheme.lower()
     if scheme == "http" and not allow_private:
         raise HookConfigError("http is allowed only with allow_private_addresses (local tests)")
@@ -220,9 +226,7 @@ def check_url(url: str, *, allowed_hosts: frozenset[str], allow_private: bool = 
         port or default,
         (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
     )
-    if target.allow_key not in allowed_hosts and not (
-        allow_private and target.host in allowed_hosts
-    ):
+    if target.allow_key not in allowed_hosts:
         raise HookConfigError("the URL host (and port) is not in allowed_hosts")
     return target
 
@@ -583,10 +587,11 @@ class _PinnedConnection(http.client.HTTPConnection):
         self._context = context
 
     def connect(self) -> None:
-        sock = socket.create_connection((self._address, self.port), timeout=self.timeout)
+        # `self.sock` is set before the TLS handshake (review N-c), so the deadline timer's
+        # `close()` also ends a handshake that a slow server drags out.
+        self.sock = socket.create_connection((self._address, self.port), timeout=self.timeout)
         if self._context is not None:
-            sock = self._context.wrap_socket(sock, server_hostname=self.host)
-        self.sock = sock
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
 
 
 @dataclass
@@ -597,6 +602,9 @@ class Transport:
     allow_private: bool = False
     resolver: Resolver = _system_resolve
     ssl_context: ssl.SSLContext | None = None
+    # `getaddrinfo` has no timeout: it runs in this small pool and is abandoned at the deadline.
+    # Four threads are shared by every hook; a resolver that hangs on all four delays other
+    # hooks' lookups until their own deadlines (each still bounded by `timeout_seconds`).
     _pool: concurrent.futures.ThreadPoolExecutor = field(
         default_factory=lambda: concurrent.futures.ThreadPoolExecutor(
             max_workers=4, thread_name_prefix="magister-hook-dns"
@@ -613,7 +621,7 @@ class Transport:
             target = check_url(
                 url, allowed_hosts=self.allowed_hosts, allow_private=self.allow_private
             )
-        except HookConfigError:
+        except (HookConfigError, ValueError):  # review N-d: never an uncaught parse error
             raise _Refused("refused_url") from None
         future = self._pool.submit(self.resolver, target.host, target.port)
         try:
@@ -740,7 +748,8 @@ class HookDispatcher:
         self._accepting = True
         self._global_pulled = False
         self._line_cache: dict[str, str | None] = {}
-        self._failures: collections.OrderedDict[str, str] = collections.OrderedDict()
+        # run id -> {hook: last undelivered event}: a delivery clears only its own hook's mark
+        self._failures: collections.OrderedDict[str, dict[str, str]] = collections.OrderedDict()
         self._lock = threading.Lock()
         self._busy: dict[str, _Event | None] = {h.name: None for h in hooks}
         _DISPATCHERS.add(self)
@@ -844,14 +853,23 @@ class HookDispatcher:
     def failure(self, run_id: str) -> str | None:
         """The last undelivered event of a run, if any (for the Control Room's mark)."""
         with self._lock:
-            return self._failures.get(run_id)
+            marks = self._failures.get(run_id)
+            return next(reversed(marks.values())) if marks else None
 
-    def _note_failure(self, run_id: str, event: str) -> None:
+    def _note_failure(self, run_id: str, hook: str, event: str) -> None:
         with self._lock:
-            self._failures[run_id] = event
+            self._failures.setdefault(run_id, {})[hook] = event
             self._failures.move_to_end(run_id)
             while len(self._failures) > _INDEX_RUNS:
                 self._failures.popitem(last=False)
+
+    def _clear_failure(self, run_id: str, hook: str) -> None:
+        with self._lock:
+            marks = self._failures.get(run_id)
+            if marks is not None:
+                marks.pop(hook, None)
+                if not marks:
+                    del self._failures[run_id]
 
     def _rebuild_index(self) -> None:
         engine = self._engine
@@ -867,10 +885,10 @@ class HookDispatcher:
                 )
                 for rid in runs:
                     if isinstance(rid, str) and not rid.startswith(CONTROL_PREFIX):
-                        self._note_failure(rid, str(r.data.get("event", "dropped")))
+                        hook = str(r.data.get("hook", ""))
+                        self._note_failure(rid, hook, str(r.data.get("event", "dropped")))
             elif r.type == "hook.delivered" and isinstance(r.data, dict):
-                with self._lock:
-                    self._failures.pop(str(r.data.get("chain")), None)
+                self._clear_failure(str(r.data.get("chain")), str(r.data.get("hook", "")))
 
     # ----------------------------------------------------------- workers
     def _work(self, hook: WebhookHook) -> None:
@@ -993,10 +1011,9 @@ class HookDispatcher:
                 outcomes[-1] if outcomes else "?",
             )
             if not r.run_id.startswith(CONTROL_PREFIX):
-                self._note_failure(r.run_id, ev.event)
+                self._note_failure(r.run_id, hook.name, ev.event)
         elif not r.run_id.startswith(CONTROL_PREFIX):
-            with self._lock:
-                self._failures.pop(r.run_id, None)
+            self._clear_failure(r.run_id, hook.name)
         telemetry.hook_deliveries.add(
             1, {"hook": hook.name, "event": ev.event, "outcome": type_.split(".")[1]}
         )
@@ -1037,7 +1054,7 @@ class HookDispatcher:
         }
         for rid in runs:
             if not rid.startswith(CONTROL_PREFIX):
-                self._note_failure(rid, "dropped")
+                self._note_failure(rid, hook.name, "dropped")
         if self._engine is None:
             return
         try:

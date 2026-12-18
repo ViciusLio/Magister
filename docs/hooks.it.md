@@ -44,7 +44,7 @@ configura un hook lo accetta.
 
 Solo chi ospita il server configura gli hook. Un file di linea non può: una linea con una chiave
 `hooks:` viene rifiutata. Lo schema della configurazione, con tutti i campi, è in
-[hooks.md](hooks.md#configuration-server-config). In breve: `allowed_hosts` (nomi esatti),
+[hooks.md](hooks.md#configuration-server-config). In breve: `allowed_hosts` (nomi esatti, per la porta 443; `host:porta` per le altre),
 `secret` e `url_secret` sono **nomi** di segreti letti dal provider dell'ADR 0021, mai valori;
 con `format: slack` anche l'URL è un segreto. Il server non parte se un segreto manca o non è
 valido, se un evento è sconosciuto, o se un URL non rispetta le regole.

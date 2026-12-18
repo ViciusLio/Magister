@@ -35,7 +35,13 @@ from ..errors import (
     MagisterError,
     PermissionDenied,
 )
-from ..hooks import HookConfigError, HookDispatcher, hooks_from_config, observe
+from ..hooks import (
+    LINE_KEY_RE,
+    HookConfigError,
+    HookDispatcher,
+    hooks_from_config,
+    observe,
+)
 from ..hosting import LineSpec, discover_lines
 from ..principals import Permission, Principal, PrincipalKind
 from ..secrets import SecretsError, SecretsProvider, build_secrets_provider
@@ -573,6 +579,14 @@ def create_app(
     if hooks is not None:
         room.hooks = hooks
         hooks.line_info = room.hook_line
+        for key in lines:  # ADR 0029, decision 4: such runs are notified without a link
+            if not LINE_KEY_RE.fullmatch(key):
+                log.warning(
+                    "hooks: line key %r is not of the form %s: its notifications carry "
+                    "no run id and no link",
+                    key[:60],
+                    LINE_KEY_RE.pattern,
+                )
     if state_store is not None:
         room.restore()
     if hooks is not None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import collections
 import contextlib
 import hashlib
 import hmac
@@ -23,7 +24,28 @@ import sys
 import time
 
 TOLERANCE_S = 300  # notifications older or newer than five minutes are refused
-_seen: set[str] = set()
+MAX_BODY = 8192
+MAX_SEEN = 10_000  # remembered delivery ids, oldest forgotten first
+_seen: collections.OrderedDict[str, None] = collections.OrderedDict()
+
+
+def remember(msg_id: str) -> bool:
+    """True the first time a delivery id is seen (delivery is at least once)."""
+    if msg_id in _seen:
+        return False
+    _seen[msg_id] = None
+    while len(_seen) > MAX_SEEN:
+        _seen.popitem(last=False)
+    return True
+
+
+def body_length(header: str | None) -> int | None:
+    """The declared body length, or None when it is missing, negative or too large."""
+    try:
+        length = int(header) if header is not None else -1
+    except ValueError:
+        return None
+    return length if 0 <= length <= MAX_BODY else None
 
 
 def key_from(secret: str) -> bytes:
@@ -62,8 +84,13 @@ def describe(p: dict[str, object]) -> str:
 def make_handler(key: bytes) -> type[http.server.BaseHTTPRequestHandler]:
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(min(length, 8192))
+            length = body_length(self.headers.get("Content-Length"))
+            if length is None:
+                print("REFUSED: missing, negative or too large Content-Length", flush=True)
+                self.send_response(411)
+                self.end_headers()
+                return
+            body = self.rfile.read(length)
             msg_id = self.headers.get("webhook-id", "")
             if not valid(
                 key,
@@ -76,8 +103,7 @@ def make_handler(key: bytes) -> type[http.server.BaseHTTPRequestHandler]:
                 self.send_response(401)
                 self.end_headers()
                 return
-            if msg_id not in _seen:  # delivery is at least once: drop repeats
-                _seen.add(msg_id)
+            if remember(msg_id):  # delivery is at least once: drop repeats
                 try:
                     print(describe(json.loads(body)), flush=True)
                 except ValueError:

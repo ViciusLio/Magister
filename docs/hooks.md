@@ -62,7 +62,7 @@ Only the host configures hooks. A line file cannot: a line with a `hooks:` key i
 
 ```yaml
 hooks:
-  allowed_hosts: [hooks.example.org, hooks.slack.com]   # exact names; host:port for other ports
+  allowed_hosts: [hooks.example.org, hooks.slack.com]   # exact names (port 443); host:port otherwise
   allow_private_addresses: false    # true only for local testing; warns at every start
   in_demo: false                    # hooks are off with `magister serve --demo` unless true
   link_base: null                   # default: public_origin (must be https)
@@ -145,7 +145,7 @@ loopback service or the internal network, even through DNS.
 
    ```yaml
    hooks:
-     allowed_hosts: ["127.0.0.1"]
+     allowed_hosts: ["127.0.0.1:8787"]   # host:port for any port but 443
      allow_private_addresses: true   # local test only
      in_demo: true                   # only if you use --demo
      link_base: http://127.0.0.1:8000

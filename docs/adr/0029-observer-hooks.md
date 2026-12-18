@@ -819,6 +819,14 @@ All 14 decisions accepted as recommended. The open items, decided as recommended
 - Python's `is_global` calls some multicast addresses global; the guard also refuses multicast,
   reserved, unspecified, loopback, link-local, private and site-local addresses explicitly.
 - Prediction 5 (control-chain growth at 1.5 million records) is not measured yet.
+- Second-model review of the implementation (Sonnet, 2026-12-18): approved, no blocking
+  findings. Fixed: the server warns at start for each line key that cannot be linked (N-a); a
+  port is allowed bare only when it is the scheme's own (443 for https, 80 for http), any other
+  port needs `host:port`, also with `allow_private_addresses` (N-b); the deadline now also ends a
+  stalled TLS handshake (N-c); the "not delivered" index is kept per hook, a URL that cannot be
+  parsed is a `refused_url` outcome, and the demo receiver bounds its remembered ids and refuses
+  a missing, negative or oversized `Content-Length` (N-d). The four-thread DNS pool is shared by
+  all hooks; each lookup is still bounded by its attempt's deadline.
 
 ## Review
 
