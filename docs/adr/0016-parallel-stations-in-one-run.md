@@ -1,6 +1,8 @@
 # ADR 0016 — Parallel stations inside one run
 
-- Status: **Proposed** (2026-12-18). Not implemented. No engine code until the Architect decides.
+- Status: **Accepted** (2026-12-18) by the Architect, who took all eight recommendations (see
+  "Architect decisions" below). Implemented in the engine and in the DD pack (`packs/dd`); see
+  "Implementation notes" for what the code settled that the text left open.
 - Date: 2026-12-18
 - Depends on: ADR 0002 (engine, gates, audit, budget Andon), ADR 0005 (ancestor check, deferred,
   and the evaluation's S6 fan-out bypass), ADR 0007 (live adapters, worst-case checks, provider
@@ -243,8 +245,9 @@ per reading), and so the chain head. Golden chains need a defined order:
   says `stopped`; the run is `STOPPED` and the cursor stays on the group. When the Andon is
   released, **only the members that did not finish run again** (their attempt counter grows),
   like a sequential line, where stations finished before an Andon are not run again.
-- A rejection at a later gate routed to the group re-runs all members (rule 5) with the
-  reviewer's note given to the target member, as `feedback` is today.
+- A rejection at a later gate routed to the group re-runs all members (rule 5), and **every
+  member gets the reviewer's note** in its `feedback` (each must know why it runs again; this
+  text first gave it only to the target member, see "Implementation notes").
 
 ## Alternatives considered
 
@@ -345,3 +348,55 @@ per-call ledger reservation, the restore rule for an executing station, the per-
 cursor of the simulator, the fingerprint omission of unset fields. **Not yet reviewed by a
 second model**, as AGENTS.md requires for gate, audit and budget designs: that review is due
 before the Architect decides.
+
+## Architect decisions (2026-12-18)
+
+The Architect accepted the eight recommendations:
+
+1. opt-in groups (`parallel: <name>`), no implicit parallelism;
+2. members limited to side-effect `read`;
+3. fail fast: a failing branch cancels the others and fails the run;
+4. an all-or-nothing reservation of the step's worst case against the run budget, a check (that
+   holds no reservation) against the provider cap, and the per-call atomic reservations kept;
+5. a deterministic round-robin schedule for simulated runs, the real order for live runs;
+6. on restart, a run with an interrupted branch ends (ADR 0013 unchanged);
+7. static groups first; dynamic fan-out comes with the orchestrated-lines ADR (0025);
+8. the multi-reviewer due diligence first (`packs/dd`).
+
+## Implementation notes
+
+What the code settled that the text above left open (engine `src/magister/engine.py`, line
+`src/magister/line.py`, restore `src/magister/restore.py`):
+
+- **Note to every member.** A rejection whose `on_reject` is the first member of a group gives
+  the note to every member (section 8 now says so). Sequential lines are unchanged.
+- **Admission terms.** The step's worst case is `branch_calls x per-call bound` for each AI
+  member, the bound asked of the member's own routed adapter for a prompt of
+  `branch_prompt_bytes`. Both are arguments of `Engine.start` (defaults 2 and 0), saved with the
+  run state; the Control Room passes the live line's own terms (`live_asks_per_run x (1 +
+  live_json_repairs)`, `live_prompt_bytes`), the same as its run budget (ADR 0024), and so does
+  `magister demo dd --live`. A run with a simulated model skips admission (no money is at
+  stake; its per-call check still applies). When the provider's remaining cap cannot cover the
+  first call of every branch, no branch starts either (automatic Andon
+  `provider_budget_exceeded` with `step_first_calls_usd`): the check holds no reservation.
+- **Per-call reservation** is in every run, not only in steps: `Run.in_flight_usd`, checked and
+  reserved under the run's commit lock, replaced by the charge where `llm.call` is written. In a
+  sequential run nothing is in flight at a check, so records and chains keep their bytes; an
+  `andon.pulled` gains `in_flight_usd` only when something was in flight.
+- **Threads.** One daemon thread per branch, at most `max_parallel` (engine setting, default 4)
+  running at once. The coordinating thread keeps `run.lock`; branches write under `run.commit`.
+- **Deterministic turns** pass at three points: after `station.started`, before each model call,
+  and before the branch commits its artifacts. The rehearsal chain of `tests/test_parallel.py`
+  and the DD pack's three demo chains are pinned.
+- **Record fields added** beyond section 4: `parallel.started.already_finished` (a step resumed
+  after an Andon), `parallel.joined.not_started` (members that never began: no
+  `station.started` and no `station.cancelled`), `station.cancelled.attempt` and `parallel`,
+  and `parallel` on `station.failed`, `gate.violation` and `station.interrupted` written by a
+  branch. All are written only for group members.
+- **Restore.** The saved `parallel` state lists, for each executing member, the attempt its
+  `station.started` will carry. A member whose record with that attempt is in the chain was
+  interrupted; members that never started may run after a manager releases the restart Andon.
+- **A crash in a branch** (a BaseException) stops the other branches at their next check without
+  writing anything, and the engine re-raises it without saving, like a crash in a station.
+- **Second-model review** of the implementation: requested; its findings are applied before
+  merge.

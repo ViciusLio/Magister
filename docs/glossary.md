@@ -41,6 +41,16 @@ message, opening a pull request. Every tool must declare whether it only reads (
 (`write`) or reaches another system (`external`). The engine refuses any line in which AI output
 that no person approved could reach a `write` or `external` step.
 
+<a id="parallel-group"></a>
+## Parallel group
+
+Consecutive steps of one run that work at the same time, because the line says so
+(`parallel: <name>`, [ADR 0016](adr/0016-parallel-stations-in-one-run.md)): for example three
+reviewer agents reading the same dossier. They only read, none reads another and no gate is among
+them; nothing after them starts until all have finished (the join). Before they start, their
+worst case must fit in the run budget; an Andon or a failing member stops them all. Their records
+interleave in the run's single audit chain.
+
 <a id="gate"></a>
 ## Gate
 

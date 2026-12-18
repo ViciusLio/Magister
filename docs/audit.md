@@ -33,6 +33,26 @@ decision.
   The per-provider spend ledger that enforces provider caps across runs and restarts is kept in
   two tables of its own (`spend_ledger`, `spend_reservations`), never in the audit table.
 
+## Parallel steps (ADR 0016)
+
+A line can run several stations of one run at the same time (a `parallel` group,
+[ADR 0016](adr/0016-parallel-stations-in-one-run.md), Accepted). The chain stays **one total
+order**, signed and verified as always; records of different branches interleave in the order
+the engine wrote them, and each `llm.call` names its `station`, so attribution never depends on
+position. Records written only for parallel groups (other chains keep their bytes):
+
+| Record | Actor | Fields |
+|---|---|---|
+| `parallel.started` | `magister` | `group`, `stations` (in line order), `max_parallel`, `step_max_usd` (real model: the worst case reserved before any branch starts), `already_finished` (a step resumed after an Andon) |
+| `parallel.joined` | `magister` | `group`, `outcome` (`completed`, `failed`, `stopped`), `finished`, `cancelled`, `not_started` (when any) |
+| `station.cancelled` | `agent:<id>` or `tool:<id>` | `station`, `reason` (`sibling_failed:<id>` or `andon`), `attempt`, `parallel` |
+| `station.started`, `station.finished`, `station.failed`, `gate.violation`, `station.interrupted` | as usual | gain `parallel: <group>` for group members |
+| `andon.pulled` (automatic) | `magister` | `step_max_usd` when a step did not fit the run budget; `step_first_calls_usd` when the provider cap could not cover its first calls; `in_flight_usd` when other calls of the run were in flight |
+
+A view reads the stations between `parallel.started` and `parallel.joined` as lanes: each from its
+`station.started` to its `station.finished` (or `station.cancelled`), with `llm.call` ticks by
+station. Overlapping intervals show the work was parallel (`magister demo dd` prints them).
+
 ## Provenance: simulated model and people
 
 Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)

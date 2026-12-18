@@ -2,9 +2,9 @@
 
 *Italiano: [parallel-agents.it.md](parallel-agents.it.md)*
 
-- Status: **design only**, for [ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Proposed). Nothing here runs until the Architect accepts the ADR and the engine supports
-  `parallel:` groups.
+- Status: **implemented** in the DD pack ([packs/dd](../../packs/dd/README.md),
+  `magister demo dd`), on the engine's `parallel:` groups of
+  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md) (Accepted 2026-12-18).
 - Purpose: show several agents working **at the same time on one case**, under the same gates,
   budget and audit as every other Magister line.
 
@@ -161,7 +161,7 @@ check compare like with like.
 
 - **`gate_reviews`** (validator): the three reviews side by side, each with its model and cost.
   Approve, edit one finding (a second person must approve the edit, as today), or reject with a
-  note: the whole group runs again, the note goes to the first member (ADR 0016, rule 5).
+  note: the whole group runs again and every member gets the note (ADR 0016, rule 5).
 - **`gate_findings`** (validator): the inspector's contradictions and the citation check's
   result. Approve, or send `cross_check` back.
 - Separation of duties: the procurement person who starts the run cannot approve it.

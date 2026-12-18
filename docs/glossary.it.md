@@ -44,6 +44,17 @@ mandare un messaggio, aprire una pull request. Ogni strumento deve dichiarare se
 linea in cui un output AI che nessuno ha approvato possa arrivare a un passaggio `write` o
 `external`.
 
+<a id="parallel-group"></a>
+## Gruppo parallelo (parallel group)
+
+Passaggi consecutivi di una run che lavorano nello stesso momento, perché la linea lo dice
+(`parallel: <nome>`, [ADR 0016](adr/0016-parallel-stations-in-one-run.md)): per esempio tre
+agenti revisori che leggono lo stesso dossier. Leggono soltanto, nessuno legge l'altro e non c'è
+alcun gate fra loro; niente dopo di loro parte finché non hanno finito tutti (il ricongiungimento,
+join). Prima che partano, il loro caso peggiore deve stare nel budget della run; un Andon o un
+membro che fallisce li ferma tutti. I loro record si alternano nell'unica catena di audit della
+run.
+
 <a id="gate"></a>
 ## Gate
 

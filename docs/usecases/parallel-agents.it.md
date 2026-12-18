@@ -2,9 +2,9 @@
 
 *English: [parallel-agents.md](parallel-agents.md)*
 
-- Stato: **solo progetto**, per l'[ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Proposed). Niente di questo gira finché l'Architetto non accetta l'ADR e il motore non
-  supporta i gruppi `parallel:`.
+- Stato: **implementato** nel pacchetto DD ([packs/dd](../../packs/dd/README.md),
+  `magister demo dd`), sui gruppi `parallel:` del motore dell'
+  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md) (Accepted il 18/12/2026).
 - Scopo: mostrare più agenti che lavorano **nello stesso momento sullo stesso caso**, con gli
   stessi gate, budget e audit di ogni altra linea Magister.
 
@@ -112,7 +112,7 @@ controllo delle citazioni confrontano cose omogenee.
 
 - **`gate_reviews`** (validatore): le tre revisioni affiancate, ognuna con modello e costo.
   Approva, modifica un rilievo (la modifica deve essere approvata da una seconda persona, come
-  oggi), oppure rifiuta con una nota: tutto il gruppo riparte, la nota va al primo membro
+  oggi), oppure rifiuta con una nota: tutto il gruppo riparte e ogni membro riceve la nota
   (ADR 0016, regola 5).
 - **`gate_findings`** (validatore): le contraddizioni trovate dall'ispettore e l'esito del
   controllo delle citazioni. Approva, oppure rimanda indietro `cross_check`.

@@ -493,7 +493,9 @@ export) is on `main`: `magister demo pm`. So are two more, for a longer slot:
 
 > **SDD pack** (Codespace or Linux): `magister demo sdd --persona careful`, then
 > `--persona rubberstamp` (publish refuses). **HR pack** (propose-only, synthetic candidates,
-> any OS): `magister demo hr`, or `magister demo hr --lang it` for the Italian story.
+> any OS): `magister demo hr`, or `magister demo hr --lang it` for the Italian story. **DD pack**
+> (three agents in parallel, any OS): `magister demo dd` prints the three reviewers as
+> overlapping lanes; `magister demo dd --chaos` stops all three at the budget Andon mid-step.
 
 **Say** (from [Guarantees](guarantees.md)):
 

@@ -24,6 +24,7 @@ production is in the [production-readiness checklist](production-readiness.md).
 |---|---|---|
 | [#45](https://github.com/ViciusLio/Magister/pull/45) | none | Line budgets that cover the worst case of a real run, in every pack (work in progress) |
 
+| this PR (`claude/mystifying-banach-b40006`) | [0016](adr/0016-parallel-stations-in-one-run.md) | Implementation of ADR 0016 (Accepted 2026-12-18): `parallel:` groups in the engine (step admission against the run budget, per-call reservations, deterministic turns in rehearsals, fail fast, Andon across branches, restore that never re-runs a branch) and the DD pack, `magister demo dd`. Includes #58's documents; second-model review pending |
 | [#58](https://github.com/ViciusLio/Magister/pull/58) | [0016](adr/0016-parallel-stations-in-one-run.md) | Design only: parallel stations inside one run (opt-in `parallel:` groups, budget reserved before a step starts, one audit chain with interleaved branches) and the [parallel-agents use case](usecases/parallel-agents.md) (multi-reviewer due diligence). Also [ADR 0025](adr/0025-orchestrated-lines-master-and-workers.md) (Proposed): orchestrated lines, a master dispatching to workers under declared bounds, communication only through the master, and the flagship use case [the factory that built Magister](usecases/factory-that-built-magister.md). Recommended order: 0016 with the due diligence, then 0025. No engine code until the Architect decides (8 + 11 questions) |
 
 Nothing in it is on `main` until it merges.
@@ -89,7 +90,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0013](adr/0013-persistent-run-state.md) | Persistent run state | Accepted 2026-12-17 |
 | [0014](adr/0014-sdlc-check-isolation-separate-user.md) | SDLC checks behind a separate-user boundary | Accepted 2026-12-17 |
 | [0015](adr/0015-governed-sdd-pack.md) | Governed SDD pack | Accepted 2026-12-17 |
-| [0016](adr/0016-parallel-stations-in-one-run.md) | Parallel stations inside one run | Proposed 2026-12-18 (design only, not implemented) |
+| [0016](adr/0016-parallel-stations-in-one-run.md) | Parallel stations inside one run | Accepted 2026-12-18 (all eight recommendations); implemented, in review |
 | [0017](adr/0017-hr-pack-hiring-round.md) | HR pack, propose-only hiring round | Accepted 2026-12-17 |
 | [0018](adr/0018-pm-pack-weekly-status.md) | PM pack | Proposed (implemented on `main`) |
 | [0019](adr/0019-beta-to-production-compatibility-rules.md) | Beta-to-production compatibility rules | Accepted 2026-12-17 |
