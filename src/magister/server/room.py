@@ -960,8 +960,7 @@ class ControlRoom:
         for loop in request.evaluation:
             attempts: list[EvaluationAttemptOut] = []
             before: dict[str, Artifact] = {}
-            last = len(loop["attempts"]) - 1
-            for i, item in enumerate(loop["attempts"]):
+            for item in loop["attempts"]:
                 arts = [run.artifacts.get(aid) for aid in item["artifacts"]]
                 diff = _attempt_diff(before, arts) if before else None
                 attempts.append(
@@ -969,7 +968,8 @@ class ControlRoom:
                         auto_attempt=int(item["auto_attempt"]),
                         outcome=str(item["outcome"]),
                         failing=[str(c) for c in item["failing"]],
-                        under_review=i == last,
+                        # The attempt under review above; not one a person has since edited.
+                        under_review=set(item["artifacts"]) <= set(request.artifact_ids),
                         artifacts=[self._artifact_out(run, a, full=True) for a in arts],
                         verdict=self._artifact_out(
                             run, run.artifacts.get(item["evaluation"]), full=True
@@ -979,7 +979,12 @@ class ControlRoom:
                 )
                 before = {a.name: a for a in arts}
             out.append(
-                EvaluationOut(station=str(loop["station"]), ended=loop["ended"], attempts=attempts)
+                EvaluationOut(
+                    station=str(loop["station"]),
+                    ended=loop["ended"],
+                    attempts=attempts,
+                    items_removed=loop.get("items_removed"),
+                )
             )
         return out
 

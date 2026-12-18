@@ -403,21 +403,30 @@ def gate_evaluation(
     one summary per evaluated station whose loop produced an artifact under review, and the
     hashes of every returned attempt and every evaluation, which a decision must bind."""
     under_review = {a.id for a in pending}
+    # An edit at the gate (decision 7) replaces an attempt with a new artifact derived from it:
+    # the next person still sees the loop that produced what was edited.
+    reviewed = set(under_review)
+    for a in pending:
+        edited = a
+        while edited.edited_by is not None and edited.derived_from:
+            edited = run.artifacts.get(edited.derived_from[0])
+            reviewed.add(edited.id)
     summaries: list[dict[str, Any]] = []
     hashes: dict[str, str] = {}
     for sid in reviews:
         loop = run.evaluations.get(sid)
         if loop is None or loop.open or not loop.attempts:
             continue
-        if not set(loop.attempts[-1]["artifacts"]) & under_review:
-            continue  # an older loop: its station's current work is an edit, not an attempt
+        if not set(loop.attempts[-1]["artifacts"]) & reviewed:
+            continue  # an older loop: its station's current work is from a later execution
         attempts: list[dict[str, Any]] = []
         for item in loop.attempts:
             evaluation = run.artifacts.get(item["evaluation"])
             hashes[evaluation.id] = evaluation.content_hash
             artifacts = {aid: run.artifacts.get(aid).content_hash for aid in item["artifacts"]}
-            if item is not loop.attempts[-1]:
-                hashes.update(artifacts)
+            # Everything shown that is not itself under review (bound by `seen_sha256`):
+            # returned attempts, and an attempt a person has since replaced with an edit.
+            hashes.update({aid: h for aid, h in artifacts.items() if aid not in under_review})
             attempts.append(
                 {
                     "auto_attempt": item["auto_attempt"],
@@ -427,7 +436,11 @@ def gate_evaluation(
                     "failing": sorted({p["code"] for p in item["problems"]}),
                 }
             )
-        summaries.append({"station": sid, "ended": loop.ended, "attempts": attempts})
+        summary: dict[str, Any] = {"station": sid, "ended": loop.ended, "attempts": attempts}
+        first, final = loop.attempts[0].get("items"), loop.attempts[-1].get("items")
+        if first is not None and final is not None and final < first:
+            summary["items_removed"] = first - final  # as in `evaluation.ended`
+        summaries.append(summary)
     return summaries, dict(sorted(hashes.items()))
 
 
@@ -450,7 +463,8 @@ def check_seen_evaluation(
     if not isinstance(seen, Mapping) or dict(seen) != dict(expected):
         raise MagisterError("the evaluation changed since the human looked at it")
     if unopened is None:
-        return []
+        # Not said: nothing is known to be opened (as ADR 0025's `opened`), never "all of it".
+        return sorted(expected)
     if isinstance(unopened, (str, bytes)) or not all(isinstance(a, str) for a in unopened):
         raise MagisterError("unopened must be a list of artifact ids")
     out = list(dict.fromkeys(unopened))

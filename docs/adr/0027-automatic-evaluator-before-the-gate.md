@@ -516,11 +516,14 @@ Phase 1, 2026-12-18. The loop lives in `src/magister/evaluation.py`; the engine 
   `{code, detail}`: `code` matches `^[a-z][a-z0-9_]{0,63}$`, `detail` is 1 to 300 characters,
   at most 50 problems. Anything else, or an exception, is `evaluator_error`. The retry is shown
   at most 12 notes, the rest counted.
-- **"No improvement", as built:** an attempt improved when it has **fewer problems and no new
-  problem code**. This is slightly different from decision 4's wording ("the set of failing
-  codes is a strict subset"): the same code fixed on two of three citations counts as progress,
-  and a new kind of problem never does. To be confirmed by the reviewer; changing it is one
-  function (`_improved`).
+- **"No improvement", as built (review item 3).** Decision 4 words it two ways: option (c)
+  counts ("fails no fewer criteria and check problem codes"), the recommendation compares sets
+  ("the set of failing codes is not a strict subset"). The implementation follows the counting
+  reading, with one guard from the set reading: an attempt **improved** when it has **fewer
+  problems and no new problem code** (`_improved`). So three problems of code X going to two
+  of code X is progress (two of three citations fixed), and any new kind of problem never is.
+  The set reading alone would stop a loop that is fixing one citation at a time. This note is
+  the rule; the Architect may still ask for the set reading (one function).
 - **Records** (decision 7): `evaluation.recorded`, `artifact.returned`, `evaluation.ended`;
   `auto_attempt` on `station.started`/`station.finished` of a retry; `gate.requested` gains
   `evaluation` and `evaluation_sha256` and `gate.decided` gains `seen_evaluation_sha256` (and
@@ -530,7 +533,21 @@ Phase 1, 2026-12-18. The loop lives in `src/magister/evaluation.py`; the engine 
   evaluation fields), after ADR 0025's format 3.
 - **`unopened`.** The decision takes `unopened` (the returned attempts and verdicts the page
   listed but the person did not open). ADR 0025's end gate records its own `unopened` from an
-  `opened` list; a gate with both writes one list, the closure's first.
+  `opened` list; a gate with both writes one list, the closure's first. **An omitted
+  `unopened` means nothing is known to be opened** (review item 1): every returned attempt and
+  verdict is recorded as unopened, as ADR 0025 does for an omitted `opened`. The Control Room
+  always sends the list, empty when the person opened everything.
+- **After an edit** (review item 2), the reopened gate still carries the loop: the edited
+  artifact's `derived_from` leads back to the attempt it replaced, which is then shown and bound
+  like a returned attempt (`evaluation_sha256`), so the second person sees every attempt, the
+  verdicts and how the loop ended (`exhausted`, `evaluator_error`, ...).
+- **The one exception to "the last attempt always goes to the gate"** (review item 4): a stop
+  during a retry. If the retry crashes the engine, is refused by the budget, or meets the Andon,
+  the run fails or stops as any station would, with the earlier attempts already `returned`;
+  nothing reaches the gate from that execution. An Andon release resumes the loop with the
+  attempts left; a crash ends the run (ADR 0013), never re-running the station.
+- **`items_removed`** (review item 5) is in `evaluation.ended` and in the gate request's
+  summary of the loop (and the gate API's `EvaluationOut`), when the block names `items`.
 - **Budget.** `budget.attempts_per_station` multiplies an evaluated station's calls by
   `1 + max_auto_retries`, and the core's per-call bound adds `retry_prompt_bytes` (the notes
   section at its cap). The dd pack's `NOTE_BYTES` is unchanged: the evaluated dd line is

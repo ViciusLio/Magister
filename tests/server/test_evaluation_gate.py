@@ -86,3 +86,32 @@ def test_a_decision_that_does_not_bind_the_evaluation_is_refused(
     assert res.status_code == 200, res.text
     decided = [r for r in server.records(run_id) if r["type"] == "gate.decided"]
     assert decided[-1]["data"]["seen_evaluation_sha256"] == seen
+
+
+def test_after_an_edit_the_second_person_sees_the_loop_and_binds_it(
+    make_server: MakeServer,
+) -> None:
+    """Review item 2: the edited attempt is shown as an attempt (no longer under review)."""
+    server = _server(make_server)
+    run_id = server.start("evaluated_toy")["id"]
+    first = server.gate(run_id)
+    res = server.decide(
+        run_id,
+        "vera",
+        "edit",
+        replacements={"draft.text.v2": '"the edited draft"'},  # JSON text
+        seen_evaluation_sha256=first["evaluation_sha256"],
+        unopened=[],
+    )
+    assert res.status_code == 200, res.text
+    second = server.gate(run_id, "hugo")
+    [loop] = second["evaluation"]
+    assert loop["ended"] == "passed" and len(loop["attempts"]) == 2
+    assert [a["under_review"] for a in loop["attempts"]] == [False, False]
+    assert "draft.text.v2" in second["evaluation_sha256"]
+    res = server.decide(
+        run_id, "hugo", "approve", seen_evaluation_sha256=second["evaluation_sha256"]
+    )
+    assert res.status_code == 200, res.text
+    decided = [r for r in server.records(run_id) if r["type"] == "gate.decided"]
+    assert decided[-1]["data"]["unopened"] == sorted(second["evaluation_sha256"])

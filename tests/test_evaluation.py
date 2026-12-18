@@ -35,7 +35,7 @@ from magister.evaluation import EvaluationContext, notes_text, retry_prompt_byte
 from magister.finops import analyse_run
 from magister.state import SqliteRunStateStore
 
-from .conftest import ALICE, BOB
+from .conftest import ALICE, BOB, ERIN
 
 KEY = b"e" * 32  # test key, obviously fake
 
@@ -288,6 +288,8 @@ def test_a_retry_with_fewer_items_is_flagged() -> None:
     _, run = start(["TODO one two three", "one"])
     ended = records(run, "evaluation.ended")[0]
     assert ended["reason"] == "passed" and ended["items_removed"] == 2
+    gate = run.pending_gate
+    assert gate is not None and gate.evaluation[0]["items_removed"] == 2  # review item 5
     assert [r["items"] for r in records(run, "evaluation.recorded")] == [3, 1]
 
 
@@ -348,6 +350,76 @@ def test_a_decision_must_bind_the_evaluation() -> None:
     # Returned attempts are never approved.
     assert run.artifacts.get("draft.text.v1").status is ArtifactStatus.RETURNED
     assert run.artifacts.get("draft.text.v2").status is ArtifactStatus.APPROVED
+    verify_records(run.audit.records())
+
+
+def test_an_omitted_unopened_records_that_nothing_was_opened() -> None:
+    """Review item 1: a client that does not say what was opened opened nothing (as ADR 0025's
+    `opened`), so the record never reads as if every attempt was looked at."""
+    engine, run = start(["TODO x", "y"])
+    gate = run.pending_gate
+    assert gate is not None
+    approve(engine, run)  # seen_evaluation_sha256 given, unopened omitted
+    decided = records(run, "gate.decided")[0]
+    assert (
+        decided["unopened"]
+        == sorted(gate.evaluation_sha256)
+        == [
+            "draft.text.v1",
+            "draft:eval.verdict.v1",
+            "draft:eval.verdict.v2",
+        ]
+    )
+
+
+def test_an_empty_unopened_records_that_everything_was_opened() -> None:
+    engine, run = start(["TODO x", "y"])
+    approve(engine, run, unopened=[])
+    assert "unopened" not in records(run, "gate.decided")[0]
+
+
+def test_an_edit_keeps_the_evaluation_for_the_second_person() -> None:
+    """Review item 2: after an edit, the next person still sees every attempt, the verdicts and
+    how the loop ended, and binds them, including the attempt the edit replaced."""
+    engine, run = start(["TODO x", "TODO y"])  # the retry fails as before: no improvement
+    first = run.pending_gate
+    assert first is not None and first.evaluation[0]["ended"] == "no_improvement"
+    engine.decide(
+        run,
+        first.id,
+        principal=ALICE,
+        decision=Decision.EDIT,
+        note="removed the TODO",
+        replacements={"draft.text.v2": {"body": "y", "items": ["y"], "feedback": []}},
+        seen_sha256=first.content_sha256,
+        seen_evaluation_sha256=first.evaluation_sha256,
+        unopened=[],
+    )
+    second = run.pending_gate
+    assert second is not None and second.artifact_ids == ["draft.text.v3"]
+    [loop] = second.evaluation
+    assert loop["ended"] == "no_improvement" and len(loop["attempts"]) == 2
+    # The edited attempt is no longer under review: it is bound with the returned ones.
+    assert {"draft.text.v1", "draft.text.v2"} <= set(second.evaluation_sha256)
+    assert "draft.text.v3" not in second.evaluation_sha256  # under review: bound by seen_sha256
+    with pytest.raises(MagisterError, match="seen_evaluation_sha256"):
+        engine.decide(
+            run,
+            second.id,
+            principal=ERIN,
+            decision=Decision.APPROVE,
+            seen_sha256=second.content_sha256,
+        )
+    engine.decide(
+        run,
+        second.id,
+        principal=ERIN,
+        decision=Decision.APPROVE,
+        seen_sha256=second.content_sha256,
+        seen_evaluation_sha256=second.evaluation_sha256,
+    )
+    assert status(run) is RunStatus.COMPLETED
+    assert records(run, "gate.requested")[1]["evaluation"] == second.evaluation
     verify_records(run.audit.records())
 
 

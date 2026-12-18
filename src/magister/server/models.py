@@ -233,6 +233,7 @@ class EvaluationOut(BaseModel):
     station: str
     ended: str | None  # passed | exhausted | no_improvement | evaluator_error | too_large_to_retry
     attempts: list[EvaluationAttemptOut]
+    items_removed: int | None = None  # findings the loop removed (from `items`)
 
 
 class GateDetail(BaseModel):

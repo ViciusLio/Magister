@@ -1600,7 +1600,7 @@
       if (Object.keys(gate.evaluation_sha256 || {}).length) {
         body.seen_evaluation_sha256 = gate._seenEval;
         const unopened = Object.keys(gate._seenEval).filter((id) => !gate._openedEval.has(id));
-        if (unopened.length) body.unopened = unopened;
+        body.unopened = unopened; // always sent: an omitted list records nothing as opened
       }
       if (gate.closure && gate.closure.length) body.opened = [...gate._opened];
       error.replaceChildren();
