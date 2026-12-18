@@ -205,13 +205,20 @@ class ControlRoom:
 
     # ------------------------------------------------------------------- lookups
     def run(self, run_id: str) -> Run:
+        run = self.find(run_id)
+        if run is None:
+            raise NotFound(f"no live run '{run_id}'")
+        return run
+
+    def find(self, run_id: str) -> Run | None:
+        """The live run with this id, also one still starting (`engine.start` has not
+        returned), or None: then the id is history, read from its chain. Every view that
+        tells a live run from history asks here, so a starting run is never shown as ended."""
         with self._lock:
             run = self._runs.get(run_id)
             opening = run_id in self._opening
         if run is None and opening:
             run = next((r for r in self._opened() if r.id == run_id), None)
-        if run is None:
-            raise NotFound(f"no live run '{run_id}'")
         return run
 
     def live_runs(self) -> list[Run]:
@@ -227,6 +234,11 @@ class ControlRoom:
         if not ids:
             return []
         return [r for r in self.engine.runs() if r.id in ids]
+
+    def _first_ts(self, run: Run) -> str:
+        """When a run still starting began (its first record): known once it is registered."""
+        first = run.audit.records()[:1]
+        return first[0].ts if first else ""
 
     def _spec_for(self, run: Run) -> LineSpec | None:
         return self.lines.get(self._run_line.get(run.id, ""))
@@ -578,7 +590,7 @@ class ControlRoom:
             model_provider=model[0] if model else None,
             model_name=model[1] if model else None,
             triggered_by=run.triggered_by.id,
-            started_at=self._started_at.get(run.id) or None,
+            started_at=self._started_at.get(run.id) or self._first_ts(run) or None,
             cost_usd=run.cost_usd,
             budget_usd=run.budget_usd,
             andon=_andon(run.andon),
@@ -727,8 +739,7 @@ class ControlRoom:
     ) -> RunDetail:
         """Summary, costs and one page of the timeline, oldest first, optionally filtered by
         record type prefixes (e.g. `gate.`, `andon.`)."""
-        with self._lock:
-            run = self._runs.get(run_id)
+        run = self.find(run_id)
         records = self._records(run_id)
         if records is None:
             raise MagisterError("the audit chain of this run is unreadable; verify it")
@@ -928,8 +939,7 @@ class ControlRoom:
         this process holds in memory (so a truncated or rewritten chain is caught). Records
         and head are read together under the log's append lock: no false alarm while a run is
         being written to."""
-        with self._lock:
-            run = self._runs.get(run_id)
+        run = self.find(run_id)
         control = self.engine.control_log() if run_id == self.engine.control_chain_id else None
         log_ = run.audit if run is not None else control
         records: list[AuditRecord] = []
