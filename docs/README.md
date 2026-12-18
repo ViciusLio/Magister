@@ -78,4 +78,4 @@ Pick the row that describes you. Each page stands on its own.
 ADRs live in [adr/](adr/). On `main` today: 0001 to 0015 and 0017 to 0023. Their status is in
 each file and summarised in the [roadmap](ROADMAP.md#decisions): 0012 to 0015, 0017 and 0019 to
 0023 were accepted on 2026-12-17; 0010, 0011 and 0018 are Proposed; 0005 is Deferred. Number
-0016 is not used.
+0016 (parallel stations inside one run) is Proposed.
