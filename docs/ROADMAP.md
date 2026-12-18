@@ -123,6 +123,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0026](adr/0026-run-inputs-and-document-triage.md) | Run inputs supplied at start, and document triage | Accepted 2026-12-18; implementation in review in #68 |
 | [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations; not implemented, phase 1 next) |
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 (all recommendations; implementation in review in #70) |
+| [0029](adr/0029-observer-hooks.md) | Observer hooks: signed webhooks when a gate waits (host-configured, ids and links only) | Accepted 2026-12-18 (all recommendations; not implemented) |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 
