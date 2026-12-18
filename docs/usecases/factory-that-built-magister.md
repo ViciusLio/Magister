@@ -24,6 +24,9 @@ orchestration, $5.62 for the line). Differences from the sketch:
   request is a documented follow-up, Linux only. The pack's check runner runs one function check from the Architect's file, on
   POSIX only; running worker-written tests behind the ADR 0014 boundary is a follow-up. So the
   line runs no model-written code, works on every platform and is hosted by the Control Room.
+- At the end gate, "opened" means expanded on the page, not read; see
+  [Orchestrated lines](../orchestration.md#the-flagship-line) for why the command-line
+  `rubberstamp` persona records 25 unopened artifacts and the page at most 24.
 - `open_pr` writes the approved pull request to the local outbox (`REP-21.pr.json`), as
   `change_request_to_pr` does, and refuses any difference from what `gate_release` approved.
 - The handlers are `factory.*` in `magister_sdlc.factory`; the ticket names the `parts` the
@@ -169,6 +172,10 @@ opens the pull request.
 - The supervisor and the reviewers are agents: they inform, they never decide.
 
 ## Budget worst case
+
+The engine computes these figures (`magister_sdlc.factory_budget.worst_case`, with the prices in
+`REFERENCE_PRICES`, the only copy in the code) and the pack's tests check them; the dollar
+amounts on this page are a copy of what it computes, not a separate estimate.
 
 Prices as recorded in [Models](../models.md) (USD per 1M tokens, standard tier, read on
 2026-12-17; they change): `large` = `claude-sonnet-5-5` 2 / 10, `small` = `claude-haiku-5-5`
