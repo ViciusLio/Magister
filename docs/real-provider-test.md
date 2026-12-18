@@ -198,6 +198,31 @@ the priced models file of run 1. Not `--demo`.
   yet). `--port 8010` solved it. Worth a troubleshooting line: "invalid token" can mean that
   another server is answering on that port.
 
+## Run 5: the Control Room again, with the header fix
+
+Same server, config and people as run 4, restarted on the PR #56 branch (`5ab60e3`: the live
+`propose_rules` prompt says source headers match case-insensitively).
+
+**Completed**: every station done and the dataset published, with all three gates
+(`gate_profile`, `gate_rules`, `gate_publish`) approved by a real person (`vera`).
+
+| Station | Output tokens | Calls |
+|---|---|---|
+| `profile` | 895 | 1 |
+| `propose_rules` | 2086 | 1 (no repair) |
+| `generate_tests` | 804 | 1 |
+| `inspect` | 350 | 1 |
+
+- **Finding 7 fixed in practice.** `propose_rules` validated on the first answer, with no
+  repair call (run 3 needed one, run 4 failed after one).
+- **Cost.** Reserved (run budget, the worst case): $0.0608. Actual: $0.0025 over 4 calls,
+  about 1/24 of the reserve.
+- **Audit.** `magister audit verify --db cr.db --key-file audit.key`: OK, 36 records, head
+  `ed7cf95922d5f9d6`, `model live, people real`; signed, wall-clock timestamps.
+- **Still open.** Findings 8 and 9 (the run page and the coach do not explain a failure; the
+  worst case is not shown at startup) and the plain-language guidance a first-time user needs
+  to follow a run are being worked on separately.
+
 ## Not done
 
 - Only Anthropic was tested; every other preset is still unverified.
