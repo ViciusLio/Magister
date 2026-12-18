@@ -27,6 +27,9 @@ schizzo:
   file dell'Architetto, e solo su POSIX; eseguire i test scritti dai worker dietro il confine
   dell'ADR 0014 è un passo successivo. Così la linea non esegue codice scritto da un modello,
   gira su ogni piattaforma ed è ospitata dalla Control Room.
+- Al gate finale "aperto" vuol dire espanso nella pagina, non letto; vedi
+  [Linee orchestrate](../orchestration.it.md#la-linea-di-punta) per il motivo per cui la persona
+  `rubberstamp` da riga di comando registra 25 artefatti non aperti e la pagina al massimo 24.
 - `open_pr` scrive la pull request approvata nella casella in uscita locale (`REP-21.pr.json`),
   come `change_request_to_pr`, e rifiuta ogni differenza da quella approvata a `gate_release`.
 - Gli handler sono `factory.*` in `magister_sdlc.factory`; il ticket indica le `parts` in cui il
@@ -135,6 +138,10 @@ mostra il riassunto, `open_pr` apre la pull request.
 - Supervisore e revisori sono agenti: informano, non decidono mai.
 
 ## Budget del caso peggiore
+
+Queste cifre le calcola il motore (`magister_sdlc.factory_budget.worst_case`, con i prezzi di
+`REFERENCE_PRICES`, l'unica copia nel codice) e i test del pack le verificano; gli importi in
+dollari di questa pagina sono una copia di ciò che calcola, non una stima a parte.
 
 Prezzi come registrati in [Modelli](../models.it.md) (USD per 1M di token, livello standard, letti
 il 2026-12-17; cambiano): `large` = `claude-sonnet-5-5` 2 / 10, `small` = `claude-haiku-5-5`

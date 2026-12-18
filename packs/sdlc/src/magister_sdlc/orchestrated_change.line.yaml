@@ -12,6 +12,9 @@
 # on any host and in the Control Room. Running them behind the ADR 0014 boundary is a follow-up.
 name: orchestrated_change
 version: 1
+# The cap of a simulated rehearsal (its calls cost cents). It is not the live bound: a live
+# run's budget is the engine-computed worst case, magister_sdlc.factory_budget.worst_case
+# ($5.62 with REFERENCE_PRICES), under the owner's limit LIVE_BUDGET_USD ($7).
 budget_usd: 0.25
 separation_of_duties: true
 stations:

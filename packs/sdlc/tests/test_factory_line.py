@@ -17,6 +17,7 @@ from magister.orchestration import MasterView
 from magister_sdlc.factory import FactoryTicket, plan_round
 from magister_sdlc.factory_budget import (
     LIVE_BUDGET_USD,
+    REFERENCE_PRICES,
     bounds_table,
     station_bounds,
     worst_case,
@@ -172,11 +173,7 @@ class Tier:
 class Router(Tier):
     def __init__(self) -> None:
         super().__init__("router", 0, 0)
-        self.tiers = {
-            "large": ("anthropic", 2.0, 10.0),
-            "small": ("anthropic", 0.10, 0.50),
-            "review": ("google", 1.50, 7.50),
-        }
+        self.tiers = REFERENCE_PRICES  # the pack's one copy of the docs/models.md prices
 
     def routed(self, *, model: str | None, max_tokens: int | None) -> Tier:
         provider, usd_in, usd_out = self.tiers[model or "large"]
