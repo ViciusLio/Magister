@@ -243,6 +243,19 @@ only copy of a fact (what a tip says is also on the page or in these docs).
 - **Next step.** A strip under the tabs says what to do now, from the state and your role:
   the Andon is pulled; *N gates wait for you* (with a link); *you started this run: someone
   else must decide* (in demo mode, with the names); your role cannot decide; or nothing waits.
+- **What is happening** (💬 button, bottom right). A side panel that tells a first-time user,
+  in plain words, what the run in front of them is doing (**Now**), whose move it is (**Whose
+  move**: you, another person with their name and role, nobody, or the machine), what to do and
+  what each button does (Approve, Reject, Edit, Stop, Release, and the live confirmation), and
+  why a run stopped. It opens by itself once per step that needs you: a gate you may decide, a
+  gate you started and someone else must decide, a stop, the end or failure of a run, the live
+  confirmation. Close it with × or Escape; the 💬 button reopens it. When an AI station fails,
+  the panel and the run page say why in plain words (an answer in the wrong form after its
+  repair, a provider call that failed, the provider's spending cap) and show the engine's own
+  error text from the `station.failed` record, to people with a role only (agent and system
+  tokens get the plain reason, never the text). The panel reads the coach
+  (`GET /api/v1/visual/runs/{id}/coach`: `step`, `attention`, `actor`, `actors`,
+  `failed_station`, `reason`, `reason_raw`); it decides nothing.
 - **First visit.** A three-step introduction appears once (remembered in this browser's
   local storage only) and opens again from the **?** button in the header.
 
@@ -253,6 +266,8 @@ only copy of a fact (what a tip says is also on the page or in these docs).
 | ![The starter is told who must decide](images/control-room/21-next-step-starter.png) | ![First-visit introduction, in Italian](images/control-room/22-intro-it.png) |
 | ![Approve explains what it does](images/control-room/19-button-tip.png) | ![Why a rubber-stamped run failed, in plain words](images/control-room/20-rubber-stamp-reason.png) |
 | ![A tap opens a tip on a phone](images/control-room/23-tip-on-tap-phone.png) | ![DEMO run chip and a station tip in the visual views](images/control-room/24-visual-demo-chip-station-tip.png) |
+| ![The live confirmation explained before anything is billed](images/control-room/27-panel-live-confirm.jpg) | ![The manager who started the run is told the validator decides](images/control-room/28-panel-manager-at-gate.jpg) |
+| ![The validator is told it is their move and what each button does](images/control-room/29-panel-validator-at-gate.jpg) | ![A failed AI station: the reason in plain words and the engine's error](images/control-room/30-panel-failed-station-error.jpg) |
 
 ## Visual views (`/visual`, read only)
 
