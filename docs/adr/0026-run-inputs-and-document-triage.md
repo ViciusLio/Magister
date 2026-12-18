@@ -1,7 +1,8 @@
 # ADR 0026 — Run inputs supplied at start, and document triage
 
 - Status: **Accepted** (2026-12-18) by the Architect: all 12 decisions and the audit rules
-  below; decision 2 revised by the Architect the same day. Not implemented yet.
+  below; decision 2 revised by the Architect the same day. Run inputs implemented (see
+  "Implementation notes"); the triage line waits for the ADR 0028 built-in handlers.
   Second-model review: changes required, applied in this version (see "Review"). Fable
   architecture review: recommendations accepted by the Architect on 2026-12-18 (see "Fable
   architecture review").
@@ -210,6 +211,10 @@ the station's fixed prompt and the **serialised** size of everything it reads:
   Because the C0 control characters other than tab and line feed are refused, and
   `canonical_json` keeps non-ASCII as UTF-8 (`ensure_ascii=False`), escaping at most doubles a
   string. Each JSON part is priced at twice its bound.
+  *Amended 2026-12-18 (ADR 0028 review):* escaping doubles a string only because those C0
+  characters are refused in text files and replaced by U+FFFD in binary output before counting
+  (a raw C0 costs 6 bytes, `\u0001`); limits are counted in UTF-8 bytes, never characters, and
+  `input_prompt_bytes` prices the extracted text at 2x, since it also reaches prompts as JSON.
 
 A test checks that the computed value is at least the largest prompt that can be built. A
 larger limit means a larger budget, which the Architect accepted.
@@ -579,6 +584,67 @@ claim checked against the code first:
 
 Deferred, and listed under "Open items": the Windows memory limit, a per-line edit bound in the
 line itself, and salted hashes.
+
+## Implementation notes (run inputs, 2026-12-18)
+
+Step 2 delivered the run inputs alone ([how it works](../run-inputs.md)). Where the code differs
+from the text above, or makes a choice the text left open:
+
+1. **Embedded objects are not refused.** A docx with a chart carries an embedded workbook under
+   `word/embeddings/`, so refusing every nested archive would refuse ordinary files. Embedded
+   parts are never opened and are flagged `embedded_objects`. Parts with absolute or `..` paths,
+   encrypted entries and compression other than stored or deflate are refused.
+2. **Control characters in text from a binary format are replaced, not refused.** A stray form
+   feed in a pdf is not an attack. They become U+FFFD and are flagged `control_characters`. A
+   text, Markdown or CSV file with one is still refused.
+3. **Invisible characters are made visible in the text itself.** Bidi controls, zero-width
+   characters and tag characters become `[U+202E]` and the like, so the model and the person at
+   the gate see the same marker. They are flagged `invisible_characters`.
+4. **Raw files are stored per run**, in the run's workspace (`inputs/<raw_sha256>`). They are
+   not shared across runs, so the note under decision 10 about deleting a shared file does not
+   apply.
+5. **The upload route** is `POST /api/v1/uploads?line=<line>&name=<file name>`, with the raw
+   bytes as the body and the media type in `Content-Type`. Its cap is the largest
+   `max_input_bytes` of a hosted line. The file is checked and extracted at upload time, so the
+   person sees flags and sizes before starting. The answer is an upload id: single use, for the
+   same person and line, forgotten after 15 minutes. `POST /runs` takes up to three ids in
+   `uploads`.
+6. **The manifest** also records `format`. The counts are `pages`, `sheets` and `cells`, not
+   rows.
+7. **`run_inputs` has two fields the text did not name:** `min_files` (default 1) and
+   `intake_station`, the tool whose artifacts carry the document at a gate (decision 7).
+   `intake_station` is required, and must be a tool with `side_effect: read`: without it no
+   gate would know which artifact carries the documents. Carriers are the intake station's
+   own artifacts only, not transitive across `derived_from`. An agent's summary of a
+   document is reviewed as that agent's output, not as the document. An artifact inside an
+   orchestration's closure (ADR 0025) is under review, so it is not a carrier.
+8. **A demo's simulated person** records every supplied document as not read in full.
+9. **Hidden rows and columns in xlsx** are read through openpyxl's worksheet parser, which is a
+   private API. That is acceptable only because the version is pinned in the extra.
+10. **Second-model security review (2026-12-18), applied:**
+    - nested docx tables are read once each (direct rows only), counted as built, and refused
+      beyond 8 levels; elements beyond 200 levels are refused;
+    - the pending-upload quota is reserved under the lock when checked and released on failure;
+    - names get the same `[U+XXXX]` markers as the text, and lone surrogates become `_`;
+    - an archive with two parts of one name (case-insensitive) is refused;
+    - `Engine.start` checks every manifest field's type and shape, refuses
+      `initial["run_inputs"]` on every line, and starts a line that takes files only with
+      files (`min_files` decides whether none is allowed);
+    - the live confirm box says the files leave the server for the provider;
+    - an artifact shown but not bindable is recorded as unseen;
+    - XML parts we parse are capped at 8 MiB (about 135 MiB once parsed);
+    - the DTD pre-scan also finds UTF-16 and UTF-32 DTDs;
+    - `input_prompt_bytes` documents that handlers must serialise with `canonical_json`, and
+      that text carried twice in one prompt is priced twice.
+11. **Not yet:**
+    - the decision 3 exemption for the pack's prepared synthetic document (it comes with the
+      triage line);
+    - a memory limit on Windows and macOS: only the timeout applies there (a Windows Job
+      object is the fix);
+    - a per-person share of the global pending-upload quota: one starter can hold it all for
+      15 minutes;
+    - the pricing helper's use by a host (`magister.documents.input_prompt_bytes` exists; the
+      triage line will use it).
 
 ## Fable architecture review
 

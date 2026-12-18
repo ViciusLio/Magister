@@ -33,6 +33,8 @@ server = ["fastapi>=0.110", "uvicorn>=0.29"]
 live = ["httpx>=0.27"]  # real model providers (ADR 0007)
 postgres = ["psycopg[binary]>=3.1"]  # experimental Postgres audit store (ADR 0019)
 signing = ["cryptography>=42"]  # Ed25519 signed audit checkpoints (ADR 0022)
+# Run inputs from xlsx, docx and pdf (ADR 0026): pinned, each parser upgrade is a reviewed change.
+documents = ["defusedxml==0.7.1", "openpyxl==3.1.5", "pypdf==7.4.1"]
 
 [project.scripts]
 magister = "magister.cli:main"
@@ -91,6 +93,11 @@ files = ["src", "tests"]
 [[tool.mypy.overrides]]
 # The postgres extra is optional: CI type-checks the core without it.
 module = ["psycopg", "psycopg.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The documents extra is optional, and defusedxml and openpyxl ship no type stubs (ADR 0026).
+module = ["defusedxml", "defusedxml.*", "openpyxl", "openpyxl.*", "pypdf", "pypdf.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

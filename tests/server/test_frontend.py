@@ -393,3 +393,34 @@ def test_the_chosen_line_survives_the_refresh_and_is_the_one_started(live_server
     finally:
         browser.close()
         pw.stop()
+
+
+def _js_set(source: str, name: str) -> set[str]:
+    match = re.search(rf"const {name} = new Set\(\[(.*?)\]\)", source, re.S)
+    assert match, name
+    return set(re.findall(r'"([^"]+)"', match.group(1)))
+
+
+def _h_prop_keys(source: str) -> set[str]:
+    """Top-level keys of every literal props object passed to h()."""
+    keys: set[str] = set()
+    for match in re.finditer(r'\bh\("[a-z0-9]+",\s*\{', source):
+        depth, i, start = 1, match.end(), match.end()
+        while depth and i < len(source):
+            depth += {"{": 1, "}": -1}.get(source[i], 0)
+            i += 1
+        body = source[start : i - 1]
+        flat, depth = [], 0
+        for ch in body:
+            depth += {"{": 1, "(": 1, "[": 1, "}": -1, ")": -1, "]": -1}.get(ch, 0)
+            if depth == 0 or ch in "{([":
+                flat.append(ch if depth == 0 else " ")
+        keys.update(re.findall(r'(?:^|,)\s*"?([A-Za-z][\w-]*)"?\s*:', "".join(flat)))
+    return keys
+
+
+def test_element_builder_accepts_every_key_the_page_uses() -> None:
+    # A key h() refuses throws at render time, and the whole view shows an error instead.
+    source = (STATIC / "app.js").read_text(encoding="utf-8")
+    allowed = _js_set(source, "PROPS") | _js_set(source, "ATTRS") | {"class", "text", "on", "data"}
+    assert _h_prop_keys(source) - allowed == set()

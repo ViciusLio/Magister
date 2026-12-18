@@ -21,10 +21,12 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
 from ..audit import AuditStore, SqliteAuditStore
 from ..budget import default_budget_usd, worst_case
+from ..documents import InputRefused
 from ..engine import TERMINAL
 from ..errors import (
     ArtifactIntegrityError,
@@ -68,6 +70,7 @@ from .models import (
     RunSummary,
     SessionOut,
     StartRunIn,
+    UploadOut,
     VerifyOut,
     VerifyPage,
 )
@@ -77,6 +80,7 @@ from .room import (
     Busy,
     ConfirmationRequired,
     ControlRoom,
+    EditTooLarge,
     LineError,
     LiveBinding,
     NotFound,
@@ -87,6 +91,8 @@ log = logging.getLogger("magister.server")
 STATIC = Path(__file__).parent / "static"
 RUN_ID = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$"
 REQUEST_ID = r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,199}$"
+UPLOAD_PATH = "/api/v1/uploads"  # ADR 0026: raw bytes, with its own body cap
+LINE_KEY_PARAM = r"^[a-z][a-z0-9_]{0,40}$"
 
 
 class ApiError(Exception):
@@ -249,6 +255,10 @@ def _install_error_handlers(app: FastAPI) -> None:
             return _error(500, "line_error", str(exc))
         if isinstance(exc, ConfirmationRequired):
             return _error(400, "confirm_required", str(exc))
+        if isinstance(exc, InputRefused):
+            return _error(400, "input_refused", str(exc))
+        if isinstance(exc, EditTooLarge):
+            return _error(413, "too_large", str(exc))
         if isinstance(exc, PermissionDenied):
             return _error(403, "forbidden", str(exc))
         if isinstance(exc, LineStopped):
@@ -362,8 +372,33 @@ def _api_router() -> APIRouter:
         """Start a run. A line with a real model needs a manager or an architect and
         `confirm_live: true` (ADR 0010)."""
         room = _state(request).room
-        run = room.start_run(ctx.principal, body.line, confirm_live=body.confirm_live is True)
+        run = room.start_run(
+            ctx.principal,
+            body.line,
+            confirm_live=body.confirm_live is True,
+            uploads=body.uploads,
+            confirm_live_inputs=body.confirm_live_inputs is True,
+        )
         return room.summary(run)
+
+    @api.post("/uploads", tags=["runs"], status_code=201)
+    async def upload(
+        ctx: Auth,
+        request: Request,
+        line: Annotated[str, Query(pattern=LINE_KEY_PARAM)],
+        name: Annotated[str, Query(min_length=1, max_length=255)],
+    ) -> UploadOut:
+        """ADR 0026: one file for a run of `line`, as the raw request body (not JSON), with
+        its file name in `name` and its type in Content-Type. The server checks its type and
+        limits and reads its text (xlsx, docx and pdf in an isolated process). Answers with a
+        single-use `upload_id` for `POST /runs` (`uploads`). Nothing is recorded until the run
+        starts."""
+        raw = await request.body()
+        media_type = request.headers.get("content-type", "")[:200]
+        room = _state(request).room
+        return await run_in_threadpool(
+            room.upload, ctx.principal, line, name=name, media_type=media_type, raw=raw
+        )
 
     # ----------------------------------------------------------------- models
     @api.get("/models", tags=["lines"])
@@ -523,6 +558,8 @@ def create_app(
         providers=providers,
         state_store=state_store,
         demo_pace_ms=config.demo_pace_ms,
+        max_edit_bytes=config.max_edit_bytes,
+        extraction_timeout_s=config.extraction_timeout_s,
     )
     if state_store is not None:
         room.restore()
@@ -584,6 +621,8 @@ def create_app(
         public_origin=config.public_origin,
         max_body=config.max_body_bytes,
         hsts=hsts,
+        # ADR 0026: the upload route's cap is the largest file a hosted line accepts
+        route_caps={UPLOAD_PATH: room.max_upload_bytes() or config.max_body_bytes},
     )
     return app
 
@@ -790,5 +829,6 @@ def _bind_live_lines(
             model=model,
             budget_usd=budget,
             adapter=make,
+            accept_inputs=entry.accept_live_inputs,
         )
     return live

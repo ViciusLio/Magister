@@ -153,7 +153,7 @@ def test_invalid_edits_are_refused(server: Server, text: str) -> None:
     run = server.start()
     aid = server.gate(run["id"])["artifacts"][0]["id"]
     res = server.decide(run["id"], "vera", "edit", replacements={aid: text})
-    assert res.status_code in (400, 409), res.text
+    assert res.status_code in (400, 409, 413), res.text  # 413: the edit bound (ADR 0026, N3)
     assert "artifact.edited" not in types(server, run["id"])
 
 
