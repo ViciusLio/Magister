@@ -683,3 +683,25 @@ def test_worker_kinds_cannot_use_a_built_in_yet() -> None:
                 "handler: worker, model: large", "handler: builtin.prompt_agent, model: large"
             )
         )
+
+
+def test_prompt_agents_can_run_in_a_parallel_group() -> None:
+    text = edit(LINE, "  - {id: final, kind: gate, reviews: [polish]}", "")
+    text = edit(text, "    inputs: [draft]\n", "    inputs: [draft]\n    parallel: two\n")
+    text += """  - id: second
+    kind: agent
+    handler: builtin.prompt_agent
+    inputs: [draft]
+    parallel: two
+    prompt:
+      instructions: Shorten the greeting.
+      data: {greeting: inputs.draft.greeting.text}
+      output_schema: {type: object, properties: {text: {type: string}}, required: [text]}
+  - {id: final, kind: gate, reviews: [polish, second]}
+"""
+    line = make(text)
+    engine = Engine(builtin_handlers(line), llm=simulated_model(line), simulated=True)
+    run = engine.start(line, triggered_by=ALICE, initial={"topic": "hi"})
+    decide(engine, run, VERA, "approve")
+    assert run.pending_gate is not None and run.pending_gate.gate_id == "final"
+    assert {a.station_id for a in run.artifacts.all()} >= {"polish", "second"}

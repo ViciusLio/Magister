@@ -23,7 +23,7 @@ import yaml
 
 from .audit import canonical_json
 from .budget import runs_per_station
-from .engine import Handler, StationContext
+from .engine import Handler, StationContext, parallel_safe
 from .errors import MagisterError, SimulationError
 from .line import LineDef, StationDef
 from .prompt_spec import (
@@ -149,6 +149,7 @@ def _prompt_agent(line: LineDef) -> Handler:
         s.id: prompt_bytes(line, s.id) for s in line.stations if s.prompt is not None
     }
 
+    @parallel_safe  # uses only its context and immutable data bound here (ADR 0016, rule 6)
     def handler(ctx: StationContext) -> Mapping[str, Any]:
         st = ctx.station
         p = st.prompt
