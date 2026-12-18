@@ -5,8 +5,9 @@ shows how to run a line against a real model with **your own API key**, how cost
 work, and what is deliberately not supported. Line budgets in Italian:
 [models.it.md](models.it.md). Design and trade-offs: [ADR 0007](adr/0007-live-llm-adapters.md).
 
-> Status: the adapters are tested only against a local fake HTTP server. No real provider was
-> called while building them. Use `magister models check` to verify a provider with your key.
+> Status: the adapters were built against a local fake HTTP server. Anthropic was first called
+> for real on 2026-12-18 ([first real-provider test](real-provider-test.md)); every other
+> provider is still unverified. Use `magister models check` to verify a provider with your key.
 
 ## In five minutes
 
@@ -369,6 +370,7 @@ the refusal is written to the engine's control chain as `run.start_denied`. `mag
 | `environment variable X is not set` | export the key, or check `api_key_env` |
 | `readable by group or others` | `chmod 600` the config, or move the key to an env var |
 | `plain http is only allowed to a loopback host` | use `https://` |
+| `cannot connect` on a corporate network | a proxy that re-signs HTTPS: point `SSL_CERT_FILE` at a PEM bundle that includes your company's root certificate |
 | `HTTP 401` / `HTTP 403` | wrong key or no access to that model |
 | `HTTP 404` | wrong `base_url` or `model` |
 | `HTTP 429 ... after 3 attempts` | rate limit; wait or use a paid tier |

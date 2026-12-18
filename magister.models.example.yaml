@@ -37,12 +37,13 @@ providers:
 #
 # --- Anthropic (Developer API key from platform.claude.com; never a Claude.ai login) ----------
 # https://platform.claude.com/docs/en/about-claude/models/overview
-# claude-haiku-5-5 is listed "from $0.10 / $0.50": set its price yourself, else the cap applies.
+# claude-haiku-5-5 is listed "from $0.10 / $0.50" (prompts up to 100K tokens): check your own price.
 #   anthropic:
 #     api_key_env: ANTHROPIC_API_KEY
 #     model: claude-haiku-5-5
 #     budget_usd: 1.00
 #     prices:
+#       claude-haiku-5-5: {input: 0.10, output: 0.50}
 #       claude-sonnet-5-5: {input: 2.00, output: 10.00}
 #
 # --- Google Gemini, OpenAI-compatible endpoint (free tier with an AI Studio key) -------------
