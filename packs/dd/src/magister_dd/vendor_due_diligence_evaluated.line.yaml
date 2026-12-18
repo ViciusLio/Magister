@@ -1,0 +1,94 @@
+# DD line with the automatic evaluator (ADR 0027): "Vendor due diligence, checked before review".
+#
+# The same stations as vendor_due_diligence.line.yaml (which keeps its fingerprint and its
+# chains), plus an `evaluate:` block on each of the three reviewers. Before gate_reviews opens,
+# the engine runs the citation check (code, no model) on every review: a review that cites a
+# page the dossier does not have, or a quote that is not on its page, is sent back to its
+# reviewer automatically with the check's notes, at most once (`max_auto_retries: 1`), inside
+# that reviewer's own branch. The person at gate_reviews sees every attempt, the check's notes
+# and a diff, and binds them with the decision. The check proves only that the cited pages
+# exist and hold the quotes: whether a claim is right is still the person's call.
+# check_citations still runs after the gate and still stops the line on a bad citation.
+name: vendor_due_diligence_evaluated
+version: 1
+# The simulator's demo budget. A live run gets the line's worst case with the real models
+# (ADR 0024, magister_dd.budget), checked by tests/test_dd_line_budget.py.
+budget_usd: 0.25
+separation_of_duties: true
+model: small                    # line default tier (ADR 0023)
+stations:
+  - id: intake
+    kind: tool
+    handler: dd.intake          # splits the dossier into documents and pages, hashes each page
+    side_effect: read
+  - id: ratios
+    kind: tool
+    handler: dd.ratios          # liquidity, margin, leverage, computed in code
+    inputs: [intake]
+    side_effect: read
+
+  # ---- parallel step: three reviewers at once (ADR 0016) ----
+  - id: legal_review
+    kind: agent
+    handler: dd.legal_review
+    inputs: [intake]
+    parallel: reviews
+    model: large                # long contract language, judgement on clauses
+    max_tokens: 3000
+    evaluate:                   # ADR 0027: the citation check before gate_reviews
+      max_auto_retries: 1
+      max_attempt_bytes: 16000
+      check: dd.citations_check
+      items: review.findings
+  - id: financial_review
+    kind: agent
+    handler: dd.financial_review
+    inputs: [intake, ratios]
+    parallel: reviews
+    model: large                # reads the notes to the accounts, not only the numbers
+    max_tokens: 3000
+    evaluate:                   # ADR 0027: the citation check before gate_reviews
+      max_auto_retries: 1
+      max_attempt_bytes: 16000
+      check: dd.citations_check
+      items: review.findings
+  - id: technical_review
+    kind: agent
+    handler: dd.technical_review
+    inputs: [intake]
+    parallel: reviews
+    model: small                # checklist-shaped: certifications, questionnaire answers
+    max_tokens: 4096
+    evaluate:                   # ADR 0027: the citation check before gate_reviews
+      max_auto_retries: 1
+      max_attempt_bytes: 16000
+      check: dd.citations_check
+      items: review.findings
+  # ---- join: nothing below runs until all three have finished ----
+
+  - id: gate_reviews
+    kind: gate
+    reviews: [legal_review, financial_review, technical_review]
+    on_reject: legal_review     # first member: the whole group runs again
+    max_retries: 1
+  - id: check_citations
+    kind: tool
+    handler: dd.check_citations # every citation: its page exists and holds the quote, or stop
+    inputs: [intake, legal_review, financial_review, technical_review]
+    side_effect: read
+  - id: cross_check
+    kind: inspector
+    handler: dd.cross_check     # contradictions and gaps between the three reviews
+    inputs: [legal_review, financial_review, technical_review, check_citations]
+    model: small
+    max_tokens: 2048
+  - id: gate_findings
+    kind: gate
+    reviews: [cross_check]
+    on_reject: cross_check
+    max_retries: 1
+  - id: compile_report
+    kind: tool
+    handler: dd.compile_report  # files the approved findings with their citations
+    inputs: [intake, legal_review, financial_review, technical_review, cross_check]
+    side_effect: write

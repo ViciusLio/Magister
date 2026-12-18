@@ -58,6 +58,13 @@ def load_dd_line() -> LineDef:
     return load_line(str(resources.files("magister_dd") / "vendor_due_diligence.line.yaml"))
 
 
+def load_evaluated_line() -> LineDef:
+    """The same line with the automatic citation check before gate_reviews (ADR 0027)."""
+    return load_line(
+        str(resources.files("magister_dd") / "vendor_due_diligence_evaluated.line.yaml")
+    )
+
+
 @dataclass
 class Result:
     run: Run

@@ -39,6 +39,10 @@ class DecisionIn(_In):
     seen_context_sha256: dict[str, str] | None = Field(default=None, max_length=200)
     # Ids the page listed without showing their content (too large): recorded as not seen.
     unseen_context: list[str] | None = Field(default=None, max_length=200)
+    # ADR 0027: the hashes of every returned attempt and verdict the page showed; required
+    # when the gate carries an automatic evaluation. `unopened`: those never opened.
+    seen_evaluation_sha256: dict[str, str] | None = Field(default=None, max_length=400)
+    unopened: list[str] | None = Field(default=None, max_length=400)
     # Edits: the replacement of each artifact as JSON text, parsed by the server.
     replacements: dict[str, str] | None = Field(default=None, max_length=100)
 
@@ -209,6 +213,25 @@ class InitialOut(BaseModel):
     content: str | None  # None when larger than the limit (then not bound)
 
 
+class EvaluationAttemptOut(BaseModel):
+    """One attempt of an automatic evaluation loop (ADR 0027): the station's artifacts, the
+    check's verdict (advisory: it approves nothing) and a diff against the attempt before."""
+
+    auto_attempt: int
+    outcome: str  # pass | fail | error
+    failing: list[str]
+    under_review: bool  # the last attempt: the artifacts under review above
+    artifacts: list[ArtifactOut]
+    verdict: ArtifactOut
+    diff: str | None  # unified diff of each artifact against the attempt before; None first
+
+
+class EvaluationOut(BaseModel):
+    station: str
+    ended: str | None  # passed | exhausted | no_improvement | evaluator_error | too_large_to_retry
+    attempts: list[EvaluationAttemptOut]
+
+
 class GateDetail(BaseModel):
     run_id: str
     line: str
@@ -223,6 +246,10 @@ class GateDetail(BaseModel):
     side_effects: list[SideEffectOut]
     acts_on: list[ArtifactOut]  # read by side_effects, not under review; full content if small
     initial: InitialOut  # every station, the side effects included, can read it
+    # ADR 0027: every attempt and verdict of the reviewed stations' automatic evaluation, and
+    # the hashes a decision must bind (`seen_evaluation_sha256`). Empty without `evaluate`.
+    evaluation: list[EvaluationOut] = Field(default_factory=list)
+    evaluation_sha256: dict[str, str] = Field(default_factory=dict)
 
 
 class GateQueueItem(BaseModel):

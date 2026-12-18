@@ -22,7 +22,7 @@ _MAC_PREFIX = b"magister.run-state.v1\x00"
 # Version of the saved run document. Every bump ships a migration from the previous version
 # in STATE_MIGRATIONS (ADR 0013, decision 9), so live runs saved by the previous release are
 # restored, not ended.
-STATE_FORMAT = 2
+STATE_FORMAT = 3
 
 
 def _one_to_two(document: dict[str, Any]) -> dict[str, Any]:
@@ -31,8 +31,20 @@ def _one_to_two(document: dict[str, Any]) -> dict[str, Any]:
     return {**document, "format": 2, "parallel": None, "station_bounds": None}
 
 
+def _two_to_three(document: dict[str, Any]) -> dict[str, Any]:
+    """Format 3 (ADR 0027) adds `evaluations` (each evaluated station's automatic evaluation
+    loop) and a pending gate's `evaluation` and `evaluation_sha256`; a format-2 run had none."""
+    gate = document.get("pending_gate")
+    if isinstance(gate, dict):
+        gate = {**gate, "evaluation": [], "evaluation_sha256": {}}
+    return {**document, "format": 3, "evaluations": {}, "pending_gate": gate}
+
+
 # from_version -> function turning a document of that version into one of from_version + 1.
-STATE_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _one_to_two}
+STATE_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    1: _one_to_two,
+    2: _two_to_three,
+}
 # Version of the run-state tables. A database written by a newer schema is refused (never
 # guessed at); an older one is migrated in `SqliteRunStateStore.__init__`.
 SCHEMA_VERSION = 1

@@ -52,6 +52,21 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
 
 ### Added
 
+- **Automatic evaluator before the gate, phase 1** (ADR 0027, Accepted 2026-12-18): an `agent`
+  or `inspector` station reviewed by a gate can declare `evaluate:` with a deterministic `check`
+  handler. The check returns problems (`{code, detail}`); a failed attempt is marked `returned`
+  and the station runs again, with the notes, up to `max_auto_retries` (1 to 3). The loop stops
+  on pass, on retries used, on no improvement, on an evaluator error or on an attempt too large
+  to retry, and the last attempt always goes to the gate: the evaluator only filters, it never
+  approves. The gate page shows every attempt, the check's verdict and a diff, and the decision
+  records the hash of what the person was shown (`seen_evaluation_sha256`). New audit records
+  `evaluation.recorded`, `artifact.returned` and `evaluation.ended`; other chains keep their
+  bytes. The worst-case budget counts `1 + max_auto_retries` attempts; FinOps reports automatic
+  rework as `auto_rework_usd`; run state format 3 (restore of format 2 documents migrates them).
+  Works inside parallel groups (the check must be `@parallel_safe`). New simulated dd line
+  `vendor_due_diligence_evaluated`, with a citation check, in the Control Room. The AI judge is
+  phase 2.
+
 - **Parallel stations inside one run** (ADR 0016, Accepted 2026-12-18): consecutive stations
   that name the same `parallel` group run at the same time, as branches of one run. Opt-in and
   checked at load (contiguous, at least two, side-effect `read`, no gate, no member reads

@@ -167,6 +167,11 @@ def demo_people_router() -> APIRouter:
         seen = {
             aid: sha256_hex(run.artifacts.get(aid).payload) for aid in run.pending_gate.artifact_ids
         }
+        # ADR 0027: the demo person is shown every attempt and verdict, as a real one is.
+        seen_evaluation = {
+            aid: sha256_hex(run.artifacts.get(aid).payload)
+            for aid in run.pending_gate.evaluation_sha256
+        }
         after = room.decide(
             run_id,
             request_id,
@@ -176,6 +181,7 @@ def demo_people_router() -> APIRouter:
             seen_sha256=seen,
             replacements=None,
             simulated_person={"behaviour": body.behaviour, "requested_by": ctx.principal.id},
+            seen_evaluation_sha256=seen_evaluation or None,
         )
         return SimulateOut(
             person=person.id,

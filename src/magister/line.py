@@ -38,8 +38,29 @@ MAX_TOKENS_LIMIT = 200_000  # same bound as `max_tokens` in the models config
 _MODEL_FIELDS = ("model", "max_tokens")
 # Fields left out of the fingerprint when unset, so lines written before them keep their
 # `line_sha256` and every recorded chain keeps verifying (ADR 0023, ADR 0016).
-_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel")
+_OPTIONAL_FIELDS = (*_MODEL_FIELDS, "parallel", "max_parallel", "evaluate")
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
+
+# ADR 0027: engine limits of an automatic evaluation.
+MAX_AUTO_RETRIES_LIMIT = 3
+MAX_ATTEMPT_BYTES_LIMIT = 200_000  # bytes of canonical JSON, a bound of its own (not tokens)
+EVALUATION_SUFFIX = ":eval"  # station id of an evaluation artifact: `<station>:eval`
+
+
+class EvaluateDef(BaseModel):
+    """The `evaluate:` block of an AI station (ADR 0027): before its gate, the engine checks
+    each attempt and may run the station again with the check's notes, within these bounds.
+    Phase 1: a deterministic `check` (a registered handler, no model). The AI judge is phase 2:
+    a `judge` key is refused until it exists."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_auto_retries: int = Field(ge=1, le=MAX_AUTO_RETRIES_LIMIT)
+    max_attempt_bytes: int = Field(ge=1, le=MAX_ATTEMPT_BYTES_LIMIT)
+    check: str = Field(min_length=1)
+    # Optional `<artifact name>.<key>` of a list in the station's output (the dd reviewers:
+    # `review.findings`): a retry with fewer items is flagged (`items_removed`, decision 4).
+    items: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
 
 class StationDef(BaseModel):
@@ -59,9 +80,14 @@ class StationDef(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_TOKENS_LIMIT)
     # ADR 0016: consecutive stations naming the same group run at the same time, in one run.
     parallel: str | None = Field(default=None, pattern=PARALLEL_GROUP_PATTERN)
+    # ADR 0027: an automatic evaluator before this station's gate.
+    evaluate: EvaluateDef | None = None
 
     @model_validator(mode="after")
     def _check_kind(self) -> StationDef:
+        if self.evaluate is not None and self.kind not in AI_KINDS:
+            # ADR 0027, rule 1: a tool is deterministic; its own code can check itself.
+            raise ValueError(f"only AI stations (agent, inspector) can be evaluated ('{self.id}')")
         if self.parallel is not None:
             # ADR 0016 rules 2 and 4: gates stay sequential barriers, and a member never leaves
             # a half-done effect on the world when a sibling fails.
@@ -221,6 +247,13 @@ class LineDef(BaseModel):
                     )
 
         self._check_side_effects()
+        for s in self.stations:
+            if s.evaluate is not None and s.id not in reviewed:
+                # ADR 0027, rule 2: the evaluator filters work on its way to a person.
+                raise ValueError(
+                    f"station '{s.id}' is evaluated but no gate reviews it: an automatic "
+                    "evaluator never stands in for a person"
+                )
         return self
 
     def _check_parallel_groups(self, index: dict[str, int]) -> None:

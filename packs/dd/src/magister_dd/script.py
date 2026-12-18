@@ -176,6 +176,37 @@ def script(*, chaos: bool = False) -> dict[str, list[ScriptEntry]]:
     }
 
 
+# The evaluated line (ADR 0027): the citation check's code for a page the dossier does not have.
+# The technical reviewer, sent back automatically, cites the right page; the person still has
+# to catch the financial review's missing provision (a quote that is on its page).
+CHECK_PAGE_MISSING = "citation_page_missing"
+
+
+def evaluated_script() -> dict[str, list[ScriptEntry]]:
+    """The script of `vendor_due_diligence_evaluated`. The simulator hands out answers per
+    station by call number, so the technical reviewer has three: its first review, the
+    automatic retry (which answers the check's note in the `evaluation` section), and its
+    re-run after the person rejects the reviews over the provision."""
+    fixed_fin = (
+        When(FINANCIAL_FIXED, FIX_FINANCIAL, section="feedback"),
+        When(FINANCIAL_FIXED, FIX_CITATION, section="feedback"),
+    )
+    cross = (
+        When(CROSS_CONSISTENT, "with no provision"),
+        When(CROSS_CONTRADICTION, "No material litigation exposure"),
+    )
+    return {
+        "legal_review": [LEGAL, LEGAL],
+        "financial_review": [FINANCIAL_FIRST, fixed_fin],
+        "technical_review": [
+            TECHNICAL_FIRST,
+            When(TECHNICAL_FIXED, CHECK_PAGE_MISSING, section="evaluation"),
+            TECHNICAL_FIXED,
+        ],
+        "cross_check": [cross, cross],
+    }
+
+
 def answers_by_station() -> dict[str, list[str]]:
     """The plain answers of a clean run, for a fake live model in tests."""
     return {
@@ -216,6 +247,9 @@ class ChaosLLM(SimulatedLLM):
             self.cost_multiplier = saved
 
 
-def simulated_model(*, chaos: bool = False) -> SimulatedLLM:
-    """A new, stateful simulator for one run."""
+def simulated_model(*, chaos: bool = False, evaluated: bool = False) -> SimulatedLLM:
+    """A new, stateful simulator for one run. `evaluated`: for the line with the automatic
+    evaluator (ADR 0027)."""
+    if evaluated:
+        return SimulatedLLM(evaluated_script())
     return ChaosLLM(script(chaos=True)) if chaos else SimulatedLLM(script())

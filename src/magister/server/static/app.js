@@ -1337,6 +1337,33 @@
     return card;
   }
 
+  // ADR 0027: the automatic evaluator's attempts, verdicts and diffs. Every one is shown in
+  // full and bound to the decision (seen_evaluation_sha256); those never opened are recorded
+  // as unopened. A verdict is advisory: it approves nothing.
+  function evaluationSection(gate) {
+    if (!gate.evaluation || !gate.evaluation.length) return null;
+    return h("section", { class: "card evaluation", id: "evaluation" },
+      h("h2", null, t("eval_title")),
+      h("p", { class: "advisory-text" }, t("eval_intro")),
+      gate.evaluation.map((loop) => h("div", { class: "eval-loop" },
+        h("h3", null, stationName(gate.line, loop.station, "agent"), " · ", t("eval_ended_" + (loop.ended || "open")), " · ", tf("eval_attempts", { n: loop.attempts.length })),
+        loop.attempts.map((at) => {
+          const ids = [at.verdict.id, ...(at.under_review ? [] : at.artifacts.map((a) => a.id))];
+          const box = h("details", { class: "card eval-attempt eval-" + at.outcome },
+            h("summary", null, tf("eval_attempt", { n: at.auto_attempt }), " ",
+              chip(t("eval_outcome_" + at.outcome), at.outcome === "pass" ? "ok" : "bad"),
+              at.failing.length ? h("span", { class: "mono small" }, " " + at.failing.join(", ")) : null,
+              at.under_review ? h("span", { class: "muted" }, " · " + t("eval_under_review")) : null),
+            artifactCard(at.verdict, { review: false, bound: true }),
+            at.diff ? h("div", null, h("h4", null, t("eval_diff")), h("pre", { class: "content diff", tabindex: 0, "aria-label": t("eval_diff") }, visibleText(at.diff))) : null,
+            at.under_review ? h("p", { class: "muted small" }, t("eval_see_above")) : at.artifacts.map((a) => artifactCard(a, { review: false, bound: true })));
+          box.addEventListener("toggle", () => {
+            if (box.open) ids.forEach((id) => gate._opened.add(id));
+          });
+          return box;
+        }))));
+  }
+
   // ADR 0009: the write/external steps after this gate and what they will read.
   function sideEffectsSection(gate) {
     if (!gate.side_effects || !gate.side_effects.length) return null;
@@ -1397,6 +1424,20 @@
       if (a._seen !== a.content_sha256) consistent = false;
       if ((gate.acts_on || []).includes(a) && a.bindable) seenContext[a.id] = a._seen;
     }
+    // ADR 0027: every returned attempt and verdict, hashed as displayed and bound.
+    gate._seenEval = {};
+    gate._opened = new Set();
+    for (const loop of gate.evaluation || []) {
+      for (const at of loop.attempts) {
+        for (const a of [at.verdict, ...(at.under_review ? [] : at.artifacts)]) {
+          a._seen = hashing ? await sha256hex(a.content) : null;
+          if (a._seen !== a.content_sha256 || !a.intact) consistent = false;
+          gate._seenEval[a.id] = a._seen;
+        }
+      }
+    }
+    const expectedEval = Object.keys(gate.evaluation_sha256 || {}).sort().join(",");
+    if (Object.keys(gate._seenEval).sort().join(",") !== expectedEval) consistent = false;
     if (effects && gate.initial) {
       if (gate.initial.content !== null && gate.initial.content !== undefined) {
         gate.initial._seen = hashing ? await sha256hex(gate.initial.content) : null;
@@ -1417,6 +1458,7 @@
       hashing ? null : alertBox(t("no_crypto")),
       h("h2", null, t("reviewing")),
       gate.artifacts.map((a) => artifactCard(a, { review: true })),
+      evaluationSection(gate),
       sideEffectsSection(gate));
     if (gate.context.length) {
       wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(gate.context.length), ")"),
@@ -1517,6 +1559,11 @@
     async function send(body) {
       if (Object.keys(seenContext).length) body.seen_context_sha256 = seenContext;
       if (unseen.length) body.unseen_context = unseen;
+      if (Object.keys(gate.evaluation_sha256 || {}).length) {
+        body.seen_evaluation_sha256 = gate._seenEval;
+        const unopened = Object.keys(gate._seenEval).filter((id) => !gate._opened.has(id));
+        if (unopened.length) body.unopened = unopened;
+      }
       error.replaceChildren();
       buttons.forEach((b) => (b.disabled = true));
       state.busy = true;

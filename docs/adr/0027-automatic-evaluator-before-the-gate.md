@@ -1,8 +1,9 @@
 # ADR 0027 — An automatic evaluator before the gate (the adaptive evaluation loop)
 
 - Status: **Accepted** (2026-12-18) by the Architect: all 12 recommendations accepted, with the
-  second-model review's fixes applied (see "Review"). Proposed 2026-12-18. Not implemented yet:
-  phase 1 (the deterministic check) is next; the AI judge is phase 2.
+  second-model review's fixes applied (see "Review"). Proposed 2026-12-18. Phase 1 (the
+  deterministic check) implemented 2026-12-18 (see "Implementation notes"); the AI judge is
+  phase 2.
 - Date: 2026-12-18
 - Depends on: ADR 0002 (gates, audit), ADR 0004 (advisory AI outputs: the inspector), ADR 0013
   (persistent run state), ADR 0016 (parallel stations), ADR 0019 (compatibility rules), ADR 0023
@@ -10,7 +11,7 @@
   supervisor and `different_model_from` / `different_provider_from`)
 - Fits with (in progress): ADR 0025 phase 2 (tool master), ADR 0026 (run inputs, document
   triage), ADR 0028 (YAML-only lines with built-in handlers)
-- Amends, if accepted: **ADR 0016 section 6** ("No branch reads a proposed artifact") and **ADR
+- Amends: **ADR 0016 section 6** ("No branch reads a proposed artifact") and **ADR
   0025 section 3** (no proposed attachment): an evaluator, and only an evaluator, is shown the
   proposed attempt of the station it evaluates (decision 6). Ordinary handlers still cannot read
   a proposed artifact.
@@ -405,7 +406,7 @@ reviewers (`max_auto_retries: 1`), reusing `citation_problems` (`handlers.py:124
 
 1. The three reviewers run in parallel. The technical reviewer's first answer cites page 5 of the
    security questionnaire (`script.py:104-107`), a page the dossier does not have.
-2. The check fails it with `page_not_in_dossier`; the engine records `evaluation.recorded`
+2. The check fails it with `citation_page_missing`; the engine records `evaluation.recorded`
    (fail) and `artifact.returned`, and runs the technical reviewer again inside its branch, with
    the note in the `evaluation` section. Legal and financial pass at once.
 3. `gate_reviews` opens with three reviews, each with its loop: the technical one shows two
@@ -420,7 +421,7 @@ reviewers (`max_auto_retries: 1`), reusing `citation_problems` (`handlers.py:124
 (`simulation.py:192-197`), and the dd script's fixed answers match only the `feedback` section
 (`script.py:153-160`). With the loop, the technical reviewer is called three times (first
 answer, automatic retry, re-run after the human rejection), so the new line's script is:
-`technical_review: [TECHNICAL_FIRST, When(TECHNICAL_FIXED, "page_not_in_dossier",
+`technical_review: [TECHNICAL_FIRST, When(TECHNICAL_FIXED, "citation_page_missing",
 section="evaluation"), TECHNICAL_FIXED]`; legal `[LEGAL, LEGAL]` and financial
 `[FINANCIAL_FIRST, fixed_fin]` are unchanged. The pack's `NOTE_BYTES` grows for the new line
 (decision 3). An end-to-end test runs the scripted chain and pins it.
@@ -497,6 +498,48 @@ deterministic `check`, the new dd line) is built first; the AI judge is phase 2.
 12. **Amend ADR 0016 section 6 and ADR 0025 section 3** so that an evaluator, through its own
     context type, is shown the proposed attempt it evaluates? Recommendation: yes; no other
     handler gains that.
+
+## Implementation notes
+
+Phase 1, 2026-12-18. The loop lives in `src/magister/evaluation.py`; the engine has thin hooks
+(`_run_station` dispatches an evaluated station to `run_loop`, `_execute` takes an
+`auto_attempt`, `_open_gate` and `decide` carry the evaluation binding).
+
+- **Line syntax.** `evaluate: {max_auto_retries: 1..3, max_attempt_bytes: 1..200000, check:
+  <handler>, items: <artifact>.<key>}`; only `agent` and `inspector` stations, and only when a
+  gate reviews them. A check handler of a parallel-group member must be `@parallel_safe`. The
+  `orchestrates` refusal (decision 8) lands with whichever of this and ADR 0025 phase 2 merges
+  second, since this branch has no `orchestrates`.
+- **Check contract.** A check receives an `EvaluationContext` (`run_id`, `station`, `principal`
+  `system:<station>:check`, `initial`, `inputs`, `attempt`, `auto_attempt`) and returns a list of
+  `{code, detail}`: `code` matches `^[a-z][a-z0-9_]{0,63}$`, `detail` is 1 to 300 characters,
+  at most 50 problems. Anything else, or an exception, is `evaluator_error`. The retry is shown
+  at most 12 notes, the rest counted.
+- **"No improvement", as built:** an attempt improved when it has **fewer problems and no new
+  problem code**. This is slightly different from decision 4's wording ("the set of failing
+  codes is a strict subset"): the same code fixed on two of three citations counts as progress,
+  and a new kind of problem never does. To be confirmed by the reviewer; changing it is one
+  function (`_improved`).
+- **Records** (decision 7): `evaluation.recorded`, `artifact.returned`, `evaluation.ended`;
+  `auto_attempt` on `station.started`/`station.finished` of a retry; `gate.requested` gains
+  `evaluation` and `evaluation_sha256` and `gate.decided` gains `seen_evaluation_sha256` (and
+  `unopened`) only on a gate that reviews an evaluated station. Other chains keep their bytes.
+  The verdict is an artifact of station `<station>:eval`, name `verdict`, never consumable.
+- **State.** `STATE_FORMAT` 3, migration `_two_to_three` (adds `evaluations` and the gate's
+  evaluation fields). ADR 0025's PR also claims 3: whichever merges second renumbers to 4 and
+  chains its migration.
+- **Budget.** `budget.attempts_per_station` multiplies an evaluated station's calls by
+  `1 + max_auto_retries`, and the core's per-call bound adds `retry_prompt_bytes` (the notes
+  section at its cap). The dd pack's `NOTE_BYTES` is unchanged: the evaluated dd line is
+  simulated only (`hosted.vendor_due_diligence_evaluated`), and its worst case comes from the
+  core.
+- **FinOps.** Returned attempts are `rework`, also reported as `auto_rework_usd` in the JSON
+  report (not a CSV column).
+- **Telemetry.** Counter `magister.evaluation.attempts`.
+- **Demo.** `vendor_due_diligence_evaluated` in the dd pack, check `dd.citations_check` (reusing
+  `citation_problems`), code `citation_page_missing`. It runs in the Control Room with demo
+  pacing; the gate page shows each attempt, the check's verdict and the diff, and sends the
+  hash of what it showed as `seen_evaluation_sha256`.
 
 ## Review
 

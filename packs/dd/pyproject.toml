@@ -31,6 +31,8 @@ dd = "magister_dd.demo:main"
 vendor_due_diligence = "magister_dd.hosted:vendor_due_diligence"
 # ADR 0010: a live variant; the Control Room hosts it only when live_lines names it.
 vendor_due_diligence_live = "magister_dd.hosted:vendor_due_diligence_live"
+# ADR 0027: the same line with the automatic citation check before gate_reviews.
+vendor_due_diligence_evaluated = "magister_dd.hosted:vendor_due_diligence_evaluated"
 
 [project.urls]
 Homepage = "https://github.com/ViciusLio/Magister"

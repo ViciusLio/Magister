@@ -31,3 +31,8 @@ parallel_step_seconds = _meter.create_histogram(
     unit="s",
     description="Wall time of a parallel step, from admission to join, by line and outcome",
 )
+evaluation_attempts = _meter.create_counter(
+    "magister.evaluation.attempts",
+    description="Attempts checked by an automatic evaluator, by line, station and outcome "
+    "(ADR 0027)",
+)

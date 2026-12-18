@@ -9,8 +9,10 @@ point (the packs' `--live` demos, the Control Room's `live_lines`) therefore def
                  runs x asks per run x (1 + JSON repairs) x that station's per-call bound
 
 - **Runs**: once, plus `max_retries` for every later gate that sends a rejection back to the
-  station or to an earlier one. An edit at a gate re-runs nothing. A re-run after an Andon
-  release is not counted: only a real manager releases a live run, granting budget then.
+  station or to an earlier one. An evaluated station (ADR 0027) makes up to
+  `1 + max_auto_retries` attempts in each of those runs (`attempts_per_station`). An edit at
+  a gate re-runs nothing. A re-run after an Andon release is not counted: only a real manager
+  releases a live run, granting budget then.
 - **Per-call bound**: the adapter's own `estimate_max_cost_usd` for a request of
   `prompt_bytes` (one token per byte, answers as long as `max_tokens`), using the adapter
   the station really calls (ADR 0023: its own model and max_tokens, through the router).
@@ -30,11 +32,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from .engine import station_adapter
+from .evaluation import auto_attempts, retry_prompt_bytes
 from .line import AI_KINDS, LineDef, StationKind
 from .llm import BudgetAware, LLMAdapter
 
 __all__ = [
     "WorstCase",
+    "attempts_per_station",
     "default_budget_usd",
     "max_model_calls",
     "runs_per_station",
@@ -60,9 +64,16 @@ def runs_per_station(line: LineDef) -> dict[str, int]:
     return runs
 
 
+def attempts_per_station(line: LineDef) -> dict[str, int]:
+    """How many attempts each AI station of `line` can make in one run: its runs times the
+    attempts of one execution (1 + max_auto_retries for an evaluated station, ADR 0027). The
+    multiplication is the bound: every human rejection and every automatic retry can happen."""
+    return {sid: runs * auto_attempts(line, sid) for sid, runs in runs_per_station(line).items()}
+
+
 def max_model_calls(line: LineDef, *, asks_per_run: int = 1, json_repairs: int = 1) -> int:
     """The most model calls one run of `line` can make."""
-    return sum(runs_per_station(line).values()) * asks_per_run * (1 + json_repairs)
+    return sum(attempts_per_station(line).values()) * asks_per_run * (1 + json_repairs)
 
 
 @dataclass(frozen=True)
@@ -85,7 +96,10 @@ def _per_call(
     prompt_bytes: int,
     station_prompt_bytes: Mapping[str, int] | None,
 ) -> float:
-    size = (station_prompt_bytes or {}).get(station_id, prompt_bytes)
+    # An evaluated station's retry also shows its previous attempt and the notes (ADR 0027).
+    size = (station_prompt_bytes or {}).get(station_id, prompt_bytes) + retry_prompt_bytes(
+        line, station_id
+    )
     each = station_adapter(adapter, line, station_id)
     if not isinstance(each, BudgetAware):
         return 0.0
@@ -102,14 +116,15 @@ def station_bounds(
     station_prompt_bytes: Mapping[str, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Per AI station of `line`: its per-call bound with the adapter it is routed to and its
-    calls per execution, the table `Engine.start(station_bounds=...)` takes (ADR 0016)."""
+    calls per execution, the table `Engine.start(station_bounds=...)` takes (ADR 0016). An
+    evaluated station's execution counts all its automatic attempts (ADR 0027)."""
     calls = asks_per_run * (1 + json_repairs)
     return {
         sid: {
             "per_call_usd": round(
                 _per_call(line, adapter, sid, prompt_bytes, station_prompt_bytes), 8
             ),
-            "calls": calls,
+            "calls": calls * auto_attempts(line, sid),
         }
         for sid in runs_per_station(line)
     }
@@ -128,7 +143,7 @@ def worst_case(
     calls_per_run = asks_per_run * (1 + json_repairs)
     total = 0.0
     dearest = 0.0
-    for station_id, runs in runs_per_station(line).items():
+    for station_id, runs in attempts_per_station(line).items():
         per_call = _per_call(line, adapter, station_id, prompt_bytes, station_prompt_bytes)
         total += runs * calls_per_run * per_call
         dearest = max(dearest, per_call)

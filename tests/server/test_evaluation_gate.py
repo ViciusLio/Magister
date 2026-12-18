@@ -1,0 +1,88 @@
+"""The gate page of an evaluated station (ADR 0027, phase 1): every attempt, the check's verdict
+and a diff, and a decision that must bind what the page showed."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from magister import LineDef, SimulatedLLM, StationContext
+from magister.evaluation import EvaluationContext
+from magister.hosting import LineSpec, RunBundle
+
+from .conftest import MakeServer, Server
+
+EVALUATED = """
+name: evaluated_toy
+version: 1
+budget_usd: 1.0
+stations:
+  - id: draft
+    kind: agent
+    handler: draft
+    evaluate: {max_auto_retries: 2, max_attempt_bytes: 4000, check: no_typo}
+  - {id: review, kind: gate, reviews: [draft], on_reject: draft, max_retries: 2}
+"""
+
+
+def _spec() -> LineSpec:
+    def build(workspace: Path) -> RunBundle:
+        def draft(ctx: StationContext) -> dict[str, Any]:
+            reply = ctx.llm.complete(system="You draft.", prompt="draft something")
+            return {"text": reply.text}
+
+        def no_typo(ctx: EvaluationContext) -> list[dict[str, str]]:
+            text = str(ctx.attempt["text"])
+            return [{"code": "typo", "detail": "'teh' is a typo"}] if "teh" in text else []
+
+        # A check takes an EvaluationContext, not a StationContext: `Any` for the mapping.
+        handlers: dict[str, Any] = {"draft": draft, "no_typo": no_typo}
+        return RunBundle(
+            handlers=handlers,
+            llm=SimulatedLLM({"draft": ["teh first draft", "the first draft"]}),
+            initial={},
+        )
+
+    return LineSpec(
+        name="evaluated_toy",
+        title="Evaluated toy",
+        description="A toy line with an automatic check.",
+        line=LineDef.from_yaml(EVALUATED),
+        simulated=True,
+        build=build,
+    )
+
+
+def _server(make_server: MakeServer) -> Server:
+    return make_server(lines={"evaluated_toy": _spec()})
+
+
+def test_the_gate_shows_every_attempt_its_verdict_and_a_diff(make_server: MakeServer) -> None:
+    server = _server(make_server)
+    run = server.start("evaluated_toy")
+    gate = server.gate(run["id"])
+    [loop] = gate["evaluation"]
+    assert loop["station"] == "draft" and loop["ended"] == "passed"
+    first, second = loop["attempts"]
+    assert (first["auto_attempt"], first["outcome"], first["failing"]) == (1, "fail", ["typo"])
+    assert first["under_review"] is False and first["diff"] is None
+    assert (second["outcome"], second["under_review"]) == ("pass", True)
+    assert "-" in second["diff"] and "teh first draft" in second["diff"]
+    # The page must bind the verdicts and the returned attempt, not only what is under review.
+    assert first["verdict"]["id"] in gate["evaluation_sha256"]
+    assert first["artifacts"][0]["id"] in gate["evaluation_sha256"]
+
+
+def test_a_decision_that_does_not_bind_the_evaluation_is_refused(
+    make_server: MakeServer,
+) -> None:
+    server = _server(make_server)
+    run_id = server.start("evaluated_toy")["id"]
+    assert server.decide(run_id, "vera", "approve").status_code >= 400
+    seen = server.gate(run_id)["evaluation_sha256"]
+    wrong = {k: "0" * 64 for k in seen}
+    assert server.decide(run_id, "vera", "approve", seen_evaluation_sha256=wrong).status_code >= 400
+    res = server.decide(run_id, "vera", "approve", seen_evaluation_sha256=seen)
+    assert res.status_code == 200, res.text
+    decided = [r for r in server.records(run_id) if r["type"] == "gate.decided"]
+    assert decided[-1]["data"]["seen_evaluation_sha256"] == seen

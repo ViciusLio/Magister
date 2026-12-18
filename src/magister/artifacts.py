@@ -17,10 +17,11 @@ class ArtifactStatus(str, Enum):
     RELEASED = "released"  # produced by a station that no gate reviews
     REJECTED = "rejected"
     SUPERSEDED = "superseded"  # replaced by a human edit
+    RETURNED = "returned"  # sent back by the station's automatic evaluator (ADR 0027)
 
 
 CONSUMABLE = frozenset({ArtifactStatus.APPROVED, ArtifactStatus.RELEASED})
-INACTIVE = frozenset({ArtifactStatus.REJECTED, ArtifactStatus.SUPERSEDED})
+INACTIVE = frozenset({ArtifactStatus.REJECTED, ArtifactStatus.SUPERSEDED, ArtifactStatus.RETURNED})
 
 
 @dataclass

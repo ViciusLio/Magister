@@ -16,12 +16,13 @@ from magister.llm import LLMAdapter
 
 from . import dossier
 from .budget import ASKS_PER_RUN, prompt_bytes, station_prompt_bytes
-from .demo import load_dd_line
+from .demo import load_dd_line, load_evaluated_line
 from .handlers import Workspace, make_handlers
 from .script import simulated_model
 
 NAME = "vendor_due_diligence"
 LIVE_NAME = "vendor_due_diligence_live"
+EVALUATED_NAME = "vendor_due_diligence_evaluated"
 LIVE_JSON_REPAIRS = 1
 
 _COMMON = (
@@ -36,6 +37,17 @@ DESCRIPTION = (
     "claim the legal review cites, and the technical review cites a page that does not exist. "
     "Reject at gate_reviews with a note that names the provision and T3: the three reviewers "
     "run again together. Approve instead, and the citation check stops the line."
+)
+EVALUATED_DESCRIPTION = (
+    "The same due diligence with an automatic evaluator before the first gate (ADR 0027): the "
+    "citation check, code with no model, reads each review before a person does. A review that "
+    "cites a page the dossier does not have is sent back to its reviewer at once, with the "
+    "check's note, at most once. Simulated model: the technical review cites page 5 of a "
+    "three-page questionnaire and is sent back automatically; its second attempt cites page 3. "
+    "At gate_reviews you see every attempt, the check's notes and a diff, all bound to your "
+    "decision. The check does not prove a claim is right: the financial review still misses the "
+    "provision for the pending claim the legal review cites. Reject with a note that names the "
+    "provision: the three reviewers run again, each with a fresh automatic check."
 )
 LIVE_DESCRIPTION = (
     _COMMON + " REAL models chosen by the server configuration (legal and financial on the "
@@ -68,6 +80,16 @@ def build_live(root: Path, llm: LLMAdapter) -> RunBundle:
     )
 
 
+def build_evaluated(root: Path) -> RunBundle:
+    ws = _workspace(root)
+    dossier.write(ws.incoming)
+    return RunBundle(
+        handlers=make_handlers(ws),
+        llm=simulated_model(evaluated=True),  # stateful: one per run
+        initial={"dossier_id": dossier.DOSSIER_ID},
+    )
+
+
 def _needs_a_model(root: Path) -> RunBundle:
     raise MagisterError(f"{LIVE_NAME} needs a real model from the host (build_live)")
 
@@ -96,4 +118,15 @@ def vendor_due_diligence_live() -> LineSpec:
         live_station_prompt_bytes=station_prompt_bytes(),
         live_asks_per_run=ASKS_PER_RUN,
         live_json_repairs=LIVE_JSON_REPAIRS,
+    )
+
+
+def vendor_due_diligence_evaluated() -> LineSpec:
+    return LineSpec(
+        name=EVALUATED_NAME,
+        title="Vendor due diligence, checked before review (automatic evaluator)",
+        description=EVALUATED_DESCRIPTION,
+        line=load_evaluated_line(),
+        simulated=True,
+        build=build_evaluated,
     )
