@@ -46,3 +46,19 @@ def test_the_page_has_the_panel_and_a_button_to_reopen_it() -> None:
     assert 'ev.key === "Escape"' in code
     # The engine's error is shown as text, only when the server sent it (people only).
     assert "c.reason_raw ?" in code and "visibleText(c.reason_raw)" in code
+
+
+def test_story_strings_exist_in_both_languages_and_the_page_uses_them() -> None:
+    en, it = _keys(STATIC / "i18n.js", "en"), _keys(STATIC / "i18n.js", "it")
+    story = {k for k in en if k.startswith("story_")}
+    assert story and story == {k for k in it if k.startswith("story_")}
+    for key in story:
+        assert set(re.findall(r"\{[a-z_]+\}", en[key])) == set(
+            re.findall(r"\{[a-z_]+\}", it[key])
+        ), key
+    code = APP.read_text(encoding="utf-8")
+    used = set(re.findall(r'"(story_[a-z0-9_]+)"', code))  # t("story_x") or part("story_x")
+    assert used and used <= story, sorted(used - story)
+    # Shown where a person picks a line, on the run page, on the gate page and in the panel.
+    for place in ('id: "start-story"', 'id: "run-story"', 'id: "gate-story"', 'id: "np-decide"'):
+        assert place in code, place

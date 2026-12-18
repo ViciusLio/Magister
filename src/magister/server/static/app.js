@@ -301,6 +301,44 @@
     const card = cards.find((c) => (lineKey ? c.lines.includes(lineKey) : true) && c.hints && c.hints[station]);
     return card ? card.hints[station] : "";
   }
+  // ------------------------------------------------------- the line's story
+  // "What this line is about", from the pack's own use-case card (magister_usecase.yaml): the
+  // business problem, what the AI does and what plain code checks, the people, what is decided
+  // at each gate and what "done" looks like. Packs own their story; the page shows it as text.
+  function storyCard(lineKey) {
+    const cards = state.useCases ? state.useCases.cards : [];
+    return lineKey ? cards.find((c) => c.lines.includes(lineKey)) || null : null;
+  }
+  /** What the person decides at this gate, from the line's story, or "". */
+  function gateStory(lineKey, gateId) {
+    const card = storyCard(lineKey);
+    return card && card.gates ? card.gates[gateId] || "" : "";
+  }
+  function storyBody(lineKey, current) {
+    if (!state.useCases) return [h("p", { class: "muted small" }, t("loading"))];
+    const card = storyCard(lineKey);
+    if (!card) return [h("p", { class: "muted small" }, t("story_none"))];
+    const part = (key, text) => (text ? h("div", { class: "story-part" }, h("h4", null, t(key)), h("p", null, text)) : null);
+    const gates = Object.entries(card.gates || {});
+    return [
+      part("story_problem", card.problem),
+      part("story_agents", card.agents),
+      part("story_humans", card.humans),
+      gates.length ? h("div", { class: "story-part" }, h("h4", null, t("story_gates")),
+        h("ol", { class: "story-gates" }, gates.map(([gid, text]) => h("li", { class: gid === current ? "story-now" : "" },
+          h("strong", { class: "mono" }, gid), gid === current ? [" ", chip(t("story_now"), "wait")] : null, " — ", text)))) : null,
+      part("story_done", card.done),
+      part("story_model", card.simulated),
+    ].filter(Boolean);
+  }
+  /** The story as a collapsible block: `open` for a first look (the start form). */
+  function storyBlock(lineKey, opts) {
+    const card = storyCard(lineKey);
+    const title = card ? tf("story_title_of", { title: card.title }) : t("story_title");
+    return h("details", { class: "story" + (opts && opts.card ? " card" : ""), id: opts && opts.id ? opts.id : null, open: !!(opts && opts.open) },
+      h("summary", null, "📖 ", title), storyBody(lineKey, opts && opts.current));
+  }
+
   const joinTip = (...parts) => parts.filter(Boolean).join(" ");
   function gateName(lineKey, gateId) {
     return tip(h("span", { class: "mono" }, gateId), joinTip(tf("tip_gate", { id: gateId }), packHint(lineKey, gateId)));
@@ -423,6 +461,8 @@
           : h("p", { class: "muted small" }, t("np_error_hidden"))))
       : null;
     const isReason = (i) => failed && i.text === c.reason;
+    const decide = c.status === "awaiting_gate" ? gateStory(c.line, c.current) : "";
+    if (decide) todo.unshift(h("p", { class: "np-decide", id: "np-decide" }, h("strong", null, t(c.step === "gate_you" ? "story_decide_here" : "story_decided_here")), " ", decide));
     return [
       h("div", { class: "row spread np-head" }, h("span", { class: "mono break" }, c.run_id), statusChip(c.status)),
       npSection(t("np_now"), npItems(items, (i) => (i.kind === "now" || i.kind === "warn") && !isReason(i))),
@@ -431,6 +471,7 @@
       // What to do: the coach's next steps, how to reach the person who decides, and links.
       npSection(t("np_todo"), npItems(items, (i) => i.kind === "next" || i.concept === "personas"), todo),
       npSection(t("np_buttons"), npButtons(buttons)),
+      npSection(t("story_title"), storyBlock(c.line, { current: c.status === "awaiting_gate" ? c.current : null })),
       items.some((i) => ["why", "tip", "pack"].includes(i.kind) && i.concept !== "personas")
         ? h("details", { class: "np-sec" }, h("summary", null, t("np_more")), npItems(items, (i) => ["why", "tip", "pack"].includes(i.kind) && i.concept !== "personas"))
         : null,
@@ -493,7 +534,8 @@
     const runId = await focusRunId(gates, sod);
     const c = runId ? await coachFor(runId) : null;
     if (panel.local || !state.me) return; // answered or signed out meanwhile
-    const key = [state.lang, state.view, runId || "", c ? c.version : "", c ? c.step : ""].join("|");
+    const cards = state.useCases ? state.useCases.cards.length : -1; // the story arrived
+    const key = [state.lang, state.view, runId || "", c ? c.version : "", c ? c.step : "", cards].join("|");
     if (key !== panel.key) {
       panel.key = key;
       fillPanel(c ? panelForRun(c) : panelNoRun());
@@ -888,12 +930,23 @@
     // The form is built once per person and language and kept across the 3-second refresh:
     // rebuilding it reset the chosen line, so a click a moment later started another line.
     const formKey = [state.me.principal.id, state.lang, state.lines.map((l) => l.name).join(",")].join("|");
-    if (state.startForm && state.startForm.key === formKey) return state.startForm.el;
+    if (state.startForm && state.startForm.key === formKey) {
+      if (state.startForm.cards !== state.useCases) { // the cards arrived after the form
+        state.startForm.cards = state.useCases;
+        state.startForm.story();
+      }
+      return state.startForm.el;
+    }
     const label = (l) => l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : " (" + t("model_live") + ")");
     const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, label(l))));
     const error = h("p", { class: "error", role: "alert", hidden: true });
     const button = tip(h("button", { type: "submit", class: "primary", id: "start-run" }, t("start")), t("tip_start"));
     // Live lines (ADR 0010): what is billed, who may start, and an explicit confirmation step.
+    const story = h("div", { id: "start-story" });
+    const showStory = () => {
+      const keep = story.firstChild ? story.firstChild.open : true; // keep it as the person left it
+      story.replaceChildren(storyBlock(select.value, { open: keep }));
+    };
     const liveInfo = h("p", { class: "note", id: "live-info", hidden: true });
     const denied = h("p", { class: "note", id: "live-denied", hidden: true }, t("live_start_denied"));
     const confirmButton = tip(h("button", { type: "button", class: "danger", id: "confirm-live" }, t("live_confirm_start")), t("tip_start_live"));
@@ -902,6 +955,7 @@
       h("p", null, t("live_confirm_text")), h("div", { class: "row" }, confirmButton, cancelButton));
     const selected = () => state.lines.find((l) => l.name === select.value);
     function refresh() {
+      showStory();
       const line = selected();
       const live = !!line && !line.model_simulated;
       if (!confirmBox.hidden) endLiveConfirm();
@@ -960,12 +1014,13 @@
       h("h2", null, t("start_title")),
       h("label", { for: "start-line" }, t("line")),
       h("div", { class: "row" }, select, button),
+      story,
       liveInfo,
       denied,
       confirmBox,
       error
     );
-    state.startForm = { key: formKey, el: form };
+    state.startForm = { key: formKey, el: form, story: showStory, cards: state.useCases };
     return form;
   }
 
@@ -1104,7 +1159,9 @@
             h("p", { class: "small" }, t("by"), " ", h("strong", null, r.actor), r.simulated ? " · " + t("simulated") : ""),
             dataSummary(r.data))))
     );
-    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, verifyCard(run.id, verify), costs, timeline);
+    await loadUseCases();
+    const story = storyBlock(run.line, { card: true, id: "run-story", current: run.pending_gate ? run.pending_gate.gate_id : null });
+    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, story, verifyCard(run.id, verify), costs, timeline);
   }
 
   // -------------------------------------------------------------------- gates
@@ -1231,13 +1288,16 @@
         seenContext["@initial"] = gate.initial._seen;
       }
     }
+    await loadUseCases();
     state.view = "gate"; // never auto-refreshed: the content under review must not move
     const wrap = h("div", null,
       h("p", null, link(["gates"], "← " + t("back"))),
       h("section", { class: "card" },
         h("h1", null, t("gate_title"), ": ", gateName(gate.line, gate.gate_id)),
         h("p", { class: "muted" }, gate.line_title, " · ", link(["runs", gate.run_id], gate.run_id), " · ", t("started_by"), " ", gate.triggered_by),
-        h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject)),
+        h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject),
+        gateStory(gate.line, gate.gate_id) ? h("p", { class: "note gate-story", id: "gate-story" }, h("strong", null, t("story_decide_here")), " ", gateStory(gate.line, gate.gate_id)) : null,
+        storyBlock(gate.line, { current: gate.gate_id })),
       hashing ? null : alertBox(t("no_crypto")),
       h("h2", null, t("reviewing")),
       gate.artifacts.map((a) => artifactCard(a, { review: true })),

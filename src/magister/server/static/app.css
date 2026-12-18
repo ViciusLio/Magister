@@ -874,3 +874,39 @@ dialog::backdrop {
     padding-right: 27rem;
   }
 }
+
+/* The line's story ("What this line is about"), from the pack's use-case card. */
+details.story {
+  margin: 0.6rem 0;
+}
+details.story > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.story-part h4 {
+  margin: 0.7rem 0 0.15rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.story-part p {
+  margin: 0;
+}
+.story-gates {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.story-gates li + li {
+  margin-top: 0.35rem;
+}
+.story-gates li.story-now {
+  font-weight: 600;
+}
+.np-decide,
+.gate-story {
+  border-left: 4px solid var(--warn);
+  background: var(--warn-bg);
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+}
