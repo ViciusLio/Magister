@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus
@@ -46,7 +46,7 @@ from .orchestration import (
 from .principals import Principal
 
 if TYPE_CHECKING:
-    from .engine import Decision, Engine, GateRequest, Run
+    from .engine import Decision, Engine, GateRequest, Handler, Run
     from .parallel import _Branch
 
 __all__ = [
@@ -363,7 +363,7 @@ def _plan(engine: Engine, run: Run, st: StationDef, state: OrchestrationState) -
     )
     assert st.handler is not None  # noqa: S101
     handlers = run.handlers if run.handlers is not None else engine._handlers
-    out = handlers[st.handler](ctx)
+    out = cast("Handler", handlers[st.handler])(ctx)
     if engine._stopped(run):
         raise LineStopped("the Andon was pulled while the master planned")
     if not isinstance(out, Mapping) or len(out) != 1 or next(iter(out)) not in ("plan", "done"):
@@ -743,7 +743,7 @@ def execute_task(engine: Engine, run: Run, branch: _Branch) -> None:
         ),
     )
     handlers = run.handlers if run.handlers is not None else engine._handlers
-    out = handlers[w.handler](ctx)
+    out = cast("Handler", handlers[w.handler])(ctx)
     branch.checkpoint()  # another task failed or an Andon: commit nothing
     if engine._stopped(run):
         raise LineStopped("the Andon was pulled while the task ran")
@@ -816,7 +816,7 @@ def _supervise(engine: Engine, run: Run, st: StationDef, state: OrchestrationSta
     )
     handlers = run.handlers if run.handlers is not None else engine._handlers
     try:
-        out = handlers[w.handler](ctx)
+        out = cast("Handler", handlers[w.handler])(ctx)
         if engine._stopped(run):
             raise LineStopped("the Andon was pulled while the supervisor ran")
         data = check_result(out, orch.max_result_bytes, verdict=True)

@@ -134,11 +134,14 @@ class _Attempt:
     rejected: bool = False
     redone_after_rejection: bool = False
     produced: bool = False
+    auto_returned: bool = False  # sent back by the station's automatic evaluator (ADR 0027)
 
     def bucket(self, delivered: bool) -> str:
         """Exactly one of BUCKETS. A check whose finding was rejected stopped bad work: that
         is value (prevented), not waste. Otherwise a rejection is rework, and spend that did
         not lead to a delivered output is no-output."""
+        if self.auto_returned:  # never a check's finding a person rejected: rework (ADR 0027)
+            return "rework"
         sent_back = self.rejected or self.redone_after_rejection
         if self.kind == CHECK_KIND and sent_back:
             return "prevented"
@@ -173,6 +176,7 @@ class Outcome:
     failed_stations: int = 0  # `station.failed` records (a check refused, or an error)
     useful_usd: float = 0.0
     rework_usd: float = 0.0
+    auto_rework_usd: float = 0.0  # part of rework_usd: attempts an automatic evaluator returned
     prevented_usd: float = 0.0
     no_output_usd: float = 0.0
     stopped_usd: float = 0.0  # part of no_output: attempts that produced no artifact at all
@@ -305,6 +309,8 @@ def _analyse_verified(
             for aid in _strs(data.get("consumed")):
                 if aid in artifacts:
                     artifacts[aid].consumed = True
+        elif kind == "artifact.returned" and isinstance(station, str) and station in current:
+            current[station].auto_returned = True
         elif kind == "llm.call" and isinstance(station, str):
             attempt = _attempt_for(current, attempts, station)
             key_ = (str(data.get("provider", "?")), str(data.get("model", "?")))
@@ -371,6 +377,8 @@ def _analyse_verified(
                 st.outcome.first_pass_attempts += 1
         bucket = attempt.bucket(completed)
         _add_bucket(st.outcome, bucket, attempt.spend.usd)
+        if attempt.auto_returned:
+            st.outcome.auto_rework_usd += attempt.spend.usd
         if not attempt.produced and bucket == "no_output":
             st.outcome.stopped_usd += attempt.spend.usd
         for model, spend in attempt.models.items():
@@ -523,6 +531,7 @@ class Row:
             "cost_per_output_usd": _r(self.cost_per_output, 8),
             "useful_usd": round(o.useful_usd, 8) if o else None,
             "rework_usd": round(o.rework_usd, 8) if o else None,
+            "auto_rework_usd": round(o.auto_rework_usd, 8) if o else None,
             "prevented_usd": round(o.prevented_usd, 8) if o else None,
             "no_output_usd": round(o.no_output_usd, 8) if o else None,
             "stopped_usd": round(o.stopped_usd, 8) if o else None,

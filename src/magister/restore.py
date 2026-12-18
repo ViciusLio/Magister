@@ -8,6 +8,7 @@ run, failed, with the reason in its chain. A station that was executing is never
 
 from __future__ import annotations
 
+import copy
 import hmac
 import json
 import logging
@@ -49,6 +50,11 @@ from .engine import (
     model_routing_table,
 )
 from .errors import AuditIntegrityError, MagisterError
+from .evaluation import (
+    evaluated_station,
+    load_loops,
+    saved_loops,
+)
 from .line import LineDef
 from .orchestration import (
     ORCHESTRATION_STATE_LIMIT,
@@ -63,7 +69,10 @@ log = logging.getLogger("magister.restore")
 # Records that change no run state: they may follow the saved head (refusals are written
 # without saving the state, ADR 0013 decision 3).
 NEUTRAL_TYPES = frozenset({"gate.decision_denied", "andon.denied"})
-_ARTIFACT_TYPES = frozenset({"artifact.proposed", "artifact.released", "artifact.edited"})
+# `evaluation.recorded` creates the evaluation artifact of an evaluated station (ADR 0027).
+_ARTIFACT_TYPES = frozenset(
+    {"artifact.proposed", "artifact.released", "artifact.edited", "evaluation.recorded"}
+)
 RESTART_REASON = "restarted"
 UNVERIFIABLE_CONTROL = "control_chain_unverifiable"
 
@@ -151,8 +160,11 @@ def run_document(run: Run, executing: str | None) -> dict[str, Any]:
             "gate_id": gate.gate_id,
             "artifact_ids": list(gate.artifact_ids),
             "content_sha256": dict(gate.content_sha256),
+            "evaluation": copy.deepcopy(gate.evaluation),
+            "evaluation_sha256": dict(gate.evaluation_sha256),
             "closure": list(gate.closure),
         },
+        "evaluations": saved_loops(run),
         "feedback": run.feedback,
         "attempts": run.attempts,
         "executions": run.executions,
@@ -493,8 +505,15 @@ def _rebuild_from(
             note=item["note"],
             _json=item["json"],
         )
-        owner = master_of(artifact.station_id) or artifact.station_id
-        if line.station(owner).orchestrates is None and owner != artifact.station_id:
+        # raises on an unknown station; an evaluation's (`<station>:eval`) needs its station
+        # to be evaluated (ADR 0027); an orchestration message's (`<master>:orch`) its master
+        evaluated = evaluated_station(artifact.station_id)
+        if evaluated is not None and line.station(evaluated).evaluate is None:
+            raise _Refused(
+                f"the saved artifact {artifact.id} evaluates a station with no evaluator"
+            )
+        owner = evaluated or master_of(artifact.station_id) or artifact.station_id
+        if line.station(owner).orchestrates is None and master_of(artifact.station_id) is not None:
             raise _Refused(f"the saved artifact {artifact.id} names no master of the line")
         if not artifact.intact():
             raise _Refused(f"the saved artifact {artifact.id} does not match its hash")
@@ -587,6 +606,7 @@ def _rebuild_from(
         host_data=dict(host_data),
         parallel=parallel,
         station_bounds=bounds,
+        evaluations=load_loops(doc["evaluations"], line),
         orchestrations=orchestrations,
         # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
         demo=started.get("demo") is True,
@@ -903,6 +923,8 @@ def _gate(item: Any) -> GateRequest | None:
         gate_id=str(item["gate_id"]),
         artifact_ids=[str(a) for a in item["artifact_ids"]],
         content_sha256={str(k): str(v) for k, v in item["content_sha256"].items()},
+        evaluation=[dict(e) for e in item["evaluation"]],
+        evaluation_sha256={str(k): str(v) for k, v in item["evaluation_sha256"].items()},
         closure=[str(a) for a in item.get("closure", [])],
     )
 
@@ -928,6 +950,8 @@ def _check_gate(
         or last.data.get("gate") != gate.gate_id
         or last.data.get("artifacts") != gate.artifact_ids
         or last.data.get("content_sha256") != gate.content_sha256
+        or (last.data.get("evaluation") or []) != gate.evaluation
+        or (last.data.get("evaluation_sha256") or {}) != gate.evaluation_sha256
         or (last.data.get("closure") or []) != gate.closure
         or any(r.type == "gate.decided" and r.data.get("request") == gate.id for r in known)
     ):

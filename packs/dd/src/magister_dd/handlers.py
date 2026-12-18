@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from magister import MagisterError, StationContext, compose_prompt, parallel_safe
+from magister.engine import AnyHandler
+from magister.evaluation import EvaluationContext, notes_text
 from magister.structured import complete_structured, parse_json_model
 from pydantic import BaseModel
 
@@ -92,7 +94,10 @@ class Workspace:
 
 
 def _ask(ctx: StationContext, system: str, text: str, model: type[M], repairs: int) -> M:
-    prompt = compose_prompt(text, feedback="\n".join(ctx.feedback) or "none")
+    sections = {"feedback": "\n".join(ctx.feedback) or "none"}
+    if ctx.evaluation is not None:  # ADR 0027: an automatic retry, with the check's notes
+        sections["evaluation"] = notes_text(ctx.evaluation)
+    prompt = compose_prompt(text, **sections)
     answer, _ = complete_structured(
         ctx.llm,
         system=live_system(system, model),
@@ -151,7 +156,7 @@ def citation_problems(
     return problems
 
 
-def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]:
+def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, AnyHandler]:
     """Handlers bound to one workspace. `json_repairs`: how often an agent may ask again for a
     valid JSON answer (each repair is an extra, audited call)."""
 
@@ -269,6 +274,13 @@ def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]
             fh.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
         return {"filed": {"path": path.name, "findings": len(findings)}}
 
+    @parallel_safe  # runs in each reviewer's branch (ADR 0016 rule 6); reads only its context
+    def citations_check(ctx: EvaluationContext) -> list[dict[str, str]]:
+        """The automatic evaluator of the evaluated line (ADR 0027): the same citation check,
+        on a reviewer's attempt before gate_reviews. Its problems go back to the reviewer as
+        notes; it approves nothing."""
+        return citation_problems(ctx.inputs["intake"]["dossier"], [ctx.attempt["review"]])
+
     return {
         "dd.intake": intake,
         "dd.ratios": ratios,
@@ -276,6 +288,7 @@ def make_handlers(ws: Workspace, *, json_repairs: int = 1) -> dict[str, Handler]
         "dd.financial_review": reviewer("financial_review"),
         "dd.technical_review": reviewer("technical_review"),
         "dd.check_citations": check_citations,
+        "dd.citations_check": citations_check,
         "dd.cross_check": cross_check,
         "dd.compile_report": compile_report,
     }
