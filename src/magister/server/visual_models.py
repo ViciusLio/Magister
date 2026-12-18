@@ -228,6 +228,8 @@ class UseCaseCard(BaseModel):
     # The line's story: what the person decides at each gate, and what "done" looks like
     gates: dict[str, str] = {}
     done: str | None = None
+    # One plain sentence per station: what it does (the factory floor)
+    roles: dict[str, str] = {}
 
 
 class UseCases(BaseModel):
@@ -308,3 +310,78 @@ class DemoPersonas(BaseModel):
     personas: list[Persona]
     tokens_shown: bool
     port: int | None
+
+
+# ------------------------------------------------------------- the factory floor
+class FloorModel(BaseModel):
+    provider: str | None
+    model: str | None
+    tier: str  # the line's choice for the station (ADR 0023): a tier such as small, or default
+
+
+class FloorArtifact(BaseModel):
+    id: str
+    sha256: str | None
+
+
+class FloorStation(BaseModel):
+    """One station of a run drawn as a work place: who works there, with which model, what it
+    received and produced, what it cost and where it stands. Built from the audit records and
+    the line definition only."""
+
+    id: str
+    kind: str  # agent, inspector, tool, gate
+    side_effect: str
+    role: str  # one plain sentence: the pack's own, or one per kind
+    state: str  # the story's state (pending, running, done, waiting, ...)
+    floor_state: str  # idle, working, done, deciding, refused, stopped
+    current: bool
+    attempts: int
+    model: FloorModel | None  # AI stations only
+    inputs: list[str]  # stations it reads (the line definition)
+    received: list[str]  # artifact ids it consumed at its latest attempt
+    produced: list[FloorArtifact]  # artifacts of its latest attempt, with their hash
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    decided_by: str | None = None  # gates: who decided the latest round (people only)
+    decision: str | None = None
+
+
+class FloorHandoff(BaseModel):
+    source: str
+    target: str
+    artifacts: list[str]  # what was handed over (the source's latest artifacts)
+
+
+class Floor(BaseModel):
+    run_id: str
+    line: str
+    line_title: str
+    status: str
+    current: str | None
+    version: str
+    stations: list[FloorStation]
+    handoffs: list[FloorHandoff]
+
+
+class FloorWorker(BaseModel):
+    run_id: str
+    line: str
+    line_title: str
+    station: str
+    kind: str
+    floor_state: str  # working (an AI or a tool at work) or deciding (a gate waiting for a person)
+    model: FloorModel | None
+
+
+class FloorNow(BaseModel):
+    """Everyone at work right now, across runs. Stations of one run work one after another;
+    several runs work at the same time."""
+
+    active_runs: int
+    agents_working: int
+    tools_working: int
+    gates_waiting: int
+    workers: list[FloorWorker]

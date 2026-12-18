@@ -20,6 +20,15 @@ en:
     Rule R5 in the first proposal drops negative amounts, but those are refunds. Reject it with
     a note saying the negative rows are refunds and watch the agent fix the rule.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    ingest: "Reads the three shops' daily export files as they are. Plain code."
+    profile: "AI agent: studies the data and lists the quality problems it finds."
+    propose_rules: "AI agent: proposes the cleaning and column-mapping rules."
+    transform: "Plain code: applies the approved rules and writes the clean table."
+    reconcile: "Plain code: re-reads the raw exports and checks rows, revenue and quantities against the clean table."
+    generate_tests: "AI agent: writes data tests for the clean table."
+    inspect: "AI inspector: gives an opinion on the result for the person at the last gate. Advice only."
+    catalogue: "Plain code: publishes the clean table, and refuses if reconcile found a mismatch."
   gates:
     gate_profile: "Is the data-quality report right? The AI lists the problems it found in the three exports (encodings, date styles, decimal commas, duplicates, negative amounts). Approve if it matches what you know of the shops; reject to end the run."
     gate_rules: "Are the cleaning rules right? The AI proposes how to rename columns, read dates and amounts, drop duplicates and treat negative amounts. Approve, or reject with a note (for example: negative rows are refunds, keep them) and the AI writes new rules."
@@ -48,6 +57,15 @@ it:
     Nella prima proposta la regola R5 scarta gli importi negativi, ma sono resi. Rifiutala con
     una nota che dice che le righe negative sono resi e guarda l'agente correggere la regola.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    ingest: "Legge così come sono i file di export giornalieri dei tre negozi. Codice semplice."
+    profile: "Agente IA: studia i dati ed elenca i problemi di qualità che trova."
+    propose_rules: "Agente IA: propone le regole di pulizia e di mappatura delle colonne."
+    transform: "Codice semplice: applica le regole approvate e scrive la tabella pulita."
+    reconcile: "Codice semplice: rilegge gli export grezzi e confronta righe, incasso e quantità con la tabella pulita."
+    generate_tests: "Agente IA: scrive test sui dati della tabella pulita."
+    inspect: "Ispettore IA: dà un parere sul risultato a chi decide all'ultimo gate. Solo un consiglio."
+    catalogue: "Codice semplice: pubblica la tabella pulita, e rifiuta se reconcile ha trovato differenze."
   gates:
     gate_profile: "Il report sulla qualità dei dati è giusto? L'IA elenca i problemi che ha trovato nei tre export (codifiche, formati di data, virgole decimali, duplicati, importi negativi). Approva se torna con quello che sai dei negozi; respingi per chiudere l'esecuzione."
     gate_rules: "Le regole di pulizia sono giuste? L'IA propone come rinominare le colonne, leggere date e importi, togliere i duplicati e trattare gli importi negativi. Approva, oppure respingi con una nota (per esempio: le righe negative sono resi, tienile) e l'IA scrive nuove regole."

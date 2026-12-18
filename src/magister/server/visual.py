@@ -33,6 +33,7 @@ from ..line import LineDef
 from ..principals import Permission, Principal, PrincipalKind
 from .app import STATIC, ApiError, Auth, RunId, _state
 from .demo import demo_mode, loopback_client
+from .floor import build_floor, worker
 from .guide import (
     CoachInput,
     UseCase,
@@ -58,6 +59,8 @@ from .visual_models import (
     DemoPersonas,
     DemoStatus,
     Divergence,
+    Floor,
+    FloorNow,
     GateWaiting,
     Overview,
     Persona,
@@ -528,6 +531,55 @@ def _failing_checks(room: ControlRoom, run_id: str, story: RunStory) -> dict[str
     return out
 
 
+MAX_FLOOR_RUNS = 50  # "at work now" reads the newest active runs only
+
+
+def floor_for(
+    room: ControlRoom, run_id: str, viewer: Principal, cases: Sequence[UseCase], *, lang: str
+) -> Floor:
+    """One run as a factory floor, from the same story the page shows."""
+    detail = may_read_payloads(viewer)
+    story = story_for(room, run_id, lang=lang, detail=detail)
+    records = [] if story.run.status == "unreadable" else _records(room, run_id)
+    return build_floor(
+        story,
+        records,
+        use_case=use_case_for(cases, story.run.line),
+        lang=lang,
+        detail=detail,
+    )
+
+
+def floor_now(
+    room: ControlRoom, viewer: Principal, cases: Sequence[UseCase], *, lang: str
+) -> FloorNow:
+    """Everyone at work right now across the active runs: the AI or tool working in each run,
+    and each gate waiting for a person. One station per run: a run works in sequence."""
+    active = [
+        s
+        for s in room.summaries()
+        if s.live and s.status in ("running", "awaiting_gate") and not room.is_control(s.id)
+    ]
+    active.sort(key=lambda s: s.started_at or "", reverse=True)
+    workers = []
+    for summary in active[:MAX_FLOOR_RUNS]:
+        try:
+            found = worker(floor_for(room, summary.id, viewer, cases, lang=lang))
+        except (MagisterError, NotFound):
+            continue  # a run that ended or became unreadable meanwhile
+        if found is not None:
+            workers.append(found)
+    return FloorNow(
+        active_runs=len(active),
+        agents_working=sum(
+            1 for w in workers if w.floor_state == "working" and w.kind in ("agent", "inspector")
+        ),
+        tools_working=sum(1 for w in workers if w.floor_state == "working" and w.kind == "tool"),
+        gates_waiting=sum(1 for w in workers if w.floor_state == "deciding"),
+        workers=workers,
+    )
+
+
 def scenarios_view(room: ControlRoom, run_id: str | None, *, lang: str) -> Scenarios:
     """The scenario checklists for one run (default: the newest run), ticked from its chain."""
     if run_id is None:
@@ -673,6 +725,20 @@ def visual_router() -> APIRouter:
         """What is happening in the run now, what to do next, and tips, for this viewer."""
         cases = getattr(request.app.state, "magister_use_cases", [])
         return coach_for(_state(request).room, run_id, ctx.principal, cases, lang=lang)
+
+    @api.get("/runs/{run_id}/floor")
+    def get_floor(run_id: RunId, ctx: Auth, request: Request, lang: Lang = "en") -> Floor:
+        """The run as a factory floor: each station's role, model, inputs, artifacts, cost
+        and state, and the hand-offs between them. Read only, from the audit chain."""
+        cases = getattr(request.app.state, "magister_use_cases", [])
+        return floor_for(_state(request).room, run_id, ctx.principal, cases, lang=lang)
+
+    @api.get("/floor")
+    def get_floor_now(ctx: Auth, request: Request, lang: Lang = "en") -> FloorNow:
+        """Everyone at work right now, across runs (one station per run: runs work in
+        sequence, several runs at the same time)."""
+        cases = getattr(request.app.state, "magister_use_cases", [])
+        return floor_now(_state(request).room, ctx.principal, cases, lang=lang)
 
     @api.get("/scenarios")
     def get_scenarios(

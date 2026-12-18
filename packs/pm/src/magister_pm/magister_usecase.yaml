@@ -23,6 +23,14 @@ en:
     Reject it with a note saying the statements are not grounded, or approve it and watch the
     grounding check stop the line.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    tickets: "Reads the ticket tracker's export. Plain code."
+    metrics: "Plain code: computes throughput, overdue and blocked tickets and a forecast. No AI."
+    status_draft: "AI agent: drafts the weekly status from the metrics."
+    raid: "AI agent: drafts the log of risks, assumptions, issues and dependencies."
+    grounding_check: "Plain code: checks that every number and ticket quoted really exists in the export."
+    stakeholder_report: "AI agent: writes the short summary for the stakeholders."
+    publish: "Plain code: writes the approved report to the outbox."
   gates:
     gate_report: "Is the status report true? The AI drafted the status and the risk log from metrics computed by code. Check every number and ticket against the export; reject with a note if a statement is not grounded, and the AI writes a new draft."
     gate_send: "Is this what the stakeholders should receive? The AI wrote a short summary. Approve to put it in the outbox; reject to send nothing."
@@ -53,6 +61,14 @@ it:
     una nota che dice che le affermazioni non sono fondate, oppure approvala e guarda il
     controllo di fondatezza fermare la linea.
   # What the person decides at each gate, and what a finished run looks like.
+  roles:  # one plain sentence per station: what it does
+    tickets: "Legge l'export del tracker dei ticket. Codice semplice."
+    metrics: "Codice semplice: calcola ritmo, ticket in ritardo e bloccati e una previsione. Niente IA."
+    status_draft: "Agente IA: scrive la bozza dello stato settimanale partendo dalle metriche."
+    raid: "Agente IA: scrive il registro di rischi, ipotesi, problemi e dipendenze."
+    grounding_check: "Codice semplice: verifica che ogni numero e ticket citato esista davvero nell'export."
+    stakeholder_report: "Agente IA: scrive il riassunto breve per gli stakeholder."
+    publish: "Codice semplice: scrive il report approvato nella casella d'uscita."
   gates:
     gate_report: "Il report di stato è vero? L'IA ha scritto lo stato e il registro dei rischi partendo da metriche calcolate dal codice. Controlla ogni numero e ticket con l'export; respingi con una nota se un'affermazione non ha riscontro e l'IA scrive una nuova bozza."
     gate_send: "È questo che devono ricevere gli stakeholder? L'IA ha scritto un riassunto breve. Approva per metterlo nella casella d'uscita; respingi per non mandare nulla."
