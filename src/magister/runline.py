@@ -59,7 +59,8 @@ def add_parsers(sub: Any) -> None:
         default=[],
         metavar="PATH",
         help="a document for a line with run_inputs (text, Markdown, CSV; xlsx, docx and pdf "
-        "with magister[documents]); extracted and checked as the Control Room does (ADR 0026)",
+        "with magister[documents]); extracted and checked as the Control Room does (ADR 0026). "
+        "With --live, its text is sent to the model provider",
     )
     run.add_argument(
         "--decisions",
@@ -240,10 +241,16 @@ def _documents(line: LineDef, paths: list[str], starter: str) -> list[dict[str, 
     left = limits.max_extracted_bytes
     for name in paths:
         path = Path(name)
-        try:
-            raw = path.read_bytes()
+        cap = limits.max_input_bytes
+        try:  # the size first, then never more than the cap plus one byte (no whole-file read)
+            if path.stat().st_size > cap:
+                raise MagisterError(f"{path.name} is larger than {cap} bytes (max_input_bytes)")
+            with path.open("rb") as fh:
+                raw = fh.read(cap + 1)
         except OSError as exc:
             raise MagisterError(f"cannot read {path.name}: {type(exc).__name__}") from None
+        if len(raw) > cap:
+            raise MagisterError(f"{path.name} is larger than {cap} bytes (max_input_bytes)")
         entry = extract(
             raw, name=path.name, media_type="", limits=limits, supplied_by=starter, budget=left
         )

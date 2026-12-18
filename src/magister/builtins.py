@@ -33,7 +33,9 @@ from .prompt_spec import (
     DOCUMENT_READER,
     NOTE_CHARS,
     PROMPT_AGENT,
+    READER_NOTICE,
     PromptDef,
+    check_text,
     example_value,
     parse_path,
     subschema,
@@ -74,8 +76,24 @@ class PromptDataError(MagisterError):
 
 
 # ------------------------------------------------------------------------------- the request
-def _system(p: PromptDef) -> str:
-    return f"{p.system}\n\n{p.framing}" if p.system else p.framing
+def _document_sections(line: LineDef, p: PromptDef) -> list[str]:
+    """The data sections of `p` that carry text a person uploaded (a reader's output)."""
+    names = []
+    for name, entry in p.data.items():
+        parts = parse_path(entry.path)
+        if parts[0] == "inputs" and line.station(parts[1]).handler == DOCUMENT_READER:
+            names.append(name)
+    return names
+
+
+def _system(line: LineDef, p: PromptDef) -> str:
+    """The station's system text, then its framing, then (ADR 0026, 5b) the fixed notice for
+    uploaded documents, which no line can leave out."""
+    parts = [t for t in (p.system, p.framing) if t]
+    documents = _document_sections(line, p)
+    if documents:
+        parts.append(READER_NOTICE.format(names=", ".join(f'"{n}"' for n in documents)))
+    return "\n\n".join(parts)
 
 
 def _instructions(p: PromptDef) -> str:
@@ -126,7 +144,7 @@ def prompt_bytes(line: LineDef, station_id: str) -> int | None:
     p = st.prompt
     if p is None:
         raise MagisterError(f"station '{station_id}' is not a prompt agent")
-    total = _utf8(_system(p)) + _utf8(_instructions(p))
+    total = _utf8(_system(line, p)) + _utf8(_instructions(p))
     for name in p.data:
         bound = _value_bound(line, st, name)
         if bound is None:
@@ -204,7 +222,7 @@ def _prompt_agent(line: LineDef) -> Handler:
                 raise PromptDataError(f"a reviewer's note is longer than {NOTE_CHARS} characters")
         if notes:
             sections["feedback"] = "\n".join(notes)
-        system = _system(p)
+        system = _system(line, p)
         prompt = compose_prompt(_instructions(p), **sections)
         size = _utf8(system) + _utf8(prompt) + (_REPAIR_BYTES if p.repairs else 0)
         bound = bounds.get(st.id)
@@ -257,6 +275,10 @@ def _document_reader(line: LineDef) -> Handler:
             text = entry.get("text") if isinstance(entry, Mapping) else None
             if not isinstance(text, str):
                 raise PromptDataError("an uploaded document has no extracted text")
+            try:  # before hashing: a lone surrogate cannot even be encoded
+                check_text(text, f"'{entry.get('name')}'")
+            except ValueError as exc:
+                raise PromptDataError(str(exc)) from None
             if sha256_text(text) != entry.get("text_sha256"):
                 raise PromptDataError(f"'{entry.get('name')}': the text does not match its hash")
             if entry.get("format") not in limits.formats:

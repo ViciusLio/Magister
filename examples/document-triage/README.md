@@ -36,6 +36,9 @@ The run asks for each gate decision at the terminal. A different person must dec
 `alice`. For an unattended run, pass `--decisions` with a YAML list of
 `{gate, by, decision, note}`. `tests/test_document_reader.py` runs it this way in CI.
 
+With `--live --provider NAME`, the document's text is sent to that model provider, as in the
+Control Room's live variant. Use only documents you may share with it.
+
 ## In the Control Room
 
 The demo stack hosts this line whenever these files are present: `deploy/magister_demo.py`

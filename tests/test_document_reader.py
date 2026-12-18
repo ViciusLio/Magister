@@ -16,6 +16,7 @@ from magister.documents import extract
 from magister.engine import RunStatus, StationContext
 from magister.errors import LineDefinitionError
 from magister.line import load_line
+from magister.prompt_spec import DEFAULT_FRAMING, READER_NOTICE
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "document-triage"
 LINE_FILE = EXAMPLE / "triage.line.yaml"
@@ -169,3 +170,49 @@ def test_files_are_checked_against_the_line(
         capsys,
     )  # fmt: skip
     assert code == 2 and "takes no --file" in err
+
+
+def test_a_document_is_always_framed_as_data_even_with_empty_framing() -> None:
+    text = edit(SMALL, "      data: {doc: inputs.intake.document.text}",
+                '      framing: ""\n      data: {doc: inputs.intake.document.text}')  # fmt: skip
+    line = LineDef.from_yaml(text)
+    seen: list[str] = []
+    llm = simulated_model(line)
+
+    class Recorder:
+        simulated = True
+        provider = "simulated"
+
+        def complete(self, *, system: str, prompt: str, station_id: str) -> Any:
+            seen.append(system)
+            return llm.complete(system=system, prompt=prompt, station_id=station_id)
+
+    engine = Engine(builtin_handlers(line), llm=Recorder(), simulated=True)
+    run = engine.start(
+        line, triggered_by=Principal.human("alice", Role.MANAGER), run_inputs=entries(line, "x")
+    )
+    assert run.status is RunStatus.AWAITING_GATE  # within the bound computed with the notice
+    assert seen and READER_NOTICE.format(names='"doc"') in seen[0]
+    assert DEFAULT_FRAMING not in seen[0]
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b"])
+def test_the_reader_refuses_control_characters_cleanly(bad: str) -> None:
+    line = LineDef.from_yaml(SMALL)
+    handler = builtin_handlers(line)["builtin.document_reader"]
+    (entry,) = entries(line, "fine")
+    ctx = cast(StationContext, SimpleNamespace(initial={"run_inputs": [{**entry, "text": bad}]}))
+    with pytest.raises(PromptDataError, match="control characters and lone surrogates"):
+        handler(ctx)
+
+
+def test_a_file_over_the_limit_is_refused_before_it_is_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    line = tmp_path / "small.line.yaml"
+    line.write_text(edit(SMALL, "max_files: 2,", "max_files: 2, max_input_bytes: 100,"),
+                    encoding="utf-8")  # fmt: skip
+    big = tmp_path / "big.md"
+    big.write_bytes(b"x" * 101)
+    code, _, err = run_cli(["run", str(line), "--as", "alice", "--file", str(big)], capsys)
+    assert code == 2 and "big.md is larger than 100 bytes" in err

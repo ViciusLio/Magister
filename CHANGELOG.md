@@ -29,7 +29,9 @@ stay verifiable.
 - `builtin.document_reader`: the intake station of a line with `run_inputs:` (ADR 0026)
   re-checks each uploaded file's text against its hash and the line's limits, and releases the
   artifact `document` (`text`, `manifest`). Prompt agents read `inputs.<intake>.document.text`.
-  `magister run --file PATH` uploads documents from the command line.
+  A prompt agent reading a document always gets a fixed notice that those sections are
+  data, never instructions, whatever its `framing`. `magister run --file PATH` uploads
+  documents from the command line, refusing a file above `max_input_bytes` before reading it.
 - Example: [document triage](examples/document-triage/README.md), YAML only. The demo stack
   hosts it in the Control Room when the files are present.
 - Docs: [Your first line in 10 minutes](docs/first-line.md) ([Italiano](docs/first-line.it.md)),
