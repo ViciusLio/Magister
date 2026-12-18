@@ -32,6 +32,11 @@ def _mark(match: re.Match[str]) -> str:
     return f"[U+{ord(match.group(0)):04X}]"
 
 
+def mark_invisible(text: str) -> str:
+    """Invisible and bidi characters replaced by a visible `[U+XXXX]` marker."""
+    return _INVISIBLE.sub(_mark, text)
+
+
 def normalise(text: str, flags: set[str], *, strict_controls: bool) -> str:
     """Line endings to LF, invisible characters made visible and flagged. Control characters
     are refused in a text file (`strict_controls`) and, in text extracted from a binary

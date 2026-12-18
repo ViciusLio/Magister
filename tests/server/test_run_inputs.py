@@ -237,3 +237,20 @@ def test_cross_origin_uploads_are_refused(server: Server) -> None:
     )
     assert res.status_code == 403
     assert BASE.startswith("https://")
+
+
+def test_files_waiting_for_a_slot_hold_their_share_of_the_quota(make_server: MakeServer) -> None:
+    # Security review, item 1: the quota is reserved when checked, not only once extracted.
+    from magister.server import room as room_module
+
+    srv = make_server(lines=lines())
+    room = srv.client.app.state.magister.room  # type: ignore[attr-defined]
+    room._reserved["up-waiting"] = ("anna", room_module.MAX_PENDING_UPLOAD_BYTES)
+    res = upload(srv, b"# brief\n")
+    assert res.status_code == 429, res.text
+    room._reserved.clear()
+    for _ in range(4):  # 2 x max_files for one person, reserved or held
+        room._reserved[f"up-{_}"] = ("marco", 1)
+    assert upload(srv, b"# brief\n").status_code == 429
+    assert upload(srv, b"# brief\n", who="anna").status_code == 201
+    assert len(room._reserved) == 4  # her reservation was released once stored

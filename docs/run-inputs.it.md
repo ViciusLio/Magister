@@ -18,7 +18,7 @@ name: my_line
 run_inputs:
   max_files: 1                 # predefinito 3
   max_extracted_bytes: 49152   # testo totale di tutti i file; predefinito 200 KiB
-  intake_station: intake       # il tool che rilascia il documento (mostrato ai gate)
+  intake_station: intake       # obbligatorio: un tool di lettura che rilascia il documento (mostrato ai gate)
   hidden_content: exclude      # predefinito; oppure include (sempre segnalato)
   formats: [txt, md, csv]      # predefinito: tutti e sei
 stations:

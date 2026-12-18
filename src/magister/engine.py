@@ -1119,9 +1119,13 @@ class Engine:
             raise MagisterError(f"run id '{rid}' already exists")
         initial_data = copy.deepcopy(dict(initial or {}))
         input_manifests: list[dict[str, Any]] = []
+        # ADR 0026: the key is the engine's own, whether or not the run takes files, so a
+        # host cannot pass text as a supplied document without its checks and its record.
+        if INPUTS_INITIAL_KEY in initial_data:
+            raise LineDefinitionError(f"the initial data already has '{INPUTS_INITIAL_KEY}'")
+        if run_inputs is None and line.run_inputs is not None:
+            run_inputs = []  # the line's min_files decides whether none is allowed
         if run_inputs is not None:
-            if INPUTS_INITIAL_KEY in initial_data:
-                raise LineDefinitionError(f"the initial data already has '{INPUTS_INITIAL_KEY}'")
             entries, input_manifests = check_run_inputs(
                 line.run_inputs, run_inputs, triggered_by.id
             )

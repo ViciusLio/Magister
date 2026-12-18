@@ -21,7 +21,7 @@ MAX_ENTRY_BYTES = 64 * MiB  # one uncompressed part
 MAX_TOTAL_BYTES = 128 * MiB  # all parts together, uncompressed
 MAX_RATIO = 100  # uncompressed / compressed, for parts above RATIO_FLOOR
 RATIO_FLOOR = 1 * MiB
-MAX_XML_PART_BYTES = 32 * MiB  # a part we parse ourselves
+MAX_XML_PART_BYTES = 8 * MiB  # a part we parse ourselves (about 17x in memory once parsed)
 
 CT_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 MAIN_TYPES = {
@@ -52,6 +52,15 @@ def _read(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
     return data
 
 
+# A DTD in any encoding an XML parser accepts: UTF-8, UTF-16 and UTF-32, either byte order.
+_DTD_MARKERS = tuple(
+    word.encode(codec)
+    for word in ("<!DOCTYPE", "<!ENTITY")
+    for codec in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+)
+_DTD_TAIL = max(len(m) for m in _DTD_MARKERS)
+
+
 def _has_dtd(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
     """Stream the part looking for a DTD, without holding it whole."""
     tail = b""
@@ -61,9 +70,9 @@ def _has_dtd(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
             if not chunk:
                 return False
             window = tail + chunk
-            if b"<!DOCTYPE" in window or b"<!ENTITY" in window:
+            if any(marker in window for marker in _DTD_MARKERS):
                 return True
-            tail = window[-16:]
+            tail = window[-_DTD_TAIL:]
 
 
 def prescan(raw: bytes, expected: str, flags: set[str]) -> zipfile.ZipFile:
@@ -76,6 +85,11 @@ def prescan(raw: bytes, expected: str, flags: set[str]) -> zipfile.ZipFile:
         raise InputRefused(f"the file is not a valid {expected} (not a zip archive)") from None
     if len(infos) > MAX_ENTRIES:
         raise InputRefused(f"the archive has more than {MAX_ENTRIES} parts")
+    # Two parts with one name: which one a reader takes is up to the library, so what we
+    # check could differ from what is read (security review, item 6). Zip names are
+    # case-sensitive, but OOXML part names are not (ECMA-376 part 2).
+    if len({i.filename.lower() for i in infos}) != len(infos):
+        raise InputRefused("the archive has two parts with the same name")
     total = 0
     for info in infos:
         name = info.filename
@@ -124,6 +138,10 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 
 
+MAX_TABLE_NESTING = 8  # tables inside table cells (security review B-1)
+MAX_DOCX_DEPTH = 200  # elements inside elements, well under Python's recursion limit
+
+
 class _Docx:
     def __init__(self, include_hidden: bool, flags: set[str], budget: int) -> None:
         self.include_hidden = include_hidden
@@ -144,35 +162,45 @@ class _Docx:
 
     def paragraphs(self, root: Any) -> Iterator[str]:
         """Every paragraph, in order; a text box's paragraphs come after the paragraph that
-        anchors it; a table row is one line with its cells separated by ` | `."""
-        for text in self._block(root):
-            yield self._count(text)
+        anchors it; a table row is one line with its cells separated by ` | `. Each paragraph
+        is counted against the budget once, when it is built, so nesting cannot multiply it."""
+        yield from self._block(root, 0, 0)
 
-    def _block(self, node: Any) -> Iterator[str]:
+    def _block(self, node: Any, depth: int, tables: int) -> Iterator[str]:
+        if depth > MAX_DOCX_DEPTH:
+            raise InputRefused(f"the document nests elements more than {MAX_DOCX_DEPTH} deep")
         for child in node:
             if child.tag == f"{W}p":
-                yield from self._paragraph(child)
+                yield from self._paragraph(child, depth + 1, tables)
             elif child.tag == f"{W}tbl":
-                for row in child.iter(f"{W}tr"):
+                if tables >= MAX_TABLE_NESTING:
+                    raise InputRefused(
+                        f"the document nests tables more than {MAX_TABLE_NESTING} levels deep"
+                    )
+                # Direct rows only: a nested table's rows are read once, inside their cell.
+                for row in child.findall(f"{W}tr"):
                     cells = []
                     for cell in row.findall(f"{W}tc"):
-                        cells.append(" ".join(p for p in self._block(cell) if p))
+                        inner = self._block(cell, depth + 2, tables + 1)
+                        cells.append(" ".join(p for p in inner if p))
                     if any(cells):
                         yield " | ".join(cells)
             else:
-                yield from self._block(child)
+                yield from self._block(child, depth + 1, tables)
 
-    def _paragraph(self, p: Any) -> Iterator[str]:
+    def _paragraph(self, p: Any, depth: int, tables: int) -> Iterator[str]:
         parts: list[str] = []
         nested: list[Any] = []
-        self._runs(p, parts, nested)
+        self._runs(p, parts, nested, depth)
         text = "".join(parts).strip()
         if text:
-            yield text
+            yield self._count(text)
         for box in nested:
-            yield from self._block(box)
+            yield from self._block(box, depth + 1, tables)
 
-    def _runs(self, node: Any, parts: list[str], nested: list[Any]) -> None:
+    def _runs(self, node: Any, parts: list[str], nested: list[Any], depth: int) -> None:
+        if depth > MAX_DOCX_DEPTH:
+            raise InputRefused(f"the document nests elements more than {MAX_DOCX_DEPTH} deep")
         for child in node:
             tag = child.tag
             if tag == f"{W}txbxContent":
@@ -202,7 +230,7 @@ class _Docx:
             elif tag in (f"{W}br", f"{W}cr"):
                 parts.append("\n")
                 continue
-            self._runs(child, parts, nested)
+            self._runs(child, parts, nested, depth + 1)
 
 
 def docx_text(

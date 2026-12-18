@@ -967,8 +967,10 @@
     const denied = h("p", { class: "note", id: "live-denied", hidden: true }, t("live_start_denied"));
     const confirmButton = tip(h("button", { type: "button", class: "danger", id: "confirm-live" }, t("live_confirm_start")), t("tip_start_live"));
     const cancelButton = h("button", { type: "button", id: "cancel-live" }, t("cancel"));
+    // ADR 0026 (security review, item 9): what leaves the server, not only what it costs.
+    const confirmFiles = h("p", { class: "note", id: "live-confirm-files", hidden: true }, t("live_confirm_files"));
     const confirmBox = h("div", { class: "note", id: "live-confirm", hidden: true },
-      h("p", null, t("live_confirm_text")), h("div", { class: "row" }, confirmButton, cancelButton));
+      h("p", null, t("live_confirm_text")), confirmFiles, h("div", { class: "row" }, confirmButton, cancelButton));
     const selected = () => state.lines.find((l) => l.name === select.value);
     // ADR 0026: files for a line that takes them, uploaded as raw bytes before the start.
     const files = h("input", { type: "file", id: "start-files", multiple: true });
@@ -1068,6 +1070,7 @@
             const line = selected();
             if (line && !line.model_simulated) {
               confirmBox.hidden = false; // the billed start needs a second, explicit click
+              confirmFiles.hidden = !line.run_inputs;
               panelLiveConfirm(line);
               return;
             }
@@ -1494,7 +1497,12 @@
       }
       a._seen = hashing ? await sha256hex(a.content) : null;
       if (a._seen !== a.content_sha256) consistent = false;
-      if (((gate.acts_on || []).includes(a) || a.run_input) && a.bindable) seenContext[a.id] = a._seen;
+      if ((gate.acts_on || []).includes(a) || a.run_input) {
+        // Shown but not bindable (security review, item 11): recorded as not read in full,
+        // never left out, which the server would refuse.
+        if (a.bindable) seenContext[a.id] = a._seen;
+        else if (!unseen.includes(a.id)) unseen.push(a.id);
+      }
     }
     if (effects && gate.initial) {
       if (gate.initial.content !== null && gate.initial.content !== undefined) {

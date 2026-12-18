@@ -247,6 +247,7 @@ class ControlRoom:
         self.max_edit_bytes = max_edit_bytes
         self.extraction_timeout_s = extraction_timeout_s
         self._uploads: dict[str, _Upload] = {}
+        self._reserved: dict[str, tuple[str, int]] = {}  # upload id: (person, bytes)
         self._extracting = threading.BoundedSemaphore(MAX_CONCURRENT_EXTRACTIONS)
         self._started_at: dict[str, str] = {}
         self._lock = threading.Lock()
@@ -347,29 +348,38 @@ class ControlRoom:
         if len(raw) > limits.max_input_bytes:
             raise InputRefused(f"the file is larger than {limits.max_input_bytes} bytes")
         self._expire_uploads()
-        with self._lock:
-            mine = sum(1 for u in self._uploads.values() if u.principal_id == principal.id)
-            held = sum(len(u.raw) for u in self._uploads.values())
-            if mine >= 2 * limits.max_files or held + len(raw) > MAX_PENDING_UPLOAD_BYTES:
-                raise TooMany("too many uploaded files waiting; start a run or wait a while")
-        if not self._extracting.acquire(timeout=self.extraction_timeout_s):
-            raise Busy("the server is reading other files; try again in a moment")
-        try:
-            entry = extract(
-                raw,
-                name=name,
-                media_type=media_type,
-                limits=limits,
-                supplied_by=principal.id,
-                timeout_s=self.extraction_timeout_s,
-            )
-        finally:
-            self._extracting.release()
         upload_id = "up-" + secrets.token_urlsafe(24)
+        # The quota is reserved under the lock when checked, and held while the file waits
+        # for an extraction slot, so a burst of uploads cannot overshoot it (security review).
         with self._lock:
-            self._uploads[upload_id] = _Upload(
-                principal.id, line_key, entry, raw, time.monotonic() + UPLOAD_TTL_S
-            )
+            held = [(u.principal_id, len(u.raw)) for u in self._uploads.values()]
+            held += list(self._reserved.values())
+            mine = sum(1 for pid, _ in held if pid == principal.id)
+            total = sum(size for _, size in held)
+            if mine >= 2 * limits.max_files or total + len(raw) > MAX_PENDING_UPLOAD_BYTES:
+                raise TooMany("too many uploaded files waiting; start a run or wait a while")
+            self._reserved[upload_id] = (principal.id, len(raw))
+        try:
+            if not self._extracting.acquire(timeout=self.extraction_timeout_s):
+                raise Busy("the server is reading other files; try again in a moment")
+            try:
+                entry = extract(
+                    raw,
+                    name=name,
+                    media_type=media_type,
+                    limits=limits,
+                    supplied_by=principal.id,
+                    timeout_s=self.extraction_timeout_s,
+                )
+            finally:
+                self._extracting.release()
+            with self._lock:
+                self._uploads[upload_id] = _Upload(
+                    principal.id, line_key, entry, raw, time.monotonic() + UPLOAD_TTL_S
+                )
+        finally:
+            with self._lock:
+                self._reserved.pop(upload_id, None)
         return UploadOut(
             upload_id=upload_id,
             name=entry["name"],

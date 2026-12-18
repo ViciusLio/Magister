@@ -613,13 +613,38 @@ from the text above, or makes a choice the text left open:
    rows.
 7. **`run_inputs` has two fields the text did not name:** `min_files` (default 1) and
    `intake_station`, the tool whose artifacts carry the document at a gate (decision 7).
+   `intake_station` is required, and must be a tool with `side_effect: read`: without it no
+   gate would know which artifact carries the documents. Carriers are the intake station's
+   own artifacts only, not transitive across `derived_from`. An agent's summary of a
+   document is reviewed as that agent's output, not as the document. An artifact inside an
+   orchestration's closure (ADR 0025) is under review, so it is not a carrier.
 8. **A demo's simulated person** records every supplied document as not read in full.
 9. **Hidden rows and columns in xlsx** are read through openpyxl's worksheet parser, which is a
    private API. That is acceptable only because the version is pinned in the extra.
-10. **Not yet:** the decision 3 exemption for the pack's prepared synthetic document (it comes
-    with the triage line), the Windows memory limit (only the timeout applies), and the
-    pricing helper's use by a host (`magister.documents.input_prompt_bytes` exists; the triage
-    line will use it).
+10. **Second-model security review (2026-12-18), applied:**
+    - nested docx tables are read once each (direct rows only), counted as built, and refused
+      beyond 8 levels; elements beyond 200 levels are refused;
+    - the pending-upload quota is reserved under the lock when checked and released on failure;
+    - names get the same `[U+XXXX]` markers as the text, and lone surrogates become `_`;
+    - an archive with two parts of one name (case-insensitive) is refused;
+    - `Engine.start` checks every manifest field's type and shape, refuses
+      `initial["run_inputs"]` on every line, and starts a line that takes files only with
+      files (`min_files` decides whether none is allowed);
+    - the live confirm box says the files leave the server for the provider;
+    - an artifact shown but not bindable is recorded as unseen;
+    - XML parts we parse are capped at 8 MiB (about 135 MiB once parsed);
+    - the DTD pre-scan also finds UTF-16 and UTF-32 DTDs;
+    - `input_prompt_bytes` documents that handlers must serialise with `canonical_json`, and
+      that text carried twice in one prompt is priced twice.
+11. **Not yet:**
+    - the decision 3 exemption for the pack's prepared synthetic document (it comes with the
+      triage line);
+    - a memory limit on Windows and macOS: only the timeout applies there (a Windows Job
+      object is the fix);
+    - a per-person share of the global pending-upload quota: one starter can hold it all for
+      15 minutes;
+    - the pricing helper's use by a host (`magister.documents.input_prompt_bytes` exists; the
+      triage line will use it).
 
 ## Fable architecture review
 

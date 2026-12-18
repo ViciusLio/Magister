@@ -360,12 +360,19 @@ class LineDef(BaseModel):
         ids = [s.id for s in self.stations]
         if len(set(ids)) != len(ids):
             raise ValueError("station ids must be unique")
-        intake = self.run_inputs.intake_station if self.run_inputs else None
-        if intake is not None:
+        if self.run_inputs is not None:
+            # Required (security review, item 4): without it no gate would know which
+            # artifact carries the supplied documents, and none would need coverage.
+            intake = self.run_inputs.intake_station
+            if intake is None:
+                raise ValueError("run_inputs needs intake_station, the tool that reads the files")
             if intake not in ids:
                 raise ValueError(f"run_inputs.intake_station: unknown station '{intake}'")
-            if self.station(intake).kind is not StationKind.TOOL:
-                raise ValueError(f"run_inputs.intake_station '{intake}' must be a tool")
+            station = self.station(intake)
+            if station.kind is not StationKind.TOOL or station.side_effect is not SideEffect.READ:
+                raise ValueError(
+                    f"run_inputs.intake_station '{intake}' must be a tool with side_effect: read"
+                )
         index = {sid: i for i, sid in enumerate(ids)}
         kinds = {s.id: s.kind for s in self.stations}
 

@@ -5,6 +5,7 @@ No optional dependency here: `magister.line` imports this module."""
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -83,6 +84,43 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+MAX_NAME_CHARS = 120
+# What `clean_name` can produce: no controls, path separators or lone surrogates.
+_NAME_BAD = re.compile("[\x00-\x1f\x7f/\\\\" + chr(0xD800) + "-" + chr(0xDFFF) + "]")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_SHORT = re.compile(r"^[\x20-\x7e]{1,80}$")  # printable ASCII: media type, extractor, ids
+_FLAG = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def _check_manifest_types(item: Mapping[str, Any]) -> None:
+    """Every manifest field has the type and shape the extractor writes (security review,
+    item 7): the engine does not trust the host to have called `extract`."""
+
+    def bad(field: str) -> InputRefused:
+        return InputRefused(f"an input manifest has an invalid {field}")
+
+    name = item["name"]
+    if not isinstance(name, str) or not 0 < len(name) <= MAX_NAME_CHARS or _NAME_BAD.search(name):
+        raise bad("name")
+    for field in ("raw_sha256", "text_sha256"):
+        if not isinstance(item[field], str) or not _HEX64.match(item[field]):
+            raise bad(field)
+    for field in ("media_type", "extractor", "extractor_version", "supplied_by"):
+        if not isinstance(item[field], str) or not _SHORT.match(item[field]):
+            raise bad(field)
+    if item["format"] not in FORMATS:
+        raise bad("format")
+    for field in ("size", "pages", "sheets", "cells"):
+        value = item.get(field, 0)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise bad(field)
+    flags = item.get("flags", [])
+    if not isinstance(flags, list) or len(flags) > 40:
+        raise bad("flags")
+    if not all(isinstance(f, str) and _FLAG.match(f) for f in flags):
+        raise bad("flags")
+
+
 def check_run_inputs(
     limits: RunInputs | None, inputs: Sequence[Mapping[str, Any]], starter_id: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -106,6 +144,7 @@ def check_run_inputs(
         )
         if missing or unknown:
             raise InputRefused(f"an input manifest is malformed: {missing or unknown}")
+        _check_manifest_types(item)
         if item["format"] not in limits.formats:
             raise InputRefused(f"format '{item['format']}' is not accepted by this line")
         size = item["size"]

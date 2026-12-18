@@ -27,6 +27,7 @@ from .limits import (
     BINARY_FORMATS,
     FORMATS,
     INITIAL_KEY,
+    MAX_NAME_CHARS,
     TEXT_FORMATS,
     InputRefused,
     RunInputs,
@@ -34,7 +35,7 @@ from .limits import (
     check_run_inputs,
     sha256_text,
 )
-from .text import decode_text_file, normalise
+from .text import decode_text_file, mark_invisible, normalise
 
 __all__ = [
     "DOCUMENT_NOTICE",
@@ -56,7 +57,6 @@ __all__ = [
 EXTRACTOR = "magister.documents"
 EXTRACTOR_VERSION = "1"
 DEFAULT_TIMEOUT_S = 20.0
-MAX_NAME_CHARS = 120
 
 EXTENSIONS = {
     ".txt": "txt",
@@ -87,7 +87,8 @@ _ALSO_ACCEPTED = {
 }
 _ANY = {"", "application/octet-stream"}
 _EXTRA_MODULES = ("defusedxml", "openpyxl", "pypdf")
-_NAME_UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
+# Controls, path separators and lone surrogates become "_"; invisible characters are marked.
+_NAME_UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\" + chr(0xD800) + "-" + chr(0xDFFF) + "]")
 
 
 def available_formats() -> tuple[str, ...]:
@@ -99,7 +100,9 @@ def available_formats() -> tuple[str, ...]:
 def clean_name(name: str) -> str:
     base = posixpath.basename(name.replace("\\", "/"))
     base = _NAME_UNSAFE.sub("_", base).strip() or "upload"
-    return base[-MAX_NAME_CHARS:]
+    # The same visible markers as the text (security review, item 5): a bidi override in a
+    # name could otherwise show "invoice.txt" at the gate for a differently named file.
+    return mark_invisible(base)[-MAX_NAME_CHARS:]
 
 
 def detect_format(name: str, media_type: str, raw: bytes) -> str:
@@ -167,6 +170,7 @@ def extract(
 ) -> dict[str, Any]:
     """One uploaded file: its manifest (ADR 0026, audit) and `text`. `budget`: the extracted
     bytes still allowed in this run (default: the line's `max_extracted_bytes`)."""
+    name_marked = mark_invisible(name) != name
     name = clean_name(name)
     if len(raw) > limits.max_input_bytes:
         raise InputRefused(f"'{name}' is larger than {limits.max_input_bytes} bytes")
@@ -182,6 +186,8 @@ def extract(
         )
     allowed = limits.max_extracted_bytes if budget is None else budget
     flags: set[str] = set()
+    if name_marked:
+        flags.add("invisible_characters")  # in the name
     counts: dict[str, int] = {}
     version = EXTRACTOR_VERSION
     if fmt in BINARY_FORMATS:
@@ -247,6 +253,12 @@ def input_prompt_bytes(limits: RunInputs) -> int:
     the extracted text, plus each file's heading and section markers, counted generously.
     The text is priced at twice its UTF-8 bound, because it also reaches prompts embedded as
     JSON (the intake artifact). C0 controls other than tab and line feed are refused or
-    replaced before counting, so escaping at most doubles it (a raw C0 would cost 6 bytes)."""
+    replaced before counting, so escaping at most doubles it (a raw C0 would cost 6 bytes).
+
+    Two conditions for handlers that put the text in a prompt (security review, item 8):
+    - serialise with `canonical_json` (or `ensure_ascii=False`): `json.dumps` with its default
+      `ensure_ascii=True` writes each non-ASCII character as `\\uXXXX`, up to 12 bytes for 4;
+    - this is the price of the text appearing once: a prompt that carries it twice (as a
+      section and inside a JSON artifact, say) must count it twice."""
     per_file = 512 + MAX_NAME_CHARS * 4
     return 2 * limits.max_extracted_bytes + limits.max_files * per_file

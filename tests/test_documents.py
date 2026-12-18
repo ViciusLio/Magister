@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import time
 from typing import Any
 
 import pytest
@@ -77,8 +78,13 @@ stations:
     assert "run_inputs" not in data
 
 
-def test_the_intake_station_must_exist_and_be_a_tool() -> None:
+def test_the_intake_station_is_required_and_must_be_a_read_tool() -> None:
     base = "name: t\nstations:\n  - {id: a, kind: agent, handler: h}\n"
+    with pytest.raises(Exception, match="needs intake_station"):
+        LineDef.from_yaml(base + "run_inputs: {max_files: 1}\n")
+    writer = base + "  - {id: w, kind: tool, handler: w, side_effect: write}\n"
+    with pytest.raises(Exception, match="side_effect: read"):
+        LineDef.from_yaml(writer + "run_inputs: {intake_station: w}\n")
     with pytest.raises(Exception, match="unknown station"):
         LineDef.from_yaml(base + "run_inputs: {intake_station: nope}\n")
     with pytest.raises(Exception, match="must be a tool"):
@@ -202,6 +208,45 @@ def test_an_xlsm_renamed_to_xlsx_is_refused() -> None:
 @needs_extra
 def test_a_macro_enabled_content_type_is_refused_without_vba_part() -> None:
     refused(fx.docx(fx.para("x"), main_type=fx.DOCM_MAIN), "a.docx", "macro-enabled")
+
+
+@needs_extra
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+def test_two_parts_with_one_name_are_refused() -> None:
+    # Security review, item 6: the part we check could differ from the part a library reads.
+    same = fx.docx(fx.para("x"), extra={"word/document.xml": "<w:document/>"})
+    refused(same, "a.docx", "same name")
+    other_case = fx.docx(fx.para("x"), extra={"word/Document.xml": "<w:document/>"})
+    refused(other_case, "a.docx", "same name")
+
+
+def test_invisible_characters_in_a_name_are_marked_and_flagged() -> None:
+    # Security review, item 5: "invoice" + RLO + "fdp.md" would read as "invoicedm.pdf".
+    entry = read(b"hello", "invoice" + chr(0x202E) + "fdp.md")
+    assert entry["name"] == "invoice[U+202E]fdp.md"
+    assert "invisible_characters" in entry["flags"]
+    assert read(b"hello", "a" + chr(0xD800) + ".md")["name"] == "a_.md"
+
+
+def _nested_tables(depth: int) -> str:
+    inner = ""
+    for level in range(depth, 0, -1):
+        inner = f"<w:tbl><w:tr><w:tc>{fx.para(f'L{level}')}{inner}</w:tc></w:tr></w:tbl>"
+    return inner
+
+
+@needs_extra
+def test_nested_tables_are_read_once_and_deep_nesting_is_refused_fast() -> None:
+    # Security review B-1: rows of nested tables were walked again at every level.
+    from magister.documents.ooxml import MAX_TABLE_NESTING, docx_text
+
+    text, _ = docx_text(fx.docx(_nested_tables(MAX_TABLE_NESTING)), RunInputs(), set(), 10_000)
+    for level in range(1, MAX_TABLE_NESTING + 1):
+        assert text.count(f"L{level}") == 1
+    start = time.perf_counter()
+    with pytest.raises(InputRefused, match="nests tables"):
+        docx_text(fx.docx(_nested_tables(20)), RunInputs(), set(), 10_000)
+    assert time.perf_counter() - start < 1.0
 
 
 @needs_extra
@@ -340,3 +385,92 @@ def test_the_worker_answers_in_process_too() -> None:
         "error": "part 'word/document.xml' declares a DTD or entities (XXE): refused",
     }
     assert not worker.run({**header, "format": "txt"}, b"x")["ok"]
+
+
+# ------------------------------------------- security review, item 10: attacks kept as tests
+def _rezip(raw: bytes, parts: dict[str, bytes], *, encrypted: str = "") -> bytes:
+    """`raw` with some parts replaced or added; `encrypted` marks one part as encrypted."""
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(out, "w") as dst:
+        names = [i.filename for i in src.infolist()]
+        for name in names + [n for n in parts if n not in names]:
+            data = parts.get(name, src.read(name) if name in names else b"")
+            info = zipfile.ZipInfo(name)
+            dst.writestr(info, data)
+    data = out.getvalue()
+    if encrypted:  # set bit 0 of the general purpose flags in both headers
+        key = encrypted.encode()
+        buf = bytearray(data)
+        for sig, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            at = buf.find(sig)
+            while at != -1:
+                name_at = at + (30 if sig == b"PK\x03\x04" else 46)
+                if bytes(buf[name_at : name_at + len(key)]) == key:
+                    buf[at + offset] |= 0x01
+                at = buf.find(sig, at + 4)
+        data = bytes(buf)
+    return data
+
+
+@needs_extra
+def test_attacks_on_the_container_are_refused() -> None:
+    base = fx.docx(fx.para("x"))
+    refused(_rezip(base, {"../evil.xml": b"<x/>"}), "a.docx", "unsafe path")
+    refused(_rezip(base, {"C:/evil.xml": b"<x/>"}), "a.docx", "unsafe path")
+    refused(_rezip(base, {}, encrypted="word/document.xml"), "a.docx", "encrypted")
+    utf16 = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE d [<!ENTITY e "x">]><d/>'
+    refused(_rezip(base, {"word/document.xml": utf16.encode("utf-16")}), "a.docx", "DTD")
+    sheet = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x/>'
+    refused(_rezip(fx.xlsx(), {"xl/worksheets/sheet1.xml": sheet.encode()}), "b.xlsx", "DTD")
+
+
+@needs_extra
+def test_the_entry_count_cap_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    from magister.documents import ooxml
+
+    many = _rezip(fx.docx(fx.para("x")), {f"word/media/{i}.xml": b"<x/>" for i in range(6)})
+    monkeypatch.setattr(ooxml, "MAX_ENTRIES", 5)  # in process: the cap, not the worker
+    with pytest.raises(InputRefused, match="more than 5 parts"):
+        ooxml.prescan(many, "docx", set())
+
+
+@needs_extra
+def test_a_zip_inside_the_archive_is_never_opened() -> None:
+    inner = fx.zip_bomb_docx()  # 50 MB of zeros, compressed
+    entry = read(_rezip(fx.docx(fx.para("outer")), {"word/media/x.zip": inner}), "a.docx")
+    assert "outer" in entry["text"]
+
+
+@needs_extra
+def test_hidden_columns_are_flagged_and_left_out() -> None:
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"], ws["B1"] = "shown", "secret"
+    ws.column_dimensions["B"].hidden = True
+    buf = io.BytesIO()
+    wb.save(buf)
+    entry = read(buf.getvalue(), "b.xlsx")
+    assert "shown" in entry["text"] and "secret" not in entry["text"]
+    assert "hidden_columns" in entry["flags"]
+
+
+@needs_extra
+def test_a_slow_reader_is_killed_at_the_timeout() -> None:
+    start = time.perf_counter()
+    with pytest.raises(InputRefused, match="took longer"):
+        extract(
+            fx.docx(fx.para("x")),
+            name="a.docx",
+            media_type="",
+            limits=LIMITS,
+            supplied_by="marco",
+            timeout_s=0.01,  # less than a Python start: the worker is always killed
+        )
+    assert time.perf_counter() - start < 5

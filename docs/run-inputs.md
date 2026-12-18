@@ -18,7 +18,7 @@ name: my_line
 run_inputs:
   max_files: 1                 # default 3
   max_extracted_bytes: 49152   # total text over all files; default 200 KiB
-  intake_station: intake       # the tool that releases the document (shown at gates)
+  intake_station: intake       # required: a read tool that releases the document (shown at gates)
   hidden_content: exclude      # default; or include (always flagged either way)
   formats: [txt, md, csv]      # default: all six
 stations:
