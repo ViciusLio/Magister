@@ -21,6 +21,13 @@ en:
   watch: >-
     The first acceptance criteria leave requirement R4 untested. Reject them with a note that
     names R4 and the agent adds the missing criterion; approve blindly and publish refuses.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_clarify: "Answer the open questions. The AI listed what the change request leaves unclear; the product owner answers by editing them, and a second person approves the edit."
+    gate_requirements: "Are the numbered requirements (R1, R2, ...) what the business wants? Approve, or reject with a note and the AI rewrites them."
+    gate_criteria: "Does every requirement have a testable acceptance criterion (Given/When/Then)? Reject with a note naming a requirement without one."
+    gate_spec: "Final verdict on the specification. You see the report of the consistency check (plain code, not AI). Approving a spec that fails it does not publish it."
+  done: "Done means an approved specification with numbered requirements and testable criteria, published only if the consistency check finds every question answered, every requirement covered and no TODO left. No code written by the model is ever run."
   hints:
     gate_clarify: "Edit the questions to answer them (Q1: start with 'The last 36 months'; Q3: start with 'Yes'). An edit does not approve: a second person must."
     gate_requirements: Read the numbered requirements R1, R2 and so on. Each one will need an acceptance criterion.
@@ -45,6 +52,13 @@ it:
   watch: >-
     I primi criteri di accettazione lasciano scoperto il requisito R4. Rifiutali con una nota
     che nomina R4 e l'agente aggiunge il criterio; se approvi alla cieca, la pubblicazione rifiuta.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_clarify: "Rispondi alle domande aperte. L'IA ha elencato cosa la richiesta lascia poco chiaro; il product owner risponde modificandole e una seconda persona approva la modifica."
+    gate_requirements: "I requisiti numerati (R1, R2, ...) sono quello che vuole il business? Approva, oppure respingi con una nota e l'IA li riscrive."
+    gate_criteria: "Ogni requisito ha un criterio di accettazione verificabile (Given/When/Then)? Respingi con una nota che nomina un requisito che non ce l'ha."
+    gate_spec: "Verdetto finale sulla specifica. Vedi il report del controllo di coerenza (codice semplice, non IA). Approvare una specifica che non lo supera non la pubblica."
+  done: "Finito vuol dire una specifica approvata con requisiti numerati e criteri verificabili, pubblicata solo se il controllo di coerenza trova ogni domanda risolta, ogni requisito coperto e nessun TODO rimasto. Il codice scritto dal modello non viene mai eseguito."
   hints:
     gate_clarify: "Modifica le domande per rispondere (Q1: inizia con 'The last 36 months'; Q3: inizia con 'Yes'). Una modifica non approva: serve una seconda persona."
     gate_requirements: Leggi i requisiti numerati R1, R2 e così via. Ognuno avrà bisogno di un criterio di accettazione.

@@ -9,9 +9,7 @@ en:
   problem: >-
     Three shops send their daily sales files, each with its own defects. Someone has to clean
     and merge them into one table the finance team can trust, every day.
-  agents: >-
-    An agent profiles the data quality, then proposes cleaning rules. Tools apply the rules,
-    reconcile the totals with the source files and publish the clean table.
+  agents: "An AI agent profiles the data quality, then proposes cleaning rules; later the AI writes tests and an AI inspector gives an advisory opinion. Plain code does the rest: it applies the rules, then reconcile re-reads the raw exports on its own and blocks publishing on any mismatch, even if every gate was approved."
   humans: >-
     A validator decides at three gates: the quality report, the cleaning rules and the
     publication. The person who started the run cannot approve it.
@@ -21,6 +19,12 @@ en:
   watch: >-
     Rule R5 in the first proposal drops negative amounts, but those are refunds. Reject it with
     a note saying the negative rows are refunds and watch the agent fix the rule.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_profile: "Is the data-quality report right? The AI lists the problems it found in the three exports (encodings, date styles, decimal commas, duplicates, negative amounts). Approve if it matches what you know of the shops; reject to end the run."
+    gate_rules: "Are the cleaning rules right? The AI proposes how to rename columns, read dates and amounts, drop duplicates and treat negative amounts. Approve, or reject with a note (for example: negative rows are refunds, keep them) and the AI writes new rules."
+    gate_publish: "Final verdict before publishing. You see the reconciliation result, the AI-written tests and the AI inspector's opinion (advice only). Approve to publish the clean table; reject to publish nothing."
+  done: "Done means one clean sales table for the three shops, published only after a person approved it and after reconcile found that rows, revenue, quantities, products and receipts match the raw exports. Plain code, not the AI, makes that last check: if anything does not match, nothing is published, even if every gate was approved."
   hints:
     gate_profile: Look at who produced the report and the two fingerprints (SHA-256) of the content you approve.
     gate_rules: "Find rule R5. To see the rework, reject it with a note saying the negative rows are refunds (the suggested note)."
@@ -33,9 +37,7 @@ it:
   problem: >-
     Tre negozi mandano ogni giorno i loro file di vendita, ognuno con i suoi difetti. Qualcuno
     deve pulirli e unirli in un'unica tabella di cui l'amministrazione si possa fidare.
-  agents: >-
-    Un agente analizza la qualità dei dati e propone regole di pulizia. Gli strumenti applicano
-    le regole, riconciliano i totali con i file di origine e pubblicano la tabella pulita.
+  agents: "Un agente IA analizza la qualità dei dati, poi propone le regole di pulizia; più avanti l'IA scrive dei test e un ispettore IA dà un parere (solo consultivo). Il resto lo fa codice semplice: applica le regole, poi reconcile rilegge da solo gli export grezzi e blocca la pubblicazione a ogni differenza, anche se ogni gate era stato approvato."
   humans: >-
     Un validatore decide in tre gate: il report di qualità, le regole di pulizia e la
     pubblicazione. Chi ha avviato l'esecuzione non può approvarla.
@@ -45,6 +47,12 @@ it:
   watch: >-
     Nella prima proposta la regola R5 scarta gli importi negativi, ma sono resi. Rifiutala con
     una nota che dice che le righe negative sono resi e guarda l'agente correggere la regola.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_profile: "Il report sulla qualità dei dati è giusto? L'IA elenca i problemi che ha trovato nei tre export (codifiche, formati di data, virgole decimali, duplicati, importi negativi). Approva se torna con quello che sai dei negozi; respingi per chiudere l'esecuzione."
+    gate_rules: "Le regole di pulizia sono giuste? L'IA propone come rinominare le colonne, leggere date e importi, togliere i duplicati e trattare gli importi negativi. Approva, oppure respingi con una nota (per esempio: le righe negative sono resi, tienile) e l'IA scrive nuove regole."
+    gate_publish: "Verdetto finale prima di pubblicare. Vedi il risultato della riconciliazione, i test scritti dall'IA e il parere dell'ispettore IA (solo un consiglio). Approva per pubblicare la tabella pulita; respingi per non pubblicare nulla."
+  done: "Finito vuol dire un'unica tabella pulita delle vendite dei tre negozi, pubblicata solo dopo l'approvazione di una persona e dopo che reconcile ha trovato che righe, incasso, quantità, prodotti e scontrini tornano con gli export grezzi. Quest'ultimo controllo lo fa codice semplice, non l'IA: se qualcosa non torna non si pubblica nulla, anche se ogni gate era stato approvato."
   hints:
     gate_profile: Guarda chi ha prodotto il report e le due impronte (SHA-256) del contenuto che approvi.
     gate_rules: "Trova la regola R5. Per vedere la rilavorazione respingila con una nota che dice che le righe negative sono resi (la nota suggerita)."

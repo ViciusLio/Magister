@@ -148,6 +148,10 @@ Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION
 - [x] `/api/v1` with an OpenAPI description; token identities, sessions with CSRF protection
 - [x] Live lines in the Control Room, opt-in (ADR 0010, Proposed)
 - [x] Visual views and the guided demo, demo mode with simulated people (ADR 0020)
+- [x] "What is happening" panel in the Control Room: plain-language step, whose move, what each
+  button does, and why a run stopped with the station's error (finding 8 of
+  `docs/real-provider-test.md`; draft PR, 2026-12-18), and each line's story ("what this line is
+  about", gate by gate, from the pack's use-case card)
 - [x] Identity and secrets behind providers (ADR 0021): token digests and environment variables
   by default; SSO through an OIDC-fronting proxy (`trusted_header`) and secret files
   (`secrets: {provider: file}`)

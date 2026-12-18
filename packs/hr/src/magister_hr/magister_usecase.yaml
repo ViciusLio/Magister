@@ -25,6 +25,12 @@ en:
   watch: >-
     Approve the empty shortlist form without filling it in: the run stops, because only a
     person can decide. Compare it with a careful run that removes criterion C5.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_criteria: "Are the job criteria fair and needed for the job? The AI drafted them from the job brief. Approve, or reject with a note naming a criterion to drop (for example one asking for a top-ranked university)."
+    gate_shortlist: "Who goes to interview? You write the shortlist yourself in the form: every candidate shortlisted or not, each with a reason that cites an approved criterion. The AI only quoted evidence, it never ranks. Your edit must then be approved by another person."
+    gate_kit: "Are the interview questions fair? The AI drafted them. Reject with a note naming any question about protected traits (origin, age, family); the publish step refuses those anyway."
+  done: "Done means an approved set of criteria, a shortlist written and justified by people (approved by a second person) and a fair interview kit, all on synthetic candidates. No AI ranking, score or rejection exists anywhere in the run."
   hints:
     gate_criteria: >-
       Criterion C5 asks for a top-ranked university: not needed for the job. Reject with a
@@ -58,6 +64,12 @@ it:
   watch: >-
     Approva il modulo di shortlist vuoto senza compilarlo: la run si ferma, perché decide solo
     una persona. Confrontala con una run attenta che toglie il criterio C5.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_criteria: "I criteri per il ruolo sono equi e necessari? Li ha scritti l'IA partendo dalla richiesta. Approva, oppure respingi con una nota che nomina il criterio da togliere (per esempio uno che chiede un'università di prestigio)."
+    gate_shortlist: "Chi va al colloquio? La rosa la scrivi tu nel modulo: ogni candidato dentro o fuori, ciascuno con un motivo che cita un criterio approvato. L'IA ha solo citato le prove, non fa classifiche. La tua modifica deve poi approvarla un'altra persona."
+    gate_kit: "Le domande del colloquio sono corrette? Le ha scritte l'IA. Respingi con una nota che nomina ogni domanda su caratteristiche protette (origine, età, famiglia); il passo di pubblicazione le rifiuta comunque."
+  done: "Finito vuol dire criteri approvati, una rosa scritta e motivata dalle persone (approvata da una seconda persona) e un kit di colloquio corretto, tutto su candidati sintetici. In tutta l'esecuzione non esistono classifiche, punteggi o scarti fatti dall'IA."
   hints:
     gate_criteria: >-
       Il criterio C5 chiede un ateneo di prestigio: non serve al lavoro. Rifiuta con una nota che

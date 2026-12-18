@@ -22,6 +22,11 @@ en:
     The first draft says green, quotes a wrong number and cites a ticket that does not exist.
     Reject it with a note saying the statements are not grounded, or approve it and watch the
     grounding check stop the line.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_report: "Is the status report true? The AI drafted the status and the risk log from metrics computed by code. Check every number and ticket against the export; reject with a note if a statement is not grounded, and the AI writes a new draft."
+    gate_send: "Is this what the stakeholders should receive? The AI wrote a short summary. Approve to put it in the outbox; reject to send nothing."
+  done: "Done means a weekly report and risk log in the outbox (Markdown, HTML and JSON), approved by the project manager, where grounding_check found that every number and ticket key really comes from the export. If anything is invented, plain code stops the line, whatever the gates decided."
   hints:
     gate_report: "Compare the draft with the grounding preview. To see the rework, reject it with a note saying the statements are not grounded in the export (the suggested note)."
     grounding_check: A deterministic tool re-checks every number and ticket key against the export and stops the line if anything is invented.
@@ -47,6 +52,11 @@ it:
     La prima bozza dice verde, cita un numero sbagliato e un ticket che non esiste. Rifiutala con
     una nota che dice che le affermazioni non sono fondate, oppure approvala e guarda il
     controllo di fondatezza fermare la linea.
+  # What the person decides at each gate, and what a finished run looks like.
+  gates:
+    gate_report: "Il report di stato è vero? L'IA ha scritto lo stato e il registro dei rischi partendo da metriche calcolate dal codice. Controlla ogni numero e ticket con l'export; respingi con una nota se un'affermazione non ha riscontro e l'IA scrive una nuova bozza."
+    gate_send: "È questo che devono ricevere gli stakeholder? L'IA ha scritto un riassunto breve. Approva per metterlo nella casella d'uscita; respingi per non mandare nulla."
+  done: "Finito vuol dire un report settimanale e un registro dei rischi nella casella d'uscita (Markdown, HTML e JSON), approvati dal project manager, dove grounding_check ha verificato che ogni numero e ticket viene davvero dall'export. Se qualcosa è inventato, il codice ferma la linea, qualunque cosa abbiano deciso i gate."
   hints:
     gate_report: "Confronta la bozza con l'anteprima del controllo. Per vedere la rilavorazione respingila con una nota che dice che le affermazioni non sono fondate sull'export (la nota suggerita)."
     grounding_check: Uno strumento deterministico ricontrolla ogni numero e ticket rispetto all'export e ferma la linea se qualcosa è inventato.

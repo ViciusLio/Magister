@@ -234,6 +234,7 @@
     if (coach && coach.reason) {
       return h("div", { class: "end-reason" },
         h("p", null, plain(coach.reason)),
+        coach.reason_raw ? h("p", { class: "small" }, h("span", { class: "muted" }, t("np_error")), " ", h("code", { class: "np-error" }, visibleText(coach.reason_raw))) : null,
         run.end_reason ? h("details", { class: "small" }, h("summary", null, t("technical_detail")), h("code", null, run.end_reason)) : null);
     }
     return run.end_reason ? h("p", { class: "muted small" }, knownReason(run.end_reason)) : null;
@@ -300,6 +301,44 @@
     const card = cards.find((c) => (lineKey ? c.lines.includes(lineKey) : true) && c.hints && c.hints[station]);
     return card ? card.hints[station] : "";
   }
+  // ------------------------------------------------------- the line's story
+  // "What this line is about", from the pack's own use-case card (magister_usecase.yaml): the
+  // business problem, what the AI does and what plain code checks, the people, what is decided
+  // at each gate and what "done" looks like. Packs own their story; the page shows it as text.
+  function storyCard(lineKey) {
+    const cards = state.useCases ? state.useCases.cards : [];
+    return lineKey ? cards.find((c) => c.lines.includes(lineKey)) || null : null;
+  }
+  /** What the person decides at this gate, from the line's story, or "". */
+  function gateStory(lineKey, gateId) {
+    const card = storyCard(lineKey);
+    return card && card.gates ? card.gates[gateId] || "" : "";
+  }
+  function storyBody(lineKey, current) {
+    if (!state.useCases) return [h("p", { class: "muted small" }, t("loading"))];
+    const card = storyCard(lineKey);
+    if (!card) return [h("p", { class: "muted small" }, t("story_none"))];
+    const part = (key, text) => (text ? h("div", { class: "story-part" }, h("h4", null, t(key)), h("p", null, text)) : null);
+    const gates = Object.entries(card.gates || {});
+    return [
+      part("story_problem", card.problem),
+      part("story_agents", card.agents),
+      part("story_humans", card.humans),
+      gates.length ? h("div", { class: "story-part" }, h("h4", null, t("story_gates")),
+        h("ol", { class: "story-gates" }, gates.map(([gid, text]) => h("li", { class: gid === current ? "story-now" : "" },
+          h("strong", { class: "mono" }, gid), gid === current ? [" ", chip(t("story_now"), "wait")] : null, " — ", text)))) : null,
+      part("story_done", card.done),
+      part("story_model", card.simulated),
+    ].filter(Boolean);
+  }
+  /** The story as a collapsible block: `open` for a first look (the start form). */
+  function storyBlock(lineKey, opts) {
+    const card = storyCard(lineKey);
+    const title = card ? tf("story_title_of", { title: card.title }) : t("story_title");
+    return h("details", { class: "story" + (opts && opts.card ? " card" : ""), id: opts && opts.id ? opts.id : null, open: !!(opts && opts.open) },
+      h("summary", null, "📖 ", title), storyBody(lineKey, opts && opts.current));
+  }
+
   const joinTip = (...parts) => parts.filter(Boolean).join(" ");
   function gateName(lineKey, gateId) {
     return tip(h("span", { class: "mono" }, gateId), joinTip(tf("tip_gate", { id: gateId }), packHint(lineKey, gateId)));
@@ -347,6 +386,187 @@
     el.className = "next-strip" + (kind ? " " + kind : "");
     el.replaceChildren(...[h("strong", null, t("next_label")), " ", line, open ? link(open, t("next_open") + " →") : null].filter(Boolean)); // replaceChildren writes null as text
     el.hidden = false;
+  }
+
+  // ------------------------------------------- "what is happening" panel
+  // A side panel that says, in plain words, what the run in front of the person is doing,
+  // whose move it is and what each button does, from the guide's coach (read only). It opens
+  // by itself once per step that needs this person (a gate, a stop, the end of a run, the live
+  // confirmation) and can be closed and reopened. It only explains: the server decides.
+  const panel = { key: "", local: false, active: new Set() };
+  const OVER = ["completed", "failed", "rejected", "ended", "interrupted", "unreadable"];
+  // The panel opens by itself only where it fits beside the page (the CSS gives it room from
+  // 1200px). On a narrower screen it would cover the buttons the person needs, so the 💬 button
+  // is flagged instead and the person opens the panel when they want.
+  const PANEL_ROOM = "(min-width: 1200px)";
+  function flagPanel(on) {
+    const btn = $("now-open");
+    const flag = $("now-flag");
+    if (btn) btn.classList.toggle("np-flagged", on);
+    if (flag) flag.hidden = !on;
+  }
+  function panelAutoOpen() {
+    if (window.matchMedia && window.matchMedia(PANEL_ROOM).matches) setPanelOpen(true, false);
+    else flagPanel(true);
+  }
+  function setPanelOpen(open, byUser) {
+    const box = $("now-panel");
+    const btn = $("now-open");
+    if (!box || !btn) return;
+    if (open) flagPanel(false);
+    box.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    document.body.classList.toggle("np-open", open);
+    if (byUser) {
+      const target = open ? $("now-close") : btn;
+      if (target) target.focus();
+    }
+  }
+  function fillPanel(...content) {
+    const box = $("now-panel");
+    if (!box) return;
+    box.replaceChildren(
+      h("div", { class: "row spread np-top" },
+        h("h2", { id: "now-title" }, t("np_title")),
+        h("button", { type: "button", class: "ghost np-close", id: "now-close", "aria-label": t("np_close"), on: { click: () => setPanelOpen(false, true) } }, "×")),
+      ...content.flat(Infinity).filter(Boolean),
+      h("p", { class: "muted small np-foot" }, t("np_auto")));
+  }
+  function npSection(title, ...children) {
+    const kids = children.flat(Infinity).filter(Boolean);
+    return kids.length ? h("section", { class: "np-sec" }, h("h3", null, title), kids) : null;
+  }
+  function npItems(items, test) {
+    const rows = items.filter(test);
+    return rows.length ? h("ul", { class: "np-list" }, rows.map((i) => h("li", { class: "np-" + i.kind }, plain(i.text)))) : null;
+  }
+  function npButtons(pairs) {
+    const rows = pairs.filter(Boolean);
+    return rows.length ? h("dl", { class: "np-buttons" }, rows.map(([label, text]) => [h("dt", null, label), h("dd", null, text)])) : null;
+  }
+  function npTurn(c) {
+    const names = (c.actors || []).join(t("or_word"));
+    const text = c.actor === "you" ? t("np_turn_you")
+      : c.actor === "others" ? (names ? tf("np_turn_others", { names }) : t("np_turn_others_anon"))
+        : c.actor === "machine" ? t("np_turn_machine")
+          : c.actor === "nobody" ? t("np_turn_nobody") : t("np_turn_over");
+    return h("p", { class: "np-turn np-turn-" + (c.actor || "over"), id: "np-turn" }, text);
+  }
+  /** The panel for one run, from its coach. */
+  function panelForRun(c) {
+    const items = c.items || [];
+    const [, here] = parseHash();
+    const onRun = here === c.run_id;
+    const live = ["running", "awaiting_gate"].includes(c.status);
+    const buttons = [];
+    const todo = [];
+    if (c.step === "gate_you") {
+      buttons.push(["✔ " + t("approve"), t("np_btn_approve")], ["✖ " + t("reject"), t("np_btn_reject")], ["✍ " + t("edit"), t("np_btn_edit")]);
+      if (!(state.view === "gate" && onRun)) todo.push(h("p", null, link(["gates", c.run_id], t("np_open_gate") + " →")));
+    }
+    if (live && can("pull_andon")) buttons.push(["⛔ " + t("stop_run"), t("np_btn_stop")]);
+    if (c.step === "stopped" && can("release_andon")) buttons.push([t("release_run"), t("np_btn_release")]);
+    if (OVER.includes(c.step) && state.me.principal.kind === "human") todo.push(h("p", null, link(["runs"], t("np_start_again") + " →")));
+    if (!onRun) todo.push(h("p", null, link(["runs", c.run_id], t("np_open_run") + " →")));
+    // A failure: the plain reason, then the engine's own error (people only, finding 8).
+    const failed = c.status === "failed" && c.reason
+      ? npSection(t("np_failed_title"), h("div", { class: "np-failed", id: "np-failed" },
+        h("p", null, plain(c.reason)),
+        c.reason_raw ? [h("p", { class: "small" }, h("strong", null, t("np_error"))), h("code", { class: "np-error", id: "np-error" }, visibleText(c.reason_raw))]
+          : h("p", { class: "muted small" }, t("np_error_hidden"))))
+      : null;
+    const isReason = (i) => failed && i.text === c.reason;
+    const decide = c.status === "awaiting_gate" ? gateStory(c.line, c.current) : "";
+    if (decide) todo.unshift(h("p", { class: "np-decide", id: "np-decide" }, h("strong", null, t(c.step === "gate_you" ? "story_decide_here" : "story_decided_here")), " ", decide));
+    return [
+      h("div", { class: "row spread np-head" }, h("span", { class: "mono break" }, c.run_id), statusChip(c.status)),
+      npSection(t("np_now"), npItems(items, (i) => (i.kind === "now" || i.kind === "warn") && !isReason(i))),
+      failed,
+      npSection(t("np_turn"), npTurn(c)),
+      // What to do: the coach's next steps, how to reach the person who decides, and links.
+      npSection(t("np_todo"), npItems(items, (i) => i.kind === "next" || i.concept === "personas"), todo),
+      npSection(t("np_buttons"), npButtons(buttons)),
+      npSection(t("story_title"), storyBlock(c.line, { current: c.status === "awaiting_gate" ? c.current : null })),
+      items.some((i) => ["why", "tip", "pack"].includes(i.kind) && i.concept !== "personas")
+        ? h("details", { class: "np-sec" }, h("summary", null, t("np_more")), npItems(items, (i) => ["why", "tip", "pack"].includes(i.kind) && i.concept !== "personas"))
+        : null,
+    ];
+  }
+  function panelNoRun() {
+    return [npSection(t("np_now"), h("p", null, t("np_no_run"))),
+      npSection(t("np_todo"), h("p", null, can("start_live_run") || state.me.principal.role ? t("np_no_run_start") : ""), can("decide_gate") ? h("p", null, t("np_no_run_wait")) : null)];
+  }
+  /** The live confirmation (ADR 0010): what is billed and what each button does. */
+  function panelLiveConfirm(line) {
+    panel.local = true;
+    panel.key = "";
+    const model = (line.model_provider || "?") + " / " + (line.model_name || "?");
+    fillPanel(
+      npSection(t("np_now"), h("p", null, h("strong", null, t("np_live_title"))),
+        h("p", null, line.budget_usd ? tf("np_live_cost", { model, budget: money(line.budget_usd) }) : tf("np_live_cost_nocap", { model }))),
+      npSection(t("np_turn"), npTurn({ actor: "you" })),
+      npSection(t("np_buttons"), npButtons([[t("live_confirm_start"), t("np_btn_confirm")], [t("cancel"), t("np_btn_cancel")]])),
+      npSection(t("np_more"), h("p", null, t("np_live_after"))));
+    panelAutoOpen();
+  }
+  function endLiveConfirm() {
+    if (!panel.local) return;
+    panel.local = false;
+    panel.key = "";
+    refreshGateCount();
+  }
+  /** The run this person most likely follows: the one in the address, a gate waiting for them,
+   * a run they started that waits for someone, then the newest active or own run. */
+  async function focusRunId(gates, sod) {
+    const [view, id] = parseHash();
+    if ((view === "runs" || view === "gates") && id) return id;
+    const mine = can("decide_gate") ? gates.filter((g) => !blockedReason(g, sod)) : [];
+    if (mine.length) return mine[0].run_id;
+    const me = state.me.principal.id;
+    const started = gates.find((g) => g.triggered_by === me);
+    if (started) return started.run_id;
+    let runs = state.runsCache && Date.now() - state.runsCache.at < 3000 ? state.runsCache.runs : null;
+    if (!runs) {
+      try {
+        runs = await api("GET", "/runs");
+      } catch (_) {
+        return null;
+      }
+    }
+    const active = ["running", "awaiting_gate", "stopped"];
+    const newest = [...runs].sort((a, b) => String(b.started_at || "").localeCompare(String(a.started_at || "")));
+    const pick = newest.find((r) => r.triggered_by === me && active.includes(r.status))
+      || newest.find((r) => active.includes(r.status))
+      || newest.find((r) => r.triggered_by === me || panel.active.has(r.id));
+    return pick ? pick.id : null;
+  }
+  async function updatePanel(gates, sod) {
+    const box = $("now-panel");
+    const btn = $("now-open");
+    if (!box || !btn || !state.me) return;
+    btn.hidden = false;
+    if (panel.local) return; // the live confirmation stays until it is answered
+    const runId = await focusRunId(gates, sod);
+    const c = runId ? await coachFor(runId) : null;
+    if (panel.local || !state.me) return; // answered or signed out meanwhile
+    const cards = state.useCases ? state.useCases.cards.length : -1; // the story arrived
+    const key = [state.lang, state.view, runId || "", c ? c.version : "", c ? c.step : "", cards].join("|");
+    if (key !== panel.key) {
+      panel.key = key;
+      fillPanel(c ? panelForRun(c) : panelNoRun());
+    }
+    if (!c) return;
+    if (!OVER.includes(c.step)) panel.active.add(c.run_id);
+    // Opens by itself once per step that needs this person. A run that is already over opens
+    // it only on its own page or if this page saw it running: not for old runs at sign-in.
+    const [, here] = parseHash();
+    const seenKey = "magister.panel." + state.me.principal.id;
+    const mark = c.run_id + "|" + c.step + "|" + c.version;
+    const relevant = !OVER.includes(c.step) || here === c.run_id || panel.active.has(c.run_id);
+    if (c.attention && relevant && load(seenKey) !== mark) {
+      save(seenKey, mark);
+      panelAutoOpen();
+    }
   }
 
   // ------------------------------------------------------ first-visit intro
@@ -495,6 +715,10 @@
     const help = $("help");
     if (help) help.hidden = !signedIn;
     if (!signedIn) {
+      if ($("now-open")) $("now-open").hidden = true;
+      setPanelOpen(false, false);
+      panel.key = "";
+      panel.local = false;
       if ($("next-step")) $("next-step").hidden = true;
       if ($("intro")) $("intro").hidden = true;
     } else {
@@ -605,6 +829,7 @@
       el.title = "";
       el.dataset.tip = t("tip_gate_count");
       await renderNextStrip(gates, sod, andon0);
+      await updatePanel(gates, sod);
       const andon = andon0;
       const banner = $("global-andon");
       banner.hidden = !andon.global_andon;
@@ -720,12 +945,23 @@
     // The form is built once per person and language and kept across the 3-second refresh:
     // rebuilding it reset the chosen line, so a click a moment later started another line.
     const formKey = [state.me.principal.id, state.lang, state.lines.map((l) => l.name).join(",")].join("|");
-    if (state.startForm && state.startForm.key === formKey) return state.startForm.el;
+    if (state.startForm && state.startForm.key === formKey) {
+      if (state.startForm.cards !== state.useCases) { // the cards arrived after the form
+        state.startForm.cards = state.useCases;
+        state.startForm.story();
+      }
+      return state.startForm.el;
+    }
     const label = (l) => l.title + (l.model_simulated ? " (" + t("model_sim") + ")" : " (" + t("model_live") + ")");
     const select = h("select", { id: "start-line" }, state.lines.map((l) => h("option", { value: l.name }, label(l))));
     const error = h("p", { class: "error", role: "alert", hidden: true });
     const button = tip(h("button", { type: "submit", class: "primary", id: "start-run" }, t("start")), t("tip_start"));
     // Live lines (ADR 0010): what is billed, who may start, and an explicit confirmation step.
+    const story = h("div", { id: "start-story" });
+    const showStory = () => {
+      const keep = story.firstChild ? story.firstChild.open : true; // keep it as the person left it
+      story.replaceChildren(storyBlock(select.value, { open: keep }));
+    };
     const liveInfo = h("p", { class: "note", id: "live-info", hidden: true });
     const denied = h("p", { class: "note", id: "live-denied", hidden: true }, t("live_start_denied"));
     const confirmButton = tip(h("button", { type: "button", class: "danger", id: "confirm-live" }, t("live_confirm_start")), t("tip_start_live"));
@@ -734,8 +970,10 @@
       h("p", null, t("live_confirm_text")), h("div", { class: "row" }, confirmButton, cancelButton));
     const selected = () => state.lines.find((l) => l.name === select.value);
     function refresh() {
+      showStory();
       const line = selected();
       const live = !!line && !line.model_simulated;
+      if (!confirmBox.hidden) endLiveConfirm();
       confirmBox.hidden = true;
       error.hidden = true;
       liveInfo.hidden = !live;
@@ -749,6 +987,7 @@
       }
     }
     async function start(body) {
+      endLiveConfirm();
       button.disabled = true;
       confirmButton.disabled = true;
       state.busy = true;
@@ -767,7 +1006,7 @@
     }
     select.addEventListener("change", refresh);
     confirmButton.addEventListener("click", () => start({ line: select.value, confirm_live: true }));
-    cancelButton.addEventListener("click", () => { confirmBox.hidden = true; });
+    cancelButton.addEventListener("click", () => { confirmBox.hidden = true; endLiveConfirm(); });
     refresh();
     const form = h(
       "form",
@@ -780,6 +1019,7 @@
             const line = selected();
             if (line && !line.model_simulated) {
               confirmBox.hidden = false; // the billed start needs a second, explicit click
+              panelLiveConfirm(line);
               return;
             }
             await start({ line: select.value });
@@ -789,17 +1029,19 @@
       h("h2", null, t("start_title")),
       h("label", { for: "start-line" }, t("line")),
       h("div", { class: "row" }, select, button),
+      story,
       liveInfo,
       denied,
       confirmBox,
       error
     );
-    state.startForm = { key: formKey, el: form };
+    state.startForm = { key: formKey, el: form, story: showStory, cards: state.useCases };
     return form;
   }
 
   async function renderRuns() {
     const [runs, form] = await Promise.all([api("GET", "/runs"), startForm()]);
+    state.runsCache = { at: Date.now(), runs };
     const coaches = {};
     await Promise.all(runs.filter((r) => r.status === "failed").slice(0, 12).map(async (r) => {
       coaches[r.id] = await coachFor(r.id);
@@ -932,7 +1174,9 @@
             h("p", { class: "small" }, t("by"), " ", h("strong", null, r.actor), r.simulated ? " · " + t("simulated") : ""),
             dataSummary(r.data))))
     );
-    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, verifyCard(run.id, verify), costs, timeline);
+    await loadUseCases();
+    const story = storyBlock(run.line, { card: true, id: "run-story", current: run.pending_gate ? run.pending_gate.gate_id : null });
+    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, story, verifyCard(run.id, verify), costs, timeline);
   }
 
   // -------------------------------------------------------------------- gates
@@ -1059,13 +1303,16 @@
         seenContext["@initial"] = gate.initial._seen;
       }
     }
+    await loadUseCases();
     state.view = "gate"; // never auto-refreshed: the content under review must not move
     const wrap = h("div", null,
       h("p", null, link(["gates"], "← " + t("back"))),
       h("section", { class: "card" },
         h("h1", null, t("gate_title"), ": ", gateName(gate.line, gate.gate_id)),
         h("p", { class: "muted" }, gate.line_title, " · ", link(["runs", gate.run_id], gate.run_id), " · ", t("started_by"), " ", gate.triggered_by),
-        h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject)),
+        h("p", { class: "muted small" }, t("reviews"), ": ", gate.reviews.join(", "), " · ", t("on_reject"), ": ", gate.on_reject === "end" ? t("end_run") : t("retry_from") + " " + gate.on_reject),
+        gateStory(gate.line, gate.gate_id) ? h("p", { class: "note gate-story", id: "gate-story" }, h("strong", null, t("story_decide_here")), " ", gateStory(gate.line, gate.gate_id)) : null,
+        storyBlock(gate.line, { current: gate.gate_id })),
       hashing ? null : alertBox(t("no_crypto")),
       h("h2", null, t("reviewing")),
       gate.artifacts.map((a) => artifactCard(a, { review: true })),
@@ -1397,6 +1644,8 @@
     listen("lang", "change", (ev) => {
       state.lang = Object.prototype.hasOwnProperty.call(I18N, ev.target.value) ? ev.target.value : "en";
       save("magister.lang", state.lang);
+      panel.local = false;
+      panel.key = "";
       applyStatic();
       renderChrome();
       if ($("intro") && !$("intro").hidden) showIntro(state.introStep || 1);
@@ -1410,6 +1659,11 @@
     });
     listen("logout", "click", signOut);
     listen("help", "click", () => showIntro(1));
+    listen("now-open", "click", () => setPanelOpen(true, true));
+    document.addEventListener("keydown", (ev) => {
+      const box = $("now-panel");
+      if (ev.key === "Escape" && box && !box.hidden && !document.querySelector("dialog[open]")) setPanelOpen(false, box.contains(document.activeElement));
+    });
     window.addEventListener("hashchange", route);
     try {
       const me = await api("GET", "/session");

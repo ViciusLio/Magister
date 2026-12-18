@@ -747,3 +747,184 @@ dialog::backdrop {
 /* Gates the signed-in person cannot decide (separation of duties): said before a click. */
 .card.gate-blocked { border-style: dashed; }
 .blocked-note { border-left-color: var(--warn); }
+
+/* "What is happening": a side panel that tells a first-time user, in plain words, what the run
+   is doing, whose move it is and what each button does. It opens by itself at the steps that
+   need the person and can be closed and reopened (button at the bottom right). */
+.now-open {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 15;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
+}
+.now-open.np-flagged {
+  outline: 3px solid var(--warn, #d97706);
+  outline-offset: 2px;
+  animation: np-nudge 1.6s ease-in-out 3;
+}
+.np-flag {
+  font-weight: 700;
+}
+@keyframes np-nudge {
+  50% {
+    transform: scale(1.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now-open.np-flagged {
+    animation: none;
+  }
+}
+.now-open[aria-expanded="true"],
+.now-open[hidden] {
+  display: none;
+}
+.now-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 16;
+  width: min(27rem, 100vw);
+  overflow-y: auto;
+  padding: 0.9rem 1.1rem 2rem;
+  background: var(--surface);
+  color: var(--text);
+  border-left: 1px solid var(--border);
+  box-shadow: -6px 0 24px rgb(0 0 0 / 18%);
+}
+.now-panel[hidden] {
+  display: none;
+}
+.now-panel h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.now-panel h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.np-top {
+  position: sticky;
+  top: -0.9rem;
+  margin: -0.9rem -1.1rem 0.6rem;
+  padding: 0.6rem 1.1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.np-close {
+  font-size: 1.3rem;
+  line-height: 1;
+  padding: 0.3rem 0.7rem;
+}
+.np-sec {
+  margin: 0.9rem 0;
+}
+.np-list {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.np-list li + li {
+  margin-top: 0.35rem;
+}
+.np-warn {
+  color: var(--bad);
+  font-weight: 600;
+}
+.np-turn {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border-left: 4px solid var(--info);
+  background: var(--info-bg);
+  font-weight: 600;
+}
+.np-turn-you {
+  border-left-color: var(--warn);
+  background: var(--warn-bg);
+}
+.np-turn-nobody {
+  border-left-color: var(--bad);
+  background: var(--bad-bg);
+}
+.np-turn-over {
+  border-left-color: var(--sim);
+  background: var(--sim-bg);
+}
+.np-buttons {
+  margin: 0;
+}
+.np-buttons dt {
+  font-weight: 700;
+}
+.np-buttons dd {
+  margin: 0 0 0.45rem;
+}
+.np-failed {
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border-left: 4px solid var(--bad);
+  background: var(--bad-bg);
+}
+.np-failed p {
+  margin: 0 0 0.4rem;
+}
+.np-error,
+.end-reason .np-error {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.np-foot {
+  margin-top: 1.2rem;
+}
+@media (min-width: 1200px) {
+  body.np-open {
+    padding-right: 27rem;
+  }
+}
+
+/* The line's story ("What this line is about"), from the pack's use-case card. */
+details.story {
+  margin: 0.6rem 0;
+}
+details.story > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.story-part h4 {
+  margin: 0.7rem 0 0.15rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.story-part p {
+  margin: 0;
+}
+.story-gates {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.story-gates li + li {
+  margin-top: 0.35rem;
+}
+.story-gates li.story-now {
+  font-weight: 600;
+}
+.np-decide,
+.gate-story {
+  border-left: 4px solid var(--warn);
+  background: var(--warn-bg);
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+}
