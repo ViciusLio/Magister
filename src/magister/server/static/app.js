@@ -1081,7 +1081,31 @@
     const name = m.provider === "simulated" && !m.model ? t("fl_sim_model") : (m.provider || "?") + " / " + (m.model || "?");
     return name + " · " + tf("fl_tier", { tier: m.tier === "default" ? t("fl_tier_default") : m.tier });
   }
-  function floorStation(st) {
+  /** A master's workers (ADR 0025): one row per wave, every task a small card, the supervisor's
+   * verdict after the wave. Counters against the line's bounds. */
+  function floorTask(task) {
+    const stateText = task.state === "question" ? t("fl_task_st_question") : t("fl_st_" + task.state);
+    return h("li", { class: "floor-task fs-" + task.state + (task.state === "working" ? " is-current" : "") },
+      h("div", { class: "row spread" },
+        h("strong", { class: "small" }, h("span", { "aria-hidden": "true" }, task.supervisor ? "🔍 " : "🤖 "), task.kind, " ", h("span", { class: "mono muted" }, task.task)),
+        chip(stateText, FLOOR_CHIP[task.state] || "")),
+      task.model || task.calls ? h("p", { class: "muted small floor-task-model" }, task.model ? h("span", { class: "mono" }, task.model) : null,
+        task.calls ? [" · ", money(task.cost_usd)] : null) : null);
+  }
+  function floorOrchestration(o) {
+    if (!o) return null;
+    const counters = tf("fl_orch_counters", { round: o.round, max_rounds: o.max_rounds ?? "?", tasks: o.tasks, max_tasks: o.max_tasks ?? "?", max_workers: o.max_workers ?? "?", messages: o.messages });
+    return h("div", { class: "floor-orch" },
+      h("p", { class: "small" }, h("strong", null, "⇉ ", t("fl_orch_title")), " · ", counters),
+      o.orchestration > 1 ? h("p", { class: "muted small" }, tf("fl_orch_again", { n: o.orchestration })) : null,
+      o.refused ? alertBox(tf("fl_orch_refused", { code: o.refused })) : null,
+      o.waves.map((w) => h("div", { class: "floor-group floor-wave" },
+        h("p", { class: "small muted floor-group-label" }, tf("fl_wave", { round: w.round, n: w.tasks.length }), w.outcome ? [" · ", t("fl_group_" + w.outcome)] : null),
+        h("ol", { class: "floor-parallel floor-tasks", "aria-label": tf("fl_wave", { round: w.round, n: w.tasks.length }) }, w.tasks.map(floorTask)),
+        w.supervisor ? h("p", { class: "small floor-verdict" }, h("span", { "aria-hidden": "true" }, "🔍 "), t("fl_wave_supervisor"), " ", h("span", { class: "mono muted" }, w.supervisor.task), ": ",
+          w.verdict ? t("fl_verdict_" + w.verdict) : t("fl_st_" + w.supervisor.state)) : null)));
+  }
+  function floorStation(st, orch) {
     const kv = h("dl", { class: "kv floor-kv" });
     const row = (key, ...value) => kv.append(h("dt", null, t(key)), h("dd", null, ...value));
     if (st.model) row("fl_model", modelText(st.model));
@@ -1104,12 +1128,14 @@
         chip(t(stateKey), FLOOR_CHIP[st.floor_state] || "")),
       h("p", { class: "small floor-role" }, st.role),
       kv,
-      st.attempts > 1 ? h("p", { class: "muted small" }, tf("fl_attempts", { n: st.attempts })) : null);
+      st.attempts > 1 ? h("p", { class: "muted small" }, tf("fl_attempts", { n: st.attempts })) : null,
+      floorOrchestration(orch));
   }
   function floorSection(floor) {
     if (!floor) return null;
     // Rows in line order: one station each, or a parallel group (ADR 0016) side by side.
     const byId = new Map(floor.stations.map((st) => [st.id, st]));
+    const orchOf = (st) => (floor.orchestrations || []).find((o) => o.station === st.id);
     const rows = floor.lanes && floor.lanes.length ? floor.lanes : floor.stations.map((st) => [st.id]);
     const items = [];
     rows.forEach((ids, i) => {
@@ -1119,13 +1145,13 @@
         const from = [...new Set(floor.handoffs.filter((x) => ids.includes(x.target) && !ids.includes(x.source) && x.artifacts.length).map((x) => x.source))];
         items.push(h("li", { class: "floor-arrow" }, h("span", { "aria-hidden": "true" }, row.length > 1 ? "⇊" : "↓"), from.length ? " " + tf("fl_handoff", { from: from.join(", ") }) : ""));
       }
-      if (row.length === 1) items.push(floorStation(row[0]));
+      if (row.length === 1) items.push(floorStation(row[0], orchOf(row[0])));
       const info = (floor.groups || []).find((g) => g.group === row[0].group);
       if (row.length > 1) items.push(h("li", { class: "floor-group" },
         h("p", { class: "small muted floor-group-label" }, h("span", { "aria-hidden": "true" }, "⇉ "), tf("fl_parallel", { n: row.length, group: row[0].group || "" }),
           info && info.max_parallel && info.max_parallel < row.length ? [" · ", tf("fl_parallel_max", { n: info.max_parallel })] : null,
           info && info.outcome ? [" · ", t("fl_group_" + info.outcome)] : null),
-        h("ol", { class: "floor-parallel", "aria-label": tf("fl_parallel", { n: row.length, group: row[0].group || "" }) }, row.map(floorStation))));
+        h("ol", { class: "floor-parallel", "aria-label": tf("fl_parallel", { n: row.length, group: row[0].group || "" }) }, row.map((st) => floorStation(st)))));
     });
     const working = floor.agents_working || 0;
     return h("section", { class: "card floor", id: "floor" },
@@ -1330,7 +1356,13 @@
     if (a.content !== null && a.content !== undefined) {
       const hidden = countHidden(a.content);
       if (hidden) card.append(alertBox(t("hidden_warning") + " (" + hidden + ")"));
-      card.append(h("pre", { class: "content", tabindex: 0, "aria-label": a.id }, visibleText(prettyJson(a.content))));
+      const pre = h("pre", { class: "content", tabindex: 0, "aria-label": a.id }, visibleText(prettyJson(a.content)));
+      if (opts.collapsed) {
+        // ADR 0025: a message of the closure, opened on request; the decision records which.
+        const box = h("details", { class: "opened-check" }, h("summary", null, t("open_to_check")), pre);
+        box.addEventListener("toggle", () => { if (box.open && opts.onOpen) opts.onOpen(a.id); });
+        card.append(box);
+      } else card.append(pre);
     } else if (opts.bound) card.append(alertBox(t("acts_on_large")));
     else card.append(h("p", { class: "muted small" }, t("content_hidden")));
     if (!opts.review && opts.bound === undefined && "_seen" in a) card.append(h("p", { class: "muted small" }, t("context_not_bound")));
@@ -1358,7 +1390,7 @@
             at.diff ? h("div", null, h("h4", null, t("eval_diff")), h("pre", { class: "content diff", tabindex: 0, "aria-label": t("eval_diff") }, visibleText(at.diff))) : null,
             at.under_review ? h("p", { class: "muted small" }, t("eval_see_above")) : at.artifacts.map((a) => artifactCard(a, { review: false, bound: true })));
           box.addEventListener("toggle", () => {
-            if (box.open) ids.forEach((id) => gate._opened.add(id));
+            if (box.open) ids.forEach((id) => gate._openedEval.add(id));
           });
           return box;
         }))));
@@ -1426,7 +1458,7 @@
     }
     // ADR 0027: every returned attempt and verdict, hashed as displayed and bound.
     gate._seenEval = {};
-    gate._opened = new Set();
+    gate._openedEval = new Set(); // evaluation attempts opened (ADR 0027)
     for (const loop of gate.evaluation || []) {
       for (const at of loop.attempts) {
         for (const a of [at.verdict, ...(at.under_review ? [] : at.artifacts)]) {
@@ -1445,6 +1477,11 @@
         seenContext["@initial"] = gate.initial._seen;
       }
     }
+    // ADR 0025: at an end gate the orchestration's messages are shown collapsed; what is not
+    // under the closure (the bundle) is shown in full and counts as opened.
+    const closure = new Set(gate.closure || []);
+    const opened = new Set(gate.artifacts.filter((a) => !closure.has(a.id)).map((a) => a.id));
+    gate._opened = opened;
     await loadUseCases();
     state.view = "gate"; // never auto-refreshed: the content under review must not move
     const wrap = h("div", null,
@@ -1457,7 +1494,8 @@
         storyBlock(gate.line, { current: gate.gate_id })),
       hashing ? null : alertBox(t("no_crypto")),
       h("h2", null, t("reviewing")),
-      gate.artifacts.map((a) => artifactCard(a, { review: true })),
+      closure.size ? h("p", { class: "note" }, tf("closure_note", { n: closure.size })) : null,
+      gate.artifacts.map((a) => artifactCard(a, { review: true, collapsed: closure.has(a.id), onOpen: (id) => opened.add(id) })),
       evaluationSection(gate),
       sideEffectsSection(gate));
     if (gate.context.length) {
@@ -1561,9 +1599,10 @@
       if (unseen.length) body.unseen_context = unseen;
       if (Object.keys(gate.evaluation_sha256 || {}).length) {
         body.seen_evaluation_sha256 = gate._seenEval;
-        const unopened = Object.keys(gate._seenEval).filter((id) => !gate._opened.has(id));
+        const unopened = Object.keys(gate._seenEval).filter((id) => !gate._openedEval.has(id));
         if (unopened.length) body.unopened = unopened;
       }
+      if (gate.closure && gate.closure.length) body.opened = [...gate._opened];
       error.replaceChildren();
       buttons.forEach((b) => (b.disabled = true));
       state.busy = true;

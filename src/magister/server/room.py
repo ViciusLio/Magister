@@ -130,6 +130,22 @@ def well_formed(record: AuditRecord) -> bool:
     return True
 
 
+def _artifact_kind(run: Run, a: Artifact) -> StationKind:
+    """The kind of station that produced `a`. A message of an orchestration (ADR 0025, station
+    id `<master>:orch`) was written by the master (a tool), a worker (an agent) or the
+    supervisor (an inspector), as its producer says."""
+    ids = {s.id for s in run.line.stations}
+    if a.station_id in ids:
+        return run.line.station(a.station_id).kind
+    master = a.station_id.split(":", 1)[0]
+    orch = run.line.station(master).orchestrates if master in ids else None
+    if not a.produced_by.startswith("agent:"):
+        return StationKind.TOOL
+    if orch is not None and a.produced_by.startswith(f"agent:{master}/{orch.supervisor}/"):
+        return StationKind.INSPECTOR
+    return StationKind.AGENT
+
+
 def _andon(state: AndonState | None) -> AndonOut | None:
     if state is None:
         return None
@@ -499,6 +515,7 @@ class ControlRoom:
         simulated_person: Mapping[str, str] | None = None,
         seen_evaluation_sha256: Mapping[str, str] | None = None,
         unopened: list[str] | None = None,
+        opened: list[str] | None = None,
     ) -> Run:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
@@ -519,6 +536,7 @@ class ControlRoom:
             else None,
             unopened=list(unopened) if unopened else None,
             simulated_person=simulated_person,
+            opened=list(opened) if opened is not None else None,
         )
 
     def pull_andon(self, run_id: str, principal: Principal, reason: str) -> Run:
@@ -800,8 +818,8 @@ class ControlRoom:
         """`full`: always with content (under review). Otherwise content up to 64 KiB for AI
         output, and with `any_kind` also for tool output (what side effects will act on)."""
         evaluated = evaluated_station(a.station_id)  # an evaluation's verdict (ADR 0027)
-        station = run.line.station(evaluated or a.station_id)
-        ai = evaluated is None and station.kind in AI_KINDS and a.edited_by is None
+        kind = None if evaluated is not None else _artifact_kind(run, a)
+        ai = kind in AI_KINDS and a.edited_by is None
         text = canonical_json(a.payload).decode("utf-8")
         raw = text.encode("utf-8")
         intact = hashlib.sha256(raw).hexdigest() == a.content_hash
@@ -810,7 +828,7 @@ class ControlRoom:
         return ArtifactOut(
             id=a.id,
             station_id=a.station_id,
-            station_kind=station.kind.value,
+            station_kind=(kind or run.line.station(str(evaluated)).kind).value,
             name=a.name,
             version=a.version,
             status=a.status.value,
@@ -819,10 +837,7 @@ class ControlRoom:
             # Inspector verdicts, AI output no gate reviews and an automatic evaluator's verdict
             # inform people; they decide nothing.
             advisory=evaluated is not None
-            or (
-                ai
-                and (station.kind is StationKind.INSPECTOR or a.status is ArtifactStatus.RELEASED)
-            ),
+            or (ai and (kind is StationKind.INSPECTOR or a.status is ArtifactStatus.RELEASED)),
             edited_by=a.edited_by,
             decided_by=a.decided_by,
             derived_from=list(a.derived_from),
@@ -890,9 +905,17 @@ class ControlRoom:
                 for parent in a.derived_from:
                     if parent not in context_ids and parent not in request.artifact_ids:
                         context_ids.append(parent)
-            gate = run.line.station(request.gate_id)
             spec = self._spec_for(run)
-            effects = self._side_effects(run, gate.id)
+            if request.gate_id in {s.id for s in run.line.stations}:
+                gate = run.line.station(request.gate_id)
+                reviews, on_reject = list(gate.reviews), gate.on_reject
+                effects = self._side_effects(run, gate.id)
+            else:
+                # An internal gate of an orchestration (ADR 0025): a plan or a wave's results,
+                # `<master>:plan:<round>:<attempt>` or `<master>:results:<round>`. It reviews
+                # the master's message; nothing writes or calls out before the end gate.
+                master = request.gate_id.split(":", 1)[0]
+                reviews, on_reject, effects = [master], master, []
             acts_on: list[str] = []
             for effect in effects:
                 for aid in effect.reads:
@@ -910,8 +933,8 @@ class ControlRoom:
                 triggered_by=run.triggered_by.id,
                 request_id=request.id,
                 gate_id=request.gate_id,
-                reviews=list(gate.reviews),
-                on_reject=gate.on_reject,
+                reviews=reviews,
+                on_reject=on_reject,
                 artifacts=[self._artifact_out(run, a, full=True) for a in reviewed],
                 context=[
                     self._artifact_out(run, run.artifacts.get(aid), full=False)
@@ -925,6 +948,7 @@ class ControlRoom:
                 ],
                 evaluation=self._evaluation_out(run, request),
                 evaluation_sha256=dict(request.evaluation_sha256),
+                closure=list(request.closure or []),
             )
         finally:
             run.lock.release()

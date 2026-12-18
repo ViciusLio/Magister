@@ -107,7 +107,13 @@ def _failing(run: Run) -> dict[str, int]:
     gate = run.pending_gate
     assert gate is not None  # noqa: S101
     payloads: list[Any] = [run.artifacts.get(a).payload for a in gate.artifact_ids]
-    for st in run.line.stations[: run.line.index_of(gate.gate_id)]:
+    # An internal gate of an orchestration (ADR 0025) sits at its master: `<master>:plan:...`.
+    at = (
+        gate.gate_id
+        if gate.gate_id in {s.id for s in run.line.stations}
+        else gate.gate_id.split(":")[0]
+    )
+    for st in run.line.stations[: run.line.index_of(at)]:
         if st.kind in (StationKind.TOOL, StationKind.INSPECTOR):
             payloads += [a.payload for a in run.artifacts.current(st.id)]
     counts: dict[str, int] = {}

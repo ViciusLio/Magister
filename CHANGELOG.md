@@ -114,6 +114,23 @@ case of a real run (#45). See the [roadmap](docs/ROADMAP.md#still-open).
   mid-wave after a sibling finished (the same fix applies to the members of ADR 0016 groups). Metrics
   `magister.orchestration.rounds`, `.tasks`. An AI master is phase 2b. See
   [Orchestrated lines](docs/orchestration.md).
+- **The flagship line `orchestrated_change`, "the factory that built Magister"** (sdlc pack,
+  ADR 0025 phase 2, `magister demo factory`): a tool master plans ticket REP-21 in rounds, spec
+  writers, then coders and test writers at the same time, then a fix and reviews on another
+  provider (`different_provider_from`); a supervisor checks every wave; a person approves every
+  plan, the Architect the whole change with its closure, a validator the release; the pull
+  request is built from the approved worker artifacts by id and hash and written to a local
+  outbox. It runs no model-written code (the tests are proposed, not run), so the Control Room
+  hosts it (simulated model). Its worst case with the prices of docs/models.md is the use case's
+  table, $2.81 per orchestration and $5.62 for the line, under the owner's $7 limit; golden
+  chains for both personas.
+- **Control Room: masters and their workers.** The factory floor ("Reparto") draws each wave of
+  an orchestration under its master: one card per worker task (kind, model, cost, state, lit
+  while it works), the supervisor's verdict after the wave, and the round and task counters
+  against the line's bounds; worker records no longer count as the master's attempts, and "At
+  work now" lists each working task. The gate page opens internal plan gates, and at an end gate
+  shows the closure's messages collapsed and sends `opened` (new optional field of the decision
+  API), so the artifacts the person did not open are recorded as `unopened`.
 - **DD pack** (`magister-dd`, `magister demo dd`): vendor due diligence on a synthetic dossier;
   legal (`large`), financial (`large`) and technical (`small`) reviewer agents in one parallel
   group, a human gate, a citation check (cited pages exist and quoted passages are on them), an

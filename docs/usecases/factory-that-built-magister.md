@@ -2,13 +2,34 @@
 
 *Italiano: [factory-that-built-magister.it.md](factory-that-built-magister.it.md)*
 
-- Status: **design only**, for [ADR 0025](../adr/0025-orchestrated-lines-master-and-workers.md)
-  (Accepted 2026-12-18), which builds on [ADR 0016](../adr/0016-parallel-stations-in-one-run.md)
-  (Accepted 2026-12-18). Neither is implemented yet; this line is built after the due diligence
-  (build order at the end).
+- Status: **built with the tool master** (phase 2 of
+  [ADR 0025](../adr/0025-orchestrated-lines-master-and-workers.md), on
+  [ADR 0016](../adr/0016-parallel-stations-in-one-run.md)), as `orchestrated_change` in the sdlc
+  pack: `magister demo factory`, and in the Control Room with the simulated model. The AI master
+  (phase 2b) is not built. See "As built" below for where the line differs from this design.
 - Purpose: the flagship demo. A master plans a software change in rounds, dispatches spec, coder,
   test and review workers that run in parallel, a supervisor checks every wave, and a human
   Architect decides. It is the way Magister itself was built, as a governed line.
+
+## As built (phase 2)
+
+The rounds, bounds, gates, budget and the story below are as designed: the rehearsal plans
+2 + 4 + 3 tasks, the supervisor's issue on the export tests becomes a fix task in round 3, the end
+gate covers the bundle and 24 messages, and the worst case is the table below ($2.81 per
+orchestration, $5.62 for the line). Differences from the sketch:
+
+- **The line ends in a pull request proposal in the outbox, and its tests are written, not
+  run.** There is no `sandbox_test`: the tests the workers write are proposed in the pull
+  request and this line never runs them. Running them in the sandbox and opening a real pull
+  request is a documented follow-up, Linux only. The pack's check runner runs one function check from the Architect's file, on
+  POSIX only; running worker-written tests behind the ADR 0014 boundary is a follow-up. So the
+  line runs no model-written code, works on every platform and is hosted by the Control Room.
+- `open_pr` writes the approved pull request to the local outbox (`REP-21.pr.json`), as
+  `change_request_to_pr` does, and refuses any difference from what `gate_release` approved.
+- The handlers are `factory.*` in `magister_sdlc.factory`; the ticket names the `parts` the
+  master splits the change into; `max_input_bytes: 16000` bounds the master's inputs.
+- No live variant in the Control Room yet: the host's per-kind bounds need the kinds' system
+  message sizes, which `LineSpec` cannot carry today.
 
 ## How Magister was built, and how the line mirrors it
 
