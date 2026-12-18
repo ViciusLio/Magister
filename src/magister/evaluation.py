@@ -32,7 +32,8 @@ from .line import EVALUATION_SUFFIX, LineDef, StationDef
 from .principals import Principal
 
 if TYPE_CHECKING:  # pragma: no cover
-    from .engine import Engine, Run, _Branch
+    from .engine import Engine, Run
+    from .parallel import _Branch
 
 __all__ = [
     "MAX_NOTES_SHOWN",

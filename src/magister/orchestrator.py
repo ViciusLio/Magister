@@ -46,7 +46,8 @@ from .orchestration import (
 from .principals import Principal
 
 if TYPE_CHECKING:
-    from .engine import Decision, Engine, GateRequest, Handler, Run, _Branch
+    from .engine import Decision, Engine, GateRequest, Handler, Run
+    from .parallel import _Branch
 
 __all__ = [
     "advance_orchestration",
@@ -524,7 +525,8 @@ def _wave(engine: Engine, run: Run, st: StationDef, state: OrchestrationState) -
     """Run the round's tasks at the same time, as one parallel step (ADR 0016): one budget
     share per task, all or nothing; fail fast unless `report_to_master`. Returns completed,
     stopped or failed (the run has then ended)."""
-    from .engine import _Branch, _Step, kind_adapter
+    from .engine import kind_adapter
+    from .parallel import _Branch, _Step
 
     orch = _orch(st)
     wave = _dispatch(run, st, state)
