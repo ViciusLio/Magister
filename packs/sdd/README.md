@@ -13,7 +13,7 @@ request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [ga
 Builds on the SDLC pack (`magister-sdlc`): same path rules, patch format and out-of-process
 check runner, imported, not copied.
 
-## Try it (offline, no keys, Linux or macOS)
+## Try it (offline, no keys, Linux or a Codespace)
 
 ```bash
 pip install -e . -e packs/sdlc -e packs/sdd

@@ -162,9 +162,9 @@ Il motore non conosce alcun dominio. Ogni caso d'uso è un **pack** con la sua l
 | Consolidamento vendite giornaliero (dati) | `packs/data` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Dalla richiesta di modifica alla specifica approvata | `packs/spec` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
 | Stato settimanale di progetto e registro RAID | `packs/pm` | su `main` | modello e persone simulati | su richiesta, con la tua chiave (`--live`) |
-| Dalla richiesta di modifica alla pull request (SDLC) | `packs/sdlc` | su `main`; solo Linux e macOS | modello e persone simulati | opzione per Linux: i check girano come utente separato senza rete ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
+| Dalla richiesta di modifica alla pull request (SDLC) | `packs/sdlc` | su `main`; solo Linux (altrove un Codespace) | modello e persone simulati | opzione per Linux: i check girano come utente separato senza rete ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
 | Costo per output consegnato (FinOps) | core: `magister costs` | su `main` | legge il registro | non applicabile |
-| Sviluppo guidato dalle specifiche, governato (SDD) | `packs/sdd` | su `main`; solo Linux e macOS | modello e persone simulati | rifiutato oggi |
+| Sviluppo guidato dalle specifiche, governato (SDD) | `packs/sdd` | su `main`; solo Linux (altrove un Codespace) | modello e persone simulati | rifiutato oggi |
 | Selezione del personale, solo proposte (HR) | `packs/hr` | su `main`; solo demo, candidati sintetici | modello e persone simulati | su richiesta, con la tua chiave (`--live`); non per candidati veri |
 | Dalla richiesta al preventivo alla bozza di contratto | commerciale | pianificato, non iniziato | | |
 
@@ -196,7 +196,7 @@ pip install pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx
 ruff check . && ruff format --check . && mypy && pytest
 ```
 
-Su Windows i test che richiedono POSIX (i controlli dell'SDLC, il recupero del registro di
+Su Windows i test che richiedono POSIX o Linux (i controlli dell'SDLC, il recupero del registro di
 spesa dopo un crash) vengono saltati con un motivo, e `mypy --platform linux` controlla il
 codice come fa la CI (lì `mypy` da solo segnala chiamate solo POSIX come `fcntl.flock`); vedi
 [Getting started](docs/getting-started.md#supported-platforms). Regole per chi contribuisce,

@@ -161,7 +161,7 @@ Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION
 - [x] PM pack: weekly status and RAID log, `magister demo pm`
 - [x] SDLC pack: change request to pull request, `magister demo sdlc`; real models only behind
   the Linux separate-user boundary (ADR 0014)
-- [x] SDD pack: governed spec-driven development, `magister demo sdd` (Linux and macOS); real
+- [x] SDD pack: governed spec-driven development, `magister demo sdd` (Linux); real
   models refused until its checks run behind a proven boundary (ADR 0015)
 - [x] HR pack: propose-only hiring round, `magister demo hr`, demo only on synthetic candidates;
   AI Act and GDPR mapping flagged for legal review (ADR 0017)

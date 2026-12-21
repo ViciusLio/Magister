@@ -459,7 +459,7 @@ o chiavi; la prova è la catena di audit."
 > rete, il rifiuto viene registrato come `station.failed` e questo segmento torna al run SDLC
 > simulato qui sopra. La regola non sopravvive a un riavvio: riesegui la configurazione.
 
-**Se non va**: su Windows la demo SDLC si ferma con `check runs need a POSIX host`: usa il
+**Se non va**: su Windows e macOS la demo SDLC si ferma con `check runs need a Linux host`: usa il
 Codespace. Un secondo run nella stessa `--workdir` viene rifiutato di proposito ("a PR for
 SHOP-142 is already in the outbox"; la demo stampa anche il percorso della PR precedente): usa
 una cartella nuova.
@@ -552,7 +552,7 @@ uno spazio più lungo:
 | Token rifiutato | Ristampali: `python deploy\magister_demo.py tokens` (stessa `MAGISTER_DEMO_DATA`). Se calcoli il digest di un token tuo in Windows PowerShell 5.1, non passarlo con una pipe a `magister serve --hash-token`: PowerShell aggiunge un byte-order mark e il digest viene sbagliato. Esegui `magister serve --hash-token` da solo (stampa un token nuovo e il suo digest). |
 | `--out` rifiutato | Deve essere nuova, vuota o una cartella di una demo precedente: scegli un altro nome. |
 | Il modello reale fallisce o è lento | Usa la linea simulata; la storia è la stessa. |
-| Codespace non pronto | Esegui il caso d'uso 2 da una macchina Linux o macOS, o da WSL, dopo lo stesso `pip install`. Oppure mostra il log CI del job `demo-stack`, che esegue entrambi i personaggi SDLC a ogni pull request. |
+| Codespace non pronto | Esegui il caso d'uso 2 da una macchina Linux, o da WSL, dopo lo stesso `pip install`. Oppure mostra il log CI del job `demo-stack`, che esegue entrambi i personaggi SDLC a ogni pull request. |
 | Jaeger non mostra nulla | Aspetta 10 secondi (batch), ricarica, riscegli il servizio. La demo funziona anche senza. |
 | Ripartire da zero (Windows) | Ferma il server e cancella `demo-data\` e `demo\`: con loro vanno token, chiave di audit, database di audit e registro della spesa. |
 

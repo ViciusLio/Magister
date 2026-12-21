@@ -146,8 +146,13 @@ def _request(nonce: str, spec: CheckSpec) -> dict[str, Any]:
 def run_check(work: Path, spec: CheckSpec, boundary: Boundary | None = None) -> dict[str, Any]:
     """Run the cases against the code in `work` in a separate process and compare here.
     With `boundary`, the process runs as the boundary's OS user (ADR 0014)."""
-    if os.name != "posix" or not hasattr(os, "killpg"):
-        raise UnsafePathError("check runs need a POSIX host (process groups, rlimits)")
+    if os.name != "posix" or not hasattr(os, "killpg") or not sys.platform.startswith("linux"):
+        # The runner's confinement (process groups, rlimits) is tested on Linux only. On macOS
+        # its limits did not hold in CI (2026-12-21): refuse there too, never run unconfined.
+        raise UnsafePathError(
+            "check runs need a Linux host (the runner's limits are proven there only); "
+            "use a Codespace, WSL2 or a Linux machine"
+        )
     if boundary is not None:
         nonce = secrets.token_hex(16)
         run = boundary.launch(_request(nonce, spec), repo=work, timeout_s=SANDBOX_TIMEOUT_S)

@@ -159,9 +159,9 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 | Daily sales consolidation (data) | `packs/data` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Change request to approved specification | `packs/spec` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Weekly project status and RAID log | `packs/pm` | on `main` | simulated model and people | opt-in with your key (`--live`) |
-| Change request to pull request (SDLC) | `packs/sdlc` | on `main`; Linux and macOS only | simulated model and people | Linux opt-in: checks run as a separate user with no network ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
+| Change request to pull request (SDLC) | `packs/sdlc` | on `main`; Linux only (a Codespace on other hosts) | simulated model and people | Linux opt-in: checks run as a separate user with no network ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
 | Cost per delivered output (FinOps) | core: `magister costs` | on `main` | reads the audit trail | not applicable |
-| Governed spec-driven development (SDD) | `packs/sdd` | on `main`; Linux and macOS only | simulated model and people | refused today |
+| Governed spec-driven development (SDD) | `packs/sdd` | on `main`; Linux only (a Codespace on other hosts) | simulated model and people | refused today |
 | Hiring round, propose-only (HR) | `packs/hr` | on `main`; demo only, synthetic candidates | simulated model and people | opt-in with your key (`--live`); not for real candidates |
 | Request to quote to contract draft | commercial | planned, not started | | |
 
@@ -192,7 +192,7 @@ pip install pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx
 ruff check . && ruff format --check . && mypy && pytest
 ```
 
-On Windows, tests that need POSIX (the SDLC checks, ledger crash recovery) are skipped with a
+On Windows, tests that need POSIX or Linux (the SDLC checks, ledger crash recovery) are skipped with a
 reason, and `mypy --platform linux` checks the code as CI does (plain `mypy` there reports
 POSIX-only calls such as `fcntl.flock`); see [Getting started](docs/getting-started.md#supported-platforms). Rules for every
 contributor, human or AI model: [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md),

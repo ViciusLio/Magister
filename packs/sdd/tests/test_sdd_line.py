@@ -412,7 +412,7 @@ def test_implement_refuses_every_live_model(tmp_path: Path) -> None:
     assert executions(run, "implement") == 1 and executions(run, "checks") == 0
 
 
-@pytest.mark.skipif(not POSIX, reason="the real check runner needs POSIX process groups")
+@pytest.mark.skipif(not POSIX, reason="the real check runner needs a Linux host")
 def test_cli_demo_with_the_real_runner(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert demo.main(["--persona", "careful", "--workdir", str(tmp_path / "c")]) == 0
     out = capsys.readouterr().out
@@ -421,7 +421,7 @@ def test_cli_demo_with_the_real_runner(tmp_path: Path, capsys: pytest.CaptureFix
     assert "Nothing published." in capsys.readouterr().out
 
 
-@pytest.mark.skipif(not POSIX, reason="the real check runner needs POSIX process groups")
+@pytest.mark.skipif(not POSIX, reason="the real check runner needs a Linux host")
 def test_exiting_early_does_not_verify_any_criterion(tmp_path: Path) -> None:
     cheat = "import sys\nsys.exit(0)\n"
     llm = SimulatedLLM(

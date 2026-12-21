@@ -203,8 +203,8 @@ class NoBoundary(ProcessBoundary):
     )
 
     def prefix(self) -> list[str]:
-        if os.name != "posix":
-            raise BoundaryError("check runs need a POSIX host")
+        if os.name != "posix" or not sys.platform.startswith("linux"):
+            raise BoundaryError("check runs need a Linux host")
         return []
 
 

@@ -405,7 +405,7 @@ jobs:
     # The runbook's Windows path (docs/demo.md), in Windows PowerShell 5.1 as presenters use it:
     # use case 1 simulated, audit verify, the Control Room from deploy/magister_demo.py, the
     # budget stop before any call (against a provider that cannot be reached: nothing is sent),
-    # the live opt-in failing closed, and the SDLC demo refusing a non-POSIX host.
+    # the live opt-in failing closed, and the SDLC demo refusing a host other than Linux.
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -497,12 +497,12 @@ jobs:
           "retail_sales_live started by a validator: HTTP $code"
           Stop-Process -Id $server.Id
           if ($code -ne "403") { throw "expected 403" }
-      - name: The SDLC demo refuses a non-POSIX host (use a Codespace)
+      - name: The SDLC demo refuses a host other than Linux (use a Codespace)
         run: |
           .venv\Scripts\Activate.ps1
           $out = magister demo sdlc --persona careful 2>&1 | Out-String
           $out
-          if ($out -notmatch "POSIX") { throw "expected the POSIX refusal" }
+          if ($out -notmatch "Linux host") { throw "expected the Linux-host refusal" }
           exit 0  # the demo itself exits 1 here, by design
 
   demo-macos:
@@ -510,8 +510,8 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     # The colleagues' local path on a Mac: the install with uploads, the simulated demo and its
     # audit, the Control Room from deploy/magister_demo.py with a run to its first gate, an xlsx
-    # uploaded to the YAML triage line, a new line written and checked, and the SDLC demo failing
-    # closed (its check limits need Linux).
+    # uploaded to the YAML triage line, a new line written and checked, and the SDLC demo refused
+    # up front (its check limits need Linux).
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -560,14 +560,14 @@ jobs:
           mkdir -p newline && cd newline
           magister new line greet
           magister check greet.line.yaml
-      - name: The SDLC demo fails closed on macOS (its check limits need Linux; use a Codespace)
+      - name: The SDLC demo refuses macOS up front (its check limits need Linux; use a Codespace)
         run: |
           source .venv/bin/activate
-          # The check runner's rlimits (1 GiB address space among them) do not hold on macOS, so
-          # no check passes and no PR is opened. Observed on the first macOS run (2026-12-21).
-          if magister demo sdlc --persona careful > sdlc.txt 2>&1; then cat sdlc.txt; echo "the SDLC demo passed on macOS: update this step and the guide"; exit 1; fi
+          # The check runner's limits did not hold on macOS (first macOS run, 2026-12-21), so the
+          # runner refuses any host other than Linux before running anything.
+          if magister demo sdlc --persona careful > sdlc.txt 2>&1; then cat sdlc.txt; echo "the SDLC demo passed on macOS"; exit 1; fi
           cat sdlc.txt
-          grep -q "no PR is opened" sdlc.txt
+          grep -q "check runs need a Linux host" sdlc.txt
           grep -q "audit chain verified" sdlc.txt
 
   demo-codespace:

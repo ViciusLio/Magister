@@ -13,6 +13,15 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Changed (platforms)
+
+- The SDLC and SDD packs' check runner refuses every host other than Linux, macOS included, with
+  `check runs need a Linux host`, before running anything. On the first macOS CI run its limits
+  did not hold, and the line failed closed with a misleading "acceptance checks failed". Linux is
+  unchanged; on Windows only the message changes (it said `check runs need a POSIX host`).
+- CI: a `demo-macos` job runs the colleagues' local path on macOS (install, demo, Control Room,
+  an xlsx upload, a new line, the audit) and checks the SDLC refusal.
+
 ### Added (ADR 0028: lines without a pack)
 
 - `builtin.prompt_agent`: a station's instructions, data and answer schema in the line YAML

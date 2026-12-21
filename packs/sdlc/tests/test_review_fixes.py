@@ -9,6 +9,7 @@ import json
 import os
 import py_compile
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from importlib import resources
@@ -55,10 +56,11 @@ GOOD = ORIGINAL.replace("amount > THRESHOLD", "amount >= THRESHOLD")
 BROKEN = GOOD.replace('.quantize(Decimal("0.01"))', "")
 Hook = Callable[[Engine, Run, str], bool]
 
-# Acceptance checks run in a sandboxed child process (process groups, rlimits): POSIX only by
+# Acceptance checks run in a sandboxed child process (process groups, rlimits): Linux only by
 # design, and `run_check` refuses any other host (see tests/test_platform_refusal.py).
 posix_only = pytest.mark.skipif(
-    os.name != "posix", reason="SDLC check runs need a POSIX host (Linux/macOS); use WSL or Docker"
+    not sys.platform.startswith("linux"),
+    reason="SDLC check runs need a Linux host; use a Codespace, WSL2 or Docker",
 )
 
 

@@ -213,7 +213,8 @@ magister demo sdd --persona rubberstamp  # approves everything; publish refuses 
 magister demo sdd --live                 # refused: checks not yet behind a proven boundary (exit 2)
 ```
 
-The demo needs Linux or macOS (the check runner uses process groups and resource limits).
+The demo needs Linux (the check runner's confinement with process groups and resource limits is
+proven there only); elsewhere, use a Codespace.
 
 ## Limits
 

@@ -9,16 +9,18 @@ Codespace or its devcontainer (`.devcontainer/`). Unfamiliar words are in the
 
 | Platform | Status |
 |---|---|
-| Linux, macOS | Supported: everything, including the SDLC pack and spend-ledger crash recovery. CI runs on Linux. |
+| Linux | Supported: everything, including the SDLC and SDD packs' checks and spend-ledger crash recovery. CI runs on Linux. |
+| macOS | Everything except the SDLC and SDD packs' checks, which refuse to run (see below). CI runs the colleagues' local path on macOS. |
 | Windows | The core and the data, spec and PM packs, including their demos. The SDLC pack's acceptance checks and the spend ledger's crash recovery are **not available**. |
 
 On Windows, use WSL, Docker or a GitHub Codespace for anything beyond that. What is missing, and
 what happens instead:
 
 - **SDLC checks.** The checks run model-written code in a child process confined with process
-  groups and rlimits, which only POSIX has. On any other host the runner refuses with
-  `check runs need a POSIX host`; it never runs the code unconfined. So the SDLC line fails at
-  `sandbox_test` on Windows, by design.
+  groups and rlimits. That confinement is proven on Linux only: on macOS its limits did not hold
+  when tried in CI. On any host other than Linux the runner refuses with
+  `check runs need a Linux host`; it never runs the code unconfined. So the SDLC and SDD lines
+  fail at their check station on Windows and macOS, by design.
 - **Ledger crash recovery.** Recovering the reservations of a crashed process needs POSIX
   advisory locks (`fcntl`). Without them nothing is recovered, and a reservation left open by a
   crash keeps counting against the provider's cap: the ledger may over-count, never under-count.
@@ -82,10 +84,10 @@ magister demo spec --persona rubberstamp    # approves everything; publish refus
 magister demo spec --sample CRM-58          # the same story in Italian
 magister demo pm                            # weekly project status and RAID log (packs/pm)
 magister demo pm --persona rubberstamp      # approves everything; grounding_check stops the line
-magister demo sdlc                          # change request to pull request (packs/sdlc; Linux, macOS)
+magister demo sdlc                          # change request to pull request (packs/sdlc; Linux)
 ```
 
-On Windows, `magister demo sdlc` stops at `sandbox_test` with `check runs need a POSIX host`, by
+On Windows and macOS, `magister demo sdlc` stops at `sandbox_test` with `check runs need a Linux host`, by
 design (see above). The pack READMEs explain each story:
 [data](../packs/data/README.md), [spec](../packs/spec/README.md), [pm](../packs/pm/README.md),
 [sdlc](../packs/sdlc/README.md).
