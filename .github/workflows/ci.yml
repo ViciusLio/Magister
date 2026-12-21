@@ -510,8 +510,8 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     # The colleagues' local path on a Mac: the install with uploads, the simulated demo and its
     # audit, the Control Room from deploy/magister_demo.py with a run to its first gate, an xlsx
-    # uploaded to the YAML triage line, a new line written and checked, and the SDLC demo (macOS
-    # is POSIX; only the separate-user boundary is Linux-only).
+    # uploaded to the YAML triage line, a new line written and checked, and the SDLC demo failing
+    # closed (its check limits need Linux).
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -560,10 +560,15 @@ jobs:
           mkdir -p newline && cd newline
           magister new line greet
           magister check greet.line.yaml
-      - name: The SDLC demo on a POSIX host
+      - name: The SDLC demo fails closed on macOS (its check limits need Linux; use a Codespace)
         run: |
           source .venv/bin/activate
-          magister demo sdlc --persona careful
+          # The check runner's rlimits (1 GiB address space among them) do not hold on macOS, so
+          # no check passes and no PR is opened. Observed on the first macOS run (2026-12-21).
+          if magister demo sdlc --persona careful > sdlc.txt 2>&1; then cat sdlc.txt; echo "the SDLC demo passed on macOS: update this step and the guide"; exit 1; fi
+          cat sdlc.txt
+          grep -q "no PR is opened" sdlc.txt
+          grep -q "audit chain verified" sdlc.txt
 
   demo-codespace:
     needs: changes
