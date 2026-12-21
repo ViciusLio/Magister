@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,10 +10,11 @@ from magister import Decision, RunStatus
 from magister_sdlc.demo import VALIDATOR, run_demo
 from magister_sdlc.handlers import FileChange, patch_sha256
 
-# Acceptance checks run in a sandboxed child process (process groups, rlimits): POSIX only by
+# Acceptance checks run in a sandboxed child process (process groups, rlimits): Linux only by
 # design, and `run_check` refuses any other host (see tests/test_platform_refusal.py).
 posix_only = pytest.mark.skipif(
-    os.name != "posix", reason="SDLC check runs need a POSIX host (Linux/macOS); use WSL or Docker"
+    not sys.platform.startswith("linux"),
+    reason="SDLC check runs need a Linux host; use a Codespace, WSL2 or Docker",
 )
 
 

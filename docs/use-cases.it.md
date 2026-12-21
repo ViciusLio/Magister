@@ -19,10 +19,10 @@ sono agenti o ispettori AI, che possono solo leggere.
 | Caso d'uso | Pack | Stato | Modello reale | Gira su |
 |---|---|---|---|---|
 | Consolidamento vendite retail (Data Factory) | `magister-data` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | abilitabile su Linux dietro un confine minimo con utente separato ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); altrimenti rifiutato | Linux, macOS (check POSIX) |
+| Dalla richiesta di modifica alla pull request | `magister-sdlc` | su `main`, ADR 0011 Proposed | abilitabile su Linux dietro un confine minimo con utente separato ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); altrimenti rifiutato | Linux (check provati solo lì) |
 | Dalla richiesta di modifica alla specifica approvata | `magister-spec` | su `main` | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
 | Stato settimanale e registro RAID | `magister-pm` | su `main`, ADR 0018 Proposed | sì, su abilitazione, con la tua chiave | Windows, macOS, Linux |
-| Sviluppo guidato dalle specifiche, governato | `magister-sdd` | su `main`, ADR 0015 Accepted | rifiutato (i check non sono ancora dietro un confine dimostrato) | Linux, macOS, Codespace |
+| Sviluppo guidato dalle specifiche, governato | `magister-sdd` | su `main`, ADR 0015 Accepted | rifiutato (i check non sono ancora dietro un confine dimostrato) | Linux, Codespace |
 | Selezione del personale, solo proposte | `magister-hr` | su `main`, ADR 0017 Accepted; solo demo | sì, su abilitazione, con la tua chiave; solo candidati sintetici | Windows, macOS, Linux |
 | Costo per output consegnato (FinOps) | comando del core `magister costs` | su `main` | n/a (legge il registro di audit) | ovunque |
 | Dalla richiesta al preventivo alla bozza di contratto | Commercial | pianificato ([Packs](packs.md)) | | |
@@ -70,7 +70,7 @@ fallito. La PR viene scritta in una cartella locale al posto di Bitbucket. `magi
 
 **Di base** il check **non è una sandbox**: il codice approvato gira come il tuo utente e può
 leggere file, ambiente e rete; solo la persona a `gate_code` ferma una patch malevola. Per questo,
-di base, il pack **rifiuta i modelli reali**. Solo POSIX.
+di base, il pack **rifiuta i modelli reali**. Solo Linux.
 
 **Abilitazione esplicita su Linux** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted il 17-12-2026): i check girano come
 un utente del sistema operativo separato, senza privilegi e senza rete, e allora un modello reale
@@ -122,7 +122,7 @@ approvato da una persona, e viene pubblicata solo quando ogni criterio di accett
 check che passa: `publish` ricalcola la matrice di tracciabilità e altrimenti rifiuta,
 qualunque cosa abbiano detto i gate. Si basa sull'SDLC pack (stesse regole sui percorsi, formato
 delle patch ed esecutore dei check). `magister demo sdd` (personaggi careful e rubberstamp),
-solo modello simulato, su Linux, macOS o in un Codespace
+solo modello simulato, su Linux o in un Codespace
 ([ADR 0015](adr/0015-governed-sdd-pack.md), Accepted; confronto con Kiro e Spec Kit in
 [docs/sdd.md](sdd.md); dettagli nel [README dell'SDD pack](../packs/sdd/README.md), in inglese).
 

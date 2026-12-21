@@ -20,10 +20,10 @@ agents or inspectors, which can only read.
 | Use case | Pack | Status | Real model | Runs on |
 |---|---|---|---|---|
 | Retail sales consolidation (Data Factory) | `magister-data` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
-| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | opt-in on Linux behind a minimal separate-user boundary ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); refused otherwise | Linux, macOS (POSIX checks) |
+| Change request to pull request | `magister-sdlc` | on `main`, ADR 0011 Proposed | opt-in on Linux behind a minimal separate-user boundary ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted); refused otherwise | Linux (checks proven there only) |
 | Change request to approved specification | `magister-spec` | on `main` | yes, opt-in, your key | Windows, macOS, Linux |
 | Weekly status and RAID log | `magister-pm` | on `main`, ADR 0018 Proposed | yes, opt-in, your key | Windows, macOS, Linux |
-| Governed spec-driven development | `magister-sdd` | on `main`, ADR 0015 Accepted | refused (checks not yet behind a proven boundary) | Linux, macOS, Codespace |
+| Governed spec-driven development | `magister-sdd` | on `main`, ADR 0015 Accepted | refused (checks not yet behind a proven boundary) | Linux, Codespace |
 | Hiring round, propose-only | `magister-hr` | on `main`, ADR 0017 Accepted; demo only | yes, opt-in, your key; synthetic candidates only | Windows, macOS, Linux |
 | Cost per delivered output (FinOps) | core command `magister costs` | on `main` | n/a (reads the audit trail) | any |
 | Request to quote to contract draft | Commercial | planned ([Packs](packs.md)) | | |
@@ -69,7 +69,7 @@ rubberstamp personas), simulated model only.
 
 **By default** the check is **not a sandbox**: the approved code runs as your user and can read
 files, the environment and the network; only the person at `gate_code` stops a malicious patch.
-So, by default, the pack **refuses real models**. POSIX only.
+So, by default, the pack **refuses real models**. Linux only.
 
 **Opt-in on Linux** ([ADR 0014](adr/0014-sdlc-check-isolation-separate-user.md), Accepted 2026-12-17): the checks run as a separate, unprivileged OS
 user with no network, and then a real model is allowed. It is a **minimal boundary**, not a
@@ -116,7 +116,7 @@ request ─ steering ─ requirements ─ [gate_requirements] ─ design ─ [ga
 by a person, and is published only when every acceptance criterion has a passing check:
 `publish` recomputes the traceability matrix and refuses otherwise, whatever the gates said.
 It builds on the SDLC pack (same path rules, patch format and check runner).
-`magister demo sdd` (careful and rubberstamp personas), simulated model only, Linux, macOS or
+`magister demo sdd` (careful and rubberstamp personas), simulated model only, Linux or
 a Codespace ([ADR 0015](adr/0015-governed-sdd-pack.md), Accepted; comparison with Kiro and Spec
 Kit in [docs/sdd.md](sdd.md); details in [the SDD pack README](../packs/sdd/README.md)).
 

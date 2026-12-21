@@ -118,8 +118,8 @@ its output folder. Prefix with `.venv\Scripts\` on Windows.
 | data | `magister demo data --persona rubberstamp` | A careless validator approves everything; the reconcile check still blocks publication. |
 | spec | `magister demo spec --persona rubberstamp` | Every gate approved; the consistency check refuses an incomplete specification. |
 | pm | `magister demo pm` | The validator rejects an ungrounded first draft of a status report; the revision ships. |
-| sdlc | `magister demo sdlc --persona careful` | A change request becomes a pull request; a patch that drops rounding is rejected first. Linux and macOS only. |
-| sdd | `magister demo sdd --persona careful` | Spec-driven development: published only when every acceptance criterion has a passing check. Linux and macOS only. |
+| sdlc | `magister demo sdlc --persona careful` | A change request becomes a pull request; a patch that drops rounding is rejected first. Linux only (a Codespace elsewhere). |
+| sdd | `magister demo sdd --persona careful` | Spec-driven development: published only when every acceptance criterion has a passing check. Linux only (a Codespace elsewhere). |
 | hr | `magister demo hr` (`--lang it` for Italian data) | A propose-only hiring round on synthetic candidates: no score, no ranking, a person decides. |
 
 `magister demo` with no name lists the demos you have installed. Every pack's story is in its

@@ -1,4 +1,4 @@
-"""Test helpers. On POSIX hosts the line uses the SDLC pack's real out-of-process runner; on
+"""Test helpers. On Linux hosts the line uses the SDLC pack's real out-of-process runner; on
 other hosts (Windows development machines) `runner()` returns an in-process stand-in so the
 line's logic can still be exercised. CI runs on Linux with the real runner."""
 
@@ -15,7 +15,7 @@ from magister_sdlc.api import CheckSpec
 
 from magister_sdd.handlers import CheckRunner
 
-POSIX = os.name == "posix" and hasattr(os, "killpg")
+POSIX = os.name == "posix" and hasattr(os, "killpg") and sys.platform.startswith("linux")
 
 
 def inprocess_runner(work: Path, spec: CheckSpec) -> dict[str, Any]:

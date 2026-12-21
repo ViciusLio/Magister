@@ -123,8 +123,8 @@ sua cartella di output. Su Windows metti davanti `.venv\Scripts\`.
 | data | `magister demo data --persona rubberstamp` | Un validatore distratto approva tutto; il controllo di riconciliazione blocca comunque la pubblicazione. |
 | spec | `magister demo spec --persona rubberstamp` | Ogni gate approvato; il controllo di coerenza rifiuta una specifica incompleta. |
 | pm | `magister demo pm` | Il validatore rifiuta una prima bozza di stato non fondata sui dati; la revisione parte. |
-| sdlc | `magister demo sdlc --persona careful` | Una richiesta di modifica diventa una pull request; prima viene rifiutata una patch che toglie l'arrotondamento. Solo Linux e macOS. |
-| sdd | `magister demo sdd --persona careful` | Sviluppo guidato dalla specifica: si pubblica solo quando ogni criterio di accettazione ha un controllo che passa. Solo Linux e macOS. |
+| sdlc | `magister demo sdlc --persona careful` | Una richiesta di modifica diventa una pull request; prima viene rifiutata una patch che toglie l'arrotondamento. Solo Linux (altrove un Codespace). |
+| sdd | `magister demo sdd --persona careful` | Sviluppo guidato dalla specifica: si pubblica solo quando ogni criterio di accettazione ha un controllo che passa. Solo Linux (altrove un Codespace). |
 | hr | `magister demo hr` (`--lang it` per i dati in italiano) | Un giro di selezione che si limita a proporre, su candidati sintetici: nessun punteggio, nessuna classifica, decide una persona. |
 
 `magister demo` senza nome elenca le demo installate. La storia di ogni pack è nel suo README
