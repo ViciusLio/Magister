@@ -505,6 +505,71 @@ jobs:
           if ($out -notmatch "POSIX") { throw "expected the POSIX refusal" }
           exit 0  # the demo itself exits 1 here, by design
 
+  demo-macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    # The colleagues' local path on a Mac: the install with uploads, the simulated demo and its
+    # audit, the Control Room from deploy/magister_demo.py with a run to its first gate, an xlsx
+    # uploaded to the YAML triage line, a new line written and checked, and the SDLC demo failing
+    # closed (its check limits need Linux).
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python-cached
+        with:
+          python-version: "3.12"
+      - name: Install, as the colleagues' guide does
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install -e ".[server,documents]" -e packs/data -e packs/spec -e packs/pm -e packs/dd -e packs/sdlc
+          magister demo | tee demos.txt
+          grep -q "installed demos:" demos.txt
+      - name: Use case 1, simulated, and the audit
+        run: |
+          source .venv/bin/activate
+          magister demo data --out demo/careful | tee careful.txt
+          grep -Eq "published[[:space:]]+yes" careful.txt
+          magister audit verify --db demo/careful/audit.db --require-sealed
+      - name: Control Room, a run to its first gate, an upload to the triage line
+        run: |
+          source .venv/bin/activate
+          export MAGISTER_DEMO_DATA="$PWD/demo-data"
+          python deploy/magister_demo.py config
+          anna=$(python deploy/magister_demo.py tokens | awk '$1 == "anna" {print $3}')
+          test -n "$anna"
+          magister serve --config demo-data/config/server.yaml --db demo-data/magister.db &
+          server=$!
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/healthz >/dev/null && break; sleep 1; done
+          auth="Authorization: Bearer $anna"
+          status=$(curl -fs -X POST -H "$auth" -H "Content-Type: application/json"             -d '{"line":"retail_sales"}' http://127.0.0.1:8000/api/v1/runs | python -c "import json,sys; print(json.load(sys.stdin)['status'])")
+          echo "retail_sales: $status"
+          test "$status" = "awaiting_gate"
+          python -c "import openpyxl; wb = openpyxl.Workbook(); ws = wb.active; ws.append(['supplier', 'country']); ws.append(['Acme', 'IT']); wb.save('supplier.xlsx')"
+          up=$(curl -fs -X POST -H "$auth" -H "Content-Type: application/octet-stream" --data-binary @supplier.xlsx             "http://127.0.0.1:8000/api/v1/uploads?line=document_triage&name=supplier.xlsx" | python -c "import json,sys; print(json.load(sys.stdin)['upload_id'])")
+          status=$(curl -fs -X POST -H "$auth" -H "Content-Type: application/json"             -d "{\"line\":\"document_triage\",\"uploads\":[\"$up\"]}" http://127.0.0.1:8000/api/v1/runs | python -c "import json,sys; print(json.load(sys.stdin)['status'])")
+          echo "document_triage: $status"
+          test "$status" = "awaiting_gate"
+          kill $server
+          wait $server || true
+          magister audit verify --db demo-data/magister.db --key-file demo-data/identities/audit.key
+      - name: A new line in YAML, checked
+        run: |
+          source .venv/bin/activate
+          mkdir -p newline && cd newline
+          magister new line greet
+          magister check greet.line.yaml
+      - name: The SDLC demo fails closed on macOS (its check limits need Linux; use a Codespace)
+        run: |
+          source .venv/bin/activate
+          # The check runner's rlimits (1 GiB address space among them) do not hold on macOS, so
+          # no check passes and no PR is opened. Observed on the first macOS run (2026-12-21).
+          if magister demo sdlc --persona careful > sdlc.txt 2>&1; then cat sdlc.txt; echo "the SDLC demo passed on macOS: update this step and the guide"; exit 1; fi
+          cat sdlc.txt
+          grep -q "no PR is opened" sdlc.txt
+          grep -q "audit chain verified" sdlc.txt
+
   demo-codespace:
     needs: changes
     if: needs.changes.outputs.images == 'true'
