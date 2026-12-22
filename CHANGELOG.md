@@ -13,6 +13,15 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Added (ADR 0032: vital signs of a line)
+
+- `magister vitals`: how the runs of a line end, which are open and where they rest, how long work
+  waits at each gate, and which stops and file writes need someone. It only reads verified audit
+  chains, and never mixes real and simulated runs. Guide:
+  [Vital signs of a line](docs/vitals.md), EN and IT.
+- It does not judge people: no output has a name or free text, and a gate decided by few people
+  shows no numbers unless asked for. Where employees' work is concerned, a legal check comes first.
+
 ### Added (ADR 0031, first slice: save approved results)
 
 - `builtin.save` and the `save:` block: a line written only in YAML saves its approved result as a
@@ -39,6 +48,8 @@ stay verifiable.
   They added the audit table to any other SQLite file given by mistake; `verify` and `anchor` also
   created a missing file and ended with a traceback on a file that is not SQLite. Now each case is
   one line on stderr and exit status 1, and nothing is written.
+- `magister audit verify` and `audit anchor` with a missing `--key-file` give one line on stderr and
+  exit status 1, not a traceback.
 - A database that is locked, left by an interrupted write or in WAL mode is refused with what to do,
   and never reported as tampering ([Audit trail](docs/audit.md#a-database-that-cannot-be-read)). A
   database converted to WAL by another tool was read before; now it needs a converted copy.

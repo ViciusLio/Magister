@@ -72,6 +72,14 @@ def refused(argv: list[str], capsys: pytest.CaptureFixture[str], *words: str) ->
 
 
 @every_command
+def test_a_missing_key_file_is_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: Command
+) -> None:
+    db = audit_db(tmp_path / "d" / "audit.db")
+    refused([*command(db), "--key-file", str(tmp_path / "none.key")], capsys, "none.key")
+
+
+@every_command
 def test_a_missing_file_is_refused_and_not_created(
     command: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

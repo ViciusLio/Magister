@@ -1,7 +1,7 @@
 # ADR 0032 — `magister vitals`: read-only vital signs of a line
 
-- Status: **Accepted** (2026-12-22) by the Architect, with all nine recommendations. Not built yet: the
-  read-only reader (decision 1) comes first, as its own pull request.
+- Status: **Accepted** (2026-12-22) by the Architect, with all nine recommendations. The
+  first slice is built: [guide](../vitals.md).
 - Date: 2026-12-22, corrected the same day after a second-model review
 - Depends on: ADR 0002 (gates, Andon, audit), ADR 0008 (provenance), ADR 0013 (restart), ADR 0019
   (compatibility), ADR 0020 (demo people), ADR 0025 (orchestrations), ADR 0027 (evaluator), ADR 0029

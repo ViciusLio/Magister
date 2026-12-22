@@ -131,6 +131,7 @@ magister costs recommend --db <demo folder>/audit.db    # explained advice; noth
 | `magister demo [name]` | run a demo shipped by an installed pack (no name: list them): `data`, `spec`, `pm`, `sdlc` |
 | `magister audit verify` | verify the hash chain of one or all runs |
 | `magister costs report` / `magister costs recommend` | cost, usage and outcomes from verified audit chains; explained advice ([FinOps](finops.md)) |
+| `magister vitals` | how the runs of a line end, what is open, gate waits and stops, from verified audit chains ([Vital signs](vitals.md)) |
 | `magister models list` / `magister models check` | configured providers and whether a key is present; one tiny real call per provider ([Real models](models.md)) |
 | `magister serve` | start the Control Room (needs the `server` extra) |
 
