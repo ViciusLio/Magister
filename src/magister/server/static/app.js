@@ -738,6 +738,7 @@
 
   function renderLogin(message) {
     state.view = "login";
+    state.seq += 1; // a page still loading must not replace the sign-in form
     const input = h("input", { id: "token", type: "password", autocomplete: "off", required: true, spellcheck: false, maxLength: 512 });
     const error = h("p", { class: "error", role: "alert", hidden: !message }, message || "");
     const form = h(
@@ -1101,12 +1102,16 @@
   }
 
   async function renderRuns() {
+    const seq = state.seq; // this load's number: route() has just set it
     const [runs, form, working] = await Promise.all([api("GET", "/runs"), startForm(), atWorkNow()]);
     state.runsCache = { at: Date.now(), runs };
     const coaches = {};
     await Promise.all(runs.filter((r) => r.status === "failed").slice(0, 12).map(async (r) => {
       coaches[r.id] = await coachFor(r.id);
     }));
+    // The start form is one element, kept: an overtaken load, whose page route() throws away,
+    // must not take it out of the page on screen.
+    if (seq !== state.seq) return null;
     return h(
       "div",
       null,

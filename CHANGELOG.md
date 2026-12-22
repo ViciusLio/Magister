@@ -57,6 +57,13 @@ stay verifiable.
   to verify": the alert fires instead of staying green.
 - `magister.audit_reader.SqliteAuditReader`: the reader, for other read-only tools.
 
+### Fixed (Control Room: the start form)
+
+- After signing in, the form that starts a run could vanish from the Runs page until the next
+  refresh, when an earlier load of the page finished after a later one.
+- After signing out, a page that was still loading could replace the sign-in form with the page of
+  the person who had just left.
+
 ### Changed (platforms)
 
 - The SDLC and SDD packs' check runner refuses every host other than Linux, macOS included, with
