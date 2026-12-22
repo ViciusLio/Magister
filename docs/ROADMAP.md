@@ -125,6 +125,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 implemented in #70 and #75 (merged) |
 | [0029](adr/0029-observer-hooks.md) | Observer hooks: signed webhooks when a gate waits (host-configured, ids and links only) | Accepted 2026-12-18; implemented in #76 (merged); chat adapters and approver identity are not built |
 | [0031](adr/0031-connector-contract.md) | Connector contract: a gate before every connector write, folder save first, MCP as one adapter later | Accepted 2026-12-22 (all 10 recommendations); first slice implemented (folder). 0030 is reserved for retention of documents |
+| [0032](adr/0032-vital-signs-of-a-line.md) | `magister vitals`: read-only vital signs of a line, computed from the audit chains | Proposed 2026-12-22; not built |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 
@@ -242,6 +243,8 @@ done.
   not written yet)
 - [x] Save an approved result to a folder from a YAML-only line: the first slice of the connector
   contract ([ADR 0031](adr/0031-connector-contract.md), [guide](save-results.md))
+- [ ] Read-only vital signs of a line, `magister vitals`: where runs stop, gate waits, uncertain
+  writes ([ADR 0032](adr/0032-vital-signs-of-a-line.md), Proposed: the Architect decides first)
 
 ### Phase B: isolation and more packs
 - [~] Out-of-process handlers and process boundaries (ADR 0012, Accepted 2026-12-17: the engine
