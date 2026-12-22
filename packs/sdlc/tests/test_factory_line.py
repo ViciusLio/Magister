@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from magister import verify_records
+from magister import MemoryAuditStore, verify_records
 from magister.engine import RunStatus
 from magister.orchestration import MasterView
+from magister.vitals import measure
 
 from magister_sdlc.factory import FactoryTicket, plan_round
 from magister_sdlc.factory_budget import (
@@ -199,3 +200,19 @@ def test_the_worst_case_is_the_use_cases_table() -> None:
     assert sorted(bounds) == [
         f"master.{k}" for k in ("coder", "reviewer", "spec_writer", "supervisor", "test_writer")
     ]
+
+
+def test_new_rounds_are_not_the_same_gate_asked_again(tmp_path: Path) -> None:
+    """ADR 0032, criterion 6: three plan rounds are normal work. Two runs, because a gate with
+    fewer than five decided requests shows no number."""
+    store = MemoryAuditStore()
+    for persona in ("careful", "rubberstamp"):
+        records = run_demo(persona, tmp_path / persona).run.audit.records()
+        plans = [r for r in records if r.type == "gate.requested" and ":plan:" in r.data["gate"]]
+        assert len(plans) == 3
+        for r in records:
+            store.append(r)
+    signs = measure(store, runs="rehearsal", include_small_groups=True)
+    assert signs is not None
+    plan = next(g for g in signs["lines"][0]["gates"] if g["gate"] == "master:plan")
+    assert (plan["decided"], plan["asked_again"]) == (6, 0)

@@ -161,6 +161,7 @@ The engine knows no business domain. Each use case is a **pack** with its own li
 | Weekly project status and RAID log | `packs/pm` | on `main` | simulated model and people | opt-in with your key (`--live`) |
 | Change request to pull request (SDLC) | `packs/sdlc` | on `main`; Linux only (a Codespace on other hosts) | simulated model and people | Linux opt-in: checks run as a separate user with no network ([ADR 0014](docs/adr/0014-sdlc-check-isolation-separate-user.md)) |
 | Cost per delivered output (FinOps) | core: `magister costs` | on `main` | reads the audit trail | not applicable |
+| [Vital signs of a line](docs/vitals.md): ends, open runs, gate waits, stops | core: `magister vitals` | on `main` | reads the audit trail | not applicable |
 | Governed spec-driven development (SDD) | `packs/sdd` | on `main`; Linux only (a Codespace on other hosts) | simulated model and people | refused today |
 | Hiring round, propose-only (HR) | `packs/hr` | on `main`; demo only, synthetic candidates | simulated model and people | opt-in with your key (`--live`); not for real candidates |
 | Request to quote to contract draft | commercial | planned, not started | | |

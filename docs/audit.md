@@ -180,7 +180,7 @@ magister audit verify --db audit.db --anchors anchors --public-key audit-signing
 Each `OK` line ends with the run's provenance, for example `rehearsal (simulated model and
 people) (flag only)` for a demo run or `model simulated, people real` for a Control Room run.
 
-`audit verify`, `audit anchor` and `magister costs` open the database **read-only**: they never create
+`audit verify`, `audit anchor`, `magister costs` and `magister vitals` open the database **read-only**: they never create
 or change it. A path that is not an audit database gives one line on stderr and exit status 1,
 which says nothing about the chains; 2 means that a chain does not verify.
 
@@ -208,6 +208,23 @@ write had finished are kept; the original stays as evidence.
 
 From Python: `magister.verify_records(records, key, expect_head, require_sealed)`.
 The Control Room runs the same check server-side and shows the result on each run.
+
+## Fields `magister vitals` reads
+
+[`magister vitals`](vitals.md) (ADR 0032) verifies each chain first, then reads only these, besides
+each record's type, time and `simulated` flag:
+
+| Record | Fields |
+|---|---|
+| `run.started` | `line`, `line_version`, `line_sha256`, `model_simulated`, `people_simulated`, `demo`, `control` |
+| `run.completed`, `run.ended` | `status` |
+| `station.*`, `gate.violation`, `orchestration.refused` | `station` |
+| `gate.requested` | `gate`, `request`, `writes` |
+| `gate.decided` | `gate`, `request`, `decision`, `simulated_person`; the `actor` only to count how many people decide, never printed |
+| `andon.pulled`, `andon.released` | `scope`, `automatic`, and `reason` only when it is an engine code |
+| `llm.call`, `llm.call_failed` | `provider`, to tell a live model from a simulated one |
+| `connector.*` | `outcome` and the facts of the last write, of which only the state is printed |
+| `line.tampered`, `run.halted` | none |
 
 ## What it cannot prove alone
 

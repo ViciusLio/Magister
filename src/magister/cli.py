@@ -1,4 +1,5 @@
-"""Command line: `magister version`, `audit verify`, `demo`, `serve`, `models` and `costs`.
+"""Command line: `magister version`, `audit verify`, `demo`, `serve`, `models`, `costs`
+and `vitals`.
 
 Demos are not part of the core: installed packs register them in the entry point group
 `magister.demos`. Each entry point names a callable `main(argv: list[str]) -> int`.
@@ -13,6 +14,7 @@ import secrets
 import sqlite3
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, cast
@@ -156,6 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     keygen.add_argument("--public", required=True, help="new public key file (PEM)")
     _add_costs_parser(sub)
+    _add_vitals_parser(sub)
     from . import runline
 
     runline.add_parsers(sub)  # ADR 0028: run, check, new line
@@ -178,6 +181,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _models(args)
     if args.command == "costs":
         return _costs(args)
+    if args.command == "vitals":
+        return _vitals(args)
     if args.command in ("run", "check", "new"):
         return runline.main(args)
     if args.command == "connectors":
@@ -192,12 +197,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--expect-head needs --run")
     if args.public_key and not args.anchors:
         parser.error("--public-key needs --anchors (signatures are on anchored checkpoints)")
-    key = Path(args.key_file).read_bytes().strip() if args.key_file else None
     loaded = _load_anchors(args)
     if isinstance(loaded, int):
         return loaded
     public_keys, anchored = loaded
     try:
+        key = Path(args.key_file).read_bytes().strip() if args.key_file else None
         store = SqliteAuditReader(args.db)
         run_ids = [args.run] if args.run else store.run_ids()
     except OSError as exc:
@@ -296,8 +301,8 @@ def _audit_anchor(args: argparse.Namespace) -> int:
         except (SigningUnavailable, AnchorError, SecretsError) as exc:
             print(f"--secrets-dir: {exc}", file=sys.stderr)
             return 1
-    key = Path(args.key_file).read_bytes().strip() if args.key_file else None
     try:
+        key = Path(args.key_file).read_bytes().strip() if args.key_file else None
         reader = SqliteAuditReader(args.db)  # the checkpoints go to the anchors, not here
         run_ids = [args.run] if args.run else reader.run_ids()
     except OSError as exc:
@@ -656,6 +661,64 @@ def _costs(args: argparse.Namespace) -> int:
         items = recommend(report, thresholds)
         sys.stdout.write(render_recommendations(report, items, args.format))
     return 2 if report.untrusted or report.unreconciled else 0
+
+
+# ---------------------------------------------------------------- vitals (ADR 0032)
+
+
+def _add_vitals_parser(sub: Any) -> None:
+    from .vitals import FORMATS, GROUPS
+
+    p = sub.add_parser(
+        "vitals",
+        help="read-only vital signs of a line: ends, open runs, gate waits, stops",
+        description="Read-only vital signs of a line, from verified audit chains. They describe "
+        "the line and do not judge people. Where employees' work is concerned, a legal check "
+        "comes before any use (docs/vitals.md).",
+    )
+    p.add_argument("--db", default="magister.db", help="SQLite audit database")
+    p.add_argument("--line", help="only runs of this line")
+    p.add_argument(
+        "--since", help="only runs started at or after this date (YYYY-MM-DD), and every open run"
+    )
+    p.add_argument("--runs", choices=GROUPS, default="real", help="which group (default real)")
+    p.add_argument("--key-file", help="file with the HMAC key, to also check signatures")
+    p.add_argument(
+        "--include-small-groups",
+        action="store_true",
+        help="also show gates decided by few people: their numbers describe those people",
+    )
+    p.add_argument("--format", choices=FORMATS, default="text", help="output format")
+
+
+def _vitals(args: argparse.Namespace) -> int:
+    """Exit 0 when every chain verified, 2 when one did not (its numbers are left out), 1 on
+    bad input."""
+    from .finops import parse_since
+    from .vitals import measure, render_json, render_text
+
+    try:
+        since = parse_since(args.since) if args.since else None
+        key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+        with closing(SqliteAuditReader(args.db)) as store:
+            signs = measure(
+                store,
+                line=args.line,
+                since=since,
+                runs=args.runs,
+                key=key,
+                include_small_groups=args.include_small_groups,
+            )
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if signs is None:
+        print("no runs found", file=sys.stderr)
+        return 1
+    text = render_json(signs) if args.format == "json" else render_text(signs)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"  # an id may not fit a console
+    sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
+    return 2 if signs["unverified"] else 0
 
 
 DEMO_GROUP = "magister.demos"

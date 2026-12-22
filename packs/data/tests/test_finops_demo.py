@@ -38,3 +38,17 @@ def test_report_and_recommend_on_two_demo_databases(
     assert {row["run"] for row in payload["rows"]} == {careful.run.id, hasty.run.id}
     assert main(["costs", "recommend", *args]) == 0
     assert "a human decides" in capsys.readouterr().out
+
+
+def test_vitals_of_a_demo_nobody_decides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ADR 0032, criterion 3: the run is open and rests at its first gate; it is a rehearsal."""
+    db = str(run_scenario(tmp_path / "a", persona="absent", out=io.StringIO()).workspace.audit_db)
+    assert main(["vitals", "--db", db, "--runs", "rehearsal", "--format", "json"]) == 0
+    (line,) = json.loads(capsys.readouterr().out)["lines"]
+    (row,) = line["open_runs"]
+    assert (row["rests"], row["at"]) == ("gate", ["gate_profile"])
+    assert row["last_record_s"] is None  # the simulated clock is not a real one
+    assert main(["vitals", "--db", db]) == 0  # and it is never shown as real
+    assert "shown: real 0" in capsys.readouterr().out

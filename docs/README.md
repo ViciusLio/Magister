@@ -65,6 +65,7 @@ Pick the row that describes you. Each page stands on its own.
 | Operate the telemetry: SLOs, alerts, dashboard, runbooks | [Observability in production](observability-production.md) · [Italiano](observability-production.it.md) |
 | Verify an audit trail and keep its head somewhere safe | [Audit trail](audit.md) · [Signed checkpoints and anchors](audit-anchoring.md) ([Italiano](audit-anchoring.it.md)) |
 | Read cost reports and recommendations | [FinOps](finops.md) |
+| See where runs stop, which gates wait and what needs someone today | [Vital signs of a line](vitals.md) · [Italiano](vitals.it.md) |
 | Know the platforms each part supports | [Getting started: supported platforms](getting-started.md#supported-platforms) |
 | Deploy the image and the Helm chart (tested in CI only) | [Deploying to production](deploy-production.md) · [Italiano](deploy-production.it.md) |
 | See which production service replaces each beta piece | [Architecture in production](architecture-production.md) · [Italiano](architecture-production.it.md) |
@@ -102,4 +103,4 @@ are Proposed; 0005 is Deferred; the rest are Accepted. The ones from 2026-12-18 
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack ([guide](first-line.md)) | implemented |
 | [0029](adr/0029-observer-hooks.md) | Observer hooks: notifications ([guide](hooks.md)) | implemented |
 | [0031](adr/0031-connector-contract.md) | Connector contract: saving an approved result ([guide](save-results.md)) | first slice implemented: a folder; no remote system, no MCP |
-| [0032](adr/0032-vital-signs-of-a-line.md) | `magister vitals`: read-only vital signs of a line | accepted, not built |
+| [0032](adr/0032-vital-signs-of-a-line.md) | `magister vitals`: read-only vital signs of a line | accepted, first slice built ([guide](vitals.md)) |

@@ -1,7 +1,7 @@
 # ADR 0032 — `magister vitals`: read-only vital signs of a line
 
-- Status: **Accepted** (2026-12-22) by the Architect, with all nine recommendations. Not built yet: the
-  read-only reader (decision 1) comes first, as its own pull request.
+- Status: **Accepted** (2026-12-22) by the Architect, with all nine recommendations. The
+  first slice is built: [guide](../vitals.md).
 - Date: 2026-12-22, corrected the same day after a second-model review
 - Depends on: ADR 0002 (gates, Andon, audit), ADR 0008 (provenance), ADR 0013 (restart), ADR 0019
   (compatibility), ADR 0020 (demo people), ADR 0025 (orchestrations), ADR 0027 (evaluator), ADR 0029
@@ -73,6 +73,19 @@ for the global Andon, and anchoring alerts (`run.started.line` is `audit.anchori
   either scope is still pulled. This covers a run started under a global Andon, which has only `run.halted`.
 - A stop never released in a run that then closed (for example ended at restore) lasts until the closing record
   and is counted as "ended while stopped". In an open run it is "still stopped".
+
+> **Implementation note, 2026-12-22, after the review of the code.** "All together" let a rehearsal's old
+> global pull stop every later real run in the same database. Control chains are therefore read all together
+> *within* engines with real people and *within* engines with simulated people (the chain's `simulated` flag),
+> and each run is matched with its own kind. An open run is stopped while its own Andon is not released, or
+> while the global Andon is pulled *and* its own chain says that a global Andon stopped it, with no release or
+> new step since. Two real engines on one database still cannot be told apart. Nor is the global Andon matched
+> to a run that a program starts from the Python API with a `people_simulated` value different from its
+> engine's: that run shows as waiting although it is stopped. The Control Room and `magister run` always use
+> the same value.
+>
+> In the table above, "else not started" (row "Open runs") reads "else not inside a station": the run has not
+> started a station, or rests between two, and the output says both.
 
 **Reading the numbers.**
 
