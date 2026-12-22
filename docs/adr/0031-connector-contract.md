@@ -52,9 +52,10 @@ What the code does today, checked on `main` at `eb5a092`:
 
 ```python
 class Connector(Protocol):  # sketch; the final names belong to the implementation PR
-    kind: str                                   # "folder"; later "sharepoint", "mcp", ...
-    def target(self) -> str: ...                # stable description of the destination, hashed
-    def check(self) -> None: ...                # reachable and safe, or ConnectorError
+    kind: str  # "folder"; later "sharepoint", "mcp", ...
+
+    def target(self) -> str: ...  # stable description of the destination, hashed
+    def check(self) -> None: ...  # reachable and safe, or ConnectorError
     def put(self, write: ApprovedWrite) -> Receipt: ...
 ```
 

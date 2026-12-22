@@ -15,5 +15,9 @@ htmlcov/
 !.env.example
 .DS_Store
 
+# Local demo data: access tokens, the audit chain's key, databases (docs/demo.md)
+/demo-data/
+/demo/
+
 # Real model config: may hold keys (ADR 0007)
 magister.models.yaml
