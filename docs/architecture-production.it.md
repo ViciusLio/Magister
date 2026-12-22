@@ -15,6 +15,11 @@ run dentro il motore è in [architecture](architecture.md).
 
 ## Diagramma
 
+Che cosa c'è e che cosa manca, al 22/12/2026
+([file draw.io](images/architecture/magister-architettura.drawio), terza pagina):
+
+![Architettura di produzione: componenti esistenti, parziali e mancanti](images/architecture/3-produzione-obiettivo.png)
+
 ```mermaid
 flowchart LR
   subgraph people["Persone"]
