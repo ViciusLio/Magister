@@ -168,9 +168,15 @@ is in the [ADR](../adr/0031-connector-contract.md#attacks-on-this-design). Teste
   escaped, checked with an independent CommonMark parser), or hidden from the reader.
 - **The folder**: links, junctions, network and device paths, overlap with Magister's own files, a
   folder swapped while the server runs, an existing file with the same name.
+- **A write that is never reported**: when the audit store fails after the intent, the saved state is
+  kept and the next restore records `connector.unresolved` and closes the run. Nothing is written again.
 - **Leaks**: exceptions become codes; no path reaches the chain, the logs or the API.
 Not addressed: whoever controls the folder's parent or the server's account; a Python handler that
 writes by itself; a network share mounted on Linux or macOS, which is not recognised.
+**Reject and dictate remains possible**: a reviewer rejects with a note that dictates the text, the
+agent writes it, and the same reviewer approves it. The engine treats only an `edit` as authorship.
+The note is in the chain, so an auditor can see it. A line that needs more adds a second gate with
+another person.
 
 ## SDLC pack review (2026-12-04)
 A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without

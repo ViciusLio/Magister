@@ -295,8 +295,21 @@ def advance_save(engine: Engine, run: Run, st: StationDef) -> bool:
         return False
     except Exception as exc:  # a record or the state could not be written; never its text
         kind, text = type(exc).__name__, "connector write failed: internal"
-        if intent is not None and not called:
-            engine._try_append(run, "connector.unresolved", "magister", **unresolved_facts(intent))
+        run.unreported = intent is not None
+        if (
+            intent is not None
+            and not called
+            and not engine._try_append(
+                run, "connector.unresolved", "magister", **unresolved_facts(intent)
+            )
+        ):
+            # Closing the chain now would hide the write for good. It stays open, and the marker
+            # stays saved: the next restore reports the write and closes the chain.
+            engine._end_unclosed(run, f"station '{st.id}' failed")
+            return False
+    # Until `run.ended` is in the chain. Not without an intent: nothing was written, and a run
+    # that people saw fail must not come back.
+    run.unreported = intent is not None
     engine._try_append(
         run, "station.failed", f"tool:{st.id}", station=st.id, error_type=kind, error=text
     )
@@ -464,9 +477,10 @@ class WriteStatus:
     outcome: str | None
 
 
-def write_status(records: Sequence[AuditRecord]) -> WriteStatus | None:
+def write_status(records: Sequence[AuditRecord], *, live: bool = True) -> WriteStatus | None:
     """None when no write was attempted. Records may come from an earlier process: every value
-    is read as untyped data."""
+    is read as untyped data. `live`: the run has not ended; a write with no outcome in a run
+    that is over, with or without a closing record, is unresolved, never in progress."""
     facts: dict[str, Any] = {}
     state, code, outcome, unknown = None, None, None, False
     for r in records:
@@ -485,6 +499,8 @@ def write_status(records: Sequence[AuditRecord]) -> WriteStatus | None:
             facts, state = {**facts, **r.data}, "unresolved"
     if state is None:
         return None
+    if state == "writing" and not live:
+        state = "unresolved"
 
     def text(value: Any) -> str | None:
         return value if isinstance(value, str) else None

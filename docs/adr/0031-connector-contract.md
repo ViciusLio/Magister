@@ -257,7 +257,7 @@ In the run's own chain, only for lines with a connector station:
 | `gate.decided` (extra key `seen_writes_sha256`) | station to `write_sha256` |
 | `connector.intent` | `station`, `connector`, `attempt`, `name`, `content_sha256`, `bytes`, `write_sha256`, `key`, `gate_request`, `identity` |
 | `connector.called` | `station`, `connector`, `attempt`, `key`, `outcome` (`created`, `already_present`, `not_written`, `unknown`), `code`, `elapsed_ms` |
-| `connector.unresolved` | written at restore: `station`, `connector`, `key`, `name`, `content_sha256` |
+| `connector.unresolved` | written at restore, or at once when the outcome cannot be recorded: `station`, `connector`, `key`, `name`, `content_sha256` |
 
 - `connector.called` replaces the `tool.call` record that ADR 0002 planned and nobody built.
 - The folder's path is not recorded, because paths often hold names of people or customers. The
@@ -611,8 +611,17 @@ that the decisions refuse.
   writes the text, Bob changes a comma, and Ann approves her own words.
 - **The marker after `unknown` (decision 6).** The saved state does not keep it. At restore the
   engine reads the chain: an `unknown` outcome that no later success settled ends the run, as the
-  table says. The guarantee is the same, and it rests on the chain instead of on the state. An
-  earlier `unknown` counts also when a later attempt ended as `not_written`.
+  table says. This rests on the chain instead of on the state, so it holds only for what the chain
+  could record: see the next note. An earlier `unknown` counts also when a later attempt ended as
+  `not_written`.
+- **The audit store fails during a write** (not in decision 6; found by the second-model review of the
+  code). When the engine cannot record what happened after `connector.intent`, the run fails in
+  memory, its chain is left open, and its saved state is **kept** with the marker. The chain is never
+  closed without `connector.unresolved`, except when the outcome is already in it. The next restore
+  adds that record and closes the chain; if the store fails again, the one after does. Nothing is
+  written again. Until then the page says that the save is not confirmed. This needs a run-state store
+  (`persist_runs`): without one, no restore runs, the chain stays open at `connector.intent`, and the
+  page still says that the save is not confirmed.
 - **`connector.called` without `connector.intent`** (decision 7) means that the engine refused
   before calling the adapter (`target_changed`, `not_approved`); its `key` is null. It counts as one
   of the three attempts.

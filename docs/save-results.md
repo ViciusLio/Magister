@@ -100,8 +100,9 @@ or from the model.
 ## Who can approve
 
 - Not the person who started the run.
-- Not a person who edited the text, in any of its versions. If two people edited it, a third one
-  approves, or somebody rejects it.
+- Not a person who edited the text, in any of its versions. This also holds after a later edit by
+  somebody else: if Ann edits and then Bob edits, neither can approve. A third person approves, or
+  somebody rejects and the agent writes the text again. With only two reviewers, agree on who edits.
 - An edit never saves anything. It opens the gate again.
 
 ## When it does not work
@@ -113,7 +114,7 @@ Magister never overwrites and never repeats a write by itself after a restart.
 | *The approved file was not saved. Nothing was written.* | The folder is missing, full or not writable, or another file has that name | Fix the cause. A manager releases the Andon: the same file is saved, with no new approval. This also works after a restart |
 | *The folder is no longer the one the server opened* | It was deleted and created again | Restart the server, then release the Andon |
 | *It is not certain that the approved file was saved* | The outcome could not be confirmed | Look for the file name shown and compare its SHA-256. If the content is wrong, move the file away. Then release the Andon |
-| *The run ended before the save was confirmed* | The server stopped during the save | Look for the file. If it is not there, start a new run |
+| *The run ended before the save was confirmed* | The server stopped during the save, or could not record its outcome | Look for the file. If it is not there, start a new run |
 
 After three failed attempts the run ends as failed.
 

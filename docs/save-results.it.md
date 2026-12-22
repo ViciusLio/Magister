@@ -102,8 +102,10 @@ modello.
 ## Chi può approvare
 
 - Non chi ha avviato l'esecuzione.
-- Non chi ha modificato il testo, in una qualsiasi delle sue versioni. Se l'hanno modificato in due,
-  approva una terza persona, oppure qualcuno lo rifiuta.
+- Non chi ha modificato il testo, in una qualsiasi delle sue versioni. Vale anche se dopo lo modifica
+  un altro: se Anna modifica e poi Bruno modifica, nessuno dei due può approvare. Approva una terza
+  persona, oppure qualcuno rifiuta e l'agente riscrive il testo. Se i revisori sono solo due,
+  accordatevi su chi modifica.
 - Una modifica non salva mai nulla. Riapre il gate.
 
 ## Quando non funziona
@@ -115,7 +117,7 @@ Magister non sovrascrive mai e, dopo un riavvio, non ripete mai una scrittura da
 | *Il file approvato non è stato salvato. Non è stato scritto nulla.* | La cartella manca, è piena o non è scrivibile, oppure un altro file ha quel nome | Risolvi la causa. Un manager rilascia l'Andon: viene salvato lo stesso file, senza una nuova approvazione. Funziona anche dopo un riavvio |
 | *La cartella non è più quella aperta dal server* | È stata cancellata e ricreata | Riavvia il server, poi rilascia l'Andon |
 | *Non è certo che il file approvato sia stato salvato* | Non è stato possibile confermare l'esito | Cerca il nome mostrato e confronta lo SHA-256. Se il contenuto è sbagliato, sposta il file. Poi rilascia l'Andon |
-| *L'esecuzione è finita prima di confermare il salvataggio* | Il server si è fermato durante il salvataggio | Cerca il file. Se non c'è, avvia una nuova esecuzione |
+| *L'esecuzione è finita prima di confermare il salvataggio* | Il server si è fermato durante il salvataggio, o non ha potuto registrarne l'esito | Cerca il file. Se non c'è, avvia una nuova esecuzione |
 
 Dopo tre tentativi falliti l'esecuzione finisce come fallita.
 

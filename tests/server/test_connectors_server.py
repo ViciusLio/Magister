@@ -249,6 +249,37 @@ def test_an_approved_result_is_saved_after_a_failure_and_a_restart(
         assert str(site.out) not in text and json.dumps(str(site.out))[1:-1] not in text
 
 
+def test_a_save_the_audit_store_could_not_record_is_shown_and_reported_at_the_restart(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = site.boot()
+    rid = start(server)
+    real, broken = SqliteAuditStore.append, []
+
+    def append(store: SqliteAuditStore, record: Any) -> None:
+        if record.type == "connector.called":
+            broken.append(True)
+        if broken:
+            raise OSError("disk I/O error")
+        real(store, record)
+
+    monkeypatch.setattr(SqliteAuditStore, "append", append)
+    decide(server, rid, "vera")
+    [name] = site.files()
+    assert server.records(rid)[-1]["type"] == "connector.intent"
+    assert run_of(server, rid)["write"]["state"] == "unresolved"  # not "being saved"
+    monkeypatch.setattr(SqliteAuditStore, "append", real)
+
+    server = site.boot()
+    body = run_of(server, rid)
+    assert body["status"] == "failed"
+    assert (body["write"]["state"], body["write"]["name"]) == ("unresolved", name)
+    records = server.store.records(rid)
+    assert [r.type for r in records].count("connector.unresolved") == 1
+    verify_records(records, key=AUDIT_KEY, require_sealed=True)
+    assert list(site.files()) == [name]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows: the server's handle refuses the removal")
 def test_a_folder_removed_and_created_again_needs_a_restart(site: Site) -> None:
     server = site.boot()

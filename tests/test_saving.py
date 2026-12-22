@@ -9,6 +9,7 @@ has its own files, and `tests/server/test_connectors_server.py` puts everything 
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -29,12 +30,14 @@ from magister.audit import canonical_json, sha256_hex
 from magister.connectors import ConnectorError, Receipt, idempotency_key, target_mac
 from magister.engine import RestoredRun, Run, RunBinding, RunStatus
 from magister.errors import (
+    AuditIntegrityError,
     LineDefinitionError,
     LineStopped,
     MagisterError,
     PermissionDenied,
 )
 from magister.save_spec import AI_SENTENCE
+from magister.saving import write_status
 from magister.simulation import SimClock
 from magister.state import SqliteRunStateStore
 
@@ -271,7 +274,7 @@ def test_a_known_schema_is_checked_when_the_line_loads() -> None:
         refuse_line(change(LINE, lambda d, b=block: d["stations"][-1].update(save=b)), match)
 
 
-def test_the_block_is_in_the_fingerprint_and_absent_elsewhere() -> None:
+def test_the_block_is_in_the_fingerprint_and_other_lines_keep_theirs() -> None:
     base = LineDef.from_yaml(TOOLS)
     other = LineDef.from_yaml(TOOLS.replace("to: results", "to: archive"))
     assert base.fingerprint() != other.fingerprint()
@@ -279,10 +282,10 @@ def test_the_block_is_in_the_fingerprint_and_absent_elsewhere() -> None:
     plain = LineDef.from_yaml(
         "name: p\nstations:\n  - {id: a, kind: tool, handler: a, side_effect: read}\n"
     )
-    raw = plain.model_dump(mode="json")
-    raw["stations"][0].pop("save")
-    without = LineDef.from_dict(raw)
-    assert plain.fingerprint() == without.fingerprint()
+    # Computed with the source of `main` before ADR 0031 (eaf3fbe).
+    assert plain.fingerprint() == (
+        "ff3df108229cc7312f283e5bc1fd4831e278add49996d1af1199f7950f3a9826"
+    )
 
 
 # ------------------------------------------------------------------------------ the start
@@ -570,6 +573,59 @@ def test_the_approval_is_read_from_the_chain_not_from_the_saved_state(site: Site
     run.pending_gate, run.status, run.cursor = None, RunStatus.RUNNING, 2
     engine.advance(run)
     assert site.shelf.calls == [] and run.status is RunStatus.STOPPED
+    assert last(run, "connector.called")["code"] == "not_approved"
+
+
+def stop_after_an_approval(site: Site, engine: Engine) -> Run:
+    """Approved by Ann, not written, and the adapter would accept the next attempt."""
+    run = site.start(engine)
+    fail_with(site, ConnectorError("no_space", "not_written"))
+    approve(engine, run)
+    assert run.status is RunStatus.STOPPED and len(site.shelf.calls) == 1
+    return run
+
+
+def test_before_the_write_the_starter_is_refused_again(site: Site) -> None:
+    """The second check, on its own: the gate's check is already past."""
+    engine = site.engine()
+    run = stop_after_an_approval(site, engine)
+    run.triggered_by = ANN
+    engine.release_andon(run, MARCO, "try again")
+    assert len(site.shelf.calls) == 1 and site.shelf.files == {}
+    assert last(run, "connector.called")["code"] == "not_approved"
+
+
+def test_before_the_write_an_editor_is_refused_again(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("magister.saving.edited_the_source", lambda *_: False)
+    engine = site.engine()
+    run = site.start(engine, TOOLS)
+    edit(engine, run, ANN, **{"make.doc.v1": {"a": "Mine"}})
+    edit(engine, run, BOB, **{"make.doc.v2": {"a": "Ours"}})
+    approve(engine, run, ANN)
+    assert last(run, "gate.decided")["decision"] == "approve"  # the gate's check was disabled
+    assert site.shelf.calls == []
+    assert last(run, "connector.called")["code"] == "not_approved"
+
+
+def test_a_chain_that_does_not_verify_allows_no_write(site: Site) -> None:
+    """A record changed in the database after the approval; the approval itself is intact."""
+    engine = site.engine()
+    run = stop_after_an_approval(site, engine)
+    db = sqlite3.connect(site.db)
+    with db:
+        db.execute("DROP TRIGGER audit_no_update")
+        db.execute(
+            "UPDATE audit SET record = replace(record, '\"brief_line\"', '\"brief_lime\"') "
+            "WHERE run_id = ? AND seq = 0",
+            (run.id,),
+        )
+    db.close()
+    with pytest.raises(AuditIntegrityError):
+        verify_records(run.audit.records(), key=KEY)
+    engine.release_andon(run, MARCO, "try again")
+    assert len(site.shelf.calls) == 1 and site.shelf.files == {}
     assert last(run, "connector.called")["code"] == "not_approved"
 
 
@@ -870,3 +926,148 @@ def test_a_format_4_document_is_migrated(site: Site) -> None:
         "pending_gate": {"id": "x", "writes": []},
     }
     assert STATE_MIGRATIONS[4]({"format": 4, "pending_gate": None})["pending_gate"] is None
+
+
+# ----------------------------------------------------------- the audit store itself fails
+class BrokenStore:
+    """The audit database refuses records: from the first of type `first`, while `on`. With
+    `only`, it refuses that type alone, as a short outage would."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.first, self.only, self.on = "", False, False
+        real = SqliteAuditStore.append
+
+        def append(store: SqliteAuditStore, record: Any) -> Any:
+            if record.type == self.first:
+                self.on = True
+            if self.on and (not self.only or record.type == self.first):
+                raise OSError("disk I/O error at /home/planted")
+            return real(store, record)
+
+        monkeypatch.setattr(SqliteAuditStore, "append", append)
+
+    def fail(self, first: str, *, only: bool = False) -> None:
+        self.first, self.only, self.on = first, only, False
+
+    def repair(self) -> None:
+        self.first, self.on = "", False
+
+
+@pytest.fixture
+def broken(monkeypatch: pytest.MonkeyPatch) -> BrokenStore:
+    return BrokenStore(monkeypatch)
+
+
+def stored(engine: Engine, run: Run) -> list[Any]:
+    return list(engine._store.records(run.id))
+
+
+def check_closed(site: Site, engine: Engine, run: Run, ended: dict[str, str]) -> None:
+    records = stored(engine, run)
+    assert list(ended) == [run.id]
+    assert [r.type for r in records][-1] == "run.ended"
+    assert sum(r.type == "connector.unresolved" for r in records) == 1
+    [lost] = [r.data for r in records if r.type == "connector.unresolved"]
+    assert lost["name"] == next(iter(site.shelf.files))
+    assert len(site.shelf.calls) == 1  # never written again
+    verify_records(records, key=KEY, require_sealed=True)
+    _, again, more = site.restart()
+    assert again is None and not more  # nothing is left to restore
+
+
+@pytest.mark.parametrize("only", [False, True])
+@pytest.mark.parametrize("first", ["connector.called", "artifact.released", "station.finished"])
+def test_a_write_the_chain_could_not_settle_is_reported_at_the_restart(
+    site: Site, broken: BrokenStore, first: str, only: bool
+) -> None:
+    engine = site.engine()
+    run = site.start(engine)
+    broken.fail(first, only=only)
+    approve(engine, run)
+    assert run.status is RunStatus.FAILED and len(site.shelf.files) == 1
+    broken.repair()
+    if only:  # the store came back at once: the chain already says it, and is closed
+        assert types(run)[-3:] == ["connector.unresolved", "station.failed", "run.ended"]
+        return
+    assert "connector.unresolved" not in types(run) and "run.ended" not in types(run)
+    status = write_status(run.audit.records(), live=False)
+    assert status is not None
+    assert status.state == ("unresolved" if first == "connector.called" else "saved")
+    engine.pull_global_andon(MARCO, "check")  # an action on every run keeps the saved state
+    engine, restored, ended = site.restart()
+    assert restored is None
+    check_closed(site, engine, run, ended)
+
+
+@pytest.mark.parametrize("first", ["station.interrupted", "connector.unresolved", "run.ended"])
+def test_the_store_fails_again_at_the_restart_and_a_later_one_reports_the_write(
+    site: Site, broken: BrokenStore, first: str
+) -> None:
+    engine = site.engine()
+    run = site.start(engine)
+    broken.fail("connector.called")
+    approve(engine, run)
+    broken.fail(first, only=True)
+    engine, restored, ended = site.restart()
+    assert restored is None and "restore failed" in ended[run.id]
+    broken.fail(first)  # now nothing can be recorded: the restore, and so the start, fails
+    with pytest.raises(OSError, match="planted"):
+        site.restart()
+    broken.repair()
+    engine, restored, ended = site.restart()
+    assert restored is None
+    check_closed(site, engine, run, ended)
+
+
+def test_only_the_unresolved_record_fails_and_the_chain_is_not_closed_without_it(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = site.engine()
+    run = site.start(engine)
+    real = SqliteAuditStore.append
+
+    def append(store: SqliteAuditStore, record: Any) -> Any:
+        if record.type in ("connector.called", "connector.unresolved"):
+            raise OSError("locked")
+        return real(store, record)
+
+    monkeypatch.setattr(SqliteAuditStore, "append", append)
+    approve(engine, run)
+    assert run.status is RunStatus.FAILED and "run.ended" not in types(run)
+    monkeypatch.setattr(SqliteAuditStore, "append", real)
+    engine, _, ended = site.restart()
+    check_closed(site, engine, run, ended)
+
+
+def test_an_unknown_outcome_whose_stop_cannot_be_recorded_is_reported_too(
+    site: Site, broken: BrokenStore
+) -> None:
+    real = site.shelf.put
+
+    def put(write: Any) -> Receipt:
+        real(write)
+        raise ConnectorError("verify_failed", "unknown")
+
+    site.shelf.put = put  # type: ignore[method-assign]
+    engine = site.engine()
+    run = site.start(engine)
+    broken.fail("andon.pulled")
+    approve(engine, run)
+    assert run.status is RunStatus.FAILED
+    broken.repair()
+    engine, _, ended = site.restart()
+    check_closed(site, engine, run, ended)
+
+
+def test_a_failure_before_the_intent_does_not_bring_the_run_back(
+    site: Site, broken: BrokenStore
+) -> None:
+    """Nothing was written and people were told that the run failed: it stays so."""
+    engine = site.engine()
+    run = site.start(engine)
+    broken.fail("station.started")
+    approve(engine, run)
+    assert run.status is RunStatus.FAILED
+    broken.repair()
+    _, restored, _ = site.restart()
+    assert restored is None and site.shelf.calls == []

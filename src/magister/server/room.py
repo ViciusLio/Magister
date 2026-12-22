@@ -1119,15 +1119,15 @@ class ControlRoom:
         return RunDetail(
             **base.model_dump(),
             costs=list(costs.values()),
-            write=self._write_out(records),
+            write=self._write_out(records, live=run is not None and run.status not in TERMINAL),
             timeline=timeline,
             timeline_total=len(selected),
             timeline_offset=offset,
             timeline_next=following if following < len(selected) else None,
         )
 
-    def _write_out(self, records: list[AuditRecord]) -> WriteStatusOut | None:
-        status = write_status(records)
+    def _write_out(self, records: list[AuditRecord], *, live: bool) -> WriteStatusOut | None:
+        status = write_status(records, live=live)
         if status is None:
             return None
         return WriteStatusOut.model_validate(

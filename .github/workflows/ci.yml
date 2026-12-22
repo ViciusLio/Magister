@@ -439,7 +439,7 @@ jobs:
       - name: Saving approved results in a folder (ADR 0031), on NTFS
         run: |
           .venv\Scripts\Activate.ps1
-          pip install pytest httpx markdown-it-py
+          pip install pytest httpx markdown-it-py opentelemetry-sdk
           if ($LASTEXITCODE) { throw "install failed" }
           python -m pytest -q -rs -o addopts="" tests/contracts/test_connector.py tests/test_connector_folder.py tests/test_save_markdown.py tests/test_saving.py tests/server/test_connectors_server.py
           if ($LASTEXITCODE) { throw "connector tests failed" }
@@ -542,7 +542,7 @@ jobs:
       - name: Saving approved results in a folder (ADR 0031), on APFS
         run: |
           source .venv/bin/activate
-          pip install pytest httpx markdown-it-py
+          pip install pytest httpx markdown-it-py opentelemetry-sdk
           python -m pytest -q -rs -o addopts="" tests/contracts/test_connector.py tests/test_connector_folder.py tests/test_save_markdown.py tests/test_saving.py tests/server/test_connectors_server.py
       - name: Control Room, a run to its first gate, an upload to the triage line
         run: |

@@ -245,6 +245,9 @@ class Run:
     orchestrations: dict[str, OrchestrationState] = field(default_factory=dict)
     # ADR 0031: the connector the host granted to this run; never shown to station code.
     connectors: dict[str, Connector] = field(default_factory=dict, repr=False)
+    # ADR 0031: the run ended in memory during a save, and its chain is not closed. Its saved
+    # state is kept, so that the next restore closes the chain and reports the write.
+    unreported: bool = field(default=False, repr=False)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
     # Shared run state that parallel branches touch (cost, reservations, artifacts, executions)
     # changes under this lock; `lock` stays with the thread that advances the run (ADR 0016).
@@ -2419,12 +2422,15 @@ class Engine:
 
     # --------------------------------------------------------------- finishing
     @staticmethod
-    def _try_append(run: Run, type_: str, actor: str, **data: Any) -> None:
-        """A failure record; if it cannot be written, the closing record is still tried."""
+    def _try_append(run: Run, type_: str, actor: str, **data: Any) -> bool:
+        """A failure record; if it cannot be written, the closing record is still tried.
+        Returns whether it was written."""
         try:
             run.audit.append(type_, actor, **data)
         except Exception as exc:
             log.error("could not write %s for run %s (%s)", type_, run.id, type(exc).__name__)
+            return False
+        return True
 
     def _finish_safely(self, run: Run, reason: str) -> None:
         """End a failed run. The closing record is always attempted (the audit store retries
@@ -2434,11 +2440,15 @@ class Engine:
         try:
             self._finish(run, RunStatus.FAILED, reason)
         except Exception as exc:
-            run.status = RunStatus.FAILED
-            run.pending_gate = None
-            run.end_reason = f"{reason}; the closing audit record could not be written"
             log.error("run %s: closing record not written (%s)", run.id, type(exc).__name__)
-            self._save_quietly(run)
+            self._end_unclosed(run, reason)
+
+    def _end_unclosed(self, run: Run, reason: str) -> None:
+        """The run ends FAILED in memory only: its chain has no closing record."""
+        run.status = RunStatus.FAILED
+        run.pending_gate = None
+        run.end_reason = f"{reason}; the closing audit record could not be written"
+        self._save_quietly(run)
 
     def _finish(self, run: Run, status: RunStatus, reason: str) -> None:
         try:
@@ -2455,6 +2465,7 @@ class Engine:
             cost_usd=run.cost_usd,
             artifacts=sorted(a.id for a in run.artifacts.all()),
         )
+        run.unreported = False
         telemetry.runs_ended.add(1, {"line": run.line.name, "status": status.value})
         self._save_quietly(run)  # an ended run's state is removed: its chain is its history
 
@@ -2466,7 +2477,8 @@ class Engine:
             return
         with run.lock:
             if run.status in TERMINAL:
-                self._state.remove(run.id)
+                if not run.unreported:
+                    self._state.remove(run.id)
                 return
             from .restore import run_document
 
