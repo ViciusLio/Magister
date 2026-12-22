@@ -395,21 +395,31 @@ def test_the_chosen_line_survives_the_refresh_and_is_the_one_started(live_server
         pw.stop()
 
 
-# Holds the reply to the page's first GET /runs until `releaseRuns()`, and counts the changes of
-# the page that leave it without the start form once it has been shown.
-HOLD_FIRST_RUNS = """() => {
+# Puts the page's loads in an order chosen by the test, without waiting for a fixed time:
+# `holdRuns` holds the reply to the next GET /runs until `releaseRuns()`, `inFlight` counts the
+# requests whose reply the page has not yet used, and `formMissing` counts the changes that leave
+# the page without the start form once it has been shown. Conditions are passed as functions: the
+# page forbids eval, which Playwright uses for a plain expression.
+CONTROL_LOADS = """() => {
   const real = window.fetch;
-  const held = new Promise((done) => { window.releaseRuns = done; });
-  window.runsAsked = 0;
-  window.formMissing = 0;
+  Object.assign(window, { holdRuns: false, held: false, inFlight: 0, formMissing: 0 });
+  // Two tasks later the page has done all that follows from the reply, further requests included.
+  const used = () => setTimeout(() => setTimeout(() => { window.inFlight -= 1; }));
   window.fetch = async (url, options) => {
+    window.inFlight += 1;
     const runs = String(url).endsWith("/api/v1/runs") && options.method === "GET";
-    if (runs && ++window.runsAsked === 1) {
-      const reply = await real(url, options);
-      await held;
-      return reply;
+    const hold = window.holdRuns && runs;
+    if (hold) window.holdRuns = false;
+    const reply = await real(url, options);
+    if (hold) {
+      window.held = true;
+      await new Promise((done) => { window.releaseRuns = done; });
+      window.held = false;
     }
-    return real(url, options);
+    if (reply.status === 204) used();
+    const json = reply.json.bind(reply);
+    reply.json = () => json().finally(used);
+    return reply;
   };
   let shown = false;
   const look = () => {
@@ -423,6 +433,28 @@ HOLD_FIRST_RUNS = """() => {
 }"""
 
 
+def _sign_in(page: Any, person: str) -> None:
+    page.fill("#token", TOKENS[person])
+    page.click("main button[type=submit]")
+
+
+def _fill_start_form(page: Any) -> str:
+    """Another line, a file and a pasted text; returns the line."""
+    line: str = page.locator("#start-line option").nth(2).get_attribute("value")
+    page.select_option("#start-line", line)
+    note = {"name": "note.txt", "mimeType": "text/plain", "buffer": b"mine"}
+    page.set_input_files("#start-files", note)
+    page.evaluate("document.querySelector('#start-paste').value = 'typed'")
+    return line
+
+
+START_FORM = """() => [
+  document.querySelector("#start-line").value,
+  [...document.querySelector("#start-files").files].map((f) => f.name),
+  document.querySelector("#start-paste").value,
+]"""
+
+
 def test_an_overtaken_load_does_not_take_the_start_form_away(live_server: str) -> None:
     """Signing in loads the Runs page twice. The older load, finishing last, moved the one start
     form into a page it then threw away: the form was gone until the next refresh."""
@@ -431,15 +463,50 @@ def test_an_overtaken_load_does_not_take_the_start_form_away(live_server: str) -
         page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
         page.goto(live_server + "/")
         page.evaluate("localStorage.setItem('magister.intro.seen', '1')")
-        page.evaluate(HOLD_FIRST_RUNS)
-        page.fill("#token", TOKENS["marco"])
-        page.click("button[type=submit]")
-        page.wait_for_selector("#start-line")  # shown by the second load; the first is held
-        assert page.evaluate("window.runsAsked") >= 2
+        page.evaluate(CONTROL_LOADS)
+        page.evaluate("window.holdRuns = true")
+        _sign_in(page, "marco")
+        page.wait_for_selector("#start-line")  # drawn by the second load; the first is held
+        page.wait_for_function("() => window.held && window.inFlight === 1")
+        line = _fill_start_form(page)
         page.evaluate("window.releaseRuns()")
-        page.wait_for_timeout(1000)
+        page.wait_for_function("() => window.inFlight === 0")
         assert page.evaluate("window.formMissing") == 0
         assert page.locator("#start-line option").count() >= 3
+        assert page.evaluate(START_FORM) == [line, ["note.txt"], "typed"]
+    finally:
+        browser.close()
+        pw.stop()
+
+
+def test_a_load_that_ends_after_signing_out_shows_nothing(live_server: str) -> None:
+    """The page of the person who left must not replace the sign-in form, and the next person
+    gets a start form of their own."""
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
+        page.goto(live_server + "/")
+        page.evaluate("localStorage.setItem('magister.intro.seen', '1')")
+        page.evaluate(CONTROL_LOADS)
+        _sign_in(page, "marco")
+        page.wait_for_selector("#start-line")
+        page.wait_for_function("() => window.inFlight === 0")
+        _fill_start_form(page)
+        page.evaluate("location.hash = '#/andon'")
+        page.wait_for_selector("#start-line", state="detached")
+        page.wait_for_function("() => window.inFlight === 0")
+        page.evaluate("window.holdRuns = true; location.hash = '#/runs'")
+        page.wait_for_function("() => window.held && window.inFlight === 1")
+        page.click("#logout")
+        page.wait_for_selector("#token")
+        page.evaluate("window.releaseRuns()")
+        page.wait_for_function("() => window.inFlight === 0")
+        assert page.locator("#token").count() == 1
+        assert page.locator("#start-form").count() == 0
+        _sign_in(page, "vera")
+        page.wait_for_selector("#start-line")
+        first = page.locator("#start-line option").first.get_attribute("value")
+        assert page.evaluate(START_FORM) == [first, [], ""]
     finally:
         browser.close()
         pw.stop()

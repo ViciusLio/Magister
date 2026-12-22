@@ -738,6 +738,7 @@
 
   function renderLogin(message) {
     state.view = "login";
+    state.seq += 1; // a page still loading must not replace the sign-in form
     const input = h("input", { id: "token", type: "password", autocomplete: "off", required: true, spellcheck: false, maxLength: 512 });
     const error = h("p", { class: "error", role: "alert", hidden: !message }, message || "");
     const form = h(
