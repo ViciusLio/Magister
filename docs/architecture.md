@@ -8,6 +8,9 @@ Decisions and their reasons are in the [ADRs](adr/); the limits are in the
 [threat model](security/threat-model.md). What production will add, and what is still missing for
 it, is in [Architecture in production](architecture-production.md).
 
+Larger drawings, in Italian, are in the [Italian page](architecture.it.md) and in an editable
+[draw.io file](images/architecture/magister-architettura.drawio).
+
 ## 1. The big picture
 
 One process, one database file. The engine is the only way to a model, a gate decision or a saved

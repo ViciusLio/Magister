@@ -9,6 +9,12 @@ Le decisioni e i loro motivi sono negli [ADR](adr/), i limiti nel
 e che cosa manca per arrivarci, è in
 [Architettura di produzione](architecture-production.it.md).
 
+I disegni grandi di questa pagina si modificano aprendo
+[magister-architettura.drawio](images/architecture/magister-architettura.drawio) in
+[draw.io](https://app.diagrams.net); dopo una modifica le immagini vanno esportate di nuovo.
+
+![Infrastruttura di oggi: persone, accesso, motore, sistemi esterni e database SQLite](images/architecture/1-infrastruttura-oggi.png)
+
 ## 1. Il quadro generale
 
 Un processo, un file di database. Il motore è l'unica strada verso un modello, una decisione a un
@@ -89,6 +95,10 @@ All'avvio l'impronta della linea entra nella catena del registro. Il motore la r
 l'esecuzione, quindi niente può cambiare la linea mentre lavora.
 
 ## 3. Vita di un'esecuzione
+
+![Flusso di un'esecuzione a corsie: chi avvia, motore, modello, revisore, registro](images/architecture/2-flusso-esecuzione.png)
+
+Lo stesso percorso, con i record che finiscono nella catena:
 
 ```mermaid
 sequenceDiagram
