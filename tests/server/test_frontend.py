@@ -395,6 +395,56 @@ def test_the_chosen_line_survives_the_refresh_and_is_the_one_started(live_server
         pw.stop()
 
 
+# Holds the reply to the page's first GET /runs until `releaseRuns()`, and counts the changes of
+# the page that leave it without the start form once it has been shown.
+HOLD_FIRST_RUNS = """() => {
+  const real = window.fetch;
+  const held = new Promise((done) => { window.releaseRuns = done; });
+  window.runsAsked = 0;
+  window.formMissing = 0;
+  window.fetch = async (url, options) => {
+    const runs = String(url).endsWith("/api/v1/runs") && options.method === "GET";
+    if (runs && ++window.runsAsked === 1) {
+      const reply = await real(url, options);
+      await held;
+      return reply;
+    }
+    return real(url, options);
+  };
+  let shown = false;
+  const look = () => {
+    const there = !!document.querySelector("main #start-line option");
+    shown = shown || there;
+    if (shown && !there) window.formMissing += 1;
+  };
+  // In a later task: a refresh moves the form and puts it back before anything is painted.
+  new MutationObserver(() => setTimeout(look)).observe(
+    document.querySelector("main"), { childList: true, subtree: true });
+}"""
+
+
+def test_an_overtaken_load_does_not_take_the_start_form_away(live_server: str) -> None:
+    """Signing in loads the Runs page twice. The older load, finishing last, moved the one start
+    form into a page it then threw away: the form was gone until the next refresh."""
+    pw, browser = _browser()
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
+        page.goto(live_server + "/")
+        page.evaluate("localStorage.setItem('magister.intro.seen', '1')")
+        page.evaluate(HOLD_FIRST_RUNS)
+        page.fill("#token", TOKENS["marco"])
+        page.click("button[type=submit]")
+        page.wait_for_selector("#start-line")  # shown by the second load; the first is held
+        assert page.evaluate("window.runsAsked") >= 2
+        page.evaluate("window.releaseRuns()")
+        page.wait_for_timeout(1000)
+        assert page.evaluate("window.formMissing") == 0
+        assert page.locator("#start-line option").count() >= 3
+    finally:
+        browser.close()
+        pw.stop()
+
+
 def _js_set(source: str, name: str) -> set[str]:
     match = re.search(rf"const {name} = new Set\(\[(.*?)\]\)", source, re.S)
     assert match, name

@@ -1101,12 +1101,16 @@
   }
 
   async function renderRuns() {
+    const seq = state.seq; // this load's number: route() has just set it
     const [runs, form, working] = await Promise.all([api("GET", "/runs"), startForm(), atWorkNow()]);
     state.runsCache = { at: Date.now(), runs };
     const coaches = {};
     await Promise.all(runs.filter((r) => r.status === "failed").slice(0, 12).map(async (r) => {
       coaches[r.id] = await coachFor(r.id);
     }));
+    // The start form is one element, kept: an overtaken load, whose page route() throws away,
+    // must not take it out of the page on screen.
+    if (seq !== state.seq) return null;
     return h(
       "div",
       null,
