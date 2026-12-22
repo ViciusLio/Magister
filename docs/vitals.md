@@ -104,6 +104,9 @@ texts. It prints ids, codes and counts. Do not put a person's name in the id of 
   one database it cannot tell whose Andon it is: the last pull or release of either one counts for both.
   The header then says "pulled", and waits since that pull count as "during an Andon". Before looking for
   someone to release it, check the Control Room.
+- The global Andon of a run started from the Python API with a `people_simulated` value different from its
+  engine's. It is not matched to that run: a stopped run shows as waiting, and the header can say "none".
+  The Control Room and `magister run` always use the same value, so they are not affected.
 - Runs written before provenance was recorded (ADR 0008) by a Control Room look like rehearsals and stay
   there: a real run can be missed, a rehearsal is never shown as real.
 

@@ -107,6 +107,9 @@ nell'identificativo di una run, di una linea o di una stazione.
   stesso database non si può dire di chi sia l'Andon: l'ultimo "tirato" o "rilasciato" di uno vale per tutti e
   due. L'intestazione dice allora "pulled" (tirato), e le attese da quel momento contano come "during an
   Andon". Prima di cercare chi debba rilasciarlo, guarda la Control Room.
+- L'Andon globale di una run avviata dall'API Python con un valore di `people_simulated` diverso da quello del
+  suo motore. Non viene abbinato a quella run: una run ferma risulta in attesa, e l'intestazione può dire
+  "none" (nessuno). La Control Room e `magister run` usano sempre lo stesso valore, quindi non sono toccati.
 - Le run della Control Room scritte prima che si registrasse la provenienza (ADR 0008) sembrano prove
   simulate e restano lì: una run vera può sfuggire, una simulata non passa mai per vera.
 
