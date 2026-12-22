@@ -3,7 +3,7 @@
 Status legend: [ ] todo · [~] in progress (an open pull request, or partly done) · [x] done (on `main`)
 
 This page records where the project stands and what comes next. It gives no dates: work is
-ordered, not scheduled. Last updated 2026-12-18.
+ordered, not scheduled. Last updated 2026-12-22.
 
 ## Where it stands
 
@@ -124,6 +124,7 @@ Room, real-model adapters, run provenance, gate binding, live lines and the SDLC
 | [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate (adaptive evaluation loop) | Accepted 2026-12-18 (all 12 recommendations); phase 1 (deterministic check) implemented in #73 (merged); the AI judge (phase 2) is not built |
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack: YAML files, `magister run`, built-in handlers | Accepted 2026-12-18 implemented in #70 and #75 (merged) |
 | [0029](adr/0029-observer-hooks.md) | Observer hooks: signed webhooks when a gate waits (host-configured, ids and links only) | Accepted 2026-12-18; implemented in #76 (merged); chat adapters and approver identity are not built |
+| [0031](adr/0031-connector-contract.md) | Connector contract: a gate before every connector write, folder save first, MCP as one adapter later | Proposed 2026-12-22; not implemented. 0030 is reserved for retention of documents |
 
 Independent evaluation of ADRs 0004-0007: [EVALUATION-2026-12-04](adr/EVALUATION-2026-12-04.md).
 
@@ -237,7 +238,10 @@ done.
   factory
 - [ ] Control Room navigation: tabs and a side index
 - [ ] Chat adapters for notifications (Slack, Teams) and the approver's identity in them (ADR 0029)
-- [ ] The open items of ADR 0026, among them retention and deletion of uploaded files
+- [ ] The open items of ADR 0026, among them retention and deletion of uploaded files (ADR 0030,
+  not written yet)
+- [ ] Save an approved result to a folder from a YAML-only line: the first slice of the connector
+  contract ([ADR 0031](adr/0031-connector-contract.md), Proposed; waits for the Architect)
 
 ### Phase B: isolation and more packs
 - [~] Out-of-process handlers and process boundaries (ADR 0012, Accepted 2026-12-17: the engine
@@ -255,7 +259,8 @@ Area by area, with acceptance criteria: [production-readiness checklist](product
   and redaction
 - [ ] Waivers (architect-signed, time-limited gate skips)
 - [ ] Gate timeouts and error-rate Andon triggers
-- [ ] MCP tool support; streaming and tool calling; per-period provider budgets and a ledger
+- [ ] MCP as an adapter of the connector contract (ADR 0031, Proposed); streaming and tool
+  calling; per-period provider budgets and a ledger
   reset command; background execution of live stations
 - [ ] Simulator: tool-timeout injection, dry-run and what-if
 - [ ] Quality metrics, incidents view and notifications in the Control Room; a Costs view with

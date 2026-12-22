@@ -227,6 +227,8 @@ estimates.
 - **Gap**: large. An MCP client in the core, a connector contract (side effect fixed by
   configuration rather than by the line author, idempotent writes, one audit record per call),
   and packs that move from outbox folders to connectors.
+- **Design**: [ADR 0031](adr/0031-connector-contract.md), Proposed and not implemented. It puts
+  the contract first, a folder adapter next, and MCP later as one adapter.
 
 ### 10. Distribution
 

@@ -26,8 +26,11 @@ Tagline: *Agents run the line. Humans hold the cord.*
 4. **Observable by default.** OpenTelemetry traces, metrics and logs from day one.
 5. **EU AI Act by design.** Human oversight, record-keeping, transparency and
    risk management are features of the engine. See `docs/ai-act/`.
-6. **Open standards over lock-in.** MCP for tools, OpenTelemetry for telemetry,
+6. **Open standards over lock-in.** One connector contract for external systems,
+   with native adapters and MCP as one of its adapters; OpenTelemetry for telemetry,
    OpenAPI for the API, model-agnostic LLM adapters (Claude, OpenAI, local).
+   *(The connector wording is proposed by `docs/adr/0031-connector-contract.md`. Until
+   the Architect accepts that ADR, the text in force is "MCP for tools".)*
 7. **Production-ready from the first commit.** Typed, tested, documented,
    containerised, semver-versioned.
 8. **Secure by default.** No secrets in the repo, least-privilege tools,
