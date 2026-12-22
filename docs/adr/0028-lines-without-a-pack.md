@@ -277,6 +277,8 @@ bytes**, the unit the adapters price (`live/adapters.py:178-182`):
 
 - **Side-effect tools** (`side_effect: write` or `external`) and any deterministic logic:
   Python handlers. No built-in tool writes or calls out in the beta.
+  *Amended 2026-12-22 by [ADR 0031](0031-connector-contract.md):* `builtin.save` may save an approved
+  result through a connector the host configured. Not implemented yet.
 - **Recommended: a handlers file without a pack.** `--handlers my_handlers.py` (CLI) or
   `handlers:` on a `line_files` entry (server) names a Python file that defines a `HANDLERS`
   dict of names to callables. It is code chosen by whoever runs the CLI or writes the server

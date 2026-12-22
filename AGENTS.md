@@ -29,8 +29,7 @@ Tagline: *Agents run the line. Humans hold the cord.*
 6. **Open standards over lock-in.** One connector contract for external systems,
    with native adapters and MCP as one of its adapters; OpenTelemetry for telemetry,
    OpenAPI for the API, model-agnostic LLM adapters (Claude, OpenAI, local).
-   *(The connector wording is proposed by `docs/adr/0031-connector-contract.md`. Until
-   the Architect accepts that ADR, the text in force is "MCP for tools".)*
+   See `docs/adr/0031-connector-contract.md`.
 7. **Production-ready from the first commit.** Typed, tested, documented,
    containerised, semver-versioned.
 8. **Secure by default.** No secrets in the repo, least-privilege tools,

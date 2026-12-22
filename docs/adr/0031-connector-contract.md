@@ -1,15 +1,14 @@
 # ADR 0031 — A connector contract: approved results leave a run, and only those
 
-- Status: **Proposed** (2026-12-22). The Architect approved the direction the same day: our own
-  contract with MCP as one adapter, a gate always before a connector write, saving to a folder
-  first, SharePoint later. The details are the open decisions at the end. **Nothing here is
-  implemented.** Revised the same day after the second-model review (see "Review").
+- Status: **Accepted** (2026-12-22) by the Architect, with all ten recommendations (see "Architect
+  decisions"). Proposed and revised the same day after the second-model review (see "Review").
+  **Not implemented yet**: the first slice follows in its own PR.
 - Date: 2026-12-22
 - Depends on: ADR 0002 (gates, audit), ADR 0009 (gates bind what side effects act on), ADR 0013
   (run state, restart), ADR 0019 (compatibility rules, contract suites), ADR 0021 (secrets),
   ADR 0026 (run inputs, untrusted content), ADR 0027 (hashes a decision must bind), ADR 0028
   (YAML lines, built-in handlers), ADR 0029 (host-only configuration, address guard)
-- When accepted, amends: ADR 0002 decision 5 ("Tools via MCP"), ADR 0028 decision 7 ("No built-in
+- Amends: ADR 0002 decision 5 ("Tools via MCP"), ADR 0028 decision 7 ("No built-in
   tool writes or calls out in the beta") and principle 6 of [AGENTS.md](../../AGENTS.md)
 - Numbering: 0030 is reserved for retention and deletion of documents, the open item of ADR 0026
   (decision 10). It is not written yet.
@@ -187,6 +186,8 @@ with its version in the line fingerprint.
   break is written visibly, as `[U+202E]`: C0 and C1 controls except LF and tab, a lone CR,
   U+2028, U+2029, bidirectional controls, zero-width and tag characters. A lone surrogate is
   refused. Some scripts and emoji that need joiners will look different; that is the price for now.
+- **Last line.** When an AI station is behind the result, a rule and a fixed sentence end the file
+  (Architect decision 8).
 - **Bytes.** UTF-8, LF line ends, no BOM, on every platform.
 
 A property test parses the output with an independent CommonMark parser (a test dependency) for
@@ -299,7 +300,7 @@ In the run's own chain, only for lines with a connector station:
   name and a `subst` drive all resolved to the same path and identity (checked on 2026-12-22);
 - local. UNC paths (`\\server\share`), device paths (`\\?\`, `\\.\`) and mapped network drives
   are refused in the first slice: exclusive creation, flushing and time limits have to be proven
-  there first (open decision 4). The rule applies to the resolved path too, because a `subst`
+  there first (Architect decision 4). The rule applies to the resolved path too, because a `subst`
   drive reports itself as a local disk;
 - its identity (device and file index) is taken at startup. If it changes while the server runs,
   the code is `target_changed`. A folder deleted and created again is another folder: the server has
@@ -552,7 +553,7 @@ path escape, one blocking gap and ten smaller points. Each was checked before th
 - **Several saves in one line, a JSON format, nested results.** Useful, and nothing in the design
   prevents them; left out so that one person can build and maintain the first slice.
 - **Resume an interrupted write automatically.** It would be safe for a folder, but it is an
-  exception to ADR 0013 and depends on every adapter being right (open decision 3).
+  exception to ADR 0013 and depends on every adapter being right (Architect decision 3).
 
 ## Compatibility
 
@@ -610,31 +611,28 @@ path escape, one blocking gap and ten smaller points. Each was checked before th
 - That mapped network drives resolve to a UNC path, and that the folder handle does not disturb
   synchronisation or backup software.
 
-## Open decisions for the Architect
+## Architect decisions
 
-1. **Bind the exact bytes at the gate (decision 4)?** It is the largest part of the slice.
-   *Recommended: yes.* Without it "a person approved this file" is not true.
-2. **File names without data (decision 4)?** Safe but plain: `document-brief-1f3a….md`.
-   *Recommended: yes for the first slice*, and an approved name taken from the content later if
-   people ask.
-3. **After a crash during a write: (a) end the run and tell the person what to look for, or (b) let
-   a manager resume the same write?** *Recommended: (a) now*, in line with ADR 0013. The same holds
-   for an unconfirmed outcome followed by a restart. (b) is a small later ADR if it happens in
-   practice.
-4. **Network folders: (a) local only in the first slice, or (b) also UNC paths, on request?**
-   *Recommended: (a)*, unless the first users keep results only on a share; then prove exclusive
-   creation there first.
-5. **Refuse connector lines in `magister run` and in demo mode?** *Recommended: yes.* Those
-   approvals do not come from identified people.
-6. **Simulated runs may save, if the host lists the simulated key?** *Recommended: yes.* It is how a
-   colleague tries the line. The server enforces a separate connector and folder (decision 2).
-7. **A failed write pulls the Andon and a manager may retry up to 3 times, without a new
-   approval?** *Recommended: yes.* The alternative loses an approved result because of a full disk.
-   Failures where it is certain that nothing was written also survive a restart.
-8. **A fixed line in the Markdown file, such as "Prepared with AI assistance and approved by a
-   person", when an AI station is behind it?** *Recommended: yes*, constant text with no names or run
-   id, shown in the preview, wording subject to legal review. A person who receives the file does
-   not see the chain.
-9. **Reword principle 6 of AGENTS.md as in this PR?** *Recommended: yes.*
-10. **May the first slice ship before ADR 0030 (retention)?** *Recommended: yes*, with synthetic
-    documents only; real documents wait for ADR 0030.
+The Architect accepted all ten recommendations on 2026-12-22 ("Sì, tutte").
+
+1. **The gate shows and binds the exact bytes** (decision 4). Without it "a person approved this
+   file" would not be true.
+2. **File names carry no data** in the first slice. An approved name taken from the content can come
+   later, if people ask.
+3. **A crash during a write ends the run** and tells the person what to look for, in line with
+   ADR 0013. The same holds for an unconfirmed outcome followed by a restart. Letting a manager
+   resume the same write would be a small later ADR, if it happens in practice.
+4. **Local folders only** in the first slice. If the first users keep results only on a share,
+   exclusive creation has to be proven there first.
+5. **`magister run` and demo mode refuse connector lines**: those approvals do not come from
+   identified people.
+6. **Simulated runs may save** when the host lists the simulated key, always through a separate
+   connector and folder, enforced by the server (decision 2).
+7. **A failed write pulls the Andon, and a manager may retry**, up to 3 attempts, without a new
+   approval. Failures where it is certain that nothing was written also survive a restart.
+8. **A fixed last line in the Markdown file** when an AI station is behind it: "Prepared with AI
+   assistance and approved by a person." Constant text with no names or run id, shown in the preview
+   and covered by the hash. The wording is subject to legal review.
+9. **Principle 6 of AGENTS.md** is reworded as in this PR.
+10. **The first slice may ship before ADR 0030 (retention)**, with synthetic documents only. Real
+    documents wait for ADR 0030.

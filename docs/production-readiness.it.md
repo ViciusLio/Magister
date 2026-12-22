@@ -229,8 +229,8 @@ unita e il suo criterio è verificato.
   linea non può sovrascrivere; (b) un connettore di scrittura chiamato due volte con lo stesso
   payload approvato produce un solo effetto; (c) ogni chiamata a un connettore è un record di audit
   con il connettore, l'identità usata e l'hash del payload.
-- **Distanza**: grande. Non iniziato, e cambia il modello di fiducia di `side_effect`. Un progetto
-  è proposto nell'[ADR 0031](adr/0031-connector-contract.md).
+- **Distanza**: grande. Non iniziato, e cambia il modello di fiducia di `side_effect`. Il progetto
+  è accettato nell'[ADR 0031](adr/0031-connector-contract.md).
 
 ## 9. Osservabilità e SLO
 

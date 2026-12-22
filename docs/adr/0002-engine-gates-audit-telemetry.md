@@ -55,6 +55,9 @@ designed before any code is written.
 ### 5. Integration surface
 - **LLM adapter protocol** (Claude, OpenAI, local) plus a **simulated adapter** (see ADR 0003).
 - **Tools via MCP**; tools declare their side-effect level (`read`, `write`, `external`) and the line decides which need a gate.
+  *Amended 2026-12-22 by [ADR 0031](0031-connector-contract.md):* external systems are reached through
+  one connector contract, with native adapters first and MCP as one adapter; a gate always comes
+  before a connector write. The planned `tool.call` record becomes `connector.called`.
 - **OpenAPI HTTP service** and Python API over the same core, so existing systems can trigger runs and receive webhooks.
 - Minimal core dependencies: `pydantic`, `pyyaml`, `opentelemetry-api`. Everything else is an optional extra (`magister[postgres]`, `magister[openai]`, `magister[server]`).
 

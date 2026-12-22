@@ -238,7 +238,7 @@ stime in giorni.
 - **Distanza**: grande. Servono un client MCP nel core e un contratto di connettore: effetto
   fissato dalla configurazione e non dall'autore della linea, scritture idempotenti, un record di
   audit per chiamata. Poi i pack devono passare dalle cartelle outbox ai connettori.
-- **Progetto**: [ADR 0031](adr/0031-connector-contract.md), proposto e non implementato. Prima il
+- **Progetto**: [ADR 0031](adr/0031-connector-contract.md), accettato, non ancora implementato. Prima il
   contratto, poi un adattatore per cartelle; MCP più avanti, come uno degli adattatori.
 
 ### 10. Distribuzione
