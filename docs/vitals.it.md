@@ -24,13 +24,13 @@ magister vitals [--db magister.db] [--line NOME] [--since DATA] [--runs real|mix
 simulato e persone simulate, quattro personaggi), copiate in un solo database:
 
 ```text
-Vital signs of the line, not of people: 7 rehearsals
-Not shown: 0 real runs, 0 mixed runs.
-Global Andon: none.
+Vital signs of the line, not of people. Runs shown: rehearsal 7
+Runs not shown: real 0, mixed 0.
+Global Andon (simulated people): none.
 Signatures not checked (no --key-file).
 No times: a rehearsal's clock is not a real one.
 
-retail_sales_consolidation: 7 runs, 1 version of it
+retail_sales_consolidation: runs 7, versions of the line 1
 1 Ends         completed 2   failed 2   rejected 2   open 1
                failed at catalogue: 2, 2 after an approval
                rejected at gate_publish: 2
@@ -71,8 +71,9 @@ Denaro, rilavorazioni e decisioni per stazione sono in [`magister costs report`]
 - **"With no stop record"**: la run è fallita e la sua catena non dice dove. Succede a una run che non si è
   potuta ripristinare dopo un riavvio.
 - **"By a person"** è un Andon tirato da qualcuno. Il motivo scritto non è mai stampato. L'Andon globale si
-  legge dalle catene di controllo del motore e compare una volta sola, nell'intestazione; se una di quelle
-  catene non si verifica, è "unknown" (sconosciuto).
+  legge dalle catene di controllo dei motori e compare nell'intestazione; se una di quelle catene non si
+  verifica, è "unknown" (sconosciuto). I motori con persone vere e quelli con persone simulate si leggono
+  separati: l'Andon globale di una demo non ferma mai una run vera.
 - **"Stopped, unless the global Andon was released"** è una run in quello stato sconosciuto.
 - **`--since`** esclude le run finite che erano partite prima. Quelle aperte si leggono sempre, con i loro
   gate, le fermate e le scritture, perché una vecchia non venga dimenticata.
@@ -101,7 +102,11 @@ nell'identificativo di una run, di una linea o di una stazione.
 - Se una stazione è fallita perché un controllo ha rifiutato o per un guasto: per questo leggi la run.
 - Che una catena è stata tagliata alla fine: sembra una run aperta
   ([Audit trail](audit.md#what-it-cannot-prove-alone), in inglese).
-- Dopo un riavvio senza stato salvato, un Andon globale perso col riavvio risulta ancora tirato.
+- Se un Andon globale vale ancora. La catena conserva l'ultimo "tirato" anche quando nessun motore lo tiene
+  più: dopo un riavvio senza stato salvato, o quando un motore non esiste più. Con due motori veri sullo
+  stesso database non si può dire di chi sia l'Andon: l'ultimo "tirato" o "rilasciato" di uno vale per tutti e
+  due. L'intestazione dice allora "pulled" (tirato), e le attese da quel momento contano come "during an
+  Andon". Prima di cercare chi debba rilasciarlo, guarda la Control Room.
 - Le run della Control Room scritte prima che si registrasse la provenienza (ADR 0008) sembrano prove
   simulate e restano lì: una run vera può sfuggire, una simulata non passa mai per vera.
 

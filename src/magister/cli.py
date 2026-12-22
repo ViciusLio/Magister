@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, cast
@@ -699,8 +700,7 @@ def _vitals(args: argparse.Namespace) -> int:
     try:
         since = parse_since(args.since) if args.since else None
         key = Path(args.key_file).read_bytes().strip() if args.key_file else None
-        store = SqliteAuditReader(args.db)
-        try:
+        with closing(SqliteAuditReader(args.db)) as store:
             signs = measure(
                 store,
                 line=args.line,
@@ -709,8 +709,6 @@ def _vitals(args: argparse.Namespace) -> int:
                 key=key,
                 include_small_groups=args.include_small_groups,
             )
-        finally:
-            store.close()
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

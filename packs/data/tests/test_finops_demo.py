@@ -51,4 +51,4 @@ def test_vitals_of_a_demo_nobody_decides(
     assert (row["rests"], row["at"]) == ("gate", ["gate_profile"])
     assert row["last_record_s"] is None  # the simulated clock is not a real one
     assert main(["vitals", "--db", db]) == 0  # and it is never shown as real
-    assert "0 real runs" in capsys.readouterr().out
+    assert "shown: real 0" in capsys.readouterr().out

@@ -34,6 +34,7 @@ MIN_PEOPLE = 3  # different people deciding at a gate before its numbers are sho
 
 _STATION_OVER = ("station.finished", "station.failed", "station.cancelled", "station.interrupted")
 _FAILURES = ("station.failed", "station.interrupted", "gate.violation", "orchestration.refused")
+_STATUSES = ("completed", "failed", "rejected", "other", "open")
 _WRITES = {
     "saved": "saved",
     "failed": "not_written",
@@ -69,6 +70,7 @@ class _Run:
     line: str
     version: tuple[str, str]
     group: str | None  # None: the chain contradicts itself about what was simulated
+    people_simulated: bool  # as its engine's control chain says: which global Andon can stop it
     started: datetime | None
     last: datetime | None
     status: str | None = None  # None: no closing record
@@ -77,9 +79,8 @@ class _Run:
     rejected_at: str | None = None
     requests: list[_Request] = field(default_factory=list)
     stops: list[_Stop] = field(default_factory=list)
-    halted: bool = False  # a stop was recorded and nothing started after it
+    under_global: bool = False  # its chain says a global Andon stopped it, and nothing after
     stations: list[str] = field(default_factory=list)  # started, not over
-    ever_started: bool = False
     write: str | None = None
 
 
@@ -138,6 +139,7 @@ def _read_run(records: Sequence[AuditRecord]) -> _Run:
         line=_clean(first.get("line")),
         version=(str(first.get("line_version")), str(first.get("line_sha256"))),
         group=_group(records, first),
+        people_simulated=run_provenance(records).people_simulated,
         started=_when(records[0].ts),
         last=_when(last.ts),
     )
@@ -150,13 +152,12 @@ def _read_run(records: Sequence[AuditRecord]) -> _Run:
         if kind in ("station.started", "gate.requested", "gate.decided"):
             failure = None  # the run went on: an earlier failure did not end it
         if kind in ("station.started", "gate.requested"):
-            run.halted = False
+            run.under_global = False
         if kind == "line.tampered":
             failure = "a check of the line file"
         elif kind in _FAILURES:
             failure = _clean(data.get("station"))
         if kind == "station.started":
-            run.ever_started = True
             run.stations.append(_clean(data.get("station")))
         elif kind in _STATION_OVER and _clean(data.get("station")) in run.stations:
             run.stations.remove(_clean(data.get("station")))
@@ -173,21 +174,21 @@ def _read_run(records: Sequence[AuditRecord]) -> _Run:
             approved = approved or data.get("decision") == "approve"
             if data.get("decision") == "reject":
                 rejected = _gate(data.get("gate"))[0]
-        elif kind == "run.halted":
-            run.halted = True
-        elif kind == "andon.pulled":
-            run.halted = True
-            if data.get("scope") == "run" and stop is None:  # later pulls are the same stop
-                automatic = data.get("automatic") is True
-                stop = _Stop(_code(data.get("reason")) if automatic else "person", ts)
-                run.stops.append(stop)
-        elif kind == "andon.released" and data.get("scope") is None and stop is not None:
+        elif kind == "run.halted" and stop is None:  # started under a global Andon
+            run.under_global = True
+        elif kind in ("andon.pulled", "andon.released") and data.get("scope") == "global":
+            run.under_global = kind == "andon.pulled"
+        elif kind == "andon.pulled" and stop is None:  # later pulls are the same stop
+            automatic = data.get("automatic") is True
+            stop = _Stop(_code(data.get("reason")) if automatic else "person", ts)
+            run.stops.append(stop)
+        elif kind == "andon.released" and stop is not None:
             stop.end, stop.state, stop = ts, "released", None
     status = write_status(records, live=last.type not in SEALING_TYPES)
     run.write = _WRITES[status.state] if status is not None else None
     if last.type in SEALING_TYPES:
         text = last.data.get("status")
-        run.status = text if text in ("completed", "failed", "rejected") else "other"
+        run.status = text if text in _STATUSES[:3] else "other"
         if stop is not None:
             stop.end, stop.state = run.last, "ended_while_stopped"
         if run.status == "failed":
@@ -210,19 +211,21 @@ def _why(exc: Exception) -> str:
     return re.sub(r" \(.*\)", "", str(exc), flags=re.DOTALL)  # "record 2 (<type>) was altered"
 
 
+# A global Andon record: time, chain, position, pulled, cause, with simulated people
+_GlobalEvent = tuple[datetime, str, int, bool, str, bool]
+
+
 @dataclass
 class _Database:
     runs: list[_Run] = field(default_factory=list)
     unverified: list[dict[str, str]] = field(default_factory=list)
-    # (time, chain, position, pulled, cause) of every global Andon record
-    events: list[tuple[datetime, str, int, bool, str]] = field(default_factory=list)
+    events: list[_GlobalEvent] = field(default_factory=list)
     control_broken: bool = False
 
 
 def _read(store: AuditStore, key: bytes | None) -> _Database:
     db = _Database()
     for run_id in store.run_ids():
-        records: list[AuditRecord] = []
         try:
             records = store.records(run_id)
             verify_records(records, key=key)
@@ -235,16 +238,13 @@ def _read(store: AuditStore, key: bytes | None) -> _Database:
             raise
         except Exception as exc:  # altered, or contents no engine writes: no number from it
             db.unverified.append({"run": _clean(run_id), "reason": _why(exc)})
-            data = records[0].data if records else None
-            if str(run_id).startswith("control-") or (
-                isinstance(data, dict) and data.get("control") is True
-            ):
+            if str(run_id).startswith("control-"):  # the engine's own name for these chains
                 db.control_broken = True
     db.events.sort(key=lambda e: e[:3])
     return db
 
 
-def _global_events(records: Sequence[AuditRecord]) -> list[tuple[datetime, str, int, bool, str]]:
+def _global_events(records: Sequence[AuditRecord]) -> list[_GlobalEvent]:
     events = []
     for r in records:
         if r.type in ("andon.pulled", "andon.released") and r.data.get("scope") == "global":
@@ -252,7 +252,7 @@ def _global_events(records: Sequence[AuditRecord]) -> list[tuple[datetime, str, 
             if ts is None:  # its place among the other chains is not known
                 raise ValueError("no time")
             cause = _code(r.data.get("reason")) if r.data.get("automatic") is True else "person"
-            events.append((ts, r.run_id, r.seq, r.type == "andon.pulled", cause))
+            events.append((ts, r.run_id, r.seq, r.type == "andon.pulled", cause, r.simulated))
     return events
 
 
@@ -266,11 +266,14 @@ def _seconds(start: datetime | None, end: datetime | None) -> int | None:
     return None if start is None or end is None else round((end - start).total_seconds())
 
 
-def _global_andon(db: _Database, now: datetime) -> tuple[dict[str, Any], list[Interval]]:
-    """The state now, and the time spent under a global Andon."""
+def _global_andon(
+    db: _Database, people_simulated: bool, now: datetime, timed: bool
+) -> tuple[dict[str, Any], list[Interval]]:
+    """The state now, and the time spent under a global Andon, of the engines with real people
+    or of those with simulated people: neither can stop the runs of the other."""
     intervals: list[Interval] = []
     since, cause = None, None
-    for ts, _, _, pulled, why in db.events:
+    for ts, _, _, pulled, why, _ in (e for e in db.events if e[5] == people_simulated):
         if pulled and since is None:
             since, cause = ts, why
         elif not pulled and since is not None:
@@ -281,21 +284,21 @@ def _global_andon(db: _Database, now: datetime) -> tuple[dict[str, Any], list[In
     state = "unknown" if db.control_broken else "pulled" if since is not None else "none"
     pulled_now = state == "pulled"
     return {
+        "people_simulated": people_simulated,
         "state": state,
         "cause": cause if pulled_now else None,
-        "for_s": _seconds(since, now) if pulled_now else None,
+        "for_s": _seconds(since, now) if pulled_now and timed else None,
     }, intervals
 
 
 def _ends(runs: Sequence[_Run], name_gates: bool) -> dict[str, Any]:
+    statuses = Counter(r.status or "open" for r in runs)
     failed = [r for r in runs if r.status == "failed"]
     places = Counter(r.failed_at for r in failed)
     late = Counter(r.failed_at for r in failed if r.after_approval)
     rejected = Counter(r.rejected_at for r in runs if r.status == "rejected")
     return {
-        **{s: sum(r.status == s for r in runs) for s in ("completed", "failed", "rejected")},
-        "other": sum(r.status == "other" for r in runs),
-        "open": sum(r.status is None for r in runs),
+        **{s: statuses[s] for s in _STATUSES},
         # station null: the chain has no record of what stopped the run
         "failed_at": [
             {"station": s, "runs": n, "after_an_approval": late[s]} for s, n in places.most_common()
@@ -308,19 +311,17 @@ def _ends(runs: Sequence[_Run], name_gates: bool) -> dict[str, Any]:
 
 
 def _open_run(run: _Run, andon: str, now: datetime, timed: bool) -> dict[str, Any]:
-    rests, cause, at = "not_started", None, list[str]()
+    rests, cause, at = "no_station", None, list[str]()
     own = next((s for s in run.stops if s.state == "still_stopped"), None)
     waiting = [q.gate for q in run.requests if q.actor is None]
-    if run.halted and (own is not None or andon == "pulled"):
+    if own is not None or (run.under_global and andon == "pulled"):
         rests, cause = "stopped", own.cause if own is not None else "global_andon"
-    elif run.halted and andon == "unknown":
+    elif run.under_global and andon == "unknown":
         rests = "unknown"
     elif waiting:
         rests, at = "gate", waiting[-1:]
     elif run.stations:
         rests, at = "station", sorted(run.stations)
-    elif run.ever_started:
-        rests = "between_stations"
     age = _seconds(run.last, now) if timed else None
     return {"run": run.id, "rests": rests, "at": at, "cause": cause, "last_record_s": age}
 
@@ -341,7 +342,7 @@ def _small(decided: Sequence[_Request]) -> bool:
 def _gate_waits(
     gate: str,
     runs: Sequence[_Run],
-    andon: Sequence[Interval],
+    andon: Mapping[bool, tuple[dict[str, Any], list[Interval]]],
     now: datetime,
     tz: tzinfo | None,
     show_small: bool,
@@ -361,7 +362,8 @@ def _gate_waits(
         if q.actor is None or q.asked is None or q.decided is None or q.decided < q.asked:
             continue
         own = [(s.start, s.end or now) for s in r.stops if s.start is not None]
-        stopped = any(a < q.decided and b > q.asked for a, b in [*own, *andon])
+        stops = [*own, *andon[r.people_simulated][1]]
+        stopped = any(a < q.decided and b > q.asked for a, b in stops)
         waits.append(((q.asked, q.decided), stopped))
     if _small(decided) and not show_small:
         out["withheld"] = "small_group"
@@ -435,17 +437,15 @@ def measure(
     ]
     if not scope and not db.unverified:
         return None
-    andon, intervals = _global_andon(db, now)
-    if not timed:
-        andon["for_s"] = None
+    andon = {p: _global_andon(db, p, now, timed) for p in (False, True)}
+    shown = [r for r in scope if r.group == runs]
     by_line: dict[str, list[_Run]] = {}
-    for r in scope:
-        if r.group == runs:
-            by_line.setdefault(r.line, []).append(r)
+    for r in shown:
+        by_line.setdefault(r.line, []).append(r)
     lines = []
     for name, group in sorted(by_line.items()):
         gates = [
-            _gate_waits(g, group, intervals, now, tz, include_small_groups, timed)
+            _gate_waits(g, group, andon, now, tz, include_small_groups, timed)
             for g in dict.fromkeys(q.gate for r in group for q in r.requests)
         ]
         lines.append(
@@ -455,7 +455,9 @@ def measure(
                 "versions": len({r.version for r in group}),
                 "ends": _ends(group, all(g["withheld"] != "small_group" for g in gates)),
                 "open_runs": [
-                    _open_run(r, andon["state"], now, timed) for r in group if r.status is None
+                    _open_run(r, andon[r.people_simulated][0]["state"], now, timed)
+                    for r in group
+                    if r.status is None
                 ],
                 "gates": gates,
                 "stops": _stops(group, timed),
@@ -476,7 +478,7 @@ def measure(
         "time_zone": f"UTC{zone[:3]}:{zone[3:5]}",
         "signatures_checked": key is not None,
         "include_small_groups": include_small_groups,
-        "global_andon": andon,
+        "global_andon": [andon[p][0] for p in sorted({r.people_simulated for r in shown})],
         "unverified": db.unverified,
         "inconsistent": [r.id for r in scope if r.group is None],
         "lines": lines,
@@ -485,7 +487,6 @@ def measure(
 
 # -------------------------------------------------------------------------- the output
 
-_NAMES = {"real": "real run", "mixed": "mixed run", "rehearsal": "rehearsal"}
 _ANDON = {"none": "none", "unknown": "unknown, because a control chain does not verify"}
 _WITHHELD = {
     "small_group": "not shown: too few people decide here",
@@ -495,10 +496,6 @@ _WITHHELD = {
 
 def render_json(vitals: Mapping[str, Any]) -> str:
     return json.dumps(vitals, indent=2) + "\n"
-
-
-def _many(count: int, name: str) -> str:
-    return f"{count} {name}" + ("" if count == 1 else "s")
 
 
 def _time(seconds: int | None) -> str:
@@ -522,7 +519,7 @@ def _counts(values: Mapping[str, Any], names: Iterable[str]) -> str:
 
 
 def _ends_text(ends: Mapping[str, Any]) -> list[str]:
-    out = [_counts(ends, ("completed", "failed", "rejected", "other", "open"))]
+    out = [_counts(ends, _STATUSES)]
     for f in ends["failed_at"]:
         place = f"at {f['station']}" if f["station"] else "with no stop record"
         late = f", {f['after_an_approval']} after an approval" if f["after_an_approval"] else ""
@@ -541,8 +538,7 @@ def _open_text(run: Mapping[str, Any], timed: bool) -> str:
         "unknown": "stopped, unless the global Andon was released",
         "gate": f"waiting at gate {at}",
         "station": f"inside {at}",
-        "between_stations": "between two stations",
-        "not_started": "not started",
+        "no_station": "not inside a station: not started, or between two",
     }[run["rests"]]
     age = f"   last record {_time(run['last_record_s'])} ago" if timed else ""
     return f"{run['run']}  {rests}{age}"
@@ -589,7 +585,7 @@ def _line_text(line: Mapping[str, Any], timed: bool) -> list[str]:
         saved.append(f"look for the file of: {', '.join(writes['look_for_the_file'])}")
     return [
         "",
-        f"{line['line']}: {_many(line['runs'], 'run')}, {_many(line['versions'], 'version')} of it",
+        f"{line['line']}: runs {line['runs']}, versions of the line {line['versions']}",
         *_section("1 Ends", _ends_text(line["ends"])),
         *_section("2 Open runs", [_open_text(r, timed) for r in line["open_runs"]] or ["none"]),
         *_section("3 Gate waits", [t for g in line["gates"] for t in _gate_text(g)] or ["none"]),
@@ -599,11 +595,11 @@ def _line_text(line: Mapping[str, Any], timed: bool) -> list[str]:
 
 
 def render_text(vitals: Mapping[str, Any]) -> str:
-    shown, counts, andon = vitals["runs"], vitals["counts"], vitals["global_andon"]
+    shown, counts = vitals["runs"], vitals["counts"]
     timed = shown != "rehearsal"
-    others = ", ".join(_many(counts[g], _NAMES[g]) for g in GROUPS if g != shown)
-    out = [f"Vital signs of the line, not of people: {_many(counts[shown], _NAMES[shown])}"]
-    out.append(f"Not shown: {others}.")
+    others = ", ".join(f"{g} {counts[g]}" for g in GROUPS if g != shown)
+    out = [f"Vital signs of the line, not of people. Runs shown: {shown} {counts[shown]}"]
+    out.append(f"Runs not shown: {others}.")
     if vitals["since"]:
         out.append(f"Runs started since {vitals['since']}, and every open run.")
     if vitals["unverified"]:
@@ -612,10 +608,12 @@ def render_text(vitals: Mapping[str, Any]) -> str:
     if vitals["inconsistent"]:
         out.append("In no group, they contradict themselves about what was simulated:")
         out += [f"  {run}" for run in vitals["inconsistent"]]
-    state = _ANDON.get(andon["state"]) or f"pulled ({_cause(andon['cause'])})"
-    if andon["for_s"] is not None:
-        state += f", for {_time(andon['for_s'])}"
-    out.append(f"Global Andon: {state}.")
+    for andon in vitals["global_andon"]:
+        state = _ANDON.get(andon["state"]) or f"pulled ({_cause(andon['cause'])})"
+        if andon["for_s"] is not None:
+            state += f", for {_time(andon['for_s'])}"
+        whose = " (simulated people)" if andon["people_simulated"] else ""
+        out.append(f"Global Andon{whose}: {state}.")
     if not vitals["signatures_checked"]:
         out.append("Signatures not checked (no --key-file).")
     if timed:

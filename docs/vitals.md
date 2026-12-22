@@ -24,13 +24,13 @@ magister vitals [--db magister.db] [--line NAME] [--since DATE] [--runs real|mix
 (simulated model and simulated people, four personas), copied into one database:
 
 ```text
-Vital signs of the line, not of people: 7 rehearsals
-Not shown: 0 real runs, 0 mixed runs.
-Global Andon: none.
+Vital signs of the line, not of people. Runs shown: rehearsal 7
+Runs not shown: real 0, mixed 0.
+Global Andon (simulated people): none.
 Signatures not checked (no --key-file).
 No times: a rehearsal's clock is not a real one.
 
-retail_sales_consolidation: 7 runs, 1 version of it
+retail_sales_consolidation: runs 7, versions of the line 1
 1 Ends         completed 2   failed 2   rejected 2   open 1
                failed at catalogue: 2, 2 after an approval
                rejected at gate_publish: 2
@@ -70,8 +70,9 @@ Money, rework and decisions by station are in [`magister costs report`](finops.m
 - **"With no stop record"**: the run failed, and its chain does not say where. This happens to a run that
   could not be restored after a restart.
 - **"By a person"** is an Andon someone pulled. Their reason is never printed. The global Andon is
-  read from the engine's control chains and shown once, in the header; if one of those does not verify, it is
-  "unknown".
+  read from the engines' control chains and shown in the header; if one of those does not verify, it is
+  "unknown". Engines with real people and engines with simulated people are read apart: a demo's global
+  Andon never stops a real run.
 - **"Stopped, unless the global Andon was released"** is a run in that unknown state.
 - **`--since`** leaves out ended runs that started earlier. Open runs are always read, with their gates,
   stops and writes, so that an old one is not forgotten.
@@ -98,7 +99,11 @@ texts. It prints ids, codes and counts. Do not put a person's name in the id of 
 - Whether an open run is alive or its process died, or whether a person has opened the gate's page.
 - Whether a station failed because a check refused or because of a fault: read the run for that.
 - That a chain was cut at its end: it looks like an open run ([Audit trail](audit.md#what-it-cannot-prove-alone)).
-- After a restart without saved run state, a global Andon that the restart dropped still shows as pulled.
+- Whether a global Andon still holds. The chain keeps the last pull even when no engine does any more:
+  after a restart without saved run state, or when an engine is gone for good. With two real engines on
+  one database it cannot tell whose Andon it is: the last pull or release of either one counts for both.
+  The header then says "pulled", and waits since that pull count as "during an Andon". Before looking for
+  someone to release it, check the Control Room.
 - Runs written before provenance was recorded (ADR 0008) by a Control Room look like rehearsals and stay
   there: a real run can be missed, a rehearsal is never shown as real.
 

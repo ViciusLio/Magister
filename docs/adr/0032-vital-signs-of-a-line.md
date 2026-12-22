@@ -74,6 +74,13 @@ for the global Andon, and anchoring alerts (`run.started.line` is `audit.anchori
 - A stop never released in a run that then closed (for example ended at restore) lasts until the closing record
   and is counted as "ended while stopped". In an open run it is "still stopped".
 
+> **Implementation note, 2026-12-22, after the review of the code.** "All together" let a rehearsal's old
+> global pull stop every later real run in the same database. Control chains are therefore read all together
+> *within* engines with real people and *within* engines with simulated people (the chain's `simulated` flag),
+> and each run is matched with its own kind. An open run is stopped while its own Andon is not released, or
+> while the global Andon is pulled *and* its own chain says that a global Andon stopped it, with no release or
+> new step since. Two real engines on one database still cannot be told apart.
+
 **Reading the numbers.**
 
 - **Counts, not percentages**: "3 of 13". With 5 independent waits the true median lies between the shortest and

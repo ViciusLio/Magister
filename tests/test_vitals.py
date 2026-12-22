@@ -259,14 +259,14 @@ def test_an_altered_run_gives_no_number_and_exit_2(
 def test_a_chain_with_contents_no_engine_writes_is_listed(tmp_path: Path) -> None:
     store = MemoryAuditStore()
     chain(store, "r1", [(1, "connector.intent", "x", {}), end(2)])
-    log = AuditLog("odd", store)
+    log = AuditLog("control-odd", store)
     log.append("run.started", "a", line="demo", control=True)
     log._clock = lambda: datetime(1, 1, 1, tzinfo=UTC)  # no usable place among the others
     log.append("andon.pulled", "a", scope="global")
     signs = measure(store, now=NOW)
     assert signs is not None
-    assert signs["unverified"] == [{"run": "odd", "reason": "unreadable record"}]
-    assert signs["global_andon"]["state"] == "unknown"
+    assert signs["unverified"] == [{"run": "control-odd", "reason": "unreadable record"}]
+    assert signs["global_andon"][0]["state"] == "unknown"
 
 
 def test_a_wrong_signature_is_not_trusted(tmp_path: Path) -> None:
@@ -326,13 +326,13 @@ def test_a_run_release_under_a_global_andon_leaves_the_run_stopped(floor: Floor)
     floor.engine.release_andon(run, BOB, "checked")
     assert run.status is RunStatus.STOPPED
     assert floor.rests() == ("stopped", "global_andon")
-    assert floor.signs()["global_andon"]["state"] == "pulled"
+    assert floor.signs()["global_andon"][0]["state"] == "pulled"
     (stop,) = floor.signs()["lines"][0]["stops"]
     assert (stop["stops"], stop["still_stopped"], stop["ended_while_stopped"]) == (1, 0, 0)
     floor.engine.release_global_andon(BOB, "over")
     assert _status_of(run) is RunStatus.AWAITING_GATE
     assert floor.rests() == ("gate", None)
-    assert floor.signs()["global_andon"]["state"] == "none"
+    assert floor.signs()["global_andon"][0]["state"] == "none"
 
 
 def _status_of(run: Any) -> Any:
@@ -420,7 +420,8 @@ def test_an_altered_control_chain_makes_the_global_andon_unknown(tmp_path: Path,
     signs = measure(store, now=NOW)
     store.close()
     assert signs is not None
-    assert signs["global_andon"] == {"state": "unknown", "cause": None, "for_s": None}
+    (andon,) = signs["global_andon"]
+    assert (andon["state"], andon["cause"], andon["for_s"]) == ("unknown", None, None)
     assert [u["run"] for u in signs["unverified"]] == [control]
     assert signs["lines"][0]["open_runs"][0]["rests"] == "unknown"  # not "stopped", not "running"
     assert main(["vitals", "--db", str(db)]) == 2
@@ -435,6 +436,100 @@ def test_a_run_that_went_on_is_not_stopped_by_a_later_global_andon() -> None:
     chain(store, "control-1", [later], control=True)
     (row,) = one(store)["open_runs"]
     assert (row["rests"], row["at"]) == ("station", ["draft"])
+
+
+def global_pull(at: float = 1, what: str = "pulled") -> Event:
+    return (at, f"andon.{what}", "bob", {"scope": "global", "reason": "x"})
+
+
+def own_stop_released() -> list[Event]:
+    """A run at its gate whose own Andon was pulled and released: it waits for a person."""
+    pulled = {"scope": "run", "automatic": False, "reason": "x"}
+    halted: Event = (3, "run.halted", "m", {"reason": "x"})
+    released: Event = (4, "andon.released", "bob", {"reason": "ok"})
+    return [ask(1), (2, "andon.pulled", "bob", pulled), halted, released]
+
+
+def test_a_rehearsals_global_andon_says_nothing_about_real_runs() -> None:
+    """Review of 2026-12-22: a stale simulated pull stopped every later real run."""
+    store = MemoryAuditStore()
+    long_ago = MONDAY - timedelta(days=340)
+    chain(
+        store, "control-1", [global_pull()], start=long_ago, control=True, model=True, people=True
+    )
+    decided_by(store, list("abcab"))
+    chain(store, "open", own_stop_released())
+    signs = measure(store, now=NOW)
+    assert signs is not None
+    (andon,) = signs["global_andon"]
+    assert (andon["people_simulated"], andon["state"], andon["for_s"]) == (False, "none", None)
+    (row,) = signs["lines"][0]["open_runs"]
+    assert (row["rests"], row["at"]) == ("gate", ["review"])
+    assert signs["lines"][0]["gates"][0]["during_andon"] == 0
+
+
+def test_a_real_global_andon_says_nothing_about_scripted_people() -> None:
+    store = MemoryAuditStore()
+    chain(store, "control-1", [global_pull()], control=True)
+    halted: list[Event] = [(1, "run.halted", "m", {"reason": "x"})]
+    chain(store, "scripted", halted, model=True, people=True)
+    chain(store, "demo", halted, model=True, demo=True)  # same engine as the real people
+    signs = measure(store, runs="rehearsal", now=NOW)
+    assert signs is not None
+    rests = {r["run"]: r["rests"] for r in signs["lines"][0]["open_runs"]}
+    assert rests == {"scripted": "no_station", "demo": "stopped"}
+    states = {a["people_simulated"]: a["state"] for a in signs["global_andon"]}
+    assert states == {False: "pulled", True: "none"}
+
+
+def test_a_run_release_ends_the_stop_of_a_run_no_global_andon_reached() -> None:
+    """A real engine that is gone left a global pull; this run's chain never recorded it."""
+    store = MemoryAuditStore()
+    chain(store, "control-1", [global_pull()], start=MONDAY - timedelta(days=9), control=True)
+    chain(store, "open", own_stop_released())
+    (row,) = one(store)["open_runs"]
+    assert (row["rests"], row["at"]) == ("gate", ["review"])
+
+
+def test_a_run_a_global_release_reached_is_not_stopped_by_a_later_pull() -> None:
+    """The later pull is another engine's: this run's chain never says it was stopped again."""
+    store = MemoryAuditStore()
+    chain(store, "released", [ask(1), global_pull(2), global_pull(3, "released")])
+    own = {"scope": "run", "automatic": False, "reason": "x"}
+    both: list[Event] = [global_pull(1), (2, "andon.pulled", "bob", own)]
+    freed: Event = (3, "andon.released", "bob", {"reason": "ok"})
+    chain(store, "went-on", [*both, freed, station(4)])  # its global release is not recorded
+    chain(store, "still", [*both, freed])
+    chain(store, "own", [(1, "andon.pulled", "bob", own), global_pull(2, "released")])
+    chain(store, "control-1", [global_pull(60)], control=True)
+    rests = {r["run"]: (r["rests"], r["cause"]) for r in one(store)["open_runs"]}
+    assert rests == {
+        "released": ("gate", None),
+        "went-on": ("station", None),
+        "still": ("stopped", "global_andon"),
+        "own": ("stopped", "person"),
+    }
+
+
+def test_a_stop_lasts_from_the_first_pull_of_any_control_chain() -> None:
+    store = MemoryAuditStore()
+    chain(store, "control-1", [global_pull(0)], start=NOW - timedelta(hours=9), control=True)
+    chain(store, "control-2", [global_pull(0)], start=NOW - timedelta(hours=2), control=True)
+    chain(store, "r1", [end(1)])
+    signs = measure(store, now=NOW)
+    assert signs is not None and signs["global_andon"][0]["for_s"] == 9 * 3600
+
+
+def test_an_older_control_chain_still_counts() -> None:
+    """The newest control chain says nothing about the Andon: the older one holds the pull."""
+    store = MemoryAuditStore()
+    chain(store, "control-1", [global_pull()], control=True)
+    restored: Event = (1, "engine.restored", "magister", {"global_andon": True})
+    chain(store, "control-2", [restored], start=MONDAY + timedelta(days=1), control=True)
+    chain(store, "r1", [(1, "run.halted", "m", {"reason": "x"})])
+    signs = measure(store, now=NOW)
+    assert signs is not None and signs["global_andon"][0]["state"] == "pulled"
+    assert signs["lines"][0]["open_runs"][0]["rests"] == "stopped"
 
 
 def test_the_length_of_a_stop() -> None:
@@ -472,11 +567,12 @@ def test_global_andon_records_of_several_control_chains_are_read_in_time_order()
     control(store, "control-a", MONDAY + timedelta(hours=1), "released")
     chain(store, "r1", [end(1)])
     signs = measure(store, now=NOW)
-    assert signs is not None and signs["global_andon"]["state"] == "none"
+    assert signs is not None and signs["global_andon"][0]["state"] == "none"
     control(store, "control-b", NOW - timedelta(hours=5, minutes=1), "pulled", "pulled")
     signs = measure(store, now=NOW)
     assert signs is not None
-    assert signs["global_andon"] == {"state": "pulled", "cause": "person", "for_s": 5 * 3600}
+    (andon,) = signs["global_andon"]
+    assert (andon["state"], andon["cause"], andon["for_s"]) == ("pulled", "person", 5 * 3600)
     assert signs["counts"]["real"] == 1  # a control chain is not a run
 
 
@@ -491,9 +587,9 @@ def test_open_runs_say_where_they_rest_and_since_when() -> None:
     chain(store, "d", [station(1), station(2, what="finished"), ask(3)])
     rows = {r["run"]: (r["rests"], r["at"]) for r in one(store)["open_runs"]}
     assert rows == {
-        "a": ("not_started", []),
+        "a": ("no_station", []),
         "b": ("station", ["draft"]),
-        "c": ("between_stations", []),
+        "c": ("no_station", []),
         "d": ("gate", ["review"]),
     }
     ages = {r["run"]: r["last_record_s"] for r in one(store)["open_runs"]}
@@ -568,7 +664,7 @@ def test_only_runs_of_other_groups_is_exit_0_and_says_so(
     store.close()
     assert main(["vitals", "--db", str(db)]) == 0
     out = capsys.readouterr().out
-    assert "0 real runs" in out and "1 rehearsal." in out and "completed" not in out
+    assert "shown: real 0" in out and "rehearsal 1." in out and "completed" not in out
     assert main(["vitals", "--db", str(db), "--line", "nothing"]) == 1
     assert "no runs found" in capsys.readouterr().err
 
@@ -759,10 +855,10 @@ def test_the_last_write_of_each_run_counts() -> None:
 # --------------------------------------------------------------- 10: nothing personal gets out
 
 
+@pytest.mark.parametrize("mark", ["SECRET\x1b[31m\n", "Mario is ill", "mario is ill", "SECRET"])
 def test_no_name_and_no_free_text_in_any_output(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mark: str
 ) -> None:
-    mark = "SECRET\x1b[31m\n"
     db = tmp_path / "audit.db"
     store = SqliteAuditStore(db)
     for n in range(6):
@@ -800,7 +896,7 @@ def test_no_name_and_no_free_text_in_any_output(
         for fmt in ("text", "json"):
             assert main(["vitals", "--db", str(db), "--format", fmt, *extra]) == 2
             out, err = capsys.readouterr()
-            assert "SECRET" not in out + err and "starter" not in out
+            assert not re.search("secret|mario|is ill", out + err, re.I) and "starter" not in out
             assert "\x1b" not in out and "\\u001b" not in out
             assert "record 1 was altered" in out
 
@@ -816,13 +912,13 @@ def test_text_and_json_hold_the_same_values() -> None:
     assert json.loads(render_json(signs)) == signs
     assert render_text(json.loads(render_json(signs))) == render_text(signs)
     assert render_text(signs) == (
-        "Vital signs of the line, not of people: 8 real runs\n"
-        "Not shown: 0 mixed runs, 0 rehearsals.\n"
+        "Vital signs of the line, not of people. Runs shown: real 8\n"
+        "Runs not shown: mixed 0, rehearsal 0.\n"
         "Global Andon: none.\n"
         "Signatures not checked (no --key-file).\n"
         "Times are elapsed, nights and weekends included (UTC+00:00).\n"
         "\n"
-        "demo: 8 runs, 1 version of it\n"
+        "demo: runs 8, versions of the line 1\n"
         "1 Ends         completed 6   failed 1   open 1\n"
         "               failed at draft: 1\n"
         "2 Open runs    o  waiting at gate review   last record 30.0 days ago\n"
@@ -848,7 +944,7 @@ def test_an_id_the_console_cannot_show_does_not_stop_the_command(tmp_path: Path)
         capture_output=True,
         check=False,
     )
-    assert done.returncode == 0 and b"??: 1 run" in done.stdout, done.stderr
+    assert done.returncode == 0 and b"??: runs 1" in done.stdout, done.stderr
 
 
 def test_the_help_says_what_the_command_is_not(capsys: pytest.CaptureFixture[str]) -> None:
