@@ -13,6 +13,26 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Added (ADR 0031, first slice: save approved results)
+
+- `builtin.save` and the `save:` block: a line written only in YAML saves its approved result as a
+  Markdown file through a connector the host configured. A gate must review what is saved, with or
+  without AI in the line. Guide: [Save approved results](docs/save-results.md), EN and IT.
+- `connectors:` in the server config, with one kind, `folder`: never overwrites, no links, no
+  network paths, one connector per simulated or real use. `magister connectors check` tests it.
+- The gate page shows the exact text, name and destination of the file. An approval there needs
+  `seen_writes_sha256` as well as `seen_sha256`, also from the Python API, and nobody can approve a
+  text they edited.
+- A failed write pulls the run's Andon, and a release saves the same approved bytes, also after a
+  restart. An unconfirmed write is never repeated after a restart.
+- Audit records `connector.intent`, `connector.called` and `connector.unresolved`.
+- `magister.connectors`: the contract for other adapters, with its contract suite.
+
+### Changed (ADR 0031)
+
+- Saved run state is format 5 (older formats are migrated). A server that wrote it cannot go back to
+  an earlier version with live runs. Fingerprints and chains of other lines do not change.
+
 ### Changed (platforms)
 
 - The SDLC and SDD packs' check runner refuses every host other than Linux, macOS included, with

@@ -28,7 +28,7 @@ from .errors import LineDefinitionError, MagisterError
 from .hosting import LineSpec, RunBundle
 from .line import AI_KINDS, LineDef, load_line
 from .llm import LLMAdapter
-from .prompt_spec import BUILTIN_PREFIX, BUILTINS_VERSION
+from .prompt_spec import BUILTIN_PREFIX, BUILTINS_VERSION, SAVE
 
 __all__ = [
     "LIVE_SUFFIX",
@@ -156,6 +156,8 @@ def bind_handlers(line: LineDef, extra: Mapping[str, Handler] | None = None) -> 
     """The built-ins plus `extra`; refuses a line naming a handler neither provides."""
     handlers: dict[str, Handler] = {**builtin_handlers(line), **dict(extra or {})}
     for st in line.stations:
+        if st.handler == SAVE:
+            continue  # ADR 0031: the engine runs it itself
         if st.handler and st.handler not in handlers:
             hint = "" if st.handler.startswith(BUILTIN_PREFIX) else " (give a handlers file)"
             raise LineDefinitionError(f"station '{st.id}': no handler '{st.handler}'{hint}")

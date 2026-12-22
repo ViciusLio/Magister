@@ -158,6 +158,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from . import runline
 
     runline.add_parsers(sub)  # ADR 0028: run, check, new line
+    connectors = sub.add_parser("connectors", help="where approved results are saved (ADR 0031)")
+    connectors_check = connectors.add_subparsers(dest="connectors_command", required=True)
+    check = connectors_check.add_parser(
+        "check", help="test each connector of a server config; writes and removes an empty file"
+    )
+    check.add_argument("--config", required=True, help="server config file (YAML)")
     args = parser.parse_args(argv)
 
     if args.command == "version":
@@ -173,6 +179,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _costs(args)
     if args.command in ("run", "check", "new"):
         return runline.main(args)
+    if args.command == "connectors":
+        return _connectors_check(args)
 
     if args.audit_command == "anchor":
         return _audit_anchor(args)
@@ -488,6 +496,46 @@ def _serve(args: argparse.Namespace) -> int:
         log_level="info",
     )
     return 0
+
+
+def _connectors_check(args: argparse.Namespace) -> int:
+    """Exit 0 when every connector can be used, 1 when one cannot, 2 on a bad config. Shows no
+    path, and deletes nothing a person has to look at."""
+    from .connectors import ConnectorError
+    from .connectors.config import ConnectorSetupError, open_connectors
+    from .connectors.folder import FolderConnector
+    from .server.config import ConfigError, load_config
+
+    try:
+        config = load_config(args.config)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not config.connectors:
+        print("no connectors in this config: nothing is saved outside Magister")
+        return 0
+    try:
+        found = open_connectors(config.connectors, protected=config.protected_paths())
+    except ConnectorSetupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    status = 0
+    try:
+        for name, connector in found.opened.items():
+            entry = config.connectors[name]
+            print(f"{name}: OK ({connector.kind}, {entry.label}); lines {', '.join(entry.lines)}")
+            left = connector.leftovers() if isinstance(connector, FolderConnector) else []
+            for item in left:
+                print(
+                    f"  leftover of an interrupted write: {item.name} ({item.size} bytes); it may "
+                    "hold approved text: look at it and remove it by hand"
+                )
+    except ConnectorError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        status = 1
+    finally:
+        found.close()
+    return status
 
 
 def _port_unavailable(host: str, port: int) -> str | None:

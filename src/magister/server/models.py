@@ -54,6 +54,9 @@ class DecisionIn(_In):
     # ADR 0025: at an end gate with a closure, the artifacts the person opened; the others are
     # recorded as `unopened`. Omitted: none is known to be opened.
     opened: list[str] | None = Field(default=None, max_length=300)
+    # ADR 0031: the `write_sha256` of each file the page showed. Required to approve at a gate
+    # that leads to a connector write.
+    seen_writes_sha256: dict[str, str] | None = Field(default=None, max_length=10)
     # Edits: the replacement of each artifact as JSON text, parsed by the server.
     replacements: dict[str, str] | None = Field(default=None, max_length=100)
 
@@ -217,8 +220,23 @@ class RecordOut(BaseModel):
     data: dict[str, Any]
 
 
+class WriteStatusOut(BaseModel):
+    """What the run's chain says about the file it saves through a connector (ADR 0031)."""
+
+    state: Literal["writing", "saved", "failed", "unknown", "unresolved"]
+    station: str
+    connector: str
+    label: str | None  # the host's name for the destination; the path is never shown
+    name: str | None
+    content_sha256: str | None
+    bytes: int | None
+    code: str | None
+    outcome: str | None
+
+
 class RunDetail(RunSummary):
     costs: list[CostRow]
+    write: WriteStatusOut | None = None  # None: this run attempted no connector write
     timeline: list[RecordOut]  # one page, oldest first
     timeline_total: int  # records matching the filter
     timeline_offset: int
@@ -286,6 +304,20 @@ class EvaluationOut(BaseModel):
     items_removed: int | None = None  # findings the loop removed (from `items`)
 
 
+class GateWriteOut(BaseModel):
+    """A file this gate's approval would save (ADR 0031): the exact text, and the object whose
+    canonical JSON has the hash `write_sha256`. With a `code` it cannot be prepared: an
+    approval is refused, an edit or a rejection is not."""
+
+    station: str
+    connector: str
+    label: str | None
+    code: str | None = None
+    write: dict[str, str | int] | None = None
+    write_sha256: str | None = None
+    content: str | None = None
+
+
 class GateDetail(BaseModel):
     run_id: str
     line: str
@@ -307,6 +339,7 @@ class GateDetail(BaseModel):
     # the hashes a decision must bind (`seen_evaluation_sha256`). Empty without `evaluate`.
     evaluation: list[EvaluationOut] = Field(default_factory=list)
     evaluation_sha256: dict[str, str] = Field(default_factory=dict)
+    writes: list[GateWriteOut] = Field(default_factory=list)  # ADR 0031
 
 
 class GateQueueItem(BaseModel):

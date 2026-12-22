@@ -83,6 +83,18 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "station_interrupted": "`{station}` was interrupted by a server restart.",
         "coalesced": "{n} more identical refusal(s) by {actor} were counted together.",
         "repeats": " ({n} more identical refusal(s) counted)",
+        "connector_intent": "`{station}` is about to save {name} through connector `{connector}`.",
+        "connector_created": "`{station}` saved the approved file through connector `{connector}`.",
+        "connector_present": "`{station}` found the same approved file already saved through "
+        "`{connector}`.",
+        "connector_not_written": "`{station}` could not save the approved file ({code}); nothing "
+        "was written.",
+        "connector_unknown": "`{station}` cannot tell whether the approved file was saved "
+        "({code}).",
+        "connector_unresolved": "The run ended before the save of {name} was confirmed: a person "
+        "must look for the file.",
+        "why_write_failed": "the approved file could not be saved ({code})",
+        "why_write_unknown": "it is not certain that the approved file was saved ({code})",
         "generic": "{type} by {actor}.",
         "reason": ": “{reason}”",
         "kind_agent": "Agent",
@@ -146,6 +158,19 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "station_interrupted": "`{station}` è stata interrotta da un riavvio del server.",
         "coalesced": "Altri {n} rifiuti identici di {actor} sono stati contati insieme.",
         "repeats": " (altri {n} rifiuti identici contati)",
+        "connector_intent": "`{station}` sta per salvare {name} con il connettore `{connector}`.",
+        "connector_created": "`{station}` ha salvato il file approvato con il connettore "
+        "`{connector}`.",
+        "connector_present": "`{station}` ha trovato lo stesso file approvato già salvato con "
+        "`{connector}`.",
+        "connector_not_written": "`{station}` non è riuscita a salvare il file approvato "
+        "({code}); non è stato scritto nulla.",
+        "connector_unknown": "`{station}` non può dire se il file approvato è stato salvato "
+        "({code}).",
+        "connector_unresolved": "L'esecuzione è finita prima di confermare il salvataggio di "
+        "{name}: una persona deve cercare il file.",
+        "why_write_failed": "il file approvato non è stato salvato ({code})",
+        "why_write_unknown": "non è certo che il file approvato sia stato salvato ({code})",
         "generic": "{type} da {actor}.",
         "reason": ": «{reason}»",
         "kind_agent": "Agente",
@@ -363,6 +388,10 @@ def narrate(
                 )
             elif reason == "provider_budget_exceeded":
                 why = tpl["why_provider"]
+            elif reason in ("connector_write_failed", "connector_write_unknown"):  # ADR 0031
+                why = tpl["why_" + reason.removeprefix("connector_")].format(
+                    code=_s(data.get("code"))
+                )
             else:
                 why = _clip(reason) if detail and reason else "?"
             text = tpl["andon_auto"].format(why=why)
@@ -406,6 +435,22 @@ def narrate(
         text, tone = tpl["demo_started"].format(tokens=shown), "warn"
     elif kind == "station.interrupted":
         text, tone = tpl["station_interrupted"].format(station=_s(station)), "warn"
+    elif kind in ("connector.intent", "connector.called", "connector.unresolved"):  # ADR 0031
+        outcome = _s(data.get("outcome"))
+        which = (
+            {"created": "created", "already_present": "present", "not_written": "not_written"}.get(
+                outcome, "unknown"
+            )
+            if kind == "connector.called"
+            else kind.removeprefix("connector.")
+        )
+        text = tpl[f"connector_{which}"].format(
+            station=_s(station),
+            connector=_s(data.get("connector")),
+            name=_s(data.get("name")),
+            code=_s(data.get("code")),
+        )
+        tone = {"intent": "system", "created": "ok", "present": "ok"}.get(which, "bad")
     else:
         text, tone = tpl["generic"].format(type=kind, actor=actor), "system"
     return Narration(

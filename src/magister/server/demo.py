@@ -94,6 +94,8 @@ def load_demo_tokens(path: Path, config: ServerConfig) -> dict[str, str]:
 def enable_demo(app: FastAPI, mode: DemoMode) -> None:
     """Switch demo mode on for an app built by `create_app`, and record it."""
     state = app.state.magister
+    if state.room.connectors.opened:  # ADR 0031: also for an app built without `demo=True`
+        raise ConfigError("connectors: refused in demo mode (a demo person approves nothing)")
     state.room.engine.control_log().append(
         "demo.started",
         SYSTEM.id,

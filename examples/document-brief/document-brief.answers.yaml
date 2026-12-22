@@ -1,0 +1,15 @@
+# Scripted answers for a simulated run: the first brief, and a second one after a rejection.
+brief:
+  - title: Library opening hours from March
+    summary: >-
+      The town library opens at nine and closes at seven from 1 March 2027. Saturday hours do
+      not change.
+    open_points:
+      - Who keeps the keys on Saturdays?
+      - Is the reading room included?
+  - title: "Library opening hours from 1 March 2027"
+    summary: >-
+      From 1 March 2027 the town library opens at nine and closes at seven, Monday to Friday.
+      Saturday hours do not change.
+    open_points:
+      - Who keeps the keys on Saturdays?

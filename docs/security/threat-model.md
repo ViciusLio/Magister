@@ -156,6 +156,22 @@ Not addressed: someone holding both database write access and the key (as for th
 state-changing record and the next save ends the run (fail closed, never resumed wrongly).
 Second-model review done (Sonnet, 2026-12-17); findings fixed as above.
 
+## Saving through a connector (ADR 0031, first slice, 2026-12-22)
+New asset: a folder outside Magister where approved results are written. The full table of attacks
+is in the [ADR](../adr/0031-connector-contract.md#attacks-on-this-design). Tested:
+- **A write nobody approved**: no gate, a gate on another station, a changed text, destination or
+  rendering, an artifact marked approved in the saved state. The approval is read from the verified
+  chain and must bind the same `write_sha256`.
+- **One person writes and approves**: the starter and every editor of the text, in any version it
+  came from, are refused, also when the gate opens again with another artifact.
+- **Text that escapes**: into the path (the name has no data), into Markdown or HTML (everything is
+  escaped, checked with an independent CommonMark parser), or hidden from the reader.
+- **The folder**: links, junctions, network and device paths, overlap with Magister's own files, a
+  folder swapped while the server runs, an existing file with the same name.
+- **Leaks**: exceptions become codes; no path reaches the chain, the logs or the API.
+Not addressed: whoever controls the folder's parent or the server's account; a Python handler that
+writes by itself; a network share mounted on Linux or macOS, which is not recognised.
+
 ## SDLC pack review (2026-12-04)
 A second model attacked the SDLC pack (line v1) with reproducing probes: checks passed without
 running (`sys.exit(0)`, `__eq__` always true, stale `.pyc`), path traversal through

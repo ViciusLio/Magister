@@ -52,6 +52,7 @@ dev = [
   "opentelemetry-sdk>=1.25",
   "types-PyYAML",
   "httpx>=0.27",  # FastAPI TestClient, for the server tests
+  "markdown-it-py>=3",  # an independent CommonMark parser, for the saved files (ADR 0031)
 ]
 
 [tool.hatch.version]

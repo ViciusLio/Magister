@@ -26,6 +26,12 @@ from starlette.concurrency import run_in_threadpool
 from .. import __version__
 from ..audit import AuditStore, SqliteAuditStore
 from ..budget import default_budget_usd, worst_case
+from ..connectors.config import (
+    ConnectorSetupError,
+    OpenConnectors,
+    check_lines,
+    open_connectors,
+)
 from ..documents import InputRefused
 from ..engine import TERMINAL
 from ..errors import (
@@ -459,6 +465,7 @@ def _api_router() -> APIRouter:
             seen_evaluation_sha256=body.seen_evaluation_sha256,
             unopened=body.unopened,
             opened=body.opened,
+            seen_writes_sha256=body.seen_writes_sha256,
         )
         return room.summary(run)
 
@@ -549,12 +556,75 @@ def create_app(
     identity: IdentityProvider | None = None,
     hook_secrets: SecretsProvider | None = None,
     demo: bool = False,
+    protected: Sequence[Path] = (),
 ) -> FastAPI:
     """HSTS is on with `hsts` or whenever the config's public origin is not loopback.
     `live`: lines opted in to a real model (ADR 0010); `providers`: what `/models` shows.
     `state_store` (ADR 0013): live runs are saved there and the runs saved by an earlier
     process are restored now, before the app serves anything.
-    `identity`: who is making a request (ADR 0021); default: the config's token digests."""
+    `identity`: who is making a request (ADR 0021); default: the config's token digests.
+    `config.connectors` (ADR 0031) are opened and checked here, whoever builds the app;
+    `protected`: more paths their folders may not overlap (the audit database)."""
+    connectors = _open_connectors(
+        config, lines, live, demo=demo, protected=[*protected, workspace_dir]
+    )
+    try:
+        return _create_app(
+            config,
+            audit_key=audit_key,
+            store=store,
+            lines=lines,
+            workspace_dir=workspace_dir,
+            hsts=hsts,
+            live=live,
+            providers=providers,
+            on_shutdown=[*on_shutdown, connectors.close],
+            state_store=state_store,
+            identity=identity,
+            hook_secrets=hook_secrets,
+            demo=demo,
+            connectors=connectors,
+        )
+    except BaseException:
+        connectors.close()
+        raise
+
+
+def _open_connectors(
+    config: ServerConfig,
+    lines: Mapping[str, LineSpec],
+    live: Mapping[str, LiveBinding] | None,
+    *,
+    demo: bool,
+    protected: Sequence[Path],
+) -> OpenConnectors:
+    """ADR 0031, decisions 2, 3 and 9. ConfigError stops the server; no message has a path."""
+    if demo and config.connectors:
+        raise ConfigError("connectors: refused in demo mode (a demo person approves nothing)")
+    try:
+        check_lines(config.connectors, lines, live)
+        return open_connectors(config.connectors, protected=[*config.protected_paths(), *protected])
+    except ConnectorSetupError as exc:
+        raise ConfigError(f"connectors: {exc}") from None
+
+
+def _create_app(
+    config: ServerConfig,
+    *,
+    audit_key: bytes,
+    store: AuditStore,
+    lines: Mapping[str, LineSpec],
+    workspace_dir: Path,
+    hsts: bool,
+    live: Mapping[str, LiveBinding] | None,
+    providers: Sequence[ProviderOut],
+    on_shutdown: Sequence[Callable[[], None]],
+    state_store: RunStateStore | None,
+    identity: IdentityProvider | None,
+    hook_secrets: SecretsProvider | None,
+    demo: bool,
+    connectors: OpenConnectors,
+) -> FastAPI:
     hsts = hsts or config.remote
     if identity is None:
         identity = TokenDigestIdentity(config.principals)
@@ -575,6 +645,7 @@ def create_app(
         demo_pace_ms=config.demo_pace_ms,
         max_edit_bytes=config.max_edit_bytes,
         extraction_timeout_s=config.extraction_timeout_s,
+        connectors=connectors,
     )
     if hooks is not None:
         room.hooks = hooks
@@ -754,6 +825,7 @@ def app_from_config(
         identity=identity,
         hook_secrets=_hook_secrets(config, environ),
         demo=demo,
+        protected=[db],
     )
 
 

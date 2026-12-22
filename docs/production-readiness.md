@@ -206,7 +206,9 @@ merged and its criterion is checked.
 
 ## 8. Connectors and MCP
 
-- **Beta today**: no MCP support (ROADMAP Phase 1, "MCP tool support"). Packs act on the world
+- **Beta today**: one connector contract and one adapter, a local folder, for approved results
+  ([ADR 0031](adr/0031-connector-contract.md), [guide](save-results.md)). It meets (b) and (c)
+  below for that folder. No MCP support and no remote system. Packs act on the world
   through local folders (`outbox`, `inbox`) and fixture repositories; the SDLC pack writes a PR
   file to an outbox, not to a real code host (ADR 0011). Tools declare their own side effect
   (threat model item 9).
@@ -218,8 +220,9 @@ merged and its criterion is checked.
   cannot override; (b) a write connector that is called twice with the same approved payload
   produces one effect; (c) every connector call is an audit record with the connector, the
   identity used and the payload hash.
-- **Gap**: large. Not started, and it changes the trust model of `side_effect`. The design
-  is accepted in [ADR 0031](adr/0031-connector-contract.md).
+- **Gap**: large. Missing: any remote system, reading, network folders, an application identity,
+  an MCP client, metrics and alerts on failed writes, retention of saved files. `side_effect` of
+  other tools is still declared by the line author.
 
 ## 9. Observability and SLOs
 

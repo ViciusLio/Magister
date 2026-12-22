@@ -23,6 +23,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -31,6 +32,7 @@ from pydantic import (
     model_validator,
 )
 
+from ..connectors.config import ConnectorConfig, check_names
 from ..hooks import HookConfigError, HooksConfig, check_link_base
 from ..principals import Principal, PrincipalKind, Role
 from .identity_config import IdentityConfig
@@ -159,6 +161,10 @@ class ServerConfig(BaseModel):
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
     # Observer hooks (ADR 0029): signed webhooks with ids and a link only. Absent: none.
     hooks: HooksConfig | None = None
+    # Where approved results may be saved, and by which lines (ADR 0031). Absent: nowhere.
+    connectors: dict[str, ConnectorConfig] = Field(default_factory=dict, max_length=20)
+    # The file this config was read from: no connector folder may contain it.
+    _source: Path | None = PrivateAttr(default=None)
 
     @field_validator("public_origin")
     @classmethod
@@ -184,6 +190,7 @@ class ServerConfig(BaseModel):
             raise ValueError(
                 "persist_runs needs workspace_dir (a temporary folder is new in each process)"
             )
+        check_names(self.connectors)
         for key in self.live_lines or {}:
             if not re.fullmatch(LINE_KEY, key):
                 raise ValueError("live_lines: line names are 1 to 41 of a-z, 0-9 and _")
@@ -207,6 +214,22 @@ class ServerConfig(BaseModel):
         HSTS, Secure cookies and trusted proxy headers are on, whatever the bind address."""
         host = urlsplit(self.public_origin).hostname if self.public_origin else None
         return host is not None and not is_loopback(host)
+
+    def protected_paths(self) -> list[Path]:
+        """What a connector folder may not be, contain or be inside of (ADR 0031): the
+        workspace, and every file or folder of settings, code, keys and records named here."""
+        found: list[Path | None] = [
+            self._source,
+            self.audit_key_file,
+            self.db,
+            self.workspace_dir,
+            self.models_config or Path(os.environ.get("MAGISTER_MODELS", "magister.models.yaml")),
+        ]
+        for entry in self.line_files:
+            found += [entry.file, entry.handlers, entry.answers]
+        if self.hooks is not None and self.hooks.secrets.dir is not None:
+            found.append(Path(self.hooks.secrets.dir))
+        return [p for p in found if p is not None]
 
     def principal_list(self) -> list[Principal]:
         return [p.principal() for p in self.principals]
@@ -241,6 +264,7 @@ def load_config(path: str | Path) -> ServerConfig:
         config = config.model_copy(
             update={"line_files": tuple(_relative_to(base, e) for e in config.line_files)}
         )
+    config._source = Path(path).resolve()
     return config
 
 

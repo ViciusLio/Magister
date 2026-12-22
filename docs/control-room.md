@@ -74,6 +74,8 @@ audit_key_file: audit.key    # or set MAGISTER_AUDIT_KEY (not both)
 #   provider: trusted_header         # SSO through a proxy: docs/security/identity-and-secrets.md
 #   header: X-Forwarded-Email
 #   trusted_proxies: [127.0.0.1]     # required: the proxy's own address
+# connectors:                        # save approved results: docs/save-results.md
+#   results: {kind: folder, label: Approved briefs, write: 'D:\Magister\approved', lines: [document_brief]}
 ```
 
 Quote the digests: YAML would read a digest made only of digits as a number.
@@ -482,6 +484,11 @@ Accepted).
 History runs whose chain does not state its provenance (written before ADR 0008) carry a
 "flag only: written before ADR 0008, people may be real" chip and are never shown as a
 rehearsal.
+
+When an approval saves a file ([Save approved results](save-results.md)), the page also shows
+the destination's label, the file name and the whole text. It hashes that text and the object that
+describes the write, and sends the result as `seen_writes_sha256`. If the file cannot be prepared,
+or the hashes disagree, only the approval is disabled: an edit or a rejection still works.
 
 An **edit** is sent as JSON text and parsed by the server. It becomes a new artifact that
 returns to the same gate: the engine refuses an approval by the person who edited it, so a

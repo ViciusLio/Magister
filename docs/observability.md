@@ -13,6 +13,10 @@ is exported and nothing breaks.
 | `magister.parallel <group>` | one execution of a parallel step (`magister.parallel.group`, `magister.parallel.branches`); each branch's `magister.station <id>` span is its child ([ADR 0016](adr/0016-parallel-stations-in-one-run.md)) |
 | `magister.llm.call` | one model call, with GenAI attributes: `gen_ai.system` (the provider name for real models), `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`. No prompt or answer text, and never a key |
 
+A station that saves through a connector ([ADR 0031](adr/0031-connector-contract.md)) has the usual
+`magister.station <id>` span, without the text of an exception, which could hold a path. A failed
+write shows in `magister.andon.pulled`; it has no metric of its own yet.
+
 ## Metrics
 
 | Metric | Type | Meaning |

@@ -117,6 +117,23 @@ only for evaluated stations (other chains keep their bytes); the three new ones 
 An artifact with status `returned` was sent back by the evaluator: it stays in the chain and on
 the gate page, and no station can read it. The verdict is advisory and never consumable.
 
+## Records of a line that saves a result
+
+([ADR 0031](adr/0031-connector-contract.md)). Written only for a line with a `builtin.save`
+station; other chains keep their bytes. No path is recorded.
+
+| Record | Actor | Fields |
+|---|---|---|
+| `run.started` | person | gains `connectors`: `name`, `kind`, `target_mac` (an HMAC of the destination with the audit key: it shows that the destination did not change) |
+| `gate.requested` | `magister` | gains `writes`: per file `station`, `connector`, `target_mac`, `name`, `format`, `renderer`, `content_sha256`, `bytes` and `write_sha256` (the hash of all of these); or `station`, `connector` and the `code` that says why it cannot be prepared |
+| `gate.decided` | person | on an approval, gains `seen_writes_sha256` (station to `write_sha256`) |
+| `connector.intent` | `tool:<station>` | written before the adapter is called: `station`, `connector`, `attempt`, `name`, `content_sha256`, `bytes`, `write_sha256`, `key`, `gate_request`, `identity` |
+| `connector.called` | `tool:<station>` | `station`, `connector`, `attempt`, `key`, `outcome` (`created`, `already_present`, `not_written`, `unknown`), `code`, `elapsed_ms`. Without a `connector.intent` of the same attempt, and with `key` null, the engine itself refused the write and called no adapter |
+| `connector.unresolved` | `magister` | the run ended and nobody knows whether the file was written: `station`, `connector`, `key`, `name`, `content_sha256` |
+
+To check a saved file: compute its SHA-256, find it in the `content_sha256` of a
+`connector.intent`, and verify that chain.
+
 ## Provenance: simulated model and people
 
 Each record carries a flag `simulated`. Since [ADR 0008](adr/0008-run-provenance-model-and-people.md)
