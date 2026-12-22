@@ -33,6 +33,19 @@ stay verifiable.
 - Saved run state is format 5 (older formats are migrated). A server that wrote it cannot go back to
   an earlier version with live runs. Fingerprints and chains of other lines do not change.
 
+### Fixed (commands that only read an audit database)
+
+- `magister audit verify`, `magister audit anchor` and `magister costs` open the database read-only.
+  They added the audit table to any other SQLite file given by mistake; `verify` and `anchor` also
+  created a missing file and ended with a traceback on a file that is not SQLite. Now each case is
+  one line on stderr and exit status 1, and nothing is written.
+- A database that is locked, left by an interrupted write or in WAL mode is refused with what to do,
+  and never reported as tampering ([Audit trail](docs/audit.md#a-database-that-cannot-be-read)). A
+  database converted to WAL by another tool was read before; now it needs a converted copy.
+- The audit verification probe reports a database it could not read as `probe_error`, not as "nothing
+  to verify": the alert fires instead of staying green.
+- `magister.audit_reader.SqliteAuditReader`: the reader, for other read-only tools.
+
 ### Changed (platforms)
 
 - The SDLC and SDD packs' check runner refuses every host other than Linux, macOS included, with

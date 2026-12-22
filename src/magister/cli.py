@@ -30,7 +30,8 @@ from .anchoring import (
     open_anchor_sink,
     verify_with_anchors,
 )
-from .audit import SqliteAuditStore, run_provenance, verify_records
+from .audit import run_provenance, verify_records
+from .audit_reader import AuditDatabaseError, SqliteAuditReader
 from .errors import AuditIntegrityError, MagisterError
 from .secrets import FileSecretsProvider, SecretsError
 
@@ -196,8 +197,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if isinstance(loaded, int):
         return loaded
     public_keys, anchored = loaded
-    store = SqliteAuditStore(args.db)
-    run_ids = [args.run] if args.run else store.run_ids()
+    try:
+        store = SqliteAuditReader(args.db)
+        run_ids = [args.run] if args.run else store.run_ids()
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     status = 0
     unchecked = False
     if anchored is not None and not args.run:
@@ -241,6 +246,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         except AuditIntegrityError as exc:
             print(f"FAIL  {run_id}  {exc}")
             status = 2
+        except AuditDatabaseError as exc:  # the file, not this run: never report tampering
+            print(f"error: {exc}", file=sys.stderr)
+            store.close()
+            return status or 1
         except Exception as exc:  # a forged row may hold anything; never abort the other runs
             print(f"FAIL  {run_id}  unreadable audit record ({type(exc).__name__})")
             status = 2
@@ -288,9 +297,14 @@ def _audit_anchor(args: argparse.Namespace) -> int:
             print(f"--secrets-dir: {exc}", file=sys.stderr)
             return 1
     key = Path(args.key_file).read_bytes().strip() if args.key_file else None
+    try:
+        reader = SqliteAuditReader(args.db)  # the checkpoints go to the anchors, not here
+        run_ids = [args.run] if args.run else reader.run_ids()
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     sink = open_anchor_sink(args.anchors)
-    store = AnchoredAuditStore(SqliteAuditStore(args.db), sink, signer=signer)
-    run_ids = [args.run] if args.run else store.run_ids()
+    store = AnchoredAuditStore(reader, sink, signer=signer)
     status = 0 if run_ids else 1
     for run_id in run_ids:
         try:
@@ -324,6 +338,10 @@ def _audit_anchor(args: argparse.Namespace) -> int:
                 "  (first anchor: this vouches for the chain as it is now)" if not earlier else ""
             )
             print(f"ANCHORED  {run_id}  seq {cp.seq}  head {cp.head[:16]}  {cp.alg}{first}")
+        except AuditDatabaseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            status = status or 1
+            break
         except Exception as exc:
             print(
                 f"FAIL  {run_id}  {exc if isinstance(exc, MagisterError) else type(exc).__name__}"

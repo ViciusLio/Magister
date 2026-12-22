@@ -26,10 +26,10 @@ from .audit import (
     SIMULATED_PROVIDER,
     AuditRecord,
     AuditStore,
-    SqliteAuditStore,
     run_provenance,
     verify_records,
 )
+from .audit_reader import AuditDatabaseError, SqliteAuditReader
 from .errors import AuditIntegrityError
 
 DIMENSIONS = ("run", "line", "station", "provider", "model")
@@ -676,14 +676,14 @@ def load_report(
 ) -> Report:
     """Read every run of the given audit stores into a Report. Reads only.
 
-    A source is any `AuditStore` (the caller keeps it open and closes it) or the path of a
-    SQLite audit database, which is opened and closed here. Filters by line and date apply to
+    A source is any `AuditStore` (the caller keeps it open and closes it) or the path of a SQLite
+    audit database, which is opened read-only and closed here. Filters by line and date apply to
     verified runs only: a run whose chain is broken is always reported, because its line and
     start time cannot be trusted either."""
     runs: list[RunStats] = []
     for n, source in enumerate(sources):
         if isinstance(source, str | Path):
-            store = _open_sqlite(source)
+            store = SqliteAuditReader(source)
             try:
                 runs.extend(_read_store(store, str(source), run, line, since, key))
             finally:
@@ -692,13 +692,6 @@ def load_report(
             label = str(getattr(source, "source", "") or f"{type(source).__name__}#{n}")
             runs.extend(_read_store(source, label, run, line, since, key))
     return Report(runs)
-
-
-def _open_sqlite(path: str | Path) -> SqliteAuditStore:
-    """Open an existing SQLite audit database; never create one by mistake."""
-    if not Path(path).is_file():
-        raise FileNotFoundError(f"no audit database at {path}")
-    return SqliteAuditStore(path)
 
 
 def _read_store(
@@ -715,6 +708,8 @@ def _read_store(
             continue
         try:
             records = store.records(run_id)
+        except AuditDatabaseError:  # the file, not this run
+            raise
         except Exception as exc:
             runs.append(
                 RunStats(

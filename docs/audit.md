@@ -180,6 +180,32 @@ magister audit verify --db audit.db --anchors anchors --public-key audit-signing
 Each `OK` line ends with the run's provenance, for example `rehearsal (simulated model and
 people) (flag only)` for a demo run or `model simulated, people real` for a Control Room run.
 
+`audit verify`, `audit anchor` and `magister costs` open the database **read-only**: they never create
+or change it. A path that is not an audit database gives one line on stderr and exit status 1,
+which says nothing about the chains; 2 means that a chain does not verify.
+
+### A database that cannot be read
+
+Three states stop a read-only command. It changes nothing and says which one it is:
+
+| Message | Meaning | What to do |
+|---|---|---|
+| `is locked` | another process was writing for more than 5 seconds | run the command again |
+| `was left by an interrupted write` | a process died while writing; SQLite must first undo the unfinished write, from the `-journal` file next to the database | repair a copy, as below. Starting Magister on the database does the same to the original |
+| `is in WAL mode` | another tool changed the journal mode (Magister never does); reading would create or change the `-wal` and `-shm` files | convert a copy, as below, with those files if they are there |
+
+Stop whatever writes the database, copy it **with every file whose name starts with its name**
+(`audit.db-journal`, `audit.db-wal`, `audit.db-shm`) to an empty folder, keeping the names, and open
+the copy once:
+
+```bash
+python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); print(c.execute('PRAGMA journal_mode=DELETE').fetchone(), c.execute('SELECT count(*) FROM audit').fetchone())" copy/audit.db
+magister audit verify --db copy/audit.db
+```
+
+Without its `-journal` the copy can be damaged, or lack records with its `-wal` missing. Records whose
+write had finished are kept; the original stays as evidence.
+
 From Python: `magister.verify_records(records, key, expect_head, require_sealed)`.
 The Control Room runs the same check server-side and shows the result on each run.
 
