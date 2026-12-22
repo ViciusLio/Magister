@@ -89,7 +89,7 @@ Pick the row that describes you. Each page stands on its own.
 
 ADRs live in [adr/](adr/). On `main` today: 0001 to 0029, 0031 and 0032 (0030 is
 reserved for retention of documents). Their status is in each file and
-summarised in the [roadmap](ROADMAP.md#decisions). 0010, 0011, 0018 and 0032
+summarised in the [roadmap](ROADMAP.md#decisions). 0010, 0011 and 0018
 are Proposed; 0005 is Deferred; the rest are Accepted. The ones from 2026-12-18 on:
 
 | ADR | Subject | State |
@@ -102,4 +102,4 @@ are Proposed; 0005 is Deferred; the rest are Accepted. The ones from 2026-12-18 
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack ([guide](first-line.md)) | implemented |
 | [0029](adr/0029-observer-hooks.md) | Observer hooks: notifications ([guide](hooks.md)) | implemented |
 | [0031](adr/0031-connector-contract.md) | Connector contract: saving an approved result ([guide](save-results.md)) | first slice implemented: a folder; no remote system, no MCP |
-| [0032](adr/0032-vital-signs-of-a-line.md) | `magister vitals`: read-only vital signs of a line | proposed, not built |
+| [0032](adr/0032-vital-signs-of-a-line.md) | `magister vitals`: read-only vital signs of a line | accepted, not built |
