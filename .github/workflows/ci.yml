@@ -53,6 +53,13 @@ jobs:
             echo 'python-versions=["3.10", "3.11", "3.12", "3.13"]' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
+      # ruff also formats the Python examples in Markdown, and the test job that checks them is
+      # skipped for a documentation-only pull request: without this, main would find out first
+      - name: Format of the examples in the documentation
+        if: steps.scope.outputs.code != 'true'
+        run: |
+          python -m pip install --quiet ruff
+          ruff format --check .
 
   test:
     needs: changes
