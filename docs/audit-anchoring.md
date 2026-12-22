@@ -112,7 +112,9 @@ run it fails when:
 | `FAIL  anchors  ...` | the anchor holds something that is not a checkpoint: nothing is trusted |
 
 Exit status: 0 all verified, 2 something failed (tampering wins over everything else), 3 the only
-problem is signed checkpoints checked without a key, 1 a usage error.
+problem is signed checkpoints checked without a key, 1 a usage error or a file that cannot be read as
+an audit database ([what to do](audit.md#a-database-that-cannot-be-read)). `verify` and `anchor` open the
+database read-only: checkpoints go only to the anchors.
 
 An `OK` line ends with, for example, `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
 and, when some records come after the last checkpoint, how many: cutting those off would not be

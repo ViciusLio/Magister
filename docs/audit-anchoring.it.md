@@ -118,7 +118,9 @@ ogni run fallisce quando:
 | `FAIL  anchors  ...` | l'ancora contiene qualcosa che non è un checkpoint: non ci si fida di nulla |
 
 Codici di uscita: 0 tutto verificato, 2 qualcosa è fallito (la manomissione prevale su tutto),
-3 l'unico problema sono checkpoint firmati controllati senza chiave, 1 un errore d'uso.
+3 l'unico problema sono checkpoint firmati controllati senza chiave, 1 un errore d'uso o un file che
+non si può leggere come database di audit ([cosa fare](audit.md#a-database-that-cannot-be-read), in inglese).
+`verify` e `anchor` aprono il database in sola lettura: i checkpoint vanno solo nelle ancore.
 
 Una riga `OK` termina per esempio con `anchored to seq 41 (3 checkpoints, signed by 1f2e...)`
 e, se ci sono record dopo l'ultimo checkpoint, quanti sono: tagliarli non verrebbe rilevato.

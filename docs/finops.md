@@ -43,7 +43,9 @@ read from it.
   (`magister audit verify --expect-head`).
 
 Exit status: 0 every run in scope verified and reconciled, 2 at least one did not, 1 bad input
-(no database, no runs, a date that is not a date).
+(no audit database, no runs, a date that is not a date). The database is opened read-only: it is never
+created or changed. If it is locked, or was left by a crash, see
+[A database that cannot be read](audit.md#a-database-that-cannot-be-read).
 
 ## Definitions
 

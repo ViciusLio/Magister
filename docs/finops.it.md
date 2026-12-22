@@ -44,7 +44,9 @@ un solo numero.
   altrove (`magister audit verify --expect-head`).
 
 Stato di uscita: 0 ogni run verificata e riconciliata, 2 almeno una no, 1 input errato (nessun
-database, nessuna run, una data che non è una data).
+database di audit, nessuna run, una data che non è una data). Il database è aperto in sola lettura: non
+viene mai creato né modificato. Se è bloccato, o lasciato a metà da un crash, vedi
+[A database that cannot be read](audit.md#a-database-that-cannot-be-read) (in inglese).
 
 ## Definizioni
 

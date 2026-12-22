@@ -33,7 +33,7 @@ _ENTRY = "import sys; from magister.cli import main; sys.exit(main(sys.argv[1:])
 
 def run_verify(db: str, key_file: str | None, run_id: str | None) -> tuple[int, int, bool]:
     """Return (failed, checked, probe_error)."""
-    if not Path(db).is_file():  # opening a missing path would create an empty database
+    if not Path(db).is_file():
         return 1, 0, True
     cmd = [sys.executable, "-c", _ENTRY, "audit", "verify", "--db", db]
     if key_file:
@@ -53,9 +53,10 @@ def run_verify(db: str, key_file: str | None, run_id: str | None) -> tuple[int, 
         failed = 1
     if done.returncode not in (0, 1, 2):  # not a verdict: the tool itself broke
         return 1, checked, True
-    if done.returncode == 1 and checked == 0:
-        # "no runs found" is a valid state for a new install, but a missing database is not
-        return 0, 0, False  # a new install: nothing to verify yet
+    if done.returncode == 1:
+        if checked == 0 and "no runs found" in done.stderr:
+            return 0, 0, False  # a new install: nothing to verify yet
+        return max(failed, 1), checked, True  # locked, WAL, not an audit database: not verified
     return failed, checked, False
 
 
