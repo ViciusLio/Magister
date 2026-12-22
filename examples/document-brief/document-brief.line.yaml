@@ -1,0 +1,48 @@
+# A document becomes a one-page brief, a person approves it, and the approved file is saved in a
+# folder the host chose (ADR 0031). No Python. Guide: docs/save-results.md
+name: document_brief
+version: 1
+budget_usd: 0.5
+max_tokens: 1500
+run_inputs: {max_files: 1, max_extracted_bytes: 65536, intake_station: intake}
+stations:
+  - id: intake
+    kind: tool
+    side_effect: read
+    handler: builtin.document_reader
+
+  - id: brief
+    kind: agent
+    handler: builtin.prompt_agent
+    inputs: [intake]
+    prompt:
+      system: You prepare short briefs of documents for a small team.
+      instructions: |
+        Read the document in the section "document" and fill in the brief.
+        Write "not stated" when the document does not say it.
+      data:
+        document: inputs.intake.document.text
+      output: brief
+      output_schema:
+        type: object
+        properties:
+          title: {type: string, maxLength: 120}
+          summary: {type: string, maxLength: 1500}
+          open_points: {type: array, maxItems: 10, items: {type: string, maxLength: 300}}
+        required: [title, summary, open_points]
+
+  - id: brief_review
+    kind: gate
+    reviews: [brief]
+    on_reject: brief
+
+  - id: save                            # new: saves what brief_review approved
+    kind: tool
+    side_effect: external
+    handler: builtin.save
+    inputs: [brief]
+    save:
+      to: results                       # a connector the host configured
+      artifact: brief                   # the artifact of the input station
+      name: document-brief              # optional prefix, a literal
+      fields: [title, summary, open_points]

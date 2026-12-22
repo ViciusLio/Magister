@@ -68,7 +68,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: python -m pip install -e ".[documents]" -e packs/data -e packs/sdlc pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML
+        run: python -m pip install -e ".[documents]" -e packs/data -e packs/sdlc pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML markdown-it-py
       - name: Lint (core and packs)
         run: ruff check . && ruff format --check .
       - name: Type check (core without the server extra)
@@ -235,7 +235,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install with the server extra
-        run: python -m pip install -e ".[server,documents]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx playwright
+        run: python -m pip install -e ".[server,documents]" -e packs/data pytest pytest-cov ruff mypy opentelemetry-sdk types-PyYAML httpx playwright markdown-it-py
       - name: Playwright version (the cache key)
         id: pw
         run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
@@ -436,6 +436,13 @@ jobs:
           if ($out -notmatch "published\s+no") { throw "rubberstamp published" }
           magister audit verify --db demo\careful\audit.db --require-sealed
           if ($LASTEXITCODE) { throw "audit verify failed" }
+      - name: Saving approved results in a folder (ADR 0031), on NTFS
+        run: |
+          .venv\Scripts\Activate.ps1
+          pip install pytest httpx markdown-it-py opentelemetry-sdk
+          if ($LASTEXITCODE) { throw "install failed" }
+          python -m pytest -q -rs -o addopts="" tests/contracts/test_connector.py tests/test_connector_folder.py tests/test_save_markdown.py tests/test_saving.py tests/server/test_connectors_server.py
+          if ($LASTEXITCODE) { throw "connector tests failed" }
       - name: FinOps segment and the spec line
         run: |
           .venv\Scripts\Activate.ps1
@@ -532,6 +539,11 @@ jobs:
           magister demo data --out demo/careful | tee careful.txt
           grep -Eq "published[[:space:]]+yes" careful.txt
           magister audit verify --db demo/careful/audit.db --require-sealed
+      - name: Saving approved results in a folder (ADR 0031), on APFS
+        run: |
+          source .venv/bin/activate
+          pip install pytest httpx markdown-it-py opentelemetry-sdk
+          python -m pytest -q -rs -o addopts="" tests/contracts/test_connector.py tests/test_connector_folder.py tests/test_save_markdown.py tests/test_saving.py tests/server/test_connectors_server.py
       - name: Control Room, a run to its first gate, an upload to the triage line
         run: |
           source .venv/bin/activate

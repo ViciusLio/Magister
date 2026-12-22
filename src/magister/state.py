@@ -22,7 +22,7 @@ _MAC_PREFIX = b"magister.run-state.v1\x00"
 # Version of the saved run document. Every bump ships a migration from the previous version
 # in STATE_MIGRATIONS (ADR 0013, decision 9), so live runs saved by the previous release are
 # restored, not ended.
-STATE_FORMAT = 4
+STATE_FORMAT = 5
 
 
 def _one_to_two(document: dict[str, Any]) -> dict[str, Any]:
@@ -46,11 +46,21 @@ def _three_to_four(document: dict[str, Any]) -> dict[str, Any]:
     return {**document, "format": 4, "evaluations": {}, "pending_gate": gate}
 
 
+def _four_to_five(document: dict[str, Any]) -> dict[str, Any]:
+    """Format 5 (ADR 0031) adds a pending gate's `writes` (the files its approval would save
+    through a connector); a format-4 run had none."""
+    gate = document.get("pending_gate")
+    if isinstance(gate, dict):
+        gate = {**gate, "writes": []}
+    return {**document, "format": 5, "pending_gate": gate}
+
+
 # from_version -> function turning a document of that version into one of from_version + 1.
 STATE_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _one_to_two,
     2: _two_to_three,
     3: _three_to_four,
+    4: _four_to_five,
 }
 # Version of the run-state tables. A database written by a newer schema is refused (never
 # guessed at); an older one is migrated in `SqliteRunStateStore.__init__`.

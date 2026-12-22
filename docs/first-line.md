@@ -175,6 +175,9 @@ print(run.status)  # RunStatus.COMPLETED
 print(run.audit.verify()[:16])  # the head of the audit chain
 ```
 
+To save the approved result as a file in a folder, still without Python, see
+[Save approved results](save-results.md).
+
 You can mix the two: a YAML line with built-in agents and your own Python tools. Put them in a
 file that defines `HANDLERS = {"name": function}` and pass it with `--handlers my_tools.py`
 (or `handlers:` in `line_files`). Tools that write or call out must say so

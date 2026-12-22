@@ -19,6 +19,7 @@ from .prompt_spec import (
     describe_line_errors,
     inline_prompt_files,
 )
+from .save_spec import SaveDef, check_save_line, check_save_station
 
 
 class StationKind(str, Enum):
@@ -54,6 +55,7 @@ _OPTIONAL_FIELDS = (
     "run_inputs",
     "prompt",
     "evaluate",
+    "save",
 )
 PARALLEL_GROUP_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
 STATION_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
@@ -228,6 +230,9 @@ class StationDef(BaseModel):
 
     # ADR 0027: an automatic evaluator before this station's gate.
     evaluate: EvaluateDef | None = None
+    # ADR 0031: what a `builtin.save` station writes, and through which of the host's
+    # connectors. Left out of the fingerprint when unset.
+    save: SaveDef | None = None
 
     @model_validator(mode="after")
     def _check_kind(self) -> StationDef:
@@ -291,6 +296,7 @@ class StationDef(BaseModel):
             if self.reviews:
                 raise ValueError(f"only gates can review ('{self.id}')")
         check_station(self)
+        check_save_station(self)
         return self
 
 
@@ -467,6 +473,7 @@ class LineDef(BaseModel):
                     )
 
         self._check_side_effects()
+        check_save_line(self)
         for s in self.stations:
             if s.evaluate is not None and s.id not in reviewed:
                 # ADR 0027, rule 2: the evaluator filters work on its way to a person.

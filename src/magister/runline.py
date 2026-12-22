@@ -158,6 +158,8 @@ def _check(loaded: YamlLine, args: argparse.Namespace, out: TextIO) -> int:
             extra = f" handler {st.handler}"
             if st.inputs:
                 extra += f"; reads {', '.join(st.inputs)}"
+            if st.save is not None:
+                extra += f"; saves '{st.save.artifact}' through connector '{st.save.to}'"
         print(f"  {st.id:<18} {st.kind.value:<9}{extra}", file=out)
     try:
         terms = live_terms(line)
@@ -284,6 +286,14 @@ def _decisions(path: str | None) -> Iterator[dict[str, Any]] | None:
 
 def _run(loaded: YamlLine, args: argparse.Namespace, stdin: TextIO, out: TextIO) -> int:
     line = loaded.line
+    if any(s.save is not None for s in line.stations):  # ADR 0031, decision 3
+        print(
+            "error: this line saves an approved result through a connector, which `magister run` "
+            "cannot do: here people state who they are themselves. Host the line in the Control "
+            "Room (magister serve) and let two people start and approve it",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
     if not args.live and (args.provider or args.model or args.models):
         print("error: --provider, --model and --models need --live", file=sys.stderr)
         return EXIT_USAGE

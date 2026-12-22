@@ -2,7 +2,7 @@
 
 - Status: **Accepted** (2026-12-22) by the Architect, with all ten recommendations (see "Architect
   decisions"). Proposed and revised the same day after the second-model review (see "Review").
-  **Not implemented yet**: the first slice follows in its own PR.
+  **First slice implemented** on 2026-12-22 (decision 10), see "Implementation notes".
 - Date: 2026-12-22
 - Depends on: ADR 0002 (gates, audit), ADR 0009 (gates bind what side effects act on), ADR 0013
   (run state, restart), ADR 0019 (compatibility rules, contract suites), ADR 0021 (secrets),
@@ -52,9 +52,10 @@ What the code does today, checked on `main` at `eb5a092`:
 
 ```python
 class Connector(Protocol):  # sketch; the final names belong to the implementation PR
-    kind: str                                   # "folder"; later "sharepoint", "mcp", ...
-    def target(self) -> str: ...                # stable description of the destination, hashed
-    def check(self) -> None: ...                # reachable and safe, or ConnectorError
+    kind: str  # "folder"; later "sharepoint", "mcp", ...
+
+    def target(self) -> str: ...  # stable description of the destination, hashed
+    def check(self) -> None: ...  # reachable and safe, or ConnectorError
     def put(self, write: ApprovedWrite) -> Receipt: ...
 ```
 
@@ -256,7 +257,7 @@ In the run's own chain, only for lines with a connector station:
 | `gate.decided` (extra key `seen_writes_sha256`) | station to `write_sha256` |
 | `connector.intent` | `station`, `connector`, `attempt`, `name`, `content_sha256`, `bytes`, `write_sha256`, `key`, `gate_request`, `identity` |
 | `connector.called` | `station`, `connector`, `attempt`, `key`, `outcome` (`created`, `already_present`, `not_written`, `unknown`), `code`, `elapsed_ms` |
-| `connector.unresolved` | written at restore: `station`, `connector`, `key`, `name`, `content_sha256` |
+| `connector.unresolved` | written at restore, or at once when the outcome cannot be recorded: `station`, `connector`, `key`, `name`, `content_sha256` |
 
 - `connector.called` replaces the `tool.call` record that ADR 0002 planned and nobody built.
 - The folder's path is not recorded, because paths often hold names of people or customers. The
@@ -599,6 +600,42 @@ path escape, one blocking gap and ten smaller points. Each was checked before th
    text, not a write that nobody approved.*
 5. Among the first users, "I had to copy the result by hand" is among the first three complaints. If
    nobody says it, further connectors lose priority.
+
+## Implementation notes (first slice, 2026-12-22)
+
+Where the text above left a choice, or the code does it another way. None of these allows a write
+that the decisions refuse.
+
+- **Editors (decision 4).** "An artifact they edited" is read strictly: everyone who edited the
+  current text, or a version it was edited from, is refused, not only the last editor. Otherwise Ann
+  writes the text, Bob changes a comma, and Ann approves her own words.
+- **The marker after `unknown` (decision 6).** The saved state does not keep it. At restore the
+  engine reads the chain: an `unknown` outcome that no later success settled ends the run, as the
+  table says. This rests on the chain instead of on the state, so it holds only for what the chain
+  could record: see the next note. An earlier `unknown` counts also when a later attempt ended as
+  `not_written`.
+- **The audit store fails during a write** (not in decision 6; found by the second-model review of the
+  code). When the engine cannot record what happened after `connector.intent`, the run fails in
+  memory, its chain is left open, and its saved state is **kept** with the marker. The chain is never
+  closed without `connector.unresolved`, except when the outcome is already in it. The next restore
+  adds that record and closes the chain; if the store fails again, the one after does. Nothing is
+  written again. Until then the page says that the save is not confirmed. This needs a run-state store
+  (`persist_runs`): without one, no restore runs, the chain stays open at `connector.intent`, and the
+  page still says that the save is not confirmed.
+- **`connector.called` without `connector.intent`** (decision 7) means that the engine refused
+  before calling the adapter (`target_changed`, `not_approved`); its `key` is null. It counts as one
+  of the three attempts.
+- **A crash right after a recorded `created`** also ends with `connector.unresolved`, because the
+  saved state does not reflect the write. The page then asks a person to look, although the chain
+  already says that the file was created.
+- **Empty values** are written as `(empty)`. Spaces at the end of a line are removed too: two of
+  them are a line break in Markdown.
+- **An unusable folder stops the start** (decision 9): the runs saved in the database wait for a
+  start that works.
+- **Mounted network shares on Linux and macOS are not recognised**: decision 9 names only the Windows
+  forms. It is a stated limit in the [guide](../save-results.md).
+- **A source rejected and not produced again** (a gate whose `on_reject` comes after it) is listed
+  with the code `not_approved`: that gate cannot approve the write.
 
 ## Not verified
 

@@ -178,6 +178,9 @@ print(run.status)  # RunStatus.COMPLETED
 print(run.audit.verify()[:16])  # the head of the audit chain
 ```
 
+Per salvare il risultato approvato come file in una cartella, sempre senza Python, vedi
+[Salvare i risultati approvati](save-results.it.md).
+
 Puoi mescolare i due modi: una linea YAML con agenti integrati e strumenti Python tuoi. Mettili
 in un file che definisce `HANDLERS = {"nome": funzione}` e passalo con
 `--handlers my_tools.py` (oppure `handlers:` in `line_files`). Gli strumenti che scrivono o

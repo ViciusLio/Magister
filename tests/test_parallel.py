@@ -182,6 +182,7 @@ def test_a_line_without_groups_keeps_its_fingerprint_and_a_group_changes_it() ->
     for st in data["stations"]:
         for key in ("model", "max_tokens", "parallel", "orchestrates", "evaluate", "prompt"):
             st.pop(key)
+        st.pop("save")
     data.pop("model"), data.pop("max_tokens"), data.pop("max_parallel"), data.pop("run_inputs")
     from magister.audit import sha256_hex
 

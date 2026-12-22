@@ -20,6 +20,7 @@ from enum import Enum
 from typing import Any, Protocol, TypeVar, cast
 
 from . import evaluation as _evaluation
+from . import saving as _saving
 from . import telemetry
 from .artifacts import CONSUMABLE, Artifact, ArtifactStatus, ArtifactStore
 from .audit import (
@@ -30,6 +31,7 @@ from .audit import (
     canonical_json,
     sha256_hex,
 )
+from .connectors import Connector
 from .documents.limits import INITIAL_KEY as INPUTS_INITIAL_KEY
 from .documents.limits import check_run_inputs
 from .errors import (
@@ -49,6 +51,7 @@ from .llm import BudgetAware, LLMAdapter, LLMResponse, ModelRouting
 from .orchestration import MasterView, OrchestrationState, TaskView
 from .parallel import _Branch, _Cancelled, _Dead, _Step, _StepOutcome
 from .principals import Permission, Principal, PrincipalKind
+from .prompt_spec import SAVE
 from .state import RunStateStore, state_mac
 
 log = logging.getLogger("magister.engine")
@@ -98,6 +101,9 @@ class GateRequest:
     # ADR 0025, section 5: the orchestration messages in the derived_from closure of the
     # bundle under review (an end gate after a master); also in `artifact_ids`.
     closure: list[str] = field(default_factory=list)
+    # ADR 0031: the files an approval here would save through a connector: what each write is
+    # and its `write_sha256`, or the `code` that says why it cannot be prepared.
+    writes: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -154,10 +160,12 @@ class RestoredRun:
 
 @dataclass(frozen=True)
 class RunBinding:
-    """Handlers and model adapter a host gives back for a restored run."""
+    """Handlers and model adapter a host gives back for a restored run, and the connectors it
+    grants to the run's line key (ADR 0031)."""
 
     handlers: Mapping[str, AnyHandler]
     llm: LLMAdapter | None
+    connectors: Mapping[str, Connector] = field(default_factory=dict)
 
 
 Rebind = Callable[[RestoredRun], RunBinding]
@@ -235,6 +243,11 @@ class Run:
     evaluations: dict[str, _evaluation._Loop] = field(default_factory=dict)
     # ADR 0025: per master station, its orchestration (kept after the bundle, for the end gate).
     orchestrations: dict[str, OrchestrationState] = field(default_factory=dict)
+    # ADR 0031: the connector the host granted to this run; never shown to station code.
+    connectors: dict[str, Connector] = field(default_factory=dict, repr=False)
+    # ADR 0031: the run ended in memory during a save, and its chain is not closed. Its saved
+    # state is kept, so that the next restore closes the chain and reports the write.
+    unreported: bool = field(default=False, repr=False)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
     # Shared run state that parallel branches touch (cost, reservations, artifacts, executions)
     # changes under this lock; `lock` stays with the thread that advances the run (ADR 0016).
@@ -772,8 +785,8 @@ def _station_bounds(line: LineDef, value: object) -> dict[str, dict[str, Any]]:
 
 def line_handlers(line: LineDef) -> set[str]:
     """Every handler a run of `line` calls: its stations', their checks' (ADR 0027) and its
-    worker kinds' (ADR 0025)."""
-    names = _evaluation.handler_names(line)
+    worker kinds' (ADR 0025). Not `builtin.save`: the engine runs it itself (ADR 0031)."""
+    names = _evaluation.handler_names(line) - {SAVE}
     for m in line.orchestrating():
         names |= {w.handler for w in m.orchestrates.workers}  # type: ignore[union-attr]
     return names
@@ -1050,6 +1063,7 @@ class Engine:
         host_data: Mapping[str, Any] | None = None,
         station_bounds: Mapping[str, Mapping[str, Any]] | None = None,
         run_inputs: Sequence[Mapping[str, Any]] | None = None,
+        connectors: Mapping[str, Connector] | None = None,
     ) -> Run:
         """Start a run. `handlers`, `llm` and `people_simulated` (older name: `simulated`)
         replace the engine's own for this run only, so one engine (one directory, one global
@@ -1074,7 +1088,11 @@ class Engine:
         `run_inputs` (ADR 0026): files the starter supplied, each a manifest from
         `magister.documents.extract` with its extracted `text`. Checked here against the line's
         `run_inputs` limits; the entries go into the initial data under `run_inputs`, and the
-        manifests (no text) into `run.started.inputs`, written only when given."""
+        manifests (no text) into `run.started.inputs`, written only when given.
+
+        `connectors` (ADR 0031): the connectors the host grants to this run, by the name a
+        `save:` block uses. A line that saves is refused without its connector, in a demo run,
+        with simulated people, and on an engine with no directory or no audit key."""
         adapter = llm if llm is not None else self._llm
         model_simulated = adapter is None or declares_simulated(adapter)
         self.check_can_start(
@@ -1130,6 +1148,14 @@ class Engine:
         routing = model_routing_table(adapter, line)
         resolved = _people(simulated, people_simulated)
         people_simulated = self._people_simulated if resolved is None else resolved
+        granted = _saving.grant(
+            line,
+            connectors,
+            demo=demo,
+            people_simulated=people_simulated,
+            directory=self._directory,
+            audit_key=self._audit_key,
+        )
         rid = run_id or f"run-{uuid.uuid4().hex[:12]}"
         if self._store.records(rid):
             raise MagisterError(f"run id '{rid}' already exists")
@@ -1170,6 +1196,7 @@ class Engine:
             demo=demo,
             host_data=host,
             station_bounds=bounds,
+            connectors=granted,
         )
         # Written only when the flag is false, so full rehearsals keep their exact bytes.
         provenance = (
@@ -1195,6 +1222,7 @@ class Engine:
             **({"station_bounds": bounds} if bounds is not None and (groups or masters) else {}),
             # Written only for a run with supplied files (ADR 0026, ADR 0019).
             **({"inputs": input_manifests} if run_inputs is not None else {}),
+            **_saving.started_facts(run, self._audit_key),  # only a line that saves (ADR 0031)
         )
         telemetry.runs_started.add(1, {"line": line.name})
         self._runs.append(run)
@@ -1240,6 +1268,10 @@ class Engine:
                 from .orchestrator import advance_orchestration
 
                 if not advance_orchestration(self, run, station):
+                    break
+                continue
+            if station.save is not None:  # ADR 0031: the engine's own station, no handler
+                if not _saving.advance_save(self, run, station):
                     break
                 continue
             group = run.line.parallel_group(run.cursor)
@@ -1846,6 +1878,7 @@ class Engine:
             closure=[a.id for a in closure],
             evaluation=evaluation,
             evaluation_sha256=evaluation_sha256,
+            writes=_saving.gate_writes(self, run, gate),
         )
         run.pending_gate = request
         run.status = RunStatus.AWAITING_GATE
@@ -1863,6 +1896,7 @@ class Engine:
                 else {}
             ),
             **({"closure": request.closure} if request.closure else {}),
+            **({"writes": request.writes} if request.writes else {}),  # ADR 0031
         )
 
     def decide(
@@ -1881,6 +1915,7 @@ class Engine:
         seen_evaluation_sha256: Mapping[str, str] | None = None,
         unopened: Sequence[str] | None = None,
         opened: Sequence[str] | None = None,
+        seen_writes_sha256: Mapping[str, str] | None = None,
     ) -> Run:
         """A human decides at a gate. Agents and unauthorised humans are refused and logged.
 
@@ -1908,6 +1943,11 @@ class Engine:
         `opened` lists the artifacts the person opened and the others are recorded as
         `unopened`; with `distinct_approvers` the person must not have approved any plan or
         results gate of the run.
+
+        `seen_writes_sha256` (ADR 0031): at a gate that leads to a connector write, an approval
+        must carry it (station -> `write_sha256` of the bytes shown) together with
+        `seen_sha256`, and nobody may approve a write of a text they edited. An edit never
+        approves a write: the gate opens again and lists it.
         """
         try:
             decision = Decision(decision)
@@ -1932,6 +1972,10 @@ class Engine:
                 reason = "separation of duties: the person who started the run cannot approve it"
             elif any(run.artifacts.get(a).edited_by == principal.id for a in request.artifact_ids):
                 reason = "the person who edited an artifact cannot approve their own edit"
+            elif decision is Decision.APPROVE and _saving.edited_the_source(
+                run, request, principal
+            ):
+                reason = "the person who edited a text cannot approve saving it"
             elif self._approved_a_plan(run, request, principal):
                 reason = (
                     "distinct approvers: this person approved a plan or results gate of the run "
@@ -1979,6 +2023,12 @@ class Engine:
             unseen = self._check_unseen(run, unseen_context, request)
             not_opened = _evaluation.check_seen_evaluation(
                 request.evaluation_sha256, seen_evaluation_sha256, unopened
+            )
+            seen_writes = _saving.check_seen_writes(
+                request,
+                approving=decision is Decision.APPROVE,
+                seen_sha256=seen_sha256,
+                given=seen_writes_sha256,
             )
 
             # Plan the outcome without changing anything, write the audit records, and only
@@ -2031,6 +2081,7 @@ class Engine:
                     if request.evaluation_sha256
                     else {}
                 ),
+                **({"seen_writes_sha256": seen_writes} if seen_writes else {}),  # ADR 0031
                 # An end gate's closure (ADR 0025) and an evaluation's attempts (ADR 0027): one
                 # list of the artifacts shown but not opened.
                 **(
@@ -2371,12 +2422,15 @@ class Engine:
 
     # --------------------------------------------------------------- finishing
     @staticmethod
-    def _try_append(run: Run, type_: str, actor: str, **data: Any) -> None:
-        """A failure record; if it cannot be written, the closing record is still tried."""
+    def _try_append(run: Run, type_: str, actor: str, **data: Any) -> bool:
+        """A failure record; if it cannot be written, the closing record is still tried.
+        Returns whether it was written."""
         try:
             run.audit.append(type_, actor, **data)
         except Exception as exc:
             log.error("could not write %s for run %s (%s)", type_, run.id, type(exc).__name__)
+            return False
+        return True
 
     def _finish_safely(self, run: Run, reason: str) -> None:
         """End a failed run. The closing record is always attempted (the audit store retries
@@ -2386,11 +2440,15 @@ class Engine:
         try:
             self._finish(run, RunStatus.FAILED, reason)
         except Exception as exc:
-            run.status = RunStatus.FAILED
-            run.pending_gate = None
-            run.end_reason = f"{reason}; the closing audit record could not be written"
             log.error("run %s: closing record not written (%s)", run.id, type(exc).__name__)
-            self._save_quietly(run)
+            self._end_unclosed(run, reason)
+
+    def _end_unclosed(self, run: Run, reason: str) -> None:
+        """The run ends FAILED in memory only: its chain has no closing record."""
+        run.status = RunStatus.FAILED
+        run.pending_gate = None
+        run.end_reason = f"{reason}; the closing audit record could not be written"
+        self._save_quietly(run)
 
     def _finish(self, run: Run, status: RunStatus, reason: str) -> None:
         try:
@@ -2407,6 +2465,7 @@ class Engine:
             cost_usd=run.cost_usd,
             artifacts=sorted(a.id for a in run.artifacts.all()),
         )
+        run.unreported = False
         telemetry.runs_ended.add(1, {"line": run.line.name, "status": status.value})
         self._save_quietly(run)  # an ended run's state is removed: its chain is its history
 
@@ -2418,7 +2477,8 @@ class Engine:
             return
         with run.lock:
             if run.status in TERMINAL:
-                self._state.remove(run.id)
+                if not run.unreported:
+                    self._state.remove(run.id)
                 return
             from .restore import run_document
 

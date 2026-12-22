@@ -634,7 +634,7 @@ def test_a_document_written_by_the_previous_release_format_1_is_restored(
     old["pending_gate"] = {
         k: v
         for k, v in doc["pending_gate"].items()
-        if k not in ("evaluation", "evaluation_sha256", "closure")
+        if k not in ("evaluation", "evaluation_sha256", "closure", "writes")
     }
     old["format"] = 1
     state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
@@ -665,7 +665,7 @@ def test_a_document_written_by_the_previous_release_format_2_is_restored(
     old["pending_gate"] = {
         k: v
         for k, v in old["pending_gate"].items()
-        if k not in ("evaluation", "evaluation_sha256", "closure")
+        if k not in ("evaluation", "evaluation_sha256", "closure", "writes")
     }
     state.put(rid, json.dumps({"mac": state_mac(KEY, canonical_json(old)), "state": old}))
     second, store, state2 = site.engine()
@@ -687,7 +687,7 @@ def test_a_document_written_by_format_3_is_restored(site: Site, line: LineDef) -
     run = _start(first, line, world)
     ((rid, blob),) = state.items()
     doc = json.loads(blob)["state"]
-    assert doc["format"] == 4 and doc["evaluations"] == {}
+    assert doc["format"] == STATE_FORMAT_NOW and doc["evaluations"] == {}
     assert (
         doc["pending_gate"]["evaluation"] == [] and doc["pending_gate"]["evaluation_sha256"] == {}
     )

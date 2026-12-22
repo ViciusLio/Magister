@@ -217,7 +217,10 @@ unita e il suo criterio è verificato.
 
 ## 8. Connettori e MCP
 
-- **Beta oggi**: nessun supporto MCP (ROADMAP Fase 1, "MCP tool support"). I pack agiscono sul
+- **Beta oggi**: un contratto per i connettori e un adattatore, una cartella locale, per i
+  risultati approvati ([ADR 0031](adr/0031-connector-contract.md), [guida](save-results.it.md)).
+  Per quella cartella soddisfa (b) e (c) qui sotto. Nessun supporto MCP e nessun sistema remoto.
+  I pack agiscono sul
   mondo tramite cartelle locali (`outbox`, `inbox`) e repository di prova; il pack SDLC scrive un
   file di PR in una outbox, non su un vero host di codice (ADR 0011). Gli strumenti dichiarano da
   soli il proprio effetto (threat model punto 9).
@@ -229,8 +232,9 @@ unita e il suo criterio è verificato.
   linea non può sovrascrivere; (b) un connettore di scrittura chiamato due volte con lo stesso
   payload approvato produce un solo effetto; (c) ogni chiamata a un connettore è un record di audit
   con il connettore, l'identità usata e l'hash del payload.
-- **Distanza**: grande. Non iniziato, e cambia il modello di fiducia di `side_effect`. Il progetto
-  è accettato nell'[ADR 0031](adr/0031-connector-contract.md).
+- **Distanza**: grande. Mancano: sistemi remoti, lettura, cartelle di rete, un'identità
+  applicativa, un client MCP, metriche e allarmi sulle scritture fallite, conservazione dei file
+  salvati. Il `side_effect` degli altri strumenti è ancora dichiarato dall'autore della linea.
 
 ## 9. Osservabilità e SLO
 

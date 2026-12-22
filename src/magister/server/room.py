@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,8 @@ from ..audit import (
     verify_records,
 )
 from ..budget import station_bounds
+from ..connectors import ConnectorError
+from ..connectors.config import OpenConnectors
 from ..documents import InputRefused, available_formats, extract
 from ..engine import (
     TERMINAL,
@@ -50,6 +52,7 @@ from ..hosting import LineSpec, RunBundle
 from ..line import AI_KINDS, LineDef, SideEffect, StationKind
 from ..llm import LLMAdapter
 from ..principals import Permission, Principal
+from ..saving import prepare, write_status
 from ..simulation import SimulatedLLM
 from ..state import RunStateStore
 from .models import (
@@ -61,6 +64,7 @@ from .models import (
     GateDetail,
     GateQueueItem,
     GateSummary,
+    GateWriteOut,
     InitialOut,
     LineOut,
     ProviderOut,
@@ -73,6 +77,7 @@ from .models import (
     UploadOut,
     VerifyOut,
     VerifyPage,
+    WriteStatusOut,
 )
 
 log = logging.getLogger("magister.server")
@@ -206,6 +211,7 @@ class ControlRoom:
         demo_pace_ms: int = 0,
         max_edit_bytes: int = 64 * 1024,
         extraction_timeout_s: float = 20.0,
+        connectors: OpenConnectors | None = None,
     ) -> None:
         # Every configured principal, as ADR 0006 says (the engine checks humans against it).
         directory = {p.id: p for p in principals}
@@ -223,6 +229,7 @@ class ControlRoom:
         self._history_cache: dict[str, tuple[int, str, RunSummary]] = {}
         self.lines = dict(lines)
         self.live = dict(live or {})
+        self.connectors = connectors or OpenConnectors()  # ADR 0031
         self.providers = list(providers)
         for key in self.live:
             spec = self.lines.get(key)
@@ -587,6 +594,7 @@ class ControlRoom:
                 demo=self.demo,
                 host_data=_host_data(line_key, live, spec),
                 run_inputs=inputs,
+                connectors=self.connectors.for_line(line_key),
                 # ADR 0016, question 9: the per-station table, in the run budget's terms
                 station_bounds=station_bounds(
                     line,
@@ -647,6 +655,7 @@ class ControlRoom:
                 demo=self.demo,
                 host_data=_host_data(line_key, None, spec),
                 run_inputs=inputs,
+                connectors=self.connectors.for_line(line_key),
             )
         except Exception:
             with self._lock:
@@ -713,7 +722,9 @@ class ControlRoom:
             resume = spec.resume
             bundle = _build(key, lambda: resume(workspace, None))
             self._pace(bundle.llm)
-        return RunBinding(handlers=bundle.handlers, llm=bundle.llm)
+        return RunBinding(
+            handlers=bundle.handlers, llm=bundle.llm, connectors=self.connectors.for_line(key)
+        )
 
     def _pace(self, llm: object) -> None:
         """Demo pacing (`demo_pace_ms`): only in demo mode, only for the simulator."""
@@ -736,6 +747,7 @@ class ControlRoom:
         seen_evaluation_sha256: Mapping[str, str] | None = None,
         unopened: list[str] | None = None,
         opened: list[str] | None = None,
+        seen_writes_sha256: Mapping[str, str] | None = None,
     ) -> Run:
         run = self.run(run_id)
         parsed: dict[str, Any] | None = None
@@ -763,6 +775,7 @@ class ControlRoom:
             unopened=list(unopened) if unopened else None,
             simulated_person=simulated_person,
             opened=list(opened) if opened is not None else None,
+            seen_writes_sha256=dict(seen_writes_sha256) if seen_writes_sha256 is not None else None,
         )
 
     def input_carriers(self, run: Run) -> list[str]:
@@ -1106,11 +1119,46 @@ class ControlRoom:
         return RunDetail(
             **base.model_dump(),
             costs=list(costs.values()),
+            write=self._write_out(records, live=run is not None and run.status not in TERMINAL),
             timeline=timeline,
             timeline_total=len(selected),
             timeline_offset=offset,
             timeline_next=following if following < len(selected) else None,
         )
+
+    def _write_out(self, records: list[AuditRecord], *, live: bool) -> WriteStatusOut | None:
+        status = write_status(records, live=live)
+        if status is None:
+            return None
+        return WriteStatusOut.model_validate(
+            {**asdict(status), "label": self.connectors.label(status.connector)}
+        )
+
+    def _gate_writes(self, run: Run, request: GateRequest) -> list[GateWriteOut]:
+        """The files an approval would save, rendered again now. Shown only if they are still
+        exactly what the gate's record lists; otherwise a code, and no approval."""
+        out: list[GateWriteOut] = []
+        for item in request.writes:
+            shown = GateWriteOut(
+                station=item["station"],
+                connector=item["connector"],
+                label=self.connectors.label(item["connector"]),
+                code=item.get("code"),
+            )
+            if shown.code is None:
+                try:
+                    now = prepare(self.engine, run, run.line.station(shown.station))
+                except ConnectorError as exc:
+                    shown.code = exc.code
+                else:
+                    if now.record() == item:
+                        shown.write, shown.write_sha256 = now.facts, now.write_sha256
+                        shown.content = now.data.decode("utf-8")
+                    else:
+                        moved = now.facts["target_mac"] != item.get("target_mac")
+                        shown.code = "target_changed" if moved else "not_approved"
+            out.append(shown)
+        return out
 
     def _artifact_out(
         self, run: Run, a: Artifact, *, full: bool, any_kind: bool = False
@@ -1253,6 +1301,7 @@ class ControlRoom:
                 evaluation=self._evaluation_out(run, request),
                 evaluation_sha256=dict(request.evaluation_sha256),
                 closure=list(request.closure or []),
+                writes=self._gate_writes(run, request),
             )
         finally:
             run.lock.release()

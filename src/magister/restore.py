@@ -62,6 +62,7 @@ from .orchestration import (
     master_of,
 )
 from .principals import Principal, PrincipalKind, Role
+from .saving import grant, has_unknown_outcome, save_station, unresolved_write
 from .state import state_mac
 
 log = logging.getLogger("magister.restore")
@@ -86,6 +87,7 @@ class _Refused(Exception):
         super().__init__(reason)
         self.reason = reason
         self.interrupted = interrupted
+        self.saved_seq: int | None = None  # the chain position of the refused state, if known
 
 
 # --------------------------------------------------------------------------- saving
@@ -163,6 +165,7 @@ def run_document(run: Run, executing: str | None) -> dict[str, Any]:
             "evaluation": copy.deepcopy(gate.evaluation),
             "evaluation_sha256": dict(gate.evaluation_sha256),
             "closure": list(gate.closure),
+            "writes": copy.deepcopy(gate.writes),
         },
         "evaluations": saved_loops(run),
         "feedback": run.feedback,
@@ -326,6 +329,9 @@ def _end(engine: Engine, run_id: str, records: Sequence[AuditRecord], refusal: _
     interrupted = refusal.interrupted
     for item in [interrupted] if isinstance(interrupted, dict) else interrupted or []:
         audit.append("station.interrupted", "magister", **item)
+    lost = unresolved_write(records, refusal.saved_seq)
+    if lost is not None:  # ADR 0031, decision 6: say which file a person has to look for
+        audit.append("connector.unresolved", "magister", **lost)
     audit.append(
         "run.ended",
         "magister",
@@ -413,10 +419,19 @@ def _rebuild(
     doc = _parse(engine, run_id, blob)
     try:
         return _rebuild_from(engine, run_id, doc, records, rebind)
-    except _Refused:
+    except _Refused as refusal:
+        refusal.saved_seq = _saved_seq(doc)
         raise
     except (KeyError, TypeError, ValueError, AttributeError, MagisterError) as exc:
-        raise _Refused(f"the saved run state is invalid ({type(exc).__name__})") from exc
+        invalid = _Refused(f"the saved run state is invalid ({type(exc).__name__})")
+        invalid.saved_seq = _saved_seq(doc)
+        raise invalid from exc
+
+
+def _saved_seq(doc: Mapping[str, Any]) -> int | None:
+    chain = doc.get("chain")
+    seq = chain.get("seq") if isinstance(chain, dict) else None
+    return seq if isinstance(seq, int) else None
 
 
 def _rebuild_from(
@@ -470,6 +485,19 @@ def _rebuild_from(
                     "attempt": int(doc["executions"].get(executing, 0)) + 1,
                 },
             )
+    saves = save_station(line)
+    if saves is not None and has_unknown_outcome(records):
+        # ADR 0031, decision 6: an unconfirmed write followed by a restart is a crash during
+        # the write. Read from the chain, whatever the saved state says.
+        raise _Refused(
+            f"the outcome of the write of '{saves.id}' is unknown; it is not repeated",
+            interrupted={
+                "station": saves.id,
+                "kind": saves.kind.value,
+                "side_effect": saves.side_effect.value,
+                "attempt": int(doc["executions"].get(saves.id, 0)),
+            },
+        )
     orchestrations = _orchestrations(doc, line)
     after = _orchestration_after(doc, line, orchestrations, after, known)
     parallel = _parallel(doc, line, after, known)
@@ -542,6 +570,17 @@ def _rebuild_from(
     unsafe = sorted(h for h in concurrent_handlers(line) if not is_parallel_safe(handlers[h]))
     if unsafe:  # ADR 0016, rule 6: as at start
         raise _Refused(f"handlers not marked parallel-safe: {', '.join(unsafe)}"[:200])
+    try:  # ADR 0031: the same conditions as at start, with what the host grants now
+        connectors = grant(
+            line,
+            binding.connectors,
+            demo=started.get("demo") is True,
+            people_simulated=people_simulated,
+            directory=engine._directory,
+            audit_key=engine._audit_key,
+        )
+    except MagisterError as exc:
+        raise _Refused(str(exc)[:300]) from None
     adapter = engine.effective_llm(binding.llm)
     if model_simulated != (adapter is None or declares_simulated(adapter)):
         raise _Refused("the host's model adapter does not match the run's model (ADR 0008)")
@@ -608,6 +647,7 @@ def _rebuild_from(
         station_bounds=bounds,
         evaluations=load_loops(doc["evaluations"], line),
         orchestrations=orchestrations,
+        connectors=connectors,
         # Read from the chain, not the saved document: a demo run stays marked (ADR 0020).
         demo=started.get("demo") is True,
         simulated_decisions=sum(
@@ -926,6 +966,7 @@ def _gate(item: Any) -> GateRequest | None:
         evaluation=[dict(e) for e in item["evaluation"]],
         evaluation_sha256={str(k): str(v) for k, v in item["evaluation_sha256"].items()},
         closure=[str(a) for a in item.get("closure", [])],
+        writes=[dict(w) for w in item["writes"]],
     )
 
 
@@ -953,6 +994,7 @@ def _check_gate(
         or (last.data.get("evaluation") or []) != gate.evaluation
         or (last.data.get("evaluation_sha256") or {}) != gate.evaluation_sha256
         or (last.data.get("closure") or []) != gate.closure
+        or (last.data.get("writes") or []) != gate.writes
         or any(r.type == "gate.decided" and r.data.get("request") == gate.id for r in known)
     ):
         raise _Refused("the saved pending gate is not the one the audit chain requested")

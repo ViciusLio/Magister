@@ -28,7 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 BUILTIN_PREFIX = "builtin."
 PROMPT_AGENT = "builtin.prompt_agent"
 DOCUMENT_READER = "builtin.document_reader"
-KNOWN_BUILTINS = frozenset({PROMPT_AGENT, DOCUMENT_READER})
+SAVE = "builtin.save"  # ADR 0031: run by the engine itself, never looked up as a handler
+KNOWN_BUILTINS = frozenset({PROMPT_AGENT, DOCUMENT_READER, SAVE})
 # What the document reader releases (decision 8): one artifact with these fields.
 DOCUMENT_ARTIFACT = "document"
 DOCUMENT_FIELDS = ("text", "manifest")

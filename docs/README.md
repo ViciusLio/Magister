@@ -31,6 +31,7 @@ Pick the row that describes you. Each page stands on its own.
 | Follow the guided, visual demo inside the Control Room | [Control Room: guided demo](control-room.md#guided-demo) |
 | Give validators and managers a web page with real people at the gates | [Control Room](control-room.md) |
 | Let people supply files (text, CSV, xlsx, docx, pdf) when they start a run | [Run inputs](run-inputs.md) ([Italiano](run-inputs.it.md)) |
+| Save an approved result as a file in a folder, from a YAML-only line | [Save approved results](save-results.md) ([Italiano](save-results.it.md)) |
 | Tell people when a gate waits for them (signed webhooks, Slack-compatible text) | [Notifications](hooks.md) ([Italiano](hooks.it.md)) |
 | Show what a line costs per delivered output, and what was rework or thrown away | [FinOps](finops.md) · [Italiano](finops.it.md) |
 | Run a demo on a real model with my own API key | [Real models](models.md) · [Modelli per stazione](models.it.md) |
@@ -100,4 +101,4 @@ are Proposed; 0005 is Deferred; the rest are Accepted. The ones from 2026-12-18 
 | [0027](adr/0027-automatic-evaluator-before-the-gate.md) | Automatic evaluator before the gate ([guide](evaluator.md)) | phase 1 (code check) implemented; AI judge not built |
 | [0028](adr/0028-lines-without-a-pack.md) | Lines without a pack ([guide](first-line.md)) | implemented |
 | [0029](adr/0029-observer-hooks.md) | Observer hooks: notifications ([guide](hooks.md)) | implemented |
-| [0031](adr/0031-connector-contract.md) | Connector contract: saving an approved result, first to a folder | not implemented yet |
+| [0031](adr/0031-connector-contract.md) | Connector contract: saving an approved result ([guide](save-results.md)) | first slice implemented: a folder; no remote system, no MCP |

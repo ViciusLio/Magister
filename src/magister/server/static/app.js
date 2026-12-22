@@ -651,6 +651,10 @@
   }
   const cryptoReady = () => !!(window.isSecureContext && window.crypto && window.crypto.subtle);
 
+  /** Canonical JSON of a flat object of ASCII texts and whole numbers (a write, ADR 0031): the
+   * page computes the hash of what it shows, it does not repeat the server's. */
+  const canonicalFlat = (o) => JSON.stringify(Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]])));
+
   /** Indent canonical JSON text without parsing it, so numbers are shown exactly as stored. */
   function prettyJson(text) {
     let out = "";
@@ -1360,7 +1364,7 @@
     );
     await loadUseCases();
     const story = storyBlock(run.line, { card: true, id: "run-story", current: run.pending_gate ? run.pending_gate.gate_id : null });
-    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, floorSection(floor), story, verifyCard(run.id, verify), costs, timeline);
+    return h("div", null, h("p", null, link(["runs"], "← " + t("back"))), summary, writeCard(run.write), floorSection(floor), story, verifyCard(run.id, verify), costs, timeline);
   }
 
   // -------------------------------------------------------------------- gates
@@ -1496,6 +1500,41 @@
     return card;
   }
 
+  /** The files an approval saves (ADR 0031): destination by its label, name and full text. */
+  function writesSection(gate) {
+    if (!gate.writes || !gate.writes.length) return null;
+    return h("section", { class: "card", id: "gate-writes" },
+      h("h2", null, "💾 ", t("write_title")),
+      gate.writes.map((w) => {
+        if (w.code) return h("div", null, h("p", null, t("write_to"), " ", h("strong", null, w.label || w.connector)), alertBox(t("write_blocked") + " " + writeCode(w.code)));
+        return h("article", { class: "artifact" },
+          h("p", null, t("write_intro")),
+          h("dl", { class: "kv" },
+            h("dt", null, t("write_to")), h("dd", null, h("strong", null, w.label || w.connector)),
+            h("dt", null, t("write_name")), h("dd", { class: "mono break" }, w.write.name),
+            h("dt", null, t("write_hash")), h("dd", { class: "mono hash" }, w.write.content_sha256, " ",
+              w._ok ? chip("✔ " + t("hash_ok"), "ok") : chip("✖ " + t("hash_bad"), "bad"))),
+          h("pre", { class: "content", tabindex: 0, "aria-label": w.write.name }, visibleText(w.content)));
+      }));
+  }
+  const WRITE_CODES = ["target_missing", "target_unsafe", "target_changed", "not_approved", "permission_denied", "conflict", "too_large", "no_space", "unsupported_shape", "verify_failed", "internal"];
+  const writeCode = (code) => (WRITE_CODES.includes(code) ? t("wc_" + code) : String(code));
+
+  /** What happened to the run's file, and what a person has to do (ADR 0031, decision 6). */
+  function writeCard(w) {
+    if (!w) return null;
+    const bad = w.state !== "saved" && w.state !== "writing";
+    return h("section", { class: "card", id: "run-write" },
+      h("h2", null, "💾 ", t("write_run_title")),
+      h("p", { class: bad ? "error" : null, role: bad ? "alert" : null }, t("ws_" + w.state)),
+      w.code && bad ? h("p", null, writeCode(w.code)) : null,
+      h("dl", { class: "kv" },
+        h("dt", null, t("write_to")), h("dd", null, w.label || w.connector),
+        w.name ? [h("dt", null, t("write_name")), h("dd", { class: "mono break" }, w.name)] : null,
+        w.content_sha256 ? [h("dt", null, t("write_hash")), h("dd", { class: "mono hash" }, w.content_sha256)] : null),
+      w.state === "unknown" || w.state === "unresolved" ? h("p", { class: "note" }, t("write_look")) : null);
+  }
+
   async function renderGate(runId) {
     let gate;
     try {
@@ -1556,6 +1595,21 @@
         seenContext["@initial"] = gate.initial._seen;
       }
     }
+    // ADR 0031: the file an approval saves, hashed as displayed and bound. What cannot be
+    // prepared, or does not match, disables the approval only: an edit or a rejection repairs it.
+    gate._seenWrites = {};
+    gate._canApprove = true;
+    for (const w of gate.writes || []) {
+      if (w.code || !w.write || typeof w.content !== "string") {
+        gate._canApprove = false;
+        continue;
+      }
+      const text = hashing ? await sha256hex(w.content) : null;
+      const whole = hashing ? await sha256hex(canonicalFlat(w.write)) : null;
+      w._ok = hashing && text === w.write.content_sha256 && whole === w.write_sha256;
+      if (!w._ok) gate._canApprove = false;
+      gate._seenWrites[w.station] = whole;
+    }
     // ADR 0025: at an end gate the orchestration's messages are shown collapsed; what is not
     // under the closure (the bundle) is shown in full and counts as opened.
     const closure = new Set(gate.closure || []);
@@ -1577,7 +1631,8 @@
       gate.artifacts.map((a) => artifactCard(a, { review: true, collapsed: closure.has(a.id), onOpen: (id) => opened.add(id) })),
       documentsSection(gate),
       evaluationSection(gate),
-      sideEffectsSection(gate));
+      sideEffectsSection(gate),
+      writesSection(gate));
     const otherContext = gate.context.filter((a) => !a.run_input);
     if (otherContext.length) {
       wrap.append(h("details", { class: "card" }, h("summary", null, t("context_title"), " (", String(otherContext.length), ")"),
@@ -1670,8 +1725,13 @@
       h("p", { class: "note" }, t("edit_hint")),
       editors.map((e) => h("div", null, h("p", { class: "mono small" }, e.id), e.area)));
     const buttons = [];
+    // ADR 0031: a file that cannot be prepared, or not shown exactly, cannot be approved.
+    const saves = gate.writes && gate.writes.length;
+    const approveIt = () => send({ decision: "approve", note: note.value, seen_sha256: seen, ...(saves ? { seen_writes_sha256: gate._seenWrites } : {}) });
+    const allowed = (handler) => consistent && (handler !== approveIt || gate._canApprove);
     const button = (label, cls, handler) => {
-      const b = h("button", { type: "button", class: cls, disabled: !consistent, "aria-describedby": why && why.blocked ? "blocked-why" : null, on: { click: handler } }, label);
+      const b = h("button", { type: "button", class: cls, disabled: !allowed(handler), "aria-describedby": why && why.blocked ? "blocked-why" : null, on: { click: handler } }, label);
+      b._handler = handler;
       buttons.push(b);
       return b;
     };
@@ -1693,12 +1753,12 @@
         location.hash = "#/runs/" + enc(gate.run_id);
       } catch (err) {
         error.replaceChildren(refusalBox(err));
-        buttons.forEach((b) => (b.disabled = !consistent));
+        buttons.forEach((b) => (b.disabled = !allowed(b._handler)));
       } finally {
         state.busy = false;
       }
     }
-    const approve = button("✔ " + t("approve"), "primary", () => send({ decision: "approve", note: note.value, seen_sha256: seen }));
+    const approve = button("✔ " + t(saves ? "approve_save" : "approve"), "primary", approveIt);
     const whyOff = why && why.blocked ? tf("tip_blocked", { why: t(why.blocked === "sod_started" ? "why_sod_started" : "why_sod_edited") }) : "";
     const decisionTip = (el, key) => tip(el, whyOff ? t(key) + " " + whyOff : t(key));
     decisionTip(approve, "tip_approve");
