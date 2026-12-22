@@ -218,7 +218,8 @@ merged and its criterion is checked.
   cannot override; (b) a write connector that is called twice with the same approved payload
   produces one effect; (c) every connector call is an audit record with the connector, the
   identity used and the payload hash.
-- **Gap**: large. Not started, and it changes the trust model of `side_effect`.
+- **Gap**: large. Not started, and it changes the trust model of `side_effect`. The design
+  is accepted in [ADR 0031](adr/0031-connector-contract.md).
 
 ## 9. Observability and SLOs
 
