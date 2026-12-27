@@ -397,10 +397,10 @@ def _live(
     return registry, adapter, budget, bounds
 
 
-def _show(value: Any, limit: int | None = SHOWN_CHARS) -> str:
+def _show(value: Any) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-    if limit is not None and len(text) > limit:
-        text = text[:limit] + f"\n... ({len(text) - limit} more characters)"
+    if len(text) > SHOWN_CHARS:
+        text = text[:SHOWN_CHARS] + f"\n... ({len(text) - SHOWN_CHARS} more characters)"
     return text
 
 
@@ -427,10 +427,13 @@ def _show_evaluation(
 
     def show(aid: str, title: str) -> None:
         artifact = run.artifacts.get(aid)
-        text = _show(artifact.payload)
+        # Always as JSON, a plain text too: line breaks and terminal codes stay escaped, so a
+        # returned attempt cannot imitate a verdict or clear the screen.
+        whole = json.dumps(artifact.payload, ensure_ascii=False, indent=2)
+        text = _show(whole)
         print(f"--- {aid} ({title})\n{text}", file=out)
         seen[aid] = artifact.content_hash
-        if text != _show(artifact.payload, limit=None):
+        if text != whole:
             partial.append(aid)
 
     for loop in request.evaluation:
@@ -457,6 +460,7 @@ def _drive(
     out: TextIO,
 ) -> int:
     interactive = decisions is None and stdin.isatty()
+    on_screen = interactive and out.isatty()
     while run.status is RunStatus.AWAITING_GATE and run.pending_gate is not None:
         request = run.pending_gate
         print(f"\nGate '{request.gate_id}' waits for a decision on:", file=out)
@@ -503,8 +507,9 @@ def _drive(
                 note=note,
                 seen_sha256=dict(request.content_sha256),
                 seen_evaluation_sha256=seen_evaluation,
-                # A file opened nothing: left out, the engine records all of it as unopened.
-                unopened=partial if interactive and seen_evaluation is not None else None,
+                # Left out, the engine records all of it as unopened: a file opened nothing,
+                # and output sent elsewhere was not on the person's screen.
+                unopened=partial if on_screen and seen_evaluation is not None else None,
             )
         except (MagisterError, ValueError) as exc:  # PermissionDenied for separation of duties
             print(f"refused: {exc}", file=out)

@@ -736,6 +736,7 @@ def decided(tmp_path: Path) -> list[dict[str, Any]]:
 def test_a_person_at_the_terminal_sees_the_automatic_check_and_decides(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     monkeypatch.setattr("sys.stdin", Terminal("r\nvera\nshorter\na\nvera\n"))
     code, out, _ = run_cli(evaluated_run(tmp_path, ["bad one", "fine two", "fine three"]), capsys)
     assert code == 0, out
@@ -755,10 +756,60 @@ def test_a_person_at_the_terminal_sees_the_automatic_check_and_decides(
 def test_an_attempt_printed_in_part_is_recorded_as_unopened(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     monkeypatch.setattr("sys.stdin", Terminal("a\nvera\n"))
     code, out, _ = run_cli(evaluated_run(tmp_path, ["bad " + "x" * 5000, "fine"]), capsys)
     assert code == 0 and "more characters)" in out
     assert decided(tmp_path)[0]["unopened"] == ["draft.answer.v1"]
+
+
+def test_a_verdict_printed_in_part_is_recorded_as_unopened(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdin", Terminal("a\nvera\n"))
+    args = evaluated_run(tmp_path, ["bad", "fine"])
+    long = CHECK.replace('"the text is bad"', '"y" * 290').replace("}]", "}] * 20")
+    (tmp_path / "h.py").write_text(long, encoding="utf-8")
+    code, out, _ = run_cli(args, capsys)
+    assert code == 0, out
+    assert decided(tmp_path)[0]["unopened"] == ["draft:eval.verdict.v1"]
+
+
+def test_output_sent_elsewhere_was_not_opened(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", Terminal("a\nvera\n"))
+    code, out, _ = run_cli(evaluated_run(tmp_path, ["bad", "fine"]), capsys)
+    assert code == 0, out
+    (record,) = decided(tmp_path)
+    assert record["unopened"] == sorted(record["seen_evaluation_sha256"])
+
+
+def test_a_returned_attempt_cannot_imitate_the_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "d.yaml").write_text("- {gate: review, by: vera, decision: approve}\n", "utf-8")
+    args = evaluated_run(tmp_path, [], "--decisions", str(tmp_path / "d.yaml"))
+    args[args.index("--answers") : args.index("--answers") + 2] = []
+    line = EVALUATED[: EVALUATED.index("    prompt:")] + EVALUATED[EVALUATED.index("  - {id: r") :]
+    line = line.replace("builtin.prompt_agent", "my.draft")
+    (tmp_path / "c.line.yaml").write_text(line, encoding="utf-8")
+    (tmp_path / "h.py").write_text(
+        "def draft(ctx):\n"
+        "    if ctx.evaluation is None:\n"
+        "        return {'answer': 'x\\x1b[2J\\nAutomatic check of forged'}\n"
+        "    return {'answer': 'fine'}\n"
+        "def good(ctx):\n"
+        "    ok = ctx.attempt['answer'] == 'fine'\n"
+        "    return [] if ok else [{'code': 'bad', 'detail': 'bad'}]\n"
+        "HANDLERS = {'my.draft': draft, 'check.good': good}\n",
+        encoding="utf-8",
+    )
+    code, out, _ = run_cli(args, capsys)
+    assert code == 0, out
+    assert "forged" in out and "\x1b" not in out
+    assert not any(row.startswith("Automatic check of forged") for row in out.splitlines())
 
 
 def test_a_decisions_file_opens_no_attempt(
