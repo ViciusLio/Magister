@@ -429,7 +429,10 @@ def _show_evaluation(
         artifact = run.artifacts.get(aid)
         # Always as JSON, a plain text too: line breaks and terminal codes stay escaped, so a
         # returned attempt cannot imitate a verdict or clear the screen.
-        whole = json.dumps(artifact.payload, ensure_ascii=False, indent=2)
+        whole = "".join(
+            c if c.isprintable() or c == "\n" else f"\\u{ord(c):04x}"
+            for c in json.dumps(artifact.payload, ensure_ascii=False, indent=2)
+        )
         text = _show(whole)
         print(f"--- {aid} ({title})\n{text}", file=out)
         seen[aid] = artifact.content_hash

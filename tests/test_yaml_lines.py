@@ -798,7 +798,8 @@ def test_a_returned_attempt_cannot_imitate_the_command(
     (tmp_path / "h.py").write_text(
         "def draft(ctx):\n"
         "    if ctx.evaluation is None:\n"
-        "        return {'answer': 'x\\x1b[2J\\nAutomatic check of forged'}\n"
+        "        return {'answer': 'perch\u00e9 \\x1b[2J\\x9b2J\\u202e\\n'\n"
+        "                'Automatic check of forged'}\n"
         "    return {'answer': 'fine'}\n"
         "def good(ctx):\n"
         "    ok = ctx.attempt['answer'] == 'fine'\n"
@@ -808,7 +809,8 @@ def test_a_returned_attempt_cannot_imitate_the_command(
     )
     code, out, _ = run_cli(args, capsys)
     assert code == 0, out
-    assert "forged" in out and "\x1b" not in out
+    assert "forged" in out and "perch\u00e9" in out  # accents stay readable
+    assert not any(c in out for c in "\x1b\x9b\u202e") and "\\u009b2J\\u202e" in out
     assert not any(row.startswith("Automatic check of forged") for row in out.splitlines())
 
 
