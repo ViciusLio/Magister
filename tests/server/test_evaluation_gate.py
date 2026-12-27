@@ -7,11 +7,14 @@ import dataclasses
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from magister import LineDef, SimulatedLLM, StationContext
 from magister.evaluation import EvaluationContext
 from magister.hosting import LineSpec, RunBundle
 
-from .conftest import MakeServer, Server
+from .conftest import TOKENS, MakeServer, Server
+from .test_frontend import _browser, _serve, _sign_in
 
 EVALUATED = """
 name: evaluated_toy
@@ -119,6 +122,47 @@ def test_an_empty_unopened_is_harmless_at_a_gate_without_an_evaluation(
     server = make_server(lines={"plain_toy": plain})
     run_id = server.start("plain_toy")["id"]
     assert server.decide(run_id, "vera", "approve", unopened=[]).status_code == 200
+
+
+def test_the_page_records_what_was_opened_in_a_real_browser(tmp_path: Path) -> None:
+    """From the click to the chain: every attempt opened, then only the first one."""
+    served = _serve(tmp_path, {"evaluated_toy": _spec()})
+    live = next(served)
+    try:
+        pw, browser = _browser()
+        try:
+            marco = {"Authorization": f"Bearer {TOKENS['marco']}"}
+            page = browser.new_page(viewport={"width": 1000, "height": 900}, locale="en-US")
+            page.goto(live + "/")
+            page.evaluate("localStorage.setItem('magister.intro.seen', '1')")
+            _sign_in(page, "vera")
+            page.wait_for_selector("#tabs:not([hidden])")
+
+            def recorded(opened: int) -> Any:
+                body = {"line": "evaluated_toy"}
+                rid = httpx.post(f"{live}/api/v1/runs", json=body, headers=marco).json()["id"]
+                page.goto(f"{live}/#/gates/{rid}")
+                page.wait_for_selector(".decision")
+                attempts = page.locator("details.eval-attempt")
+                assert attempts.count() == 2
+                for n in range(opened):
+                    attempts.nth(n).locator("summary").first.click()
+                    page.wait_for_function(
+                        "n => document.querySelectorAll('details.eval-attempt')[n].open", arg=n
+                    )
+                page.click(".decision-actions button.primary >> nth=0")
+                page.wait_for_selector(".timeline")
+                detail = httpx.get(f"{live}/api/v1/runs/{rid}", headers=marco).json()
+                [decided] = [r for r in detail["timeline"] if r["type"] == "gate.decided"]
+                return decided["data"].get("unopened")
+
+            assert recorded(2) is None
+            assert recorded(1) == ["draft:eval.verdict.v2"]
+        finally:
+            browser.close()
+            pw.stop()
+    finally:
+        next(served, None)
 
 
 def test_after_an_edit_the_second_person_sees_the_loop_and_binds_it(
