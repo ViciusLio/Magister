@@ -38,6 +38,8 @@ stations:
 
 Un controllo dentro un gruppo parallelo deve essere dichiarato sicuro per il parallelo.
 
+`magister run` stampa nel terminale gli stessi tentativi e verdetti prima di chiedere la decisione.
+
 ## Da vedere: la due diligence con il controllo delle citazioni
 
 Il pack `packs/dd` contiene la linea `vendor_due_diligence_evaluated`: le stesse stazioni della

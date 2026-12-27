@@ -37,6 +37,8 @@ stations:
 
 A check inside a parallel group must be marked parallel-safe.
 
+`magister run` prints the same attempts and verdicts in the terminal before it asks.
+
 ## See it: due diligence with the citation check
 
 The pack `packs/dd` ships the line `vendor_due_diligence_evaluated`: the same stations as the
