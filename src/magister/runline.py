@@ -21,7 +21,7 @@ import yaml
 
 from .audit import AuditStore, MemoryAuditStore, SqliteAuditStore
 from .budget import default_budget_usd, station_bounds, worst_case
-from .engine import Engine, Run, RunStatus
+from .engine import Engine, GateRequest, Run, RunStatus
 from .errors import MagisterError
 from .line import LineDef
 from .principals import Principal, Role
@@ -397,10 +397,10 @@ def _live(
     return registry, adapter, budget, bounds
 
 
-def _show(value: Any) -> str:
+def _show(value: Any, limit: int | None = SHOWN_CHARS) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-    if len(text) > SHOWN_CHARS:
-        text = text[:SHOWN_CHARS] + f"\n... ({len(text) - SHOWN_CHARS} more characters)"
+    if limit is not None and len(text) > limit:
+        text = text[:limit] + f"\n... ({len(text) - limit} more characters)"
     return text
 
 
@@ -410,6 +410,43 @@ def _ask(stdin: TextIO, out: TextIO, question: str) -> str:
     if not answer:
         raise EOFError
     return answer.strip()
+
+
+def _show_evaluation(
+    run: Run, request: GateRequest, out: TextIO
+) -> tuple[dict[str, str] | None, list[str]]:
+    """Print the automatic checks a gate carries (ADR 0027): every verdict, and every attempt
+    that is not itself under review. Returns the hashes of exactly what was printed, for the
+    decision to bind (None without an evaluation), and the ids that were printed only in part.
+    The hashes are never copied from the request: what is not printed is not bound, and the
+    engine refuses the decision."""
+    if not request.evaluation_sha256:
+        return None, []
+    seen: dict[str, str] = {}
+    partial: list[str] = []
+
+    def show(aid: str, title: str) -> None:
+        artifact = run.artifacts.get(aid)
+        text = _show(artifact.payload)
+        print(f"--- {aid} ({title})\n{text}", file=out)
+        seen[aid] = artifact.content_hash
+        if text != _show(artifact.payload, limit=None):
+            partial.append(aid)
+
+    for loop in request.evaluation:
+        removed = f", {loop['items_removed']} item(s) removed" if "items_removed" in loop else ""
+        print(
+            f"\nAutomatic check of '{loop['station']}': {len(loop['attempts'])} attempt(s), "
+            f"ended: {loop['ended']}{removed}. It approves nothing: the decision is yours.",
+            file=out,
+        )
+        for attempt in loop["attempts"]:
+            number = attempt["auto_attempt"]
+            for aid in attempt["artifacts"]:
+                if aid not in request.artifact_ids:  # those under review are printed above
+                    show(aid, f"attempt {number}, not under review")
+            show(attempt["evaluation"], f"check of attempt {number}: {attempt['outcome']}")
+    return seen, partial
 
 
 def _drive(
@@ -426,6 +463,7 @@ def _drive(
         for aid in request.artifact_ids:
             artifact = run.artifacts.get(aid)
             print(f"--- {aid}\n{_show(artifact.payload)}", file=out)
+        seen_evaluation, partial = _show_evaluation(run, request, out)
         if decisions is not None:
             item = next(decisions, None)
             if item is None:
@@ -464,6 +502,9 @@ def _drive(
                 decision=choice,
                 note=note,
                 seen_sha256=dict(request.content_sha256),
+                seen_evaluation_sha256=seen_evaluation,
+                # A file opened nothing: left out, the engine records all of it as unopened.
+                unopened=partial if interactive and seen_evaluation is not None else None,
             )
         except (MagisterError, ValueError) as exc:  # PermissionDenied for separation of duties
             print(f"refused: {exc}", file=out)

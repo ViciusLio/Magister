@@ -3,8 +3,10 @@ bounds, the simulators, YAML lines as host specs and the CLI."""
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
+import json
 import textwrap
 from pathlib import Path
 from typing import Any, ClassVar
@@ -12,6 +14,7 @@ from typing import Any, ClassVar
 import pytest
 
 from magister import Engine, LineDef, Principal, Role
+from magister.audit import SqliteAuditStore
 from magister.budget import worst_case
 from magister.builtins import builtin_handlers, prompt_bytes, simulated_model
 from magister.cli import main as cli
@@ -674,6 +677,130 @@ def test_without_a_terminal_or_decisions_the_run_waits(
         ["run", str(tmp_path / "greet.line.yaml"), "--as", "alice", "--input", "request=x"], capsys
     )
     assert code == 3 and "the run waits" in out
+
+
+EVALUATED = """
+name: checked
+version: 1
+budget_usd: 1.0
+max_tokens: 4000
+stations:
+  - id: draft
+    kind: agent
+    handler: builtin.prompt_agent
+    evaluate: {check: check.good, max_auto_retries: 1, max_attempt_bytes: 60000}
+    prompt:
+      instructions: Write a text.
+      output: answer
+      output_schema:
+        type: object
+        properties: {text: {type: string, maxLength: 9000}}
+        required: [text]
+  - {id: review, kind: gate, reviews: [draft], on_reject: draft, max_retries: 1}
+"""
+CHECK = """
+def good(ctx):
+    if ctx.attempt["answer"]["text"].startswith("bad"):
+        return [{"code": "bad_text", "detail": "the text is bad"}]
+    return []
+
+HANDLERS = {"check.good": good}
+"""
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def evaluated_run(tmp_path: Path, answers: list[str], *extra: str) -> list[str]:
+    (tmp_path / "c.line.yaml").write_text(EVALUATED, encoding="utf-8")
+    (tmp_path / "h.py").write_text(CHECK, encoding="utf-8")
+    texts = json.dumps({"draft": [{"text": a} for a in answers]})
+    (tmp_path / "a.yaml").write_text(texts, encoding="utf-8")
+    return [
+        "run", str(tmp_path / "c.line.yaml"), "--as", "alice", "--handlers", str(tmp_path / "h.py"),
+        "--answers", str(tmp_path / "a.yaml"), "--db", str(tmp_path / "audit.db"), *extra,
+    ]  # fmt: skip
+
+
+def decided(tmp_path: Path) -> list[dict[str, Any]]:
+    store = SqliteAuditStore(str(tmp_path / "audit.db"))
+    try:
+        (run_id,) = store.run_ids()
+        return [r.data for r in store.records(run_id) if r.type == "gate.decided"]
+    finally:
+        store.close()
+
+
+def test_a_person_at_the_terminal_sees_the_automatic_check_and_decides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", Terminal("r\nvera\nshorter\na\nvera\n"))
+    code, out, _ = run_cli(evaluated_run(tmp_path, ["bad one", "fine two", "fine three"]), capsys)
+    assert code == 0, out
+    first = out[: out.index("approve, reject or quit?")]  # all of it before the question
+    assert '"text": "bad one"' in first and '"detail": "the text is bad"' in first
+    assert "Automatic check of 'draft': 2 attempt(s), ended: passed" in first
+    assert "(check of attempt 1: fail)" in first and "(check of attempt 2: pass)" in first
+    assert first.count('"text": "fine two"') == 1  # under review: printed once
+    rejected, approved = decided(tmp_path)
+    assert set(rejected["seen_evaluation_sha256"]) == {
+        "draft.answer.v1", "draft:eval.verdict.v1", "draft:eval.verdict.v2",
+    }  # fmt: skip
+    assert "unopened" not in rejected  # everything was printed in full
+    assert set(approved["seen_evaluation_sha256"]) == {"draft:eval.verdict.v3"}
+
+
+def test_an_attempt_printed_in_part_is_recorded_as_unopened(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", Terminal("a\nvera\n"))
+    code, out, _ = run_cli(evaluated_run(tmp_path, ["bad " + "x" * 5000, "fine"]), capsys)
+    assert code == 0 and "more characters)" in out
+    assert decided(tmp_path)[0]["unopened"] == ["draft.answer.v1"]
+
+
+def test_a_decisions_file_opens_no_attempt(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    decisions = tmp_path / "d.yaml"
+    decisions.write_text("- {gate: review, by: vera, decision: approve}\n", encoding="utf-8")
+    args = evaluated_run(tmp_path, ["bad", "bad again"], "--decisions", str(decisions))
+    code, out, _ = run_cli(args, capsys)
+    assert code == 0, out
+    assert "ended: no_improvement" in out or "ended: exhausted" in out
+    (record,) = decided(tmp_path)
+    assert record["unopened"] == sorted(record["seen_evaluation_sha256"])
+    assert len(record["unopened"]) == 3
+
+
+def test_separation_of_duties_still_holds_at_an_evaluated_gate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    decisions = tmp_path / "d.yaml"
+    decisions.write_text("- {gate: review, by: alice, decision: approve}\n", encoding="utf-8")
+    code, out, _ = run_cli(evaluated_run(tmp_path, ["fine"], "--decisions", str(decisions)), capsys)
+    assert code == 2 and "separation of duties" in out and decided(tmp_path) == []
+
+
+def test_what_the_terminal_does_not_print_is_not_bound(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from magister import runline
+
+    real = runline._show_evaluation
+
+    def forgets_one(run: Any, request: Any, out: Any) -> Any:
+        short = [{**loop, "attempts": loop["attempts"][1:]} for loop in request.evaluation]
+        return real(run, dataclasses.replace(request, evaluation=short), out)
+
+    monkeypatch.setattr(runline, "_show_evaluation", forgets_one)
+    decisions = tmp_path / "d.yaml"
+    decisions.write_text("- {gate: review, by: vera, decision: approve}\n", encoding="utf-8")
+    args = evaluated_run(tmp_path, ["bad", "fine"], "--decisions", str(decisions))
+    code, out, _ = run_cli(args, capsys)
+    assert code == 2 and "refused: the evaluation changed" in out and decided(tmp_path) == []
 
 
 def test_a_broken_line_is_a_readable_error(

@@ -13,6 +13,13 @@ stay verifiable.
 
 ## [Unreleased]
 
+### Fixed
+
+- `magister run` could neither approve nor reject at a gate with an automatic check
+  (`evaluate:`, ADR 0027): the engine refused every decision. It now prints each attempt and each
+  verdict before asking, and binds the decision to what it printed. Attempts printed only in part,
+  and all of them when `--decisions` decides, are recorded as `unopened`.
+
 ### Added (ADR 0032: vital signs of a line)
 
 - `magister vitals`: how the runs of a line end, which are open and where they rest, how long work
