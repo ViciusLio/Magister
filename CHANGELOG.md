@@ -15,6 +15,9 @@ stay verifiable.
 
 ### Fixed
 
+- A person who opened every attempt and verdict of an automatic check in the Control Room was
+  recorded as having opened none (`unopened` in `gate.decided`, ADR 0027). Records already written
+  do not change: there, a list naming all of them can also mean that all were opened.
 - `magister run` could neither approve nor reject at a gate with an automatic check
   (`evaluate:`, ADR 0027): the engine refused every decision. It now prints each attempt and each
   verdict before asking, and binds the decision to what it printed. Attempts printed only in part,

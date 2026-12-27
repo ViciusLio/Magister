@@ -3,6 +3,7 @@ and a diff, and a decision that must bind what the page showed."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,38 @@ def test_a_decision_that_does_not_bind_the_evaluation_is_refused(
     assert res.status_code == 200, res.text
     decided = [r for r in server.records(run_id) if r["type"] == "gate.decided"]
     assert decided[-1]["data"]["seen_evaluation_sha256"] == seen
+
+
+def test_what_the_person_opened_is_recorded_as_sent(make_server: MakeServer) -> None:
+    """An empty `unopened` says everything was opened; an omitted one says nothing was."""
+    server = _server(make_server)
+
+    def recorded(**sent: Any) -> list[str] | None:
+        run_id = server.start("evaluated_toy")["id"]
+        seen = server.gate(run_id)["evaluation_sha256"]
+        res = server.decide(run_id, "vera", "approve", seen_evaluation_sha256=seen, **sent)
+        assert res.status_code == 200, res.text
+        [decided] = [r for r in server.records(run_id) if r["type"] == "gate.decided"]
+        unopened: list[str] | None = decided["data"].get("unopened")
+        return unopened
+
+    everything = ["draft.text.v1", "draft:eval.verdict.v1", "draft:eval.verdict.v2"]
+    assert recorded(unopened=[]) is None  # nothing was left unopened
+    assert recorded(unopened=["draft.text.v1"]) == ["draft.text.v1"]
+    assert recorded() == recorded(unopened=None) == everything
+
+
+def test_an_empty_unopened_is_harmless_at_a_gate_without_an_evaluation(
+    make_server: MakeServer,
+) -> None:
+    spec = _spec()
+    text = EVALUATED.replace(
+        "    evaluate: {max_auto_retries: 2, max_attempt_bytes: 4000, check: no_typo}\n", ""
+    ).replace("evaluated_toy", "plain_toy")
+    plain = dataclasses.replace(spec, name="plain_toy", line=LineDef.from_yaml(text))
+    server = make_server(lines={"plain_toy": plain})
+    run_id = server.start("plain_toy")["id"]
+    assert server.decide(run_id, "vera", "approve", unopened=[]).status_code == 200
 
 
 def test_after_an_edit_the_second_person_sees_the_loop_and_binds_it(

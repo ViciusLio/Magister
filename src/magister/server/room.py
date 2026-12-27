@@ -772,7 +772,11 @@ class ControlRoom:
             seen_evaluation_sha256=dict(seen_evaluation_sha256)
             if seen_evaluation_sha256 is not None
             else None,
-            unopened=list(unopened) if unopened else None,
+            # An empty list says everything was opened; None says nothing is known to be. Without
+            # an evaluation there is nothing to open, and an empty list stays harmless.
+            unopened=list(unopened)
+            if unopened or (unopened is not None and seen_evaluation_sha256 is not None)
+            else None,
             simulated_person=simulated_person,
             opened=list(opened) if opened is not None else None,
             seen_writes_sha256=dict(seen_writes_sha256) if seen_writes_sha256 is not None else None,
